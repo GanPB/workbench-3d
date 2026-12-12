@@ -273,6 +273,50 @@ void componentsRoundTrip()
     }
 }
 
+// The grain direction is part of the object rather than a render-time guess, so
+// it has to survive a save. The `grain` entry follows the group it belongs to.
+void grainRoundTrips()
+{
+    wb::Document original;
+    original.addFace({wb::Vec3(0.0, 0.0, 0.0), wb::Vec3(1.0, 0.0, 0.0),
+                      wb::Vec3(1.0, 0.5, 0.0), wb::Vec3(0.0, 0.5, 0.0)});
+    const int rail = original.createGroup({0}, "Rail");
+    check(rail >= 0, "the group is created");
+    check(original.setGroupGrain(rail, wb::Vec3(0.0, 0.0, 2.0)),
+          "the group takes a grain direction");
+    check(original.groups()[0].grain.z > 0.99 &&
+              std::abs(original.groups()[0].grain.x) < 1e-9,
+          "the direction is stored normalised");
+    check(!original.setGroupGrain(rail, wb::Vec3(0.0, 0.0, 2.0)),
+          "the same direction is not a second undo step");
+    original.clearHistory();
+
+    std::stringstream stream;
+    std::string error;
+    check(wb::saveDocument(original, stream, &error), "saving grain succeeds: " + error);
+
+    wb::Document loaded;
+    check(wb::loadDocument(loaded, stream, &error), "the grain reopens: " + error);
+    check(loaded.groups().size() == 1, "the group comes back with its grain");
+    if (!loaded.groups().empty()) {
+        check(loaded.groups()[0].grain.z > 0.99 &&
+                  std::abs(loaded.groups()[0].grain.x) < 1e-9,
+              "the grain direction comes back");
+    }
+    const std::vector<wb::Vec3> axes = loaded.faceGrainAxes();
+    check(axes.size() == 1 && axes[0].z > 0.99,
+          "the loaded direction reaches the renderer's per-face table");
+
+    // Undo takes the direction back with the object it lives on.
+    wb::Document undoable;
+    undoable.addFace({wb::Vec3(0.0, 0.0, 0.0), wb::Vec3(1.0, 0.0, 0.0),
+                      wb::Vec3(1.0, 1.0, 0.0)});
+    const int id = undoable.createGroup({0}, "Rail");
+    check(undoable.setGroupGrain(id, wb::Vec3(1.0, 0.0, 0.0)), "undoable grain is recorded");
+    check(undoable.undo() && glm::length(undoable.groups()[0].grain) < 1e-9,
+          "undo takes the stored direction back");
+}
+
 // A 2 x 2 x 1 box built from six drawn faces, so a push can stand a volume on
 // one of its walls.
 wb::Document makeBoxDocument()
@@ -606,6 +650,7 @@ int main()
     holesRoundTrip();
     malformedFilesAreRefused();
     componentsRoundTrip();
+    grainRoundTrips();
     volumeStandingOnAFaceRoundTrips();
     olderFilesStillLoad();
     accentedPathRoundTrips();

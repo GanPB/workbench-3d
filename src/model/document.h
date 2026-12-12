@@ -67,6 +67,12 @@ struct Group {
     int id = -1;
     std::string name;
     std::vector<int> faceIds;
+    /// How the wood grain runs through the collection, as a world-space
+    /// direction. Zero means "work it out from the shape", which is what the
+    /// renderer does with no stored direction; set, it wins. A joined frame is
+    /// one connected solid with no single long axis, so this is how it gets the
+    /// grain of the boards it was made from.
+    Vec3 grain{0.0};
 };
 
 /// A named component instance. Reusable copies are not implemented yet, but
@@ -148,6 +154,14 @@ public:
     /// with its own segments already reading as one curve, and the edges that
     /// close it against the face it was drawn on are left hard.
     bool addFace(const std::vector<Vec3>& polygon, bool softenLoop = false);
+
+    /// Draws `polygon` and pushes it `height` along its plane normal as one undo
+    /// step: the typed `width,depth,height` rectangle. A refused push puts the
+    /// model back, so a box is either wholly there or not there at all, and
+    /// `refusal` says why. False when the shape added no area or the push was
+    /// refused.
+    bool addFaceAndExtrude(const std::vector<Vec3>& polygon, double height,
+                           PushPullRefusal* refusal = nullptr);
 
     /// Closes an open rim of the mesh as one undo step: an opening that no face
     /// stands behind, such as the hole a deleted face leaves. `rim` is the
@@ -356,6 +370,26 @@ public:
     /// indices. Empty when the face is not in a named collection.
     std::vector<int> groupFacesForFace(int face) const;
     bool faceIsGrouped(int face) const;
+    /// Id of the group containing `face`, or -1 when the face is not in one.
+    int groupIdForFace(int face) const;
+
+    /// The direction the wood grain runs through a group or component, as one
+    /// undo step. A zero vector clears it and goes back to guessing from the
+    /// shape. The direction is normalised and its sign does not matter: a face
+    /// across it shows end grain either way. Returns false when the collection
+    /// is unknown or already carries that direction.
+    bool setGroupGrain(int id, const Vec3& direction);
+    bool setComponentGrain(int id, const Vec3& direction);
+
+    /// The grain direction the face's group or component carries, zero when it
+    /// has none or the face is in no collection. This is what the materials card
+    /// reads back.
+    Vec3 grainForFace(int face) const;
+
+    /// The grain direction every face inherits from its group or component, one
+    /// entry per face, zero where there is none. This is what the renderer hands
+    /// to `triangulate`, so a stored direction reaches the finish shader.
+    std::vector<Vec3> faceGrainAxes() const;
 
     int createComponent(const std::vector<int>& faces, const std::string& name);
     bool renameComponent(int id, const std::string& name);
@@ -427,6 +461,10 @@ private:
     static std::size_t snapshotBytes(const Snapshot& state);
 
     SelectionIds selectionIds() const;
+    /// Stores `direction` on the collection with `id`, normalised, or clears it
+    /// for a zero vector. Groups and components are the same shape, so the one
+    /// implementation serves both.
+    bool setCollectionGrain(std::vector<Group>& collections, int id, const Vec3& direction);
     /// Rewrites the selection and group membership through stable ids, dropping
     /// entities that no longer exist (for example the wall a push/pull removed).
     void reconcileEntities(const SelectionIds& ids);

@@ -25,8 +25,10 @@ namespace {
 // 8 adds the brick and concrete surfaces; 9 names the wood species; 10 adds the
 // pattern finishes; 11 adds softened edges, written as `smooth <a> <b>` with the
 // two file vertex indices the edge runs between; 12 adds the dotted guide, a
-// protractor's angle line written as `guide-dotted <a> <b>`.
-constexpr int kFormatVersion = 12;
+// protractor's angle line written as `guide-dotted <a> <b>`; 13 adds the stored
+// grain direction, written as `grain <x> <y> <z>` on the line after the group or
+// component it belongs to.
+constexpr int kFormatVersion = 13;
 
 /// The path handed in is UTF-8, which is what QString::toStdString() produces.
 /// Building the filesystem path from char8_t keeps that meaning on Windows too,
@@ -228,32 +230,29 @@ bool saveDocument(const Document& document, std::ostream& out, std::string* erro
     // the faces were written), because ids are reassigned when the file is
     // loaded. The comma-separated list comes first so the free-form name can
     // contain spaces and even leading digits.
-    for (const Group& group : document.groups()) {
-        if (group.faceIds.empty()) continue;
-        out << "group";
+    //
+    // A stored grain direction follows the group or component it belongs to, so
+    // the entry means "the object just written" and the free-form name needs no
+    // escaping or id table.
+    const auto writeCollection = [&out, &mesh](const char* kind, const Group& collection) {
+        if (collection.faceIds.empty()) return;
+        out << kind;
         bool first = true;
         for (int face = 0; face < mesh.faceCount(); ++face) {
-            if (std::find(group.faceIds.begin(), group.faceIds.end(), mesh.faceId(face)) ==
-                group.faceIds.end())
+            if (std::find(collection.faceIds.begin(), collection.faceIds.end(),
+                          mesh.faceId(face)) == collection.faceIds.end())
                 continue;
             out << (first ? " " : ",") << face;
             first = false;
         }
-        out << ' ' << cleanText(group.name) << "\n";
-    }
-    for (const Component& component : document.components()) {
-        if (component.faceIds.empty()) continue;
-        out << "component";
-        bool first = true;
-        for (int face = 0; face < mesh.faceCount(); ++face) {
-            if (std::find(component.faceIds.begin(), component.faceIds.end(), mesh.faceId(face)) ==
-                component.faceIds.end())
-                continue;
-            out << (first ? " " : ",") << face;
-            first = false;
-        }
-        out << ' ' << cleanText(component.name) << "\n";
-    }
+        out << ' ' << cleanText(collection.name) << "\n";
+        if (glm::length(collection.grain) <= kGeometryEpsilon) return;
+        const Vec3 grain = glm::normalize(collection.grain);
+        out << "grain " << grain.x << ' ' << grain.y << ' ' << grain.z << "\n";
+    };
+    for (const Group& group : document.groups()) writeCollection("group", group);
+    for (const Component& component : document.components())
+        writeCollection("component", component);
 
     if (!out) return fail("Could not write the document.");
     return true;
@@ -287,6 +286,7 @@ bool loadDocument(Document& document, std::istream& in, std::string* error)
         bool component = false;
         std::vector<int> ordinals;
         std::string name;
+        Vec3 grain{0.0};
     };
     std::vector<PendingCollection> pendingCollections;
     std::vector<std::pair<int, Vec3>> pendingFaceColors;
@@ -443,6 +443,14 @@ bool loadDocument(Document& document, std::istream& in, std::string* error)
             if (!(stream >> from >> to) || !atEnd(stream)) return bad("malformed softened edge.");
             if (from < 0 || to < 0) return bad("a softened edge refers to a missing vertex.");
             pendingSmoothEdges.emplace_back(from, to);
+        } else if (kind == "grain") {
+            if (version < 13) return bad("a grain direction in an older file.");
+            Vec3 direction;
+            if (!parsePoint(stream, &direction) || !atEnd(stream))
+                return bad("malformed grain direction.");
+            if (pendingCollections.empty())
+                return bad("a grain direction with no object to belong to.");
+            pendingCollections.back().grain = direction;
         } else if (kind == "group" || kind == "component") {
             std::string ordinals;
             if (!(stream >> ordinals))
@@ -518,6 +526,12 @@ bool loadDocument(Document& document, std::istream& in, std::string* error)
         if (created < 0)
             return fail(pending.component ? "A component could not be rebuilt."
                                           : "A group could not be rebuilt.");
+        if (glm::length(pending.grain) > kGeometryEpsilon) {
+            if (pending.component)
+                loaded.setComponentGrain(created, pending.grain);
+            else
+                loaded.setGroupGrain(created, pending.grain);
+        }
     }
 
     loaded.clearHistory();

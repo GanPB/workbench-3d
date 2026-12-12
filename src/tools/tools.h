@@ -165,6 +165,12 @@ public:
     /// rectangle that was just committed, provided the user has not started
     /// another shape since.
     bool applySize(double width, double depth);
+    /// The same, then pushed `height` along the face normal as one undo step:
+    /// the typed `width,depth,height` that makes a box. Only while a corner is
+    /// pending, because the box is how the shape is finished rather than a
+    /// correction of one already committed. False, with the model untouched,
+    /// when the push is refused; `prompt()` carries the reason.
+    bool applySize(double width, double depth, double height);
     /// Previews the same rectangle without committing it.
     bool previewSize(double width, double depth);
     /// True while the last committed rectangle can still be resized by typing.
@@ -232,6 +238,8 @@ private:
     /// The last click was turned down: the corner is still pending so the
     /// second point can be moved somewhere the face can be made.
     bool refused_ = false;
+    /// Why the typed height could not be pushed, when a box was refused.
+    PushPullRefusal sizeRefusal_ = PushPullRefusal::None;
     /// Direction the cursor last hovered an edge or drawn line in. Latched: a
     /// rectangle that stayed aligned to a line only while the cursor was on it
     /// could never be pulled off that line to give it width.

@@ -321,10 +321,12 @@ Later versions add optional per-face data, all written by name so an unknown one
 than silently dropped: version 6 puts the leader line's start on a text entry, version 7 adds a
 per-face finish (`facefinish <face> oak`), version 8 the brick and concrete surfaces, version 9 the
 wood species, version 10 the pattern finishes (checker, stripes, herringbone), version 11 the
-softened edges (`smooth <a> <b>`, by file vertex pair; a hard edge is absent), and version 12 the
-dotted angle guide (`guide-dotted <a> <b>`, which a file older than version 12 cannot contain). A
-file without a line simply has a plain face, a hard edge or a solid guide there, so every older
-version still loads.
+softened edges (`smooth <a> <b>`, by file vertex pair; a hard edge is absent), version 12 the
+dotted angle guide (`guide-dotted <a> <b>`, which a file older than version 12 cannot contain), and
+version 13 the stored grain direction (`grain <x> <y> <z>` on the line after the group or component
+it belongs to, so the entry means "the object just written" and the name stays free-form). A file
+without a line simply has a plain face, a hard edge, a solid guide or a shape-guessed grain there,
+so every older version still loads.
 
 ## 8. Rendering plan
 

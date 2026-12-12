@@ -1046,6 +1046,7 @@ void RectangleTool::activate()
     axisDirection_ = Vec3(0.0);
     anchor_ = Vec3(0.0);
     refused_ = false;
+    sizeRefusal_ = PushPullRefusal::None;
     snap_ = SnapHit{};
     plane_ = ShapePlane{};
     hoverFaceId_ = -1;
@@ -1379,6 +1380,7 @@ bool RectangleTool::click(const InferQuery& query)
 {
     hover(query);
     refused_ = false;
+    sizeRefusal_ = PushPullRefusal::None;
     if (!snap_.valid) return false;
 
     if (!hasCorner_) {
@@ -1501,6 +1503,38 @@ bool RectangleTool::applySize(double width, double depth)
     return resizeLast(width, depth);
 }
 
+bool RectangleTool::applySize(double width, double depth, double height)
+{
+    if (width <= kWeldTolerance || depth <= kWeldTolerance) return false;
+    // No height is the ordinary two-number rectangle, which also works as a
+    // correction of the one just committed.
+    if (std::abs(height) <= kWeldTolerance) return applySize(width, depth);
+    if (!hasCorner_) return false;
+
+    refused_ = false;
+    sizeRefusal_ = PushPullRefusal::None;
+    PushPullRefusal refusal = PushPullRefusal::None;
+    if (!document_.addFaceAndExtrude(corners(width, depth), height, &refusal)) {
+        // The model is back as it was, so the corner is kept and the reason is
+        // shown: another size or another click can still make the box.
+        preview_.clear();
+        if (refusal != PushPullRefusal::None)
+            sizeRefusal_ = refusal;
+        else
+            refused_ = true;  // no new area: there was nothing to push
+        return false;
+    }
+
+    hasCorner_ = false;
+    hasAxisDirection_ = false;
+    axisDirection_ = Vec3(0.0);
+    preview_.clear();
+    // The shape is finished, so there is no committed rectangle left for a
+    // later width,depth to resize.
+    hasLast_ = false;
+    return true;
+}
+
 bool RectangleTool::resizeLast(double width, double depth)
 {
     if (!hasLast_ || hasCorner_ || !lastPlane_.valid) return false;
@@ -1554,8 +1588,18 @@ void RectangleTool::updatePreview()
     }
 }
 
+static const char* pushPullRefusalText(PushPullRefusal refusal);
+
 Prompt RectangleTool::prompt(Unit unit) const
 {
+    // A refused height has its own sentence: it was the push that said no, and
+    // the face was taken back with it.
+    if (sizeRefusal_ != PushPullRefusal::None) {
+        Prompt refusedBox;
+        refusedBox.text = pushPullRefusalText(sizeRefusal_);
+        refusedBox.alert = true;
+        return refusedBox;
+    }
     if (refused_) {
         Prompt refusal;
         refusal.text = "Rectangle: refused - no face could be added there";
@@ -1565,10 +1609,13 @@ Prompt RectangleTool::prompt(Unit unit) const
     if (!hasCorner_)
         return hasLast_ ? Prompt{"Rectangle: type a new width,depth to resize the last one"}
                         : Prompt{"Rectangle: click the first corner"};
-    if (!snap_.valid) return {"Rectangle: click the opposite corner, or type width,depth"};
+    if (!snap_.valid)
+        return {"Rectangle: click the opposite corner, or type width,depth - add a height for a "
+                "box"};
 
-    return {"Rectangle: %1 x %2 - click the opposite corner, or type width,depth", nullptr,
-            formatLength(width(), unit), formatLength(depth(), unit)};
+    return {"Rectangle: %1 x %2 - click the opposite corner, or type width,depth - add a height "
+            "for a box",
+            nullptr, formatLength(width(), unit), formatLength(depth(), unit)};
 }
 
 // ---------------------------------------------------------------------------
@@ -3989,6 +4036,8 @@ static const char* pushPullRefusalText(PushPullRefusal refusal)
             return "Push/Pull: refused - the faces beside it would fold over at that distance";
         case PushPullRefusal::SweepsIntoNeighbour:
             return "Push/Pull: refused - a wall would land in the plane of a face beside it";
+        case PushPullRefusal::SweepsThroughAnotherSolid:
+            return "Push/Pull: refused - the push would pass through another part";
         case PushPullRefusal::LandsOnFace:
             return "Push/Pull: refused - the far face would land on one that is already there";
         case PushPullRefusal::RecessNeedsFloor:
@@ -5175,6 +5224,8 @@ const char* jointRefusalText(PushPullRefusal refusal)
             return "Joint: refused - the faces beside the cut would fold over";
         case PushPullRefusal::LandsOnFace:
             return "Joint: refused - the cut would land on a face already there";
+        case PushPullRefusal::SweepsThroughAnotherSolid:
+            return "Joint: refused - the cut would pass through another part";
         case PushPullRefusal::NoDistance:
         case PushPullRefusal::InvalidFace:
             break;

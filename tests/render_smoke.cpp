@@ -1544,6 +1544,31 @@ int main(int argc, char** argv)
             std::printf("render_smoke: the wood cube has no figure, it is one flat tone\n");
             ok = false;
         }
+
+        // A direction the model stores has to reach the shader, not stop at the
+        // triangulator: the same cube with the grain turned across it must not
+        // render the same.
+        const std::vector<wb::Vec3> grain(
+            static_cast<std::size_t>(cubeDoc.mesh().faceCount()), wb::Vec3(1.0, 0.0, 0.0));
+        meshRenderer.setMesh(&gl, wb::triangulate(cubeDoc.mesh(), grain));
+        meshRenderer.setOverlay(&gl, {});
+        renderFrame(gl, grid, cubeCamera, &meshRenderer);
+        const QImage turnedFrame = fbo.toImage().convertToFormat(QImage::Format_RGB32);
+        turnedFrame.save(QStringLiteral("render_wood_cube_turned.png"));
+
+        long long moved = 0;
+        for (int y = 0; y < kHeight; ++y) {
+            const auto* before = reinterpret_cast<const QRgb*>(cubeFrame.constScanLine(y));
+            const auto* after = reinterpret_cast<const QRgb*>(turnedFrame.constScanLine(y));
+            for (int x = 0; x < kWidth; ++x) {
+                if (std::abs(luminance(before[x]) - luminance(after[x])) > 8) ++moved;
+            }
+        }
+        std::printf("render_smoke: stored grain direction moved %lld px\n", moved);
+        if (moved < 5000) {
+            std::printf("render_smoke: a stored grain direction does not reach the shader\n");
+            ok = false;
+        }
     }
 
     // --- Brick and concrete: the two textures beside wood -------------------

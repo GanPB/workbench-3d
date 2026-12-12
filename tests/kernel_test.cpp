@@ -2155,6 +2155,38 @@ void testFinishScaleFollowsTheObject()
         check(everyFaceIsLongGrain,
               "a cube's faces all read as long grain, with no arbitrary end grain");
     }
+
+    // A stored direction wins over the shape: the object says how it was sawn,
+    // every one of its faces samples that axis, and only the faces across it read
+    // as cut ends.
+    {
+        wb::Mesh cube = wb::makeBox(1.0);
+        for (int face = 0; face < cube.faceCount(); ++face)
+            cube.setFaceFinish(face, wb::FaceFinish::Oak);
+        const std::vector<wb::Vec3> grain(static_cast<std::size_t>(cube.faceCount()),
+                                          wb::Vec3(0.0, 0.0, 1.0));
+        const wb::RenderMesh render = wb::triangulate(cube, grain);
+        const std::size_t vertices = render.trianglePositions.size() / 3;
+        int storedAxis = 0;
+        int across = 0;
+        for (std::size_t i = 0; i < vertices; ++i) {
+            const float ax = render.triangleFinishParams[i * 4 + 0];
+            const float ay = render.triangleFinishParams[i * 4 + 1];
+            const float az = render.triangleFinishParams[i * 4 + 2];
+            const float nx = render.triangleNormals[i * 3 + 0];
+            const float ny = render.triangleNormals[i * 3 + 1];
+            const float nz = render.triangleNormals[i * 3 + 2];
+            if (std::abs(ax) < 1e-4f && std::abs(ay) < 1e-4f && std::abs(az - 1.0f) < 1e-4f)
+                ++storedAxis;
+            if (std::abs(ax * nx + ay * ny + az * nz) > 0.99f) ++across;
+        }
+        check(storedAxis == static_cast<int>(vertices),
+              "a stored grain direction reaches every face of the object, got " +
+                  std::to_string(storedAxis) + " of " + std::to_string(vertices));
+        check(across == 12,
+              "only the two faces across the stored direction read as cut ends, got " +
+                  std::to_string(across) + " corners");
+    }
 }
 
 /// A seeded run of pushes, on whatever face the sequence lands on. Every

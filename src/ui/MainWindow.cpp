@@ -1861,6 +1861,35 @@ void MainWindow::createSidePanels()
                 updateWindowTitle();
                 showStatusMessage(tr("%1 applied.").arg(materialName(material)), 2000);
             });
+    connect(finishPanel_, &FinishPanel::grainRequested, this, [this](wb::Vec3 direction) {
+        // The direction is stored on the object, so it goes on every group and
+        // component the selected faces belong to. One undo step for the row.
+        wb::Document& document = viewport_->document();
+        std::vector<int> groups;
+        std::vector<int> components;
+        for (int face : document.selection().faces) {
+            const int group = document.groupIdForFace(face);
+            const int component = document.componentIdForFace(face);
+            if (group >= 0 && std::find(groups.begin(), groups.end(), group) == groups.end())
+                groups.push_back(group);
+            if (component >= 0 &&
+                std::find(components.begin(), components.end(), component) == components.end())
+                components.push_back(component);
+        }
+        if (groups.empty() && components.empty()) return;
+
+        bool changed = false;
+        for (int id : groups) changed |= document.setGroupGrain(id, direction);
+        for (int id : components) changed |= document.setComponentGrain(id, direction);
+        if (!changed) return;
+
+        viewport_->refreshView();
+        refreshProperties();
+        updateWindowTitle();
+        showStatusMessage(direction == wb::Vec3(0.0) ? tr("Grain follows the shape again.")
+                                                    : tr("Grain direction set."),
+                          2000);
+    });
 
     jointsPanel_ = new JointsPanel(viewport_);
     auto* jointsShadow = new QGraphicsDropShadowEffect(jointsPanel_);

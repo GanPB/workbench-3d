@@ -2,6 +2,97 @@
 
 Living handoff file. **Update this at the end of every work session.**
 
+## Session 288 — a typed box, a push stopped at another solid, and the crossing measured
+
+**Asked.** The typed three-number rectangle (roadmap 17) and the cases flagged in the previous
+session's review: a rectangle drawn past a face's edge (item 5) and a push driven through a separate
+solid (item 14).
+
+**What landed.**
+
+- **Typed box.** `40,20,100` on a rectangle being dragged draws the face and pushes it as one undo
+  step (`Document::addFaceAndExtrude`, `RectangleTool::applySize(w, d, h)`). The third number is the
+  height along the plane normal; negative goes the other side. The face is found by the polygon's
+  middle among the faces the add created, so a rectangle drawn inside a face still picks its own
+  face out of the ring around it. A refused push restores the snapshot and keeps the corner, so a
+  box is never half-built and the prompt carries Push/Pull's own refusal sentence.
+- **Push through another solid.** `Mesh::sweepsThroughAnotherSolid` runs before every push. Faces are
+  grouped into solids by shared edges; only a closed surface counts as a solid, so a lone face or an
+  open sheet is not protected. Each wall edge is intersected with every face of another solid and a
+  hit strictly between the ends is a crossing; contact at either end stays legal, which keeps
+  session 248's landing behaviour. New `PushPullRefusal::SweepsThroughAnotherSolid` with its own
+  status sentence, a joint sentence and Spanish entries.
+- **Item 5 measured, not landed.** The flap was built: keep the overhang cell and give it unwelded
+  vertices. It does create the overhang, but the drawn rectangle becomes two faces (the part on the
+  solid and the flap) and the flap is an open sheet against the solid, so the box reports four free
+  half-edges. That is worse than the honest refusal that is there now, so the change was reverted
+  and `ROADMAP.md` item 5 records the measurement and the two trades it needs first.
+
+**Verified.** Build clean, `git diff --check` clean. All eleven checks pass with `DISPLAY=:1`
+(`xvfb-run` is not installed here). New checks: `tools_test` `typedRectangleMakesABox` (six faces,
+volume 3, one undo, negative height, a box standing on a plate) and
+`pushThroughAnotherSolidIsRefused` (refusal with the named reason, unchanged face count, a push into
+the gap allowed). The guard costs about 30 ms of the 1,020-face push in `perf_test` (was ~1 ms, the
+new ceiling is 3000 ms), which is the price of the solid grouping on every push.
+
+**Limits.** The height only applies while a corner is pending; two numbers still resize the last
+rectangle and three cannot resize it into a box (that would be two undo steps). A box drawn on an
+existing face leaves the plate open under it — the step rule's behaviour, unchanged. The guard
+misses a solid wholly inside the swept volume (no edge crosses a wall), and it does not look at
+truly concurrent geometry.
+
+**Where.** `src/model/document.{h,cpp}`, `src/kernel/mesh.{h,cpp}`, `src/tools/tools.{h,cpp}`,
+`src/render/Viewport.cpp`, `src/ui/SpanishText.cpp`, `tests/tools_test.cpp`, `docs/USER_GUIDE.md`,
+`docs/ROADMAP.md`.
+
+## Session 287 — a stored grain direction, and a look at the wood
+
+**Asked.** The two follow-ups from session 286: build roadmap item 19 (a grain direction per object
+instead of guessing from the shape) and look at the wood finishes rather than only measuring them.
+
+**What landed.**
+
+- `Group` (and so `Component`) carries `Vec3 grain`. Zero means "work it out from the shape".
+  `Document::setGroupGrain` / `setComponentGrain` store a normalised direction as one undo step (the
+  snapshot already held the collections), `grainForFace` reads it back, and `faceGrainAxes` gives
+  the renderer one entry per face.
+- `triangulate(mesh, faceGrain)` takes that table. A stored axis wins over the longest-axis guess
+  and over the cube's per-face in-plane fallback, so the faces across it read as cut ends and the
+  rest as long grain. Callers that have a document pass it: `Viewport::rebuildModel`, the STL/OBJ
+  export and the project thumbnails.
+- The Materials card has a **Grain** row: **Auto**, **Along X**, **Along Y**, **Along Z**. It is
+  enabled only while the selected faces are in a group or component, and it writes to every
+  collection the selection touches as one step. Spanish entries added.
+- Format version **13**: `grain <x> <y> <z>` on the line after the `group`/`component` it belongs to,
+  so the entry means "the object just written" and the free-form name needs no escaping. Older files
+  have no such line and keep the shape-guessed grain.
+
+**Verified.** Build clean. All eleven checks pass on this machine's display (`DISPLAY=:1`; `xvfb-run`
+is not installed here, so `ctest` was run with that display, and every headless check passes
+unchanged). New checks: `kernel_test` (a stored axis reaches every face and exactly the two faces
+across it read as cut ends), `io_test` (round trip, normalisation, per-face table after load, undo),
+`ui_test` (the row is disabled without a group, an axis choice stores the direction on the group,
+Auto clears it) and `render_smoke` (the same cube with the grain turned across it moves 40,010 px
+against the frame before it, so the direction really reaches the shader).
+
+**Looked at.** The offscreen frames were opened, not only sampled: `build/render_wood_cube.png`
+shows long grain on all three visible faces of the oak cube with no arbitrary rings, and
+`build/render_plank.png` shows the grain running the plank's length with cathedral figure at the cut.
+With a stored X axis (`build/render_wood_cube_turned.png`) the cube's right face becomes end grain
+with rings closing on a pith while the other two keep long grain, which is the behaviour the row is
+for.
+
+**Limits.** The card offers the three world axes only; a diagonal direction in a hand-edited file
+reads as Auto and Auto clears it. The direction lives on the collection, so faces that are not
+grouped still use the guess. A per-face override is roadmap item 20. The wood was judged from
+renders, not in a live window, and the panel's own layout was not seen on screen (only its existence
+and behaviour are checked).
+
+**Where.** `src/model/document.{h,cpp}`, `src/kernel/triangulate.{h,cpp}`, `src/io/document_io.cpp`,
+`src/io/export_mesh.cpp`, `src/ui/FinishPanel.{h,cpp}`, `src/ui/MainWindow.cpp`,
+`src/render/Viewport.cpp`, `src/ui/ProjectLibrary.cpp`, `src/ui/SpanishText.cpp`, the four tests
+above, `docs/USER_GUIDE.md`, `docs/PROJECT_GUIDE.md`, `docs/ROADMAP.md`.
+
 ## Session 286 — wood grain stops guessing on pieces with no long axis
 
 **Reported.** Painted wood showed tree rings on what looked like side faces; on some pieces a face

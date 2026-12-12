@@ -282,8 +282,13 @@ be collapsed onto its own opposite wall this way: the degenerate side faces are 
 guard stops a push from turning a solid inside out: pushing a box top past its bottom is refused and
 the box is unchanged. A refused push/pull says why in the status line: the faces beside it would
 fold over, a wall would land in the plane of a face beside it, the far face would land on one that
-is already there, the new faces could not be joined to the ones already there, or a recess would
-pass through the solid and leave no floor.
+is already there, the push would pass through another part, the new faces could not be joined to the
+ones already there, or a recess would pass through the solid and leave no floor.
+
+A push is stopped at a **separate solid** standing in its way: the walls and cap would end up inside
+the other body, with faces buried in each other and the volume counted twice. Ending flush against
+that solid's face is still allowed, so a bar can be pushed along until it meets a block; pushing into
+it is refused and the model is left untouched.
 
 ### Points
 
@@ -860,10 +865,20 @@ carries, so it is a few bytes per face and comes back identical.
 Only one of **Properties**, **Groups & Components** and **Materials** is open at a time: opening
 one minimizes the other, so the right-hand column always shows the card just asked for.
 
-The grain is still a guess. A solid made by joining several boards is one connected piece to the
-renderer, so all of it shares one grain axis; there is no way yet to point at a rail and say the
-grain runs along its length. Choosing a grain direction per group, component or face is the next
-step, and is recorded in the roadmap.
+**Grain** under the swatches says which way the grain runs. **Auto** leaves it to the shape, as
+described above; **Along X**, **Along Y** and **Along Z** store a direction on the object, and a
+face across that direction then shows end grain while the rest show long grain. This is what a
+solid made by joining boards needs: a frame is one connected piece to the renderer, so on its own
+it can only guess one axis, and the rail whose grain should run along its length had no way to say
+so.
+
+The direction is stored per group or component, not per face, so the row is only active while the
+selected faces belong to one. Group the faces (or make them a component) first; the choice is saved
+with the document, and choosing **Auto** goes back to the guess.
+
+The grain is stored on the object, so a diagonal direction written by another tool shows as **Auto**
+and picking any of the axes replaces it. A face can still not be given a direction of its own while
+its neighbours disagree; that is a later step, recorded in the roadmap.
 
 The older **Wood Finish** and **Plain Finish** commands are still in the face right-click menu, and
 the face-colour commands beside them.
@@ -877,7 +892,14 @@ The Measurements box accepts bare numbers in the active project unit:
 2m       two metres
 3in      three inches
 20,30    rectangle width and depth
+40,20,100  the same rectangle, drawn up as a box
 ```
+
+Three numbers on a rectangle draw it as a **box**: width, depth and height, the height being along
+the normal of the face the rectangle lies on. Type them after the first corner is placed and the
+whole box is made in one step, so one undo takes it away again. A negative height boxes the other
+side of that face. The box is an ordinary face and push: a height that would fold a neighbour over,
+land on a face already there, or drive through another part is refused and nothing is added.
 
 The default millimetre workflow uses whole millimetres: `0`, `1`, `2`, and so on. Bare
 millimetre values such as `20.5` are rejected, and millimetre readouts are rounded to the nearest

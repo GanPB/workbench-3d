@@ -62,6 +62,11 @@ enum class PushPullRefusal {
     NeighbourWouldFold,
     /// A wall the push would build lies in the plane of a neighbouring face.
     SweepsIntoNeighbour,
+    /// The push would pass through a different solid: the bar driven into a
+    /// block would leave both bodies overlapping, with faces buried inside
+    /// each other and volume counted twice. Landing on another part is legal;
+    /// passing through it is not.
+    SweepsThroughAnotherSolid,
     /// The new cap would land on a face that is already there.
     LandsOnFace,
     /// A recess that would pass out of the solid, leaving it without a floor.
@@ -457,6 +462,11 @@ private:
     /// top of the coplanar face across that edge. Two independent faces in one
     /// plane z-fight, so such a push has to be refused or built a different way.
     bool wallSweepsIntoNeighbour(int face, int from, int to, const Vec3& delta) const;
+
+    /// True when the walls `face` would sweep along `delta` pass through a face
+    /// of another solid. Contacts at either end of the sweep are contact, not
+    /// crossing: a push that lands on another part is allowed.
+    bool sweepsThroughAnotherSolid(int face, const Vec3& delta) const;
 
     /// Index of an existing face that already covers the whole patch `loop`
     /// (a cap about to be built), or -1. Such a cap would be a second face on

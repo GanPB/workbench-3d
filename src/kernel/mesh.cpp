@@ -2964,6 +2964,82 @@ bool Mesh::wallSweepsIntoNeighbour(int face, int from, int to, const Vec3& delta
     return false;
 }
 
+bool Mesh::sweepsThroughAnotherSolid(int face, const Vec3& delta) const
+{
+    if (face < 0 || face >= faceCount()) return false;
+    if (glm::length(delta) <= kGeometryEpsilon) return false;
+
+    // Which solid a face belongs to is which faces are reachable through shared
+    // edges. Only faces outside the pushed face's own solid can be cut through;
+    // the solid pushing into itself is push/pull's own business (a recess that
+    // would leave no floor, a step, a fold).
+    std::vector<int> parent(static_cast<std::size_t>(faceCount()));
+    for (int i = 0; i < faceCount(); ++i) parent[static_cast<std::size_t>(i)] = i;
+    const auto root = [&parent](int index) {
+        while (parent[static_cast<std::size_t>(index)] != index) {
+            parent[static_cast<std::size_t>(index)] =
+                parent[static_cast<std::size_t>(parent[static_cast<std::size_t>(index)])];
+            index = parent[static_cast<std::size_t>(index)];
+        }
+        return index;
+    };
+    for (const HalfEdge& edge : halfEdges_) {
+        if (edge.face < 0 || edge.twin < 0) continue;
+        const int other = halfEdges_[static_cast<std::size_t>(edge.twin)].face;
+        if (other < 0) continue;
+        const int left = root(edge.face);
+        const int right = root(other);
+        if (left != right) parent[static_cast<std::size_t>(left)] = right;
+    }
+    const int home = root(face);
+
+    // Only a closed surface is a solid to protect. A lone drawn face, a sheet or
+    // an open shell has no inside to overlap with, and refusing a push through
+    // one would turn an ordinary edit into a refusal.
+    std::vector<bool> open(static_cast<std::size_t>(faceCount()), false);
+    for (const HalfEdge& edge : halfEdges_) {
+        if (edge.face < 0 || edge.twin >= 0) continue;
+        open[static_cast<std::size_t>(root(edge.face))] = true;
+    }
+
+    // A wall's own edges are what would cut through: the vertical corners and
+    // the far edge sweep through space, and a face of a separate solid in their
+    // way is crossed. A hit at either end of a wall edge is contact (the face
+    // a push starts from, or the surface it lands on), so the ends are open.
+    for (const std::vector<int>& loop : faceLoops(face)) {
+        const std::size_t count = loop.size();
+        if (count < 2) continue;
+        for (std::size_t i = 0; i < count; ++i) {
+            const Vec3 a = vertices_[static_cast<std::size_t>(loop[i])].position;
+            const Vec3 b = vertices_[static_cast<std::size_t>(loop[(i + 1) % count])].position;
+            const Vec3 corners[4] = {a, b, b + delta, a + delta};
+            for (int e = 0; e < 4; ++e) {
+                const Vec3 from = corners[e];
+                const Vec3 to = corners[(e + 1) % 4];
+                const Vec3 direction = to - from;
+                if (glm::length(direction) <= kGeometryEpsilon) continue;
+
+                for (int other = 0; other < faceCount(); ++other) {
+                    if (other == face) continue;
+                    const int solid = root(other);
+                    if (solid == home || open[static_cast<std::size_t>(solid)]) continue;
+                    const Vec3 normal = faces_[static_cast<std::size_t>(other)].normal;
+                    const double denominator = glm::dot(normal, direction);
+                    if (std::abs(denominator) <= 1e-9) continue;  // parallel: no cut
+                    const std::vector<int> otherLoop = faceLoop(other);
+                    if (otherLoop.empty()) continue;
+                    const Vec3 planePoint =
+                        vertices_[static_cast<std::size_t>(otherLoop.front())].position;
+                    const double t = glm::dot(planePoint - from, normal) / denominator;
+                    if (t <= 1e-7 || t >= 1.0 - 1e-7) continue;  // contact, not crossing
+                    if (pointWithinFace(other, from + direction * t)) return true;
+                }
+            }
+        }
+    }
+    return false;
+}
+
 int Mesh::extrudeFace(int face, double distance, bool asNew, PushPullRefusal* refusal)
 {
     const auto refuse = [refusal](PushPullRefusal reason) {
@@ -2974,6 +3050,13 @@ int Mesh::extrudeFace(int face, double distance, bool asNew, PushPullRefusal* re
 
     if (face < 0 || face >= faceCount()) return refuse(PushPullRefusal::InvalidFace);
     if (std::abs(distance) <= kGeometryEpsilon) return refuse(PushPullRefusal::NoDistance);
+
+    // A push may land on another part, but it may not drive through it. The
+    // swept walls were the hole in the rules: a bar's end pushed into a block
+    // was accepted, the face count did not change, and the model ended up with
+    // two bodies overlapping and volume counted twice.
+    if (sweepsThroughAnotherSolid(face, faces_[static_cast<std::size_t>(face)].normal * distance))
+        return refuse(PushPullRefusal::SweepsThroughAnotherSolid);
 
     // A face with openings is a ring: every boundary needs its own wall, and a
     // cap needs the same openings. A stitched ring is pushed as a new volume so

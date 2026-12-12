@@ -910,6 +910,83 @@ bool Document::faceIsGrouped(int face) const
     return false;
 }
 
+int Document::groupIdForFace(int face) const
+{
+    const int id = mesh_.faceId(face);
+    if (id < 0) return -1;
+    for (const Group& group : groups_) {
+        if (std::find(group.faceIds.begin(), group.faceIds.end(), id) != group.faceIds.end())
+            return group.id;
+    }
+    return -1;
+}
+
+bool Document::setCollectionGrain(std::vector<Group>& collections, int id,
+                                  const Vec3& direction)
+{
+    // A direction too short to point anywhere is the same as not having one.
+    const double length = glm::length(direction);
+    if (!std::isfinite(length)) return false;
+    const Vec3 wanted = length > kGeometryEpsilon ? direction / length : Vec3(0.0);
+
+    auto it = std::find_if(collections.begin(), collections.end(),
+                           [id](const Group& collection) { return collection.id == id; });
+    if (it == collections.end() || it->grain == wanted) return false;
+
+    const Snapshot before = snapshot();
+    it->grain = wanted;
+    record(before);
+    touch();
+    return true;
+}
+
+bool Document::setGroupGrain(int id, const Vec3& direction)
+{
+    return setCollectionGrain(groups_, id, direction);
+}
+
+bool Document::setComponentGrain(int id, const Vec3& direction)
+{
+    return setCollectionGrain(components_, id, direction);
+}
+
+Vec3 Document::grainForFace(int face) const
+{
+    const int id = mesh_.faceId(face);
+    if (id < 0) return Vec3(0.0);
+    const auto find = [id](const std::vector<Group>& collections) {
+        for (const Group& collection : collections) {
+            if (std::find(collection.faceIds.begin(), collection.faceIds.end(), id) !=
+                collection.faceIds.end())
+                return collection.grain;
+        }
+        return Vec3(0.0);
+    };
+    const Vec3 grain = find(groups_);
+    return glm::length(grain) > kGeometryEpsilon ? grain : find(components_);
+}
+
+std::vector<Vec3> Document::faceGrainAxes() const
+{
+    std::vector<Vec3> axes(static_cast<std::size_t>(mesh_.faceCount()), Vec3(0.0));
+    if (axes.empty()) return axes;
+
+    const auto apply = [this, &axes](const std::vector<Group>& collections) {
+        for (const Group& collection : collections) {
+            if (glm::length(collection.grain) <= kGeometryEpsilon) continue;
+            for (int member : collection.faceIds) {
+                const int face = mesh_.faceIndexById(member);
+                if (face >= 0) axes[static_cast<std::size_t>(face)] = collection.grain;
+            }
+        }
+    };
+    // A component is a group by another name, and a face belongs to one or the
+    // other, so the order they are applied in cannot matter.
+    apply(groups_);
+    apply(components_);
+    return axes;
+}
+
 namespace {
 
 /// Area of a closed planar loop, by Newell. Used only to tell a shape that
@@ -1105,6 +1182,43 @@ bool Document::addFace(const std::vector<Vec3>& polygon, bool softenLoop)
 
     consumeLooseEdgesUnderFaces();
     if (softenLoop) softenCurveEdges(polygon, true);
+    reconcileEntities(selected);
+    record(before);
+    touch();
+    return true;
+}
+
+bool Document::addFaceAndExtrude(const std::vector<Vec3>& polygon, double height,
+                                 PushPullRefusal* refusal)
+{
+    if (refusal) *refusal = PushPullRefusal::None;
+    if (polygon.size() < 3) return false;
+
+    const Snapshot before = snapshot();
+    const SelectionIds selected = selectionIds();
+    const int facesBefore = mesh_.faceCount();
+    if (!addFaceInternal(polygon)) return false;
+
+    // The shape's own face is the new one its middle falls in. A rectangle drawn
+    // inside a face also builds the ring around it, and the ring's cells lie
+    // outside the shape, so the middle picks the shape out of them.
+    Vec3 center(0.0);
+    for (const Vec3& point : polygon) center += point;
+    center /= static_cast<double>(polygon.size());
+    int shape = -1;
+    for (int face = facesBefore; face < mesh_.faceCount() && shape < 0; ++face) {
+        if (pointInFace(face, center)) shape = face;
+    }
+    if (shape < 0) return false;
+
+    const int top = mesh_.extrudeFace(shape, height, false, refusal);
+    if (top < 0) {
+        // The face was drawn before the push was turned down. A typed box
+        // promises both or neither, so the face goes back with it.
+        applyState(before);
+        return false;
+    }
+    consumeLooseEdgesUnderFaces();
     reconcileEntities(selected);
     record(before);
     touch();

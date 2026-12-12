@@ -500,6 +500,19 @@ const Entry kSpanish[] = {
     {"Mixed materials · %n face(s)", "Materiales mezclados · %n cara",
      "Materiales mezclados · %n caras"},
     {"%1 applied.", "%1 aplicado.", nullptr},
+    {"Grain", "Veta", nullptr},
+    {"Auto", "Automática", nullptr},
+    {"Along X", "A lo largo de X", nullptr},
+    {"Along Y", "A lo largo de Y", nullptr},
+    {"Along Z", "A lo largo de Z", nullptr},
+    {"Which way the grain runs through the selected group or component. Auto follows the "
+     "shape.",
+     "Hacia dónde corre la veta del grupo o componente seleccionado. Automática sigue la "
+     "forma.", nullptr},
+    {"Group the faces or make a component to choose their grain.",
+     "Agrupa las caras o crea un componente para elegir su veta.", nullptr},
+    {"Grain direction set.", "Dirección de la veta establecida.", nullptr},
+    {"Grain follows the shape again.", "La veta vuelve a seguir la forma.", nullptr},
 
     // --- Start window -------------------------------------------------------
     {"New project", "Proyecto nuevo", nullptr},
@@ -594,11 +607,19 @@ const Entry kSpanish[] = {
     {"Rectangle: click the first corner", "Rectángulo: haz clic en la primera esquina", nullptr},
     {"Rectangle: refused - no face could be added there",
      "Rectángulo: rechazado - no se pudo añadir ninguna cara ahí", nullptr},
-    {"Rectangle: click the opposite corner, or type width,depth",
-     "Rectángulo: haz clic en la esquina opuesta o escribe ancho,profundidad", nullptr},
-    {"Rectangle: %1 x %2 - click the opposite corner, or type width,depth",
-     "Rectángulo: %1 x %2 - haz clic en la esquina opuesta o escribe ancho,profundidad",
-     nullptr},
+    {"Rectangle: click the opposite corner, or type width,depth - add a height for a box",
+     "Rectángulo: haz clic en la esquina opuesta o escribe ancho,profundidad; añade una altura "
+     "para una caja", nullptr},
+    {"Rectangle: %1 x %2 - click the opposite corner, or type width,depth - add a height for a "
+     "box",
+     "Rectángulo: %1 x %2 - haz clic en la esquina opuesta o escribe ancho,profundidad; añade "
+     "una altura para una caja", nullptr},
+    {"Type width,depth — for example 20,30 in %1 — or one length for a square, or "
+     "width,depth,height to make a box",
+     "Escribe ancho,profundidad — por ejemplo 20,30 en %1 — o una sola medida para un cuadrado, "
+     "o ancho,profundidad,altura para hacer una caja", nullptr},
+    {"Draw the first corner before typing a height.",
+     "Dibuja la primera esquina antes de escribir una altura.", nullptr},
     {"Select: click a face, edge, vertex, point, drawn line or guide, or drag a box",
      "Seleccionar: haz clic en una cara, arista, vértice, punto, línea dibujada o guía, o "
      "arrastra un recuadro",
@@ -678,6 +699,9 @@ const Entry kSpanish[] = {
      nullptr},
     {"Push/Pull: refused - a wall would land in the plane of a face beside it",
      "Empujar/Tirar: rechazado - una pared quedaría en el plano de una cara de al lado",
+     nullptr},
+    {"Push/Pull: refused - the push would pass through another part",
+     "Empujar/Tirar: rechazado - el empuje atravesaría otra pieza",
      nullptr},
     {"Push/Pull: refused - the far face would land on one that is already there",
      "Empujar/Tirar: rechazado - la cara del fondo quedaría sobre una que ya existe",
@@ -801,6 +825,8 @@ const Entry kSpanish[] = {
      "Unión: rechazada - las caras junto al corte se doblarían", nullptr},
     {"Joint: refused - the cut would land on a face already there",
      "Unión: rechazada - el corte aterrizaría sobre una cara que ya existe", nullptr},
+    {"Joint: refused - the cut would pass through another part",
+     "Unión: rechazada - el corte atravesaría otra pieza", nullptr},
     {"Joint: refused - the joint could not be cut",
      "Unión: rechazada - no se pudo cortar la unión", nullptr},
     {"Text: click the point to label",

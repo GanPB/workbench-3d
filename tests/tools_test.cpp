@@ -7112,6 +7112,105 @@ void rectangleStartedFromAHoveredFaceStaysOnIt()
     checkValid(document, "after a rectangle started from a hovered face");
 }
 
+/// A push may land on another part, but it may not drive through it: the two
+/// bodies would overlap, with faces buried inside each other and volume counted
+/// twice. The wall swept by the push is what crosses.
+void pushThroughAnotherSolidIsRefused()
+{
+    wb::Document document;
+    const auto addBox = [&document](double x0, double x1, double size) {
+        const int bottom = document.mesh().faceCount();
+        document.addFace({wb::Vec3(x0, 0.0, 0.0), wb::Vec3(x1, 0.0, 0.0),
+                          wb::Vec3(x1, size, 0.0), wb::Vec3(x0, size, 0.0)});
+        document.extrudeFace(bottom, size);
+    };
+    addBox(0.0, 1.0, 0.6);  // the bar
+    addBox(1.3, 2.0, 0.6);  // a separate block, 0.3 m away
+
+    int end = -1;
+    for (int face = 0; face < document.mesh().faceCount(); ++face) {
+        if (document.mesh().faceNormal(face).x < 0.99) continue;
+        bool farSide = true;
+        for (int vertex : document.mesh().faceLoop(face)) {
+            if (std::abs(document.mesh().vertices()[vertex].position.x - 1.0) > 1e-9)
+                farSide = false;
+        }
+        if (farSide) end = face;
+    }
+    check(end >= 0, "the bar's far end face is found");
+
+    const int facesBefore = document.mesh().faceCount();
+    wb::PushPullRefusal refusal = wb::PushPullRefusal::None;
+    check(document.extrudeFace(end, 0.6, false, &refusal) < 0,
+          "a push through another solid is refused");
+    check(refusal == wb::PushPullRefusal::SweepsThroughAnotherSolid,
+          "the refusal names the solid that would be crossed");
+    check(document.mesh().faceCount() == facesBefore, "a refused push changes nothing");
+    checkValid(document, "after a push refused for crossing another part");
+
+    // Stopping short of the block is an ordinary push into the gap.
+    check(document.extrudeFace(end, 0.2, false, &refusal) >= 0,
+          "a push into the gap beside another part is allowed");
+    check(refusal == wb::PushPullRefusal::None, "an allowed push reports no refusal");
+    checkValid(document, "after a push beside another part");
+}
+
+/// The third number turns the rectangle being dragged into a box: the face and
+/// its push are one undo step, a negative height goes the other way, and a
+/// refused push leaves neither the face nor a half-built box behind.
+void typedRectangleMakesABox()
+{
+    wb::Document document;
+    Camera camera = testCamera();
+
+    wb::RectangleTool tool(document);
+    tool.activate();
+    check(!tool.click(queryAt(camera, document, wb::Vec3(0.0, 0.0, 0.0))),
+          "the box starts from a corner");
+    check(tool.applySize(2.0, 1.5, 1.0), "a typed height turns the rectangle into a box");
+    check(document.mesh().faceCount() == 6,
+          "the box has six faces, got " + std::to_string(document.mesh().faceCount()));
+    check(near(volume(document), 3.0, 1e-6),
+          "the box holds 2 x 1.5 x 1, got " + std::to_string(volume(document)));
+    check(!tool.hasLastSize(), "a finished box is not left open to a resize");
+    checkValid(document, "after a typed box");
+
+    check(document.undo(), "the box is one undo step");
+    check(document.mesh().faceCount() == 0,
+          "one undo takes the whole box away, got " +
+              std::to_string(document.mesh().faceCount()) + " faces");
+
+    // A negative height is the other side of the face, as Push/Pull allows.
+    tool.activate();
+    check(!tool.click(queryAt(camera, document, wb::Vec3(0.0, 0.0, 0.0))), "a new corner");
+    check(tool.applySize(1.0, 1.0, -2.0), "a negative height boxes the other way");
+    check(near(volume(document), 2.0, 1e-6),
+          "the box still holds 1 x 1 x 2, got " + std::to_string(volume(document)));
+    document.undo();
+
+    // A box standing on a face that is already there splits that face and pushes
+    // the new rectangle: the plate underneath keeps its area and the box adds
+    // its own, with no third face stacked on the plate.
+    wb::Document plate;
+    check(plate.addFace({wb::Vec3(0.0, 0.0, 0.0), wb::Vec3(4.0, 0.0, 0.0),
+                         wb::Vec3(4.0, 4.0, 0.0), wb::Vec3(0.0, 4.0, 0.0)}),
+          "the plate is drawn");
+    wb::RectangleTool onPlate(plate);
+    onPlate.activate();
+    onPlate.click(queryAt(camera, plate, wb::Vec3(1.0, 1.0, 0.0)));
+    check(onPlate.applySize(2.0, 2.0, 1.0), "a box can stand on a face");
+    check(plate.mesh().faceCount() == 6,
+          "the plate's ring, four walls and a cap, got " +
+              std::to_string(plate.mesh().faceCount()) + " faces");
+    // 12 of plate around the opening, four 2 x 1 walls and the 2 x 2 cap. The
+    // step rule leaves the plate open under the box, exactly as pushing the same
+    // rectangle with Push/Pull does; the typed box adds no new rule of its own.
+    check(near(area(plate), 24.0, 1e-6),
+          "the box adds its walls and cap to the plate around it, got " +
+              std::to_string(area(plate)));
+    checkValid(plate, "after a typed box standing on a face");
+}
+
 /// A shape that shares an edge with a face used to be reported as added while
 /// nothing changed: the split path accepted the face without adding anything, so
 /// the tool believed the rectangle existed and the user saw nothing.
@@ -8701,6 +8800,8 @@ int main()
     rectangleFromASharedCornerStaysOnTheFace();
     rectangleStartedFromAHoveredFaceStaysOnIt();
     addFaceReportsOnlyWhatItAdds();
+    typedRectangleMakesABox();
+    pushThroughAnotherSolidIsRefused();
     eyeballedLengthsLandOnWholeMillimetres();
     aSmallFaceIsPickedByItsMiddle();
     aThinFaceIsPickedByItsMiddle();

@@ -700,6 +700,32 @@ int main(int argc, char** argv)
                   "clicking Plain clears the fill");
             check(plain->isChecked() && !pattern->isChecked(),
                   "the panel goes back to plain");
+
+            // The grain row belongs to the object, not the face: it only means
+            // something once the selected faces are in a group, and choosing an
+            // axis stores the direction on that group.
+            auto* grain = finish->findChild<QComboBox*>(QStringLiteral("materialGrain"));
+            check(grain != nullptr, "the materials panel offers a grain direction");
+            if (grain) {
+                check(!grain->isEnabled(),
+                      "the grain row waits for the faces to be in a group");
+                const int rail = model.createGroup({0}, "Rail");
+                check(rail >= 0, "the face can be grouped");
+                finish->setDocument(model);
+                check(grain->isEnabled(), "a grouped face can choose its grain");
+                check(grain->currentIndex() == 0, "a fresh group reads as Auto");
+
+                grain->setCurrentIndex(2);  // Along Y
+                check(std::abs(model.groups()[0].grain.y - 1.0) < 1e-9,
+                      "choosing Along Y stores the direction on the group");
+                const std::vector<wb::Vec3> axes = model.faceGrainAxes();
+                check(axes.size() > 0 && axes[0].y > 0.99,
+                      "the stored direction reaches the renderer's per-face table");
+
+                grain->setCurrentIndex(0);
+                check(glm::length(model.groups()[0].grain) < 1e-9,
+                      "Auto clears the stored direction");
+            }
         }
     }
 

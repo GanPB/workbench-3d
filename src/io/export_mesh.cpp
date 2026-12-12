@@ -104,7 +104,7 @@ bool writeObj(const RenderMesh& mesh, std::ostream& out)
 bool exportDocument(const Document& document, ExportFormat format, std::ostream& out,
                     std::string* error)
 {
-    const RenderMesh mesh = triangulate(document.mesh());
+    const RenderMesh mesh = triangulate(document.mesh(), document.faceGrainAxes());
     if (mesh.triangleCount() == 0) {
         if (error) *error = "There is nothing to export: the model has no faces.";
         return false;

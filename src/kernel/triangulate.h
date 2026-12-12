@@ -22,7 +22,8 @@ struct RenderMesh {
     /// space of the connected solid the face belongs to (its longest side is
     /// one unit, centred on the solid). Empty when no face carries a finish.
     std::vector<float> triangleFinishPoints;
-    /// 4 floats per vertex: the solid's primary grain axis (xyz, unit vector)
+    /// 4 floats per vertex: the face's grain axis (xyz, unit vector: stored on
+    /// the object when the model knows it, otherwise the solid's longest axis)
     /// and cross-grain scale factor (w >= 1.0, compensating for thin/elongated
     /// shapes so grain rings and patterns stay well-proportioned). Empty when
     /// no face carries a finish.
@@ -39,6 +40,12 @@ struct RenderMesh {
 /// unique edges as line pairs. A finished face's sample point is normalised to
 /// the connected solid it belongs to, so a material's figure has the same
 /// proportion whether the object is millimetres or metres across.
-RenderMesh triangulate(const Mesh& mesh);
+///
+/// `faceGrain` is optional: one direction per face, as `Document::faceGrainAxes`
+/// returns it, for the faces whose grain the model knows. A stored direction
+/// wins over the shape, so the objects a frame was built from no longer have to
+/// share the guess made for the whole frame. A zero entry leaves that face to
+/// the shape.
+RenderMesh triangulate(const Mesh& mesh, const std::vector<Vec3>& faceGrain = {});
 
 }  // namespace wb

@@ -869,7 +869,9 @@ void Viewport::rebuildModel()
             selectTool_.setFaceScope(scope);
     }
 
-    wb::RenderMesh render = wb::triangulate(document_.mesh());
+    // The grain direction a group or component carries goes with the mesh: the
+    // renderer guesses one from the shape only where the model has none.
+    wb::RenderMesh render = wb::triangulate(document_.mesh(), document_.faceGrainAxes());
     for (const wb::Segment& segment : document_.looseEdges()) {
         const wb::Vec3 points[2] = {segment.a, segment.b};
         for (const wb::Vec3& point : points) {
@@ -2418,14 +2420,24 @@ bool Viewport::submitMeasurement(const QString& text, QString* error)
         if (!lineTool_.hasAnchor()) return fail(tr("Click a start point first."));
         changed = lineTool_.applyLength(values.front());
     } else if (tool_ == ToolKind::Rectangle) {
-        if (values.empty() || values.size() > 2)
-            return fail(tr("Type width,depth — for example 20,30 in %1, or one length "
-                           "for a square")
+        if (values.empty() || values.size() > 3)
+            return fail(tr("Type width,depth — for example 20,30 in %1 — or one length for a "
+                           "square, or width,depth,height to make a box")
                             .arg(QString::fromLatin1(wb::unitSuffix(unit_))));
         if (!rectangleTool_.hasCorner() && !rectangleTool_.hasLastSize())
             return fail(tr("Click the first corner first."));
-        const double depth = values.size() == 2 ? values[1] : values.front();
-        changed = rectangleTool_.applySize(values[0], depth);
+        const double depth = values.size() >= 2 ? values[1] : values.front();
+        if (values.size() == 3) {
+            // The height is part of drawing one shape, so it belongs to the
+            // corner being dragged from rather than to the rectangle already
+            // committed.
+            if (!rectangleTool_.hasCorner())
+                return fail(tr("Draw the first corner before typing a height."));
+            changed = rectangleTool_.applySize(values[0], depth, values[2]);
+            if (!changed) return fail(promptText(rectangleTool_.prompt(unit_)));
+        } else {
+            changed = rectangleTool_.applySize(values[0], depth);
+        }
     } else if (tool_ == ToolKind::Circle || tool_ == ToolKind::Polygon) {
         if (values.size() != 1) return fail(tr("Type a single radius."));
         wb::CircleTool& shape = tool_ == ToolKind::Circle ? circleTool_ : polygonTool_;

@@ -3,6 +3,7 @@
 #include "ui/AppStyle.h"
 
 #include <QButtonGroup>
+#include <QComboBox>
 #include <QFrame>
 #include <QGridLayout>
 #include <QHBoxLayout>
@@ -11,8 +12,11 @@
 #include <QPainter>
 #include <QPainterPath>
 #include <QPushButton>
+#include <QSignalBlocker>
 #include <QToolButton>
 #include <QVBoxLayout>
+
+#include <cmath>
 
 #include "model/document.h"
 
@@ -158,6 +162,28 @@ QIcon finishSwatch(wb::FaceFinish finish)
 
     painter.end();
     return QIcon(pixmap);
+}
+
+/// The grain choices the card offers, in the order the combo lists them. A world
+/// axis is all the direction needs: the shader treats a face across it as a cut
+/// end, and its sign does not matter. Code zero is "no stored direction", which
+/// leaves the shape to decide.
+wb::Vec3 grainAxis(int code)
+{
+    switch (code) {
+    case 1: return wb::Vec3(1.0, 0.0, 0.0);
+    case 2: return wb::Vec3(0.0, 1.0, 0.0);
+    case 3: return wb::Vec3(0.0, 0.0, 1.0);
+    default: return wb::Vec3(0.0);
+    }
+}
+
+int grainCode(const wb::Vec3& direction)
+{
+    if (std::abs(direction.x) > 0.999) return 1;
+    if (std::abs(direction.y) > 0.999) return 2;
+    if (std::abs(direction.z) > 0.999) return 3;
+    return 0;
 }
 
 QIcon swatchFor(const wb::Material& material)
@@ -345,6 +371,27 @@ FinishPanel::FinishPanel(QWidget* parent)
     patterns->addWidget(herringbone, 1, 0);
     layout->addLayout(patterns);
 
+    // --- Grain --------------------------------------------------------------
+    // The grain belongs to the object rather than the face, so this row acts on
+    // the group or component the selected faces are in.
+    auto* grainLabel = new QLabel(tr("Grain"), this);
+    grainLabel->setObjectName(QStringLiteral("finishCategory"));
+    layout->addWidget(grainLabel);
+
+    grain_ = new QComboBox(this);
+    grain_->setObjectName(QStringLiteral("materialGrain"));
+    grain_->setFocusPolicy(Qt::NoFocus);
+    grain_->setToolTip(tr("Which way the grain runs through the selected group or component. "
+                          "Auto follows the shape."));
+    grain_->addItem(tr("Auto"), 0);
+    grain_->addItem(tr("Along X"), 1);
+    grain_->addItem(tr("Along Y"), 2);
+    grain_->addItem(tr("Along Z"), 3);
+    layout->addWidget(grain_);
+    connect(grain_, QOverload<int>::of(&QComboBox::currentIndexChanged), this, [this](int index) {
+        emit grainRequested(grainAxis(grain_->itemData(index).toInt()));
+    });
+
     status_ = new QLabel(this);
     status_->setObjectName(QStringLiteral("finishStatus"));
     status_->setWordWrap(true);
@@ -437,6 +484,33 @@ void FinishPanel::setDocument(const wb::Document& document)
             ++plain;
         }
     }
+
+    // The grain row follows the collections the selection belongs to. Mixed
+    // faces fall back to Auto rather than promising one direction for all of
+    // them.
+    bool grouped = false;
+    bool haveGrain = false;
+    wb::Vec3 grainDirection(0.0);
+    for (int face : faces) {
+        if (face < 0 || face >= mesh.faceCount() || !document.faceIsGrouped(face)) continue;
+        grouped = true;
+        const wb::Vec3 direction = document.grainForFace(face);
+        if (!haveGrain) {
+            haveGrain = true;
+            grainDirection = direction;
+        } else if (!(direction == grainDirection)) {
+            // One direction is not the truth for this selection; leave it clear.
+            grainDirection = wb::Vec3(0.0);
+        }
+    }
+    {
+        const QSignalBlocker blocker(grain_);
+        grain_->setCurrentIndex(grain_->findData(grainCode(grainDirection)));
+    }
+    grain_->setEnabled(grouped);
+    grain_->setToolTip(grouped ? tr("Which way the grain runs through the selected group or "
+                                    "component. Auto follows the shape.")
+                               : tr("Group the faces or make a component to choose their grain."));
 
     if (total == 0) {
         status_->setText(tr("Select faces to fill."));

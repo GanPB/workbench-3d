@@ -321,7 +321,8 @@ Vec3 principalAxis(const std::array<double, 6>& cov, const Vec3& fallback, doubl
     return dir;
 }
 
-std::vector<FinishSpace> finishSpaces(const Mesh& mesh, bool* anyFinish)
+std::vector<FinishSpace> finishSpaces(const Mesh& mesh, const std::vector<Vec3>& faceGrain,
+                                     bool* anyFinish)
 {
     const int faces = mesh.faceCount();
     std::vector<FinishSpace> spaces(static_cast<std::size_t>(faces));
@@ -411,6 +412,14 @@ std::vector<FinishSpace> finishSpaces(const Mesh& mesh, bool* anyFinish)
         const Vec3 componentAxis = principalAxis(cov[static_cast<std::size_t>(component)],
                                                  fallbackAxis, &maxSpan, &midSpan);
 
+        // A direction the model stores wins over anything the shape could say:
+        // whoever built a joined frame knows which way its boards were sawn,
+        // and the solid as a whole has no axis that could say it for them.
+        const Vec3 stored = face < static_cast<int>(faceGrain.size())
+                                ? faceGrain[static_cast<std::size_t>(face)]
+                                : Vec3(0.0);
+        const double storedLength = glm::length(stored);
+
         // End grain is only a meaningful reading on a piece with a clear long
         // axis. A cube, a short block or a plate whose two long sides are close
         // together has no geometric way to say which way it was sawn: choosing
@@ -418,7 +427,9 @@ std::vector<FinishSpace> finishSpaces(const Mesh& mesh, bool* anyFinish)
         // Those pieces get a grain direction in each face's own plane instead,
         // so every face reads as long grain and none is treated as a cut end.
         const bool clearAxis = maxSpan > 1.35 * midSpan;
-        if (clearAxis) {
+        if (storedLength > 1e-9) {
+            space.axis = stored / storedLength;
+        } else if (clearAxis) {
             space.axis = componentAxis;
         } else {
             const Vec3 faceNormal = mesh.faceNormal(face);
@@ -455,12 +466,12 @@ std::vector<FinishSpace> finishSpaces(const Mesh& mesh, bool* anyFinish)
 
 }  // namespace
 
-RenderMesh triangulate(const Mesh& mesh)
+RenderMesh triangulate(const Mesh& mesh, const std::vector<Vec3>& faceGrain)
 {
     RenderMesh out;
 
     bool anyFinish = false;
-    const std::vector<FinishSpace> spaces = finishSpaces(mesh, &anyFinish);
+    const std::vector<FinishSpace> spaces = finishSpaces(mesh, faceGrain, &anyFinish);
 
     // A softened edge makes its two faces one surface: at the vertices it runs
     // between they share a normal instead of each shading from its own, so the

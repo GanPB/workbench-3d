@@ -7,6 +7,7 @@
 
 #include "model/document.h"
 
+class QComboBox;
 class QLabel;
 class QPushButton;
 class QButtonGroup;
@@ -43,6 +44,9 @@ signals:
     /// The user asked for every selected face to take `material`, and for the
     /// Paint tool to use it from now on.
     void materialRequested(wb::Material material);
+    /// The user chose which way the wood grain runs through the selected group
+    /// or component. A zero vector means "follow the shape".
+    void grainRequested(wb::Vec3 direction);
 
 private:
     void applyStyle();
@@ -52,6 +56,7 @@ private:
 
     QLabel* status_ = nullptr;
     QLabel* hint_ = nullptr;
+    QComboBox* grain_ = nullptr;
     QButtonGroup* choices_ = nullptr;
     std::vector<std::pair<wb::Material, QPushButton*>> swatches_;
     wb::Material active_;

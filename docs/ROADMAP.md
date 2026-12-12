@@ -46,10 +46,21 @@ covering only its old area, and the drawn rectangle's outside part is simply abs
 Creating the shape is therefore a decision before it is code. Either the new face is a **flap**: it
 meets the solid along that line with its own copies of the boundary vertices, which is the pinch
 push/pull has accepted since session 248 and which saves and reloads unchanged; or the half-edge
-structure learns edges with more than two faces, which is a much larger change. The flap is the
-smaller one and matches what the kernel already allows, but it means revisiting
-`testShapeOverASolidEdgeIsCutAtTheEdge`, `testShapeTouchingAFaceBoundaryStaysWatertight` and the
-`USER_GUIDE` sentence that promises the cut.
+structure learns edges with more than two faces, which is a much larger change.
+
+**The flap was built and measured in session 288, and it was not kept.** Keeping the outside cell and
+building it from unwelded vertices does produce the overhang, and it costs more than it gives:
+
+- The drawn rectangle becomes **two faces**, the part on the solid and the flap, so selecting "the
+  rectangle" and pushing it is no longer one operation. SketchUp can leave it as one face only
+  because an edge there may border any number of faces.
+- The flap is an open sheet lying against the solid, so the box reports four free half-edges. Every
+test that means "this solid is watertight" by counting free half-edges then fails, or has to be
+  rewritten to mean "the closed part is closed".
+
+The refusal that session 213 made honest is therefore the better answer for now: nothing is added
+silently and the prompt says so. The item stays open for the half-edge change, and the measured
+attempt is the reason not to reach for the flap again without deciding those two trades first.
 
 For the touching cases the face's opening first has to absorb the shape: the ring's hole becomes the
 union outline of opening and shape, and the shape becomes a face of its own. `splitFaceByPolygon`
@@ -160,58 +171,6 @@ four costs on a 1,020-face model (session 235), so there is a baseline to tighte
 
 ---
 
-## 14. A push through another solid is not noticed — P1
-
-**Why.** Pushing a face of one solid into a *different* solid moves the face and its walls straight
-through it: nothing merges, nothing refuses, nothing is recorded. Measured in session 249: a bar's
-end face pushed 0.5 m through a separate block was accepted, the face count did not change, and the
-cap ended up past the block. The model then holds two bodies overlapping in space, with faces
-buried inside each other and volume counted twice, and later edits and picking have no way to know.
-
-**What.** A guard on the push: if the swept wall would cross another solid's face, refuse with its
-own status-line reason. Landing *on* another part's face or edge stays legal — that is the case
-session 248 fixed — so the test is crossing, not contact. A real union is out of scope
-(`PROJECT_GUIDE` rule 4, no CSG in the modeler's main path).
-
-**Where.** `src/kernel/mesh.cpp` (`extrudeFace`, next to `wallSweepsIntoNeighbour`),
-`PushPullRefusal`, `src/tools/tools.cpp` (the refusal text), `src/ui/SpanishText.cpp`.
-
-**Verify.** A kernel test pushing one box's face into another asserts the refusal, the named reason,
-and an unchanged model; the existing landing cases must keep passing; `perf_test`'s ceilings on a
-1,020-face model say whether the extra test is affordable.
-
----
-
-## 17. A typed rectangle can become a box — decision
-
-**Why.** The Rectangle tool already accepts `40` for a square and `40,20` for a rectangle. Typing a
-third number (`40,20,100`) could make the face and push it 100 mm along the face normal in one step.
-It is the draw → extrude loop, just written in one line.
-
-**It is coherent if it stays a shortcut, not a new primitive.** The implementation is the existing
-`addFace` followed by the existing push/pull, recorded as one command so one undo removes the whole
-box. Things to decide before building:
-
-- **Direction.** The third number pushes along the plane normal on the side the drawn face points
-  to. A negative third number pushes the other way, as Push/Pull already allows. The user cannot
-  see the normal before the box exists, so this has to be documented rather than inferred.
-- **Meaning of two numbers.** One stays a square and two stay a rectangle; only three make a solid.
-  There is no fourth number and no per-corner height.
-- **No CSG.** The box is a plain extrusion of its own face. It must not merge with, or cut through,
-  anything else; a push that would do that keeps Push/Pull's existing refusal.
-
-**Recommendation.** Worth building as a convenience after the current modelling queue, not as a
-replacement for Push/Pull. It shortens a common beginner path without adding a second way to model.
-
-**Where.** `src/tools/tools.cpp` (`RectangleTool`), `src/render/Viewport.cpp` (typed-input path and
-prompt), `docs/USER_GUIDE.md`, `src/ui/SpanishText.cpp`.
-
-**Verify.** `tools_test` types three dimensions on a fresh rectangle, checks the resulting solid's
-face count and volume, checks one undo removes it, and checks a refused push is reported rather
-than half-applied. A negative third number is checked in the opposite direction.
-
----
-
 ## 18. SketchUp's navigation and annotation tools — future palette
 
 **Why.** The user reviewed SketchUp Web's tool set. These are useful additions to the drawing loop
@@ -241,36 +200,24 @@ distance to a face before it can be judged.
 
 ---
 
-## 19. Grain direction per object — product decision
+## 20. A grain direction per face — the rest of item 19
 
-**Why.** The wood shader can draw long grain and end grain, but the renderer has no idea which way
-a board was sawn. It guesses from the connected solid's longest axis. That works for a single plank
-or post, but fails where it matters: a frame, a table or any solid made by joining boards is one
-connected component with one axis, so each rail's cut ends and long faces cannot all be right. A
-near-square block has no axis to guess from at all.
+**Why.** Item 19 landed the object-level direction: a group or component stores its grain axis, the
+Materials card sets it, and it is saved with the document. What is left is the case the object
+medium cannot express: one connected solid whose faces want different directions, or a single face
+of a board that was painted against its neighbours.
 
-**What.** Store a grain direction per group/component, and optionally per face, instead of deriving
-it from geometry:
+**What.** An optional per-face override on the stable face id, used by `finishSpaces` in place of
+the collection's direction. The UI is the same row in the Materials card with one more choice
+("This face"), and the save format carries it as `facegrain <face-orbital> x y z` beside
+`facefinish`. Add it only when a real model asks for it: the object-level direction covers the
+frame and table that motivated the work.
 
-- A direction vector or a simple axis choice (X, Y, Z, or "pick an edge") on the object.
-- The face's finish sample uses that axis; a face close to perpendicular to it shows end grain, the
-  rest long grain.
-- A UI: a line in the Materials card or the face context menu, applied to the selection or to the
-  group/component. A default is filled from the longest axis when the object is first painted.
-- Saved in the document, which is a format bump (`kFormatVersion` and a loader guard, as every
-  previous entry type did). A face-level override can be added later; the object-level one covers
-  most of the value.
+**Where.** `src/model/document.{h,cpp}`, `src/kernel/triangulate.cpp` (`faceGrain` table),
+`src/io/document_io.cpp`, `src/ui/FinishPanel.{h,cpp}`.
 
-**Recommendation.** Do this before adding more species or finishes. Better tones on a wrong grain do
-not read as wood; a plain board with the right grain does.
-
-**Where.** `src/model/document.{h,cpp}` (grain on groups/components), `src/kernel/triangulate.cpp`
-(`FinishSpace`), `src/render/MeshRenderer.cpp` (shader branch and threshold),
-`src/ui/FinishPanel.{h,cpp}`, `src/io/document_io.cpp`.
-
-**Verify.** `io_test` round-trips the direction; `kernel_test` checks that a component's faces get
-the stored axis and that only the perpendicular faces request end grain; `render_smoke` renders one
-board with the grain along its length and one turned across it and checks the two frames differ.
+**Verify.** `io_test` round-trips a face direction on one face of a two-face solid; `kernel_test`
+checks the overridden face takes it while its neighbour keeps the collection's axis.
 
 ---
 
