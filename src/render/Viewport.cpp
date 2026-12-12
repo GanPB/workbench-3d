@@ -2230,9 +2230,14 @@ bool Viewport::previewMeasurement(const QString& text)
     // typing "-5" shows no preview at all.
     const bool signedInput = tool_ == ToolKind::PushPull || tool_ == ToolKind::Offset;
     std::vector<double> values;
-    for (const std::string& part : wb::splitMeasurement(text.toStdString())) {
+    const std::vector<std::string> previewParts = wb::splitMeasurement(text.toStdString());
+    for (std::size_t i = 0; i < previewParts.size(); ++i) {
+        // A rectangle's third number is a height, and a negative one boxes the
+        // other side of the face, so that one value is allowed a sign.
+        const bool mayBeNegative =
+            signedInput || (tool_ == ToolKind::Rectangle && i == 2);
         double value = 0.0;
-        if (!wb::parseLength(part, unit_, signedInput, &value)) return false;
+        if (!wb::parseLength(previewParts[i], unit_, mayBeNegative, &value)) return false;
         values.push_back(value);
     }
     if (values.empty()) return false;
@@ -2243,10 +2248,13 @@ bool Viewport::previewMeasurement(const QString& text)
             previewed = values.size() == 1 && lineTool_.previewLength(values.front());
             break;
         case ToolKind::Rectangle: {
-            if (values.size() > 2) return false;
-            // One number is a square; two are width then depth.
-            const double depth = values.size() == 2 ? values[1] : values.front();
-            previewed = rectangleTool_.previewSize(values.front(), depth);
+            if (values.size() > 3) return false;
+            // One number is a square; two are width then depth; three add a
+            // height and show the box before Enter commits it.
+            const double depth = values.size() >= 2 ? values[1] : values.front();
+            previewed = values.size() == 3
+                            ? rectangleTool_.previewSize(values.front(), depth, values[2])
+                            : rectangleTool_.previewSize(values.front(), depth);
             if (previewed) {
                 rectangleMeasurementPreview_ = true;
                 rectanglePreviewWidth_ = values.front();
@@ -2405,11 +2413,15 @@ bool Viewport::submitMeasurement(const QString& text, QString* error)
 
     const bool signedInput = tool_ == ToolKind::PushPull || tool_ == ToolKind::Offset;
     std::vector<double> values;
-    for (const std::string& part : parts) {
+    for (std::size_t i = 0; i < parts.size(); ++i) {
+        // The rectangle's third value is a height, and a negative height makes
+        // the box on the other side of the face.
+        const bool mayBeNegative =
+            signedInput || (tool_ == ToolKind::Rectangle && i == 2);
         double value = 0.0;
-        if (!wb::parseLength(part, unit_, signedInput, &value))
+        if (!wb::parseLength(parts[i], unit_, mayBeNegative, &value))
             return fail(tr("\"%1\" is not a usable length in %2.")
-                            .arg(QString::fromStdString(part),
+                            .arg(QString::fromStdString(parts[i]),
                                  QString::fromLatin1(wb::unitName(unit_)).toLower()));
         values.push_back(value);
     }

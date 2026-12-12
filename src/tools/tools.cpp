@@ -1576,6 +1576,35 @@ bool RectangleTool::previewSize(double width, double depth)
     return true;
 }
 
+bool RectangleTool::previewSize(double width, double depth, double height)
+{
+    if (std::abs(height) <= kWeldTolerance) return previewSize(width, depth);
+    if (!hasCorner_ || !plane_.valid) return false;
+
+    const std::vector<Vec3> base = corners(width, depth);
+    if (base.size() < 3) return false;
+    const Vec3 lift = plane_.normal * height;
+
+    // The footprint, the same outline lifted, and a corner joining the two: the
+    // box the third number will make, drawn before Enter commits it. A negative
+    // height lifts the other way, which is why the lift is added rather than
+    // pushed down from the top.
+    preview_.clear();
+    for (std::size_t i = 0; i < base.size(); ++i) {
+        const Vec3 low = base[i];
+        const Vec3 nextLow = base[(i + 1) % base.size()];
+        const Vec3 high = low + lift;
+        const Vec3 nextHigh = nextLow + lift;
+        preview_.push_back(low);
+        preview_.push_back(nextLow);
+        preview_.push_back(high);
+        preview_.push_back(nextHigh);
+        preview_.push_back(low);
+        preview_.push_back(high);
+    }
+    return true;
+}
+
 void RectangleTool::updatePreview()
 {
     preview_.clear();

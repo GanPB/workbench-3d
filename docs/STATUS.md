@@ -15,7 +15,12 @@ solid (item 14).
   height along the plane normal; negative goes the other side. The face is found by the polygon's
   middle among the faces the add created, so a rectangle drawn inside a face still picks its own
   face out of the ring around it. A refused push restores the snapshot and keeps the corner, so a
-  box is never half-built and the prompt carries Push/Pull's own refusal sentence.
+  box is never half-built and the prompt carries Push/Pull's own refusal sentence. The box is
+  previewed while the third number is still being typed: `RectangleTool::previewSize(w, d, h)`
+  returns the footprint, the lifted outline and the four corners joining them, and
+  `Viewport::previewMeasurement` feeds it the same three values the commit path uses. A rectangle's
+  third value may carry a sign in the measurements box (the first two may not), so `40,20,-100`
+  previews and builds on the other side of the face.
 - **Push through another solid.** `Mesh::sweepsThroughAnotherSolid` runs before every push. Faces are
   grouped into solids by shared edges; only a closed surface counts as a solid, so a lone face or an
   open sheet is not protected. Each wall edge is intersected with every face of another solid and a
@@ -32,7 +37,8 @@ solid (item 14).
 (`xvfb-run` is not installed here). New checks: `tools_test` `typedRectangleMakesABox` (six faces,
 volume 3, one undo, negative height, a box standing on a plate) and
 `pushThroughAnotherSolidIsRefused` (refusal with the named reason, unchanged face count, a push into
-the gap allowed). The guard costs about 30 ms of the 1,020-face push in `perf_test` (was ~1 ms, the
+the gap allowed). The box test also checks the live preview: 24 points, exactly twelve of them at
+the typed height, and no geometry committed before Enter. The guard costs about 30 ms of the 1,020-face push in `perf_test` (was ~1 ms, the
 new ceiling is 3000 ms), which is the price of the solid grouping on every push.
 
 **Limits.** The height only applies while a corner is pending; two numbers still resize the last

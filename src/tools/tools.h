@@ -173,6 +173,11 @@ public:
     bool applySize(double width, double depth, double height);
     /// Previews the same rectangle without committing it.
     bool previewSize(double width, double depth);
+    /// The same outline plus the four walls and the top a typed height would
+    /// stand up, so the box is visible while the third number is still being
+    /// typed. Only while a corner is pending: the height finishes the shape, it
+    /// does not resize the one already committed.
+    bool previewSize(double width, double depth, double height);
     /// True while the last committed rectangle can still be resized by typing.
     bool hasLastSize() const { return hasLast_ && !hasCorner_; }
 

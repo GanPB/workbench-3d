@@ -7167,6 +7167,17 @@ void typedRectangleMakesABox()
     tool.activate();
     check(!tool.click(queryAt(camera, document, wb::Vec3(0.0, 0.0, 0.0))),
           "the box starts from a corner");
+    // The third number is previewed, not committed, while it is typed.
+    check(tool.previewSize(2.0, 1.5, 1.0), "typing a height previews the box before Enter");
+    std::size_t atTop = 0;
+    for (const wb::Vec3& point : tool.previewLines())
+        if (near(point.z, 1.0, 1e-9)) ++atTop;
+    check(tool.previewLines().size() == 24 && atTop == 12,
+          "the preview is the footprint, the lifted outline and four corners, got " +
+              std::to_string(tool.previewLines().size()) + " points, " +
+              std::to_string(atTop) + " of them at the top");
+    check(document.mesh().faceCount() == 0, "the preview commits nothing");
+
     check(tool.applySize(2.0, 1.5, 1.0), "a typed height turns the rectangle into a box");
     check(document.mesh().faceCount() == 6,
           "the box has six faces, got " + std::to_string(document.mesh().faceCount()));
