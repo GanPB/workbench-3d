@@ -560,9 +560,9 @@ void main()
 // red, green or blue while it is locked to an axis.
 const char* kOverlayVertexShader = R"(#version 330 core
 layout(location = 0) in vec3 aPos;
-layout(location = 1) in vec3 aColor;
+layout(location = 1) in vec4 aColor;
 uniform mat4 uViewProj;
-out vec3 vColor;
+out vec4 vColor;
 void main()
 {
     vColor = aColor;
@@ -571,11 +571,11 @@ void main()
 )";
 
 const char* kOverlayFragmentShader = R"(#version 330 core
-in vec3 vColor;
+in vec4 vColor;
 out vec4 FragColor;
 void main()
 {
-    FragColor = vec4(vColor, 1.0);
+    FragColor = vColor;
 }
 )";
 
@@ -647,14 +647,17 @@ bool MeshRenderer::initialize(QOpenGLFunctions_3_3_Core* gl)
     gl->glVertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, 3 * sizeof(float), nullptr);
     gl->glBindVertexArray(0);
 
+    // Overlay vertices are position then RGBA: the alpha is what lets a preview
+    // fill its walls without hiding the face it stands on.
+    constexpr int kOverlayStride = 7;
     gl->glGenVertexArrays(1, &overlayVao_);
     gl->glGenBuffers(1, &overlayVbo_);
     gl->glBindVertexArray(overlayVao_);
     gl->glBindBuffer(GL_ARRAY_BUFFER, overlayVbo_);
     gl->glEnableVertexAttribArray(0);
-    gl->glVertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, 6 * sizeof(float), nullptr);
+    gl->glVertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, kOverlayStride * sizeof(float), nullptr);
     gl->glEnableVertexAttribArray(1);
-    gl->glVertexAttribPointer(1, 3, GL_FLOAT, GL_FALSE, 6 * sizeof(float),
+    gl->glVertexAttribPointer(1, 4, GL_FLOAT, GL_FALSE, kOverlayStride * sizeof(float),
                               reinterpret_cast<const void*>(3 * sizeof(float)));
     gl->glBindVertexArray(0);
 
@@ -663,9 +666,9 @@ bool MeshRenderer::initialize(QOpenGLFunctions_3_3_Core* gl)
     gl->glBindVertexArray(overlayFillVao_);
     gl->glBindBuffer(GL_ARRAY_BUFFER, overlayFillVbo_);
     gl->glEnableVertexAttribArray(0);
-    gl->glVertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, 6 * sizeof(float), nullptr);
+    gl->glVertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, kOverlayStride * sizeof(float), nullptr);
     gl->glEnableVertexAttribArray(1);
-    gl->glVertexAttribPointer(1, 3, GL_FLOAT, GL_FALSE, 6 * sizeof(float),
+    gl->glVertexAttribPointer(1, 4, GL_FLOAT, GL_FALSE, kOverlayStride * sizeof(float),
                               reinterpret_cast<const void*>(3 * sizeof(float)));
     gl->glBindVertexArray(0);
 
@@ -895,7 +898,7 @@ void MeshRenderer::draw(QOpenGLFunctions_3_3_Core* gl, const glm::mat4& viewProj
 
 void MeshRenderer::setOverlay(QOpenGLFunctions_3_3_Core* gl, const std::vector<float>& interleaved)
 {
-    overlayVertexCount_ = static_cast<int>(interleaved.size() / 6);
+    overlayVertexCount_ = static_cast<int>(interleaved.size() / 7);
     gl->glBindBuffer(GL_ARRAY_BUFFER, overlayVbo_);
     gl->glBufferData(GL_ARRAY_BUFFER,
                      static_cast<GLsizeiptr>(interleaved.size() * sizeof(float)),
@@ -906,7 +909,7 @@ void MeshRenderer::setOverlay(QOpenGLFunctions_3_3_Core* gl, const std::vector<f
 void MeshRenderer::setOverlayFill(QOpenGLFunctions_3_3_Core* gl,
                                   const std::vector<float>& interleaved)
 {
-    overlayFillVertexCount_ = static_cast<int>(interleaved.size() / 6);
+    overlayFillVertexCount_ = static_cast<int>(interleaved.size() / 7);
     gl->glBindBuffer(GL_ARRAY_BUFFER, overlayFillVbo_);
     gl->glBufferData(GL_ARRAY_BUFFER,
                      static_cast<GLsizeiptr>(interleaved.size() * sizeof(float)),

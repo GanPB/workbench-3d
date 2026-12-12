@@ -1051,6 +1051,7 @@ void RectangleTool::activate()
     plane_ = ShapePlane{};
     hoverFaceId_ = -1;
     preview_.clear();
+    previewFaces_.clear();
 }
 
 void RectangleTool::retargetPlane(const InferQuery& query)
@@ -1509,15 +1510,39 @@ bool RectangleTool::applySize(double width, double depth, double height)
     // No height is the ordinary two-number rectangle, which also works as a
     // correction of the one just committed.
     if (std::abs(height) <= kWeldTolerance) return applySize(width, depth);
-    if (!hasCorner_) return false;
 
     refused_ = false;
     sizeRefusal_ = PushPullRefusal::None;
     PushPullRefusal refusal = PushPullRefusal::None;
+
+    if (!hasCorner_) {
+        // The rectangle is already committed and the third number arrives
+        // afterwards, which is the order most people type in. The commit is
+        // undone and the shape drawn again as a box, so the pair is still one
+        // undo step; that is the same trick the two-number resize uses.
+        if (!hasLast_ || !lastPlane_.valid) return false;
+        if (document_.revision() != lastRevision_) return false;
+        const std::vector<Vec3> points =
+            rectangleCorners(lastPlane_, lastCorner_, lastCursor_, width, depth);
+        if (!document_.undo()) return false;
+        if (!document_.addFaceAndExtrude(points, height, &refusal)) {
+            document_.redo();  // put back the rectangle the box replaced
+            preview_.clear();
+            previewFaces_.clear();
+            if (refusal != PushPullRefusal::None) sizeRefusal_ = refusal;
+            return false;
+        }
+        hasLast_ = false;
+        preview_.clear();
+        previewFaces_.clear();
+        return true;
+    }
+
     if (!document_.addFaceAndExtrude(corners(width, depth), height, &refusal)) {
         // The model is back as it was, so the corner is kept and the reason is
         // shown: another size or another click can still make the box.
         preview_.clear();
+        previewFaces_.clear();
         if (refusal != PushPullRefusal::None)
             sizeRefusal_ = refusal;
         else
@@ -1529,6 +1554,7 @@ bool RectangleTool::applySize(double width, double depth, double height)
     hasAxisDirection_ = false;
     axisDirection_ = Vec3(0.0);
     preview_.clear();
+    previewFaces_.clear();
     // The shape is finished, so there is no committed rectangle left for a
     // later width,depth to resize.
     hasLast_ = false;
@@ -1569,6 +1595,7 @@ bool RectangleTool::previewSize(double width, double depth)
     }
 
     preview_.clear();
+    previewFaces_.clear();
     for (std::size_t i = 0; i < points.size(); ++i) {
         preview_.push_back(points[i]);
         preview_.push_back(points[(i + 1) % points.size()]);
@@ -1579,20 +1606,34 @@ bool RectangleTool::previewSize(double width, double depth)
 bool RectangleTool::previewSize(double width, double depth, double height)
 {
     if (std::abs(height) <= kWeldTolerance) return previewSize(width, depth);
-    if (!hasCorner_ || !plane_.valid) return false;
 
-    const std::vector<Vec3> base = corners(width, depth);
+    std::vector<Vec3> base;
+    Vec3 normal(0.0);
+    if (hasCorner_ && plane_.valid) {
+        base = corners(width, depth);
+        normal = plane_.normal;
+    } else if (hasLast_ && lastPlane_.valid) {
+        base = rectangleCorners(lastPlane_, lastCorner_, lastCursor_, width, depth);
+        normal = lastPlane_.normal;
+    } else {
+        return false;
+    }
     if (base.size() < 3) return false;
-    const Vec3 lift = plane_.normal * height;
+
+    const Vec3 lift = normal * height;
+    const std::size_t count = base.size();
 
     // The footprint, the same outline lifted, and a corner joining the two: the
     // box the third number will make, drawn before Enter commits it. A negative
     // height lifts the other way, which is why the lift is added rather than
-    // pushed down from the top.
+    // pushed down from the top. The walls and the top are also given as
+    // triangles, so the viewport can shade the volume instead of only outlining
+    // it.
     preview_.clear();
-    for (std::size_t i = 0; i < base.size(); ++i) {
+    previewFaces_.clear();
+    for (std::size_t i = 0; i < count; ++i) {
         const Vec3 low = base[i];
-        const Vec3 nextLow = base[(i + 1) % base.size()];
+        const Vec3 nextLow = base[(i + 1) % count];
         const Vec3 high = low + lift;
         const Vec3 nextHigh = nextLow + lift;
         preview_.push_back(low);
@@ -1601,6 +1642,19 @@ bool RectangleTool::previewSize(double width, double depth, double height)
         preview_.push_back(nextHigh);
         preview_.push_back(low);
         preview_.push_back(high);
+
+        previewFaces_.push_back(low);
+        previewFaces_.push_back(nextLow);
+        previewFaces_.push_back(nextHigh);
+        previewFaces_.push_back(low);
+        previewFaces_.push_back(nextHigh);
+        previewFaces_.push_back(high);
+    }
+    // The top, as a fan from its first corner.
+    for (std::size_t i = 1; i + 1 < count; ++i) {
+        previewFaces_.push_back(base[0] + lift);
+        previewFaces_.push_back(base[i] + lift);
+        previewFaces_.push_back(base[i + 1] + lift);
     }
     return true;
 }
@@ -1608,6 +1662,7 @@ bool RectangleTool::previewSize(double width, double depth, double height)
 void RectangleTool::updatePreview()
 {
     preview_.clear();
+    previewFaces_.clear();
     if (!hasCorner_ || !snap_.valid) return;
 
     const std::vector<Vec3> points = corners(width(), depth());

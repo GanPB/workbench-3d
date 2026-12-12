@@ -896,11 +896,11 @@ The Measurements box accepts bare numbers in the active project unit:
 ```
 
 Three numbers on a rectangle draw it as a **box**: width, depth and height, the height being along
-the normal of the face the rectangle lies on. Type them after the first corner is placed and the
-whole box is made in one step, so one undo takes it away again. The box appears in the viewport while
-the height is still being typed — the footprint, the outline it will stand up and the four corners
-joining them — and only Enter makes it geometry. A negative height boxes the other side of that
-face. The box is an ordinary face and push: a height that would fold a neighbour over,
+the normal of the face the rectangle lies on. Type them while the rectangle is being dragged, or straight
+after its second click: the committed rectangle is redrawn as a box, so either way the whole box is
+one undo step. The box appears in the viewport while the height is still being typed — footprint,
+walls and top, shaded so the volume reads as solid and the face it stands on still shows through the
+fill — and only Enter makes it geometry. A negative height boxes the other side of that face. The box is an ordinary face and push: a height that would fold a neighbour over,
 land on a face already there, or drive through another part is refused and nothing is added.
 
 The default millimetre workflow uses whole millimetres: `0`, `1`, `2`, and so on. Bare

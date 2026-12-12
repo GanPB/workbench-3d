@@ -618,8 +618,6 @@ const Entry kSpanish[] = {
      "width,depth,height to make a box",
      "Escribe ancho,profundidad — por ejemplo 20,30 en %1 — o una sola medida para un cuadrado, "
      "o ancho,profundidad,altura para hacer una caja", nullptr},
-    {"Draw the first corner before typing a height.",
-     "Dibuja la primera esquina antes de escribir una altura.", nullptr},
     {"Select: click a face, edge, vertex, point, drawn line or guide, or drag a box",
      "Seleccionar: haz clic en una cara, arista, vértice, punto, línea dibujada o guía, o "
      "arrastra un recuadro",

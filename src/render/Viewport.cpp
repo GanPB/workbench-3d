@@ -177,7 +177,7 @@ glm::vec3 snapColor(wb::SnapKind kind, const wb::Vec3& axis)
 }
 
 void appendLine(std::vector<float>& data, const wb::Vec3& origin, const wb::Vec3& a,
-                const wb::Vec3& b, const glm::vec3& color)
+                const wb::Vec3& b, const glm::vec3& color, float alpha = 1.0f)
 {
     const wb::Vec3 points[2] = {a, b};
     for (const wb::Vec3& point : points) {
@@ -188,6 +188,7 @@ void appendLine(std::vector<float>& data, const wb::Vec3& origin, const wb::Vec3
         data.push_back(color.r);
         data.push_back(color.g);
         data.push_back(color.b);
+        data.push_back(alpha);
     }
 }
 
@@ -1965,6 +1966,17 @@ void Viewport::updateOverlay()
         for (std::size_t i = 0; i + 1 < preview.size(); i += 2)
             appendLine(overlay, renderReference_, preview[i], preview[i + 1], color);
 
+        if (tool_ == ToolKind::Rectangle) {
+            // A typed box shades its walls and top while the height is being
+            // typed. Twelve lines alone read as three overlapping rectangles,
+            // and a solid fill would hide the face the box is standing on, so
+            // it goes over the model at a little under a third of an alpha.
+            const std::vector<wb::Vec3>& facets = rectangleTool_.previewFaces();
+            for (std::size_t i = 0; i + 2 < facets.size(); i += 3)
+                wb::overlay::appendTriangle(overlayFill, renderReference_, facets[i],
+                                            facets[i + 1], facets[i + 2], color, 0.30f);
+        }
+
         if (tool_ == ToolKind::Joint) {
             // The joint's walls and floor sit inside the board, so they are drawn
             // dashed: a solid line there read as geometry that was already cut.
@@ -2440,11 +2452,6 @@ bool Viewport::submitMeasurement(const QString& text, QString* error)
             return fail(tr("Click the first corner first."));
         const double depth = values.size() >= 2 ? values[1] : values.front();
         if (values.size() == 3) {
-            // The height is part of drawing one shape, so it belongs to the
-            // corner being dragged from rather than to the rectangle already
-            // committed.
-            if (!rectangleTool_.hasCorner())
-                return fail(tr("Draw the first corner before typing a height."));
             changed = rectangleTool_.applySize(values[0], depth, values[2]);
             if (!changed) return fail(promptText(rectangleTool_.prompt(unit_)));
         } else {

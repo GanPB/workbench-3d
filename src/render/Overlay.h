@@ -17,7 +17,7 @@ namespace overlay {
 // one place and lets the render check build exactly what the app builds.
 
 inline void appendLine(std::vector<float>& data, const Vec3& origin, const Vec3& a, const Vec3& b,
-                       const glm::vec3& color)
+                       const glm::vec3& color, float alpha = 1.0f)
 {
     const Vec3 points[2] = {a, b};
     for (const Vec3& point : points) {
@@ -28,6 +28,27 @@ inline void appendLine(std::vector<float>& data, const Vec3& origin, const Vec3&
         data.push_back(color.r);
         data.push_back(color.g);
         data.push_back(color.b);
+        data.push_back(alpha);
+    }
+}
+
+/// A filled triangle, for the previews that read as volume rather than as an
+/// outline. Alpha below one lets the model show through, which is what a box
+/// being drawn needs: an opaque fill would hide the face it is standing on.
+inline void appendTriangle(std::vector<float>& data, const Vec3& origin, const Vec3& a,
+                           const Vec3& b, const Vec3& c, const glm::vec3& color,
+                           float alpha = 1.0f)
+{
+    const Vec3 points[3] = {a, b, c};
+    for (const Vec3& point : points) {
+        const Vec3 local = point - origin;
+        data.push_back(static_cast<float>(local.x));
+        data.push_back(static_cast<float>(local.y));
+        data.push_back(static_cast<float>(local.z));
+        data.push_back(color.r);
+        data.push_back(color.g);
+        data.push_back(color.b);
+        data.push_back(alpha);
     }
 }
 
@@ -37,7 +58,8 @@ inline void appendLine(std::vector<float>& data, const Vec3& origin, const Vec3&
 /// about a viewport either side of its middle, which keeps a model-wide
 /// reference line from producing a huge number of dashes from close in.
 inline void appendDashedLine(std::vector<float>& data, const Vec3& origin, const Vec3& from,
-                             const Vec3& to, double pixel, const glm::vec3& color)
+                             const Vec3& to, double pixel, const glm::vec3& color,
+                             float alpha = 1.0f)
 {
     const Vec3 delta = to - from;
     double length = glm::length(delta);
@@ -56,7 +78,8 @@ inline void appendDashedLine(std::vector<float>& data, const Vec3& origin, const
     const double step = dash * 1.8;
     for (double offset = 0.0; offset < length; offset += step) {
         const double tail = std::min(offset + dash, length);
-        appendLine(data, origin, start + direction * offset, start + direction * tail, color);
+        appendLine(data, origin, start + direction * offset, start + direction * tail, color,
+                   alpha);
     }
 }
 
@@ -80,14 +103,15 @@ inline void appendCircle(std::vector<float>& data, const Vec3& origin, const Vec
 }
 
 inline void appendDisc(std::vector<float>& data, const Vec3& origin, const Vec3& center,
-                       double radius, const Vec3& normal, const glm::vec3& color)
+                       double radius, const Vec3& normal, const glm::vec3& color,
+                       float alpha = 1.0f)
 {
     constexpr int kSegments = 24;
     const Vec3 helper = std::abs(normal.z) < 0.9 ? Vec3(0.0, 0.0, 1.0) : Vec3(0.0, 1.0, 0.0);
     const Vec3 u = glm::normalize(glm::cross(normal, helper));
     const Vec3 v = glm::normalize(glm::cross(normal, u));
 
-    const auto appendPoint = [&data, &color, &origin](const Vec3& point) {
+    const auto appendPoint = [&data, &color, &origin, alpha](const Vec3& point) {
         const Vec3 local = point - origin;
         data.push_back(static_cast<float>(local.x));
         data.push_back(static_cast<float>(local.y));
@@ -95,6 +119,7 @@ inline void appendDisc(std::vector<float>& data, const Vec3& origin, const Vec3&
         data.push_back(color.r);
         data.push_back(color.g);
         data.push_back(color.b);
+        data.push_back(alpha);
     };
 
     for (int i = 0; i < kSegments; ++i) {

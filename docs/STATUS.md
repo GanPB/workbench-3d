@@ -2,6 +2,46 @@
 
 Living handoff file. **Update this at the end of every work session.**
 
+## Session 289 — the box preview shaded, three numbers after the commit, and a look at it
+
+**Asked.** The three follow-ups from session 288: shade the box preview so it reads as a volume,
+accept the three numbers on a rectangle that is already committed, and look at the preview on a real
+window rather than only through the tool's own output.
+
+**What landed.**
+
+- **Shaded preview.** `RectangleTool::previewSize(w, d, h)` now also fills `previewFaces()` with the
+  four walls and the top as ten triangles, and the viewport draws them through the overlay fill pass
+  at 0.30 alpha, so the face the box is standing on shows through instead of being hidden. The
+  overlay vertex format gained an alpha channel for this (`Overlay.h`, both VAOs in `MeshRenderer`,
+  the viewport's own `appendLine`, and `render_smoke`): five places packed 6 floats, they now pack 7.
+- **Three numbers after the commit.** `applySize(w, d, h)` no longer needs a pending corner. With a
+  rectangle just committed it undoes that step, draws the box, and leaves one undo step in its
+  place — the same trick `resizeLast` uses — and puts the rectangle back through `redo()` if the
+  push is refused. The measurements box no longer refuses a third value without a corner, and the
+  Spanish sentence that said so is gone.
+- **Looked at.** `render_smoke` now renders the preview itself (the tool's own lines and facets,
+  through the real overlay pass) over a plate, saves `build/render_box_preview.png`, and checks the
+  result: 23,198 pixels changed, the plate under the fill goes 199/201/205 to 207/174/150 (red up,
+  blue kept, so the fill is translucent) and the shaded top is warm. The frame was opened, not only
+  sampled: the box stands on the plate as a translucent amber volume with the plate's grey visible
+  through the walls and the twelve edges reading cleanly against the grid.
+
+**Verified.** Build clean. All eleven checks pass with `DISPLAY=:1`. The box test also checks the
+shaded triangles (30 points) and the late path end to end: a rectangle committed by its two clicks,
+then `2,2,1` typed, gives six faces, volume 4, a valid mesh, and one undo that removes it.
+
+**The live window was not captured.** The app was started on `:1` (Qt had picked the Wayland plugin
+and mapped nothing; `QT_QPA_PLATFORM=xcb` fixed that), and its window really is there — `Workbench 3D`,
+980x480 at 183,104, `IsViewable`. But every screen grab of that display is black, and `XGetImage` on
+the window fails with `BadMatch`, so the drawable is not readable from outside: a real window on this
+headless display, seen through neither `ffmpeg -f x11grab` nor X11. So the shading was judged from
+the offscreen render above, which goes through the same code, and not from a photograph of the app.
+
+**Where.** `src/tools/tools.{h,cpp}`, `src/render/Viewport.cpp`, `src/render/Overlay.h`,
+`src/render/MeshRenderer.cpp`, `src/ui/SpanishText.cpp`, `tests/{tools_test,render_smoke}.cpp`,
+`docs/USER_GUIDE.md`.
+
 ## Session 288 — a typed box, a push stopped at another solid, and the crossing measured
 
 **Asked.** The typed three-number rectangle (roadmap 17) and the cases flagged in the previous

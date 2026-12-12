@@ -893,6 +893,7 @@ int main(int argc, char** argv)
             overlay.push_back(r);
             overlay.push_back(g);
             overlay.push_back(bl);
+            overlay.push_back(1.0f);
         }
     };
     const std::vector<wb::Vec3>& preview = lineTool.previewLines();
@@ -946,6 +947,94 @@ int main(int argc, char** argv)
         if (markerLum >= faceLum - 25) {
             std::printf("render_smoke: the snap marker is not drawn over the face\n");
             ok = false;
+        }
+    }
+
+    // --- A typed box preview: shaded walls over a plate ---------------------
+    // The rectangle tool reports four walls and a top as triangles while a height
+    // is typed, and the viewport fills them at a little under a third of an
+    // alpha so the face the box stands on still shows through. This is the same
+    // geometry through the same overlay pass, so the look is checked here.
+    {
+        wb::Document previewDocument;
+        previewDocument.addFace({wb::Vec3(0.0, 0.0, 0.0), wb::Vec3(6.0, 0.0, 0.0),
+                                 wb::Vec3(6.0, 4.0, 0.0), wb::Vec3(0.0, 4.0, 0.0)});
+
+        wb::RectangleTool boxTool(previewDocument);
+        boxTool.activate();
+        wb::InferQuery boxQuery;
+        boxQuery.mesh = &previewDocument.mesh();
+        boxQuery.camera = &drawCamera;
+        boxQuery.tolerancePixels = 6.0;
+        drawCamera.project({1.0, 1.0, 0.0}, corner);
+        boxQuery.screen = corner;
+        boxTool.click(boxQuery);
+        if (!boxTool.previewSize(2.0, 1.0, 1.0)) {
+            std::printf("render_smoke: the typed height did not preview a box\n");
+            ok = false;
+        }
+
+        const glm::vec3 amber(0.88f, 0.44f, 0.08f);
+        std::vector<float> boxLines;
+        const std::vector<wb::Vec3>& outline = boxTool.previewLines();
+        for (std::size_t i = 0; i + 1 < outline.size(); i += 2)
+            wb::overlay::appendLine(boxLines, wb::Vec3(0.0), outline[i], outline[i + 1], amber);
+        std::vector<float> boxFill;
+        const std::vector<wb::Vec3>& facets = boxTool.previewFaces();
+        for (std::size_t i = 0; i + 2 < facets.size(); i += 3)
+            wb::overlay::appendTriangle(boxFill, wb::Vec3(0.0), facets[i], facets[i + 1],
+                                        facets[i + 2], amber, 0.30f);
+
+        meshRenderer.setMesh(&gl, wb::triangulate(previewDocument.mesh()));
+        meshRenderer.setOverlay(&gl, boxLines);
+        const std::vector<float> noFill;
+        meshRenderer.setOverlayFill(&gl, noFill);
+        renderFrame(gl, grid, drawCamera, &meshRenderer);
+        const QImage outlineFrame = fbo.toImage().convertToFormat(QImage::Format_RGB32);
+
+        meshRenderer.setOverlayFill(&gl, boxFill);
+        renderFrame(gl, grid, drawCamera, &meshRenderer);
+        const QImage filledFrame = fbo.toImage().convertToFormat(QImage::Format_RGB32);
+        filledFrame.save(QStringLiteral("render_box_preview.png"));
+
+        int changed = 0;
+        for (int y = 0; y < kHeight; ++y) {
+            for (int x = 0; x < kWidth; ++x) {
+                if (outlineFrame.pixel(x, y) != filledFrame.pixel(x, y)) ++changed;
+            }
+        }
+
+        int footX = 0, footY = 0, topX = 0, topY = 0;
+        const glm::mat4 boxProjection = drawCamera.viewProjection();
+        const bool probes =
+            projectToPixel(boxProjection, {2.0, 1.5, 0.0}, footX, footY) &&
+            projectToPixel(boxProjection, {2.0, 1.5, 1.0}, topX, topY);
+        if (!probes) {
+            std::printf("render_smoke: the box preview probes project off-screen\n");
+            ok = false;
+        } else {
+            const QRgb plain = outlineFrame.pixel(footX, footY);
+            const QRgb shaded = filledFrame.pixel(footX, footY);
+            const QRgb top = filledFrame.pixel(topX, topY);
+            std::printf("render_smoke: box preview moved %d px, plate %d/%d/%d -> %d/%d/%d, "
+                        "shaded top %d/%d/%d\n",
+                        changed, qRed(plain), qGreen(plain), qBlue(plain), qRed(shaded),
+                        qGreen(shaded), qBlue(shaded), qRed(top), qGreen(top), qBlue(top));
+
+            if (changed < 2000) {
+                std::printf("render_smoke: the shaded preview is not visible\n");
+                ok = false;
+            }
+            // Amber over the plate, not instead of it: red rises, and enough of
+            // the plate's blue has to survive to prove the fill is translucent.
+            if (qRed(shaded) <= qRed(plain) || qBlue(shaded) < qBlue(plain) * 2 / 5) {
+                std::printf("render_smoke: the preview fill is not translucent over the plate\n");
+                ok = false;
+            }
+            if (qRed(top) <= qBlue(top) + 20) {
+                std::printf("render_smoke: the top of the preview is not warm\n");
+                ok = false;
+            }
         }
     }
 

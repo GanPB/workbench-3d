@@ -175,9 +175,12 @@ public:
     bool previewSize(double width, double depth);
     /// The same outline plus the four walls and the top a typed height would
     /// stand up, so the box is visible while the third number is still being
-    /// typed. Only while a corner is pending: the height finishes the shape, it
-    /// does not resize the one already committed.
+    /// typed. It works while a corner is pending and on the rectangle just
+    /// committed, which is the order most people type in.
     bool previewSize(double width, double depth, double height);
+    /// The filled part of that preview: the four walls and the top, three corner
+    /// points per triangle. Empty unless a height is being typed.
+    const std::vector<Vec3>& previewFaces() const { return previewFaces_; }
     /// True while the last committed rectangle can still be resized by typing.
     bool hasLastSize() const { return hasLast_ && !hasCorner_; }
 
@@ -261,6 +264,8 @@ private:
     /// edit that happened in between.
     std::uint64_t lastRevision_ = 0;
     std::vector<Vec3> preview_;
+    /// The walls and top a typed height would stand up, as a triangle list.
+    std::vector<Vec3> previewFaces_;
 };
 
 /// Circle and polygon: a centre, then a radius (clicked or typed), committed as

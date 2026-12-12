@@ -7176,6 +7176,9 @@ void typedRectangleMakesABox()
           "the preview is the footprint, the lifted outline and four corners, got " +
               std::to_string(tool.previewLines().size()) + " points, " +
               std::to_string(atTop) + " of them at the top");
+    check(tool.previewFaces().size() == 30,
+          "the preview shades four walls and a top, ten triangles, got " +
+              std::to_string(tool.previewFaces().size()) + " points");
     check(document.mesh().faceCount() == 0, "the preview commits nothing");
 
     check(tool.applySize(2.0, 1.5, 1.0), "a typed height turns the rectangle into a box");
@@ -7220,6 +7223,28 @@ void typedRectangleMakesABox()
           "the box adds its walls and cap to the plate around it, got " +
               std::to_string(area(plate)));
     checkValid(plate, "after a typed box standing on a face");
+
+    // The other order works too: rectangle committed by its second click, then
+    // the height typed. It is still one undo step, because the commit is undone
+    // and redrawn as a box rather than left as a second command.
+    wb::Document later;
+    wb::RectangleTool committed(later);
+    committed.activate();
+    committed.click(queryAt(camera, later, wb::Vec3(0.0, 0.0, 0.0)));
+    check(committed.click(queryAt(camera, later, wb::Vec3(2.0, 2.0, 0.0))),
+          "the rectangle is committed by its second click");
+    check(committed.hasLastSize(), "the committed rectangle still takes a typed size");
+    check(committed.previewSize(2.0, 2.0, 1.0),
+          "the height previews on the rectangle already committed");
+    check(committed.applySize(2.0, 2.0, 1.0),
+          "a height typed after the commit still makes a box");
+    check(later.mesh().faceCount() == 6,
+          "the late box has six faces, got " + std::to_string(later.mesh().faceCount()));
+    check(near(volume(later), 4.0, 1e-6),
+          "the late box holds 2 x 2 x 1, got " + std::to_string(volume(later)));
+    checkValid(later, "after a box typed on the committed rectangle");
+    check(later.undo() && later.mesh().faceCount() == 0,
+          "one undo removes a box typed on the committed rectangle");
 }
 
 /// A shape that shares an edge with a face used to be reported as added while
