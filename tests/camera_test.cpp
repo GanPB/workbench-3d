@@ -499,10 +499,54 @@ void testGroundFrameFollowsTheGround()
     check(near(height, level.viewHeight()), "a level view keeps the view height");
 }
 
+void testInvertedGesturesReverseTheirDirection()
+{
+    // An inverted gesture is exactly the same gesture with the other sign, so
+    // it must land the camera where the un-inverted drag in the other direction
+    // would have. Speed is untouched.
+    Camera normalOrbit;
+    normalOrbit.setViewport(kWidth, kHeight);
+    normalOrbit.orbit(-120.0, -45.0);
+
+    Camera invertedOrbit;
+    invertedOrbit.setViewport(kWidth, kHeight);
+    invertedOrbit.setInvertOrbit(true);
+    invertedOrbit.orbit(120.0, 45.0);
+    check(glm::length(invertedOrbit.eye() - normalOrbit.eye()) < 1e-9,
+          "inverting orbit reverses the turn");
+    check(invertedOrbit.invertOrbit() && !invertedOrbit.invertPan() &&
+              !invertedOrbit.invertZoom(),
+          "the inversion switches are independent and off unless set");
+
+    Camera normalPan;
+    normalPan.setViewport(kWidth, kHeight);
+    normalPan.pan(-90.0, 40.0);
+
+    Camera invertedPan;
+    invertedPan.setViewport(kWidth, kHeight);
+    invertedPan.setInvertPan(true);
+    invertedPan.pan(90.0, -40.0);
+    check(glm::length(invertedPan.target() - normalPan.target()) < 1e-9,
+          "inverting pan slides the view the other way");
+
+    const glm::dvec2 cursor{kWidth * 0.5, kHeight * 0.5};
+    Camera normalZoom;
+    normalZoom.setViewport(kWidth, kHeight);
+    normalZoom.zoom(-2.0, cursor);
+
+    Camera invertedZoom;
+    invertedZoom.setViewport(kWidth, kHeight);
+    invertedZoom.setInvertZoom(true);
+    invertedZoom.zoom(2.0, cursor);
+    check(near(invertedZoom.distance(), normalZoom.distance(), 1e-9),
+          "inverting zoom turns a notch in into a notch out");
+}
+
 }  // namespace
 
 int main()
 {
+    testInvertedGesturesReverseTheirDirection();
     testDefaults();
     testCameraSpeedsScaleTheDrag();
     testOrbitKeepsTheTarget();

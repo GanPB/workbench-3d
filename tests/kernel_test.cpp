@@ -2126,6 +2126,35 @@ void testFinishScaleFollowsTheObject()
                   render.triangleFinishParams[3] > 5.0f,
               "vertical post aligns grain along Z with cross-grain compensation");
     }
+
+    // A cube has no long axis to call the grain. Its faces must not be split
+    // into an arbitrary pair of cut ends: each face gets a grain direction in
+    // its own plane, so no face normal is parallel to the axis the shader uses
+    // to decide end grain.
+    {
+        wb::Mesh cube = wb::makeBox(1.0);
+        for (int face = 0; face < cube.faceCount(); ++face)
+            cube.setFaceFinish(face, wb::FaceFinish::Oak);
+        const wb::RenderMesh render = wb::triangulate(cube);
+        const std::size_t vertices = render.trianglePositions.size() / 3;
+        bool everyFaceIsLongGrain = true;
+        bool everyAxisIsFinite = true;
+        for (std::size_t i = 0; i < vertices; ++i) {
+            const float ax = render.triangleFinishParams[i * 4 + 0];
+            const float ay = render.triangleFinishParams[i * 4 + 1];
+            const float az = render.triangleFinishParams[i * 4 + 2];
+            const float nx = render.triangleNormals[i * 3 + 0];
+            const float ny = render.triangleNormals[i * 3 + 1];
+            const float nz = render.triangleNormals[i * 3 + 2];
+            if (!std::isfinite(ax) || !std::isfinite(ay) || !std::isfinite(az))
+                everyAxisIsFinite = false;
+            if (std::abs(ax * nx + ay * ny + az * nz) > 1e-4f)
+                everyFaceIsLongGrain = false;
+        }
+        check(everyAxisIsFinite, "a cube gives every face a finite grain direction");
+        check(everyFaceIsLongGrain,
+              "a cube's faces all read as long grain, with no arbitrary end grain");
+    }
 }
 
 /// A seeded run of pushes, on whatever face the sequence lands on. Every

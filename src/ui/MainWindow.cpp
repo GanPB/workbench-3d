@@ -700,6 +700,13 @@ void MainWindow::createActions()
     jointsAct_->setStatusTip(tr("Show the joint presets for the Joint tool."));
     connect(jointsAct_, &QAction::toggled, this, &MainWindow::setJointsVisible);
 
+    // One key for the whole right-hand column: it hides the card that is open
+    // and brings that same card back, rather than opening a particular one.
+    sidePanelsAct_ = new QAction(tr("&Side Panels"), this);
+    sidePanelsAct_->setShortcut(QKeySequence(tr("Ctrl+Shift+P")));
+    sidePanelsAct_->setStatusTip(tr("Show or hide the side panels."));
+    connect(sidePanelsAct_, &QAction::triggered, this, &MainWindow::toggleSidePanels);
+
     // Copy and paste act on geometry, but the keys are held at the widget, not
     // the window: the measurements box is a child of the viewport, and Ctrl+C
     // there must copy its text, not the selected faces.
@@ -834,6 +841,7 @@ void MainWindow::createMenus()
     viewMenu->addAction(zoomExtentsAct_);
     viewMenu->addAction(resetViewAct_);
     viewMenu->addSeparator();
+    viewMenu->addAction(sidePanelsAct_);
     viewMenu->addAction(propertiesAct_);
     viewMenu->addAction(collectionsAct_);
     viewMenu->addAction(finishAct_);
@@ -983,6 +991,18 @@ void MainWindow::loadPreferences()
         settings.value(QStringLiteral("camera/panSpeed"), Camera::kDefaultPanSpeed).toDouble());
     camera.setZoomSpeed(
         settings.value(QStringLiteral("camera/zoomSpeed"), Camera::kDefaultZoomSpeed).toDouble());
+    camera.setInvertOrbit(settings.value(QStringLiteral("camera/invertOrbit"), false).toBool());
+    camera.setInvertPan(settings.value(QStringLiteral("camera/invertPan"), false).toBool());
+    camera.setInvertZoom(settings.value(QStringLiteral("camera/invertZoom"), false).toBool());
+
+    // The project unit is a display choice like the camera speeds. It is read
+    // here and applied once the bottom bar's unit list exists.
+    const int storedUnit = settings.value(QStringLiteral("ui/unit"),
+                                          static_cast<int>(wb::Unit::Millimeter))
+                               .toInt();
+    startupUnit_ = storedUnit >= 0 && storedUnit <= 2
+                       ? static_cast<wb::Unit>(storedUnit)
+                       : wb::Unit::Millimeter;
 
     // The display toggles keep their check state here, which is what the
     // Preferences dialog reads and what drives the viewport.
@@ -1064,6 +1084,10 @@ void MainWindow::savePreferences() const
                       camera.orbitDegreesPerPixel());
     settings.setValue(QStringLiteral("camera/panSpeed"), camera.panSpeed());
     settings.setValue(QStringLiteral("camera/zoomSpeed"), camera.zoomSpeed());
+    settings.setValue(QStringLiteral("camera/invertOrbit"), camera.invertOrbit());
+    settings.setValue(QStringLiteral("camera/invertPan"), camera.invertPan());
+    settings.setValue(QStringLiteral("camera/invertZoom"), camera.invertZoom());
+    settings.setValue(QStringLiteral("ui/unit"), static_cast<int>(viewport_->unit()));
     settings.setValue(QStringLiteral("display/xray"), xrayAct_->isChecked());
     settings.setValue(QStringLiteral("display/referenceLines"), referenceLinesAct_->isChecked());
     settings.setValue(QStringLiteral("display/cursorDot"), cursorDotAct_->isChecked());
@@ -1196,6 +1220,9 @@ void MainWindow::editPreferences()
     current.orbitDegreesPerPixel = camera.orbitDegreesPerPixel();
     current.panSpeed = camera.panSpeed();
     current.zoomSpeed = camera.zoomSpeed();
+    current.invertOrbit = camera.invertOrbit();
+    current.invertPan = camera.invertPan();
+    current.invertZoom = camera.invertZoom();
     current.xray = xrayAct_->isChecked();
     current.referenceLines = referenceLinesAct_->isChecked();
     current.cursorDot = cursorDotAct_->isChecked();
@@ -1220,6 +1247,9 @@ void MainWindow::editPreferences()
     live.setOrbitDegreesPerPixel(chosen.orbitDegreesPerPixel);
     live.setPanSpeed(chosen.panSpeed);
     live.setZoomSpeed(chosen.zoomSpeed);
+    live.setInvertOrbit(chosen.invertOrbit);
+    live.setInvertPan(chosen.invertPan);
+    live.setInvertZoom(chosen.invertZoom);
 
     // Going through the actions keeps the state Preferences reads next time in step.
     xrayAct_->setChecked(chosen.xray);
@@ -1641,9 +1671,13 @@ void MainWindow::createBottomBar()
     units_->addItem(tr("Millimeters"), static_cast<int>(wb::Unit::Millimeter));
     units_->addItem(tr("Meters"), static_cast<int>(wb::Unit::Meter));
     units_->addItem(tr("Inches"), static_cast<int>(wb::Unit::Inch));
-    units_->setCurrentIndex(0);
+    const int startupIndex = units_->findData(static_cast<int>(startupUnit_));
+    units_->setCurrentIndex(startupIndex >= 0 ? startupIndex : 0);
     units_->setToolTip(tr("Unit for typed lengths and readouts. Geometry is unchanged."));
     connect(units_, &QComboBox::currentIndexChanged, this, &MainWindow::onUnitsChanged);
+    // The list was set before its signal was connected, so the unit the
+    // settings asked for is applied here rather than from onUnitsChanged.
+    viewport_->setUnit(startupUnit_);
 
     // The section plane's slider only appears while a plane is on. It sits at
     // the left, away from the measurements box, and the stretch keeps the units
@@ -1676,8 +1710,9 @@ void MainWindow::createBottomBar()
     measurements_->setFixedWidth(170);
     measurements_->setAlignment(Qt::AlignRight);
     measurements_->setPlaceholderText(tr("type 20,20"));
-    measurements_->setToolTip(tr("Exact dimensions in millimeters, for example 20,20. You can "
-                                 "type while drawing — no need to click here."));
+    measurements_->setToolTip(tr("Exact dimensions in %1, for example 20,20. You can type "
+                                 "while drawing — no need to click here.")
+                                  .arg(QString::fromLatin1(wb::unitName(startupUnit_)).toLower()));
     connect(measurements_, &QLineEdit::returnPressed, this,
             &MainWindow::onMeasurementsEntered);
     connect(measurements_, &QLineEdit::textChanged, this,
@@ -1858,6 +1893,37 @@ void MainWindow::createSidePanels()
     });
 
     viewport_->setPaintMaterial(activeMaterial_);
+}
+
+void MainWindow::toggleSidePanels()
+{
+    if (!propertiesPanel_) return;
+
+    const auto open = [](QWidget* panel) { return panel && !panel->isHidden(); };
+    const bool anyOpen = open(propertiesPanel_) || open(collectionsPanel_) ||
+                         open(finishPanel_) || open(jointsPanel_);
+
+    if (anyOpen) {
+        // Remember which card to bring back, then close it. The cards are
+        // mutually exclusive, but every one is checked so a state left over by
+        // another path cannot strand a second card open.
+        if (open(propertiesPanel_)) lastSidePanel_ = 0;
+        else if (open(collectionsPanel_)) lastSidePanel_ = 1;
+        else if (open(finishPanel_)) lastSidePanel_ = 2;
+        else if (open(jointsPanel_)) lastSidePanel_ = 3;
+        if (open(propertiesPanel_)) setPropertiesVisible(false);
+        if (open(collectionsPanel_)) setCollectionsVisible(false);
+        if (open(finishPanel_)) setFinishVisible(false);
+        if (open(jointsPanel_)) setJointsVisible(false);
+        return;
+    }
+
+    switch (lastSidePanel_) {
+        case 1: setCollectionsVisible(true); break;
+        case 2: setFinishVisible(true); break;
+        case 3: setJointsVisible(true); break;
+        default: setPropertiesVisible(true); break;
+    }
 }
 
 void MainWindow::setPropertiesVisible(bool visible)
@@ -2305,9 +2371,14 @@ void MainWindow::onUnitsChanged(int index)
     const auto unit = static_cast<wb::Unit>(units_->itemData(index).toInt());
     viewport_->setUnit(unit);
     if (jointsPanel_) jointsPanel_->setUnit(unit);
-    measurements_->setToolTip(tr("Exact dimensions in %1. Enter applies them to the "
-                                 "active tool.")
-                                  .arg(QString::fromLatin1(wb::unitName(unit)).toLower()));
+    if (measurements_) {
+        measurements_->setToolTip(tr("Exact dimensions in %1. Enter applies them to the "
+                                     "active tool.")
+                                      .arg(QString::fromLatin1(wb::unitName(unit)).toLower()));
+    }
+    // The choice is a preference, so it survives the next start even when the
+    // user never opens the Preferences dialog.
+    QSettings().setValue(QStringLiteral("ui/unit"), static_cast<int>(unit));
     refreshStatus();
     refreshProperties();
     updateSectionStrip();

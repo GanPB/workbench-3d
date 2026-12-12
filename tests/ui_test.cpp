@@ -408,6 +408,26 @@ int main(int argc, char** argv)
         check(!autoSaveInterval->isHidden(), "turning it back on shows the interval again");
     }
 
+    // Gesture direction is three independent switches, and all three start off
+    // so the camera keeps the sense it has always had.
+    {
+        auto* invertOrbit = preferences.findChild<QCheckBox*>(QStringLiteral("invertOrbit"));
+        auto* invertPan = preferences.findChild<QCheckBox*>(QStringLiteral("invertPan"));
+        auto* invertZoom = preferences.findChild<QCheckBox*>(QStringLiteral("invertZoom"));
+        check(invertOrbit && invertPan && invertZoom,
+              "Camera offers invert switches for orbit, pan and zoom");
+        if (invertOrbit && invertPan && invertZoom) {
+            check(!invertOrbit->isChecked() && !invertPan->isChecked() &&
+                      !invertZoom->isChecked(),
+                  "the invert switches are off by default");
+            invertOrbit->setChecked(true);
+            check(preferences.settings().invertOrbit,
+                  "an inverted orbit is returned by the dialog");
+            check(!preferences.settings().invertPan && !preferences.settings().invertZoom,
+                  "the other two gestures stay uninverted");
+        }
+    }
+
     // The interface theme is one table of colours for the whole chrome, and the
     // palette moves with it: a field a platform style paints itself has to follow
     // the theme, or a dark window would keep white inputs. The editor is not part
@@ -704,6 +724,20 @@ int main(int argc, char** argv)
             check(propertiesPanel->isVisibleTo(&window) == false,
                   "opening Materials closes Properties");
             check(finishPanel->isVisibleTo(&window), "Materials opens");
+
+            // One key hides whichever card is open and brings that same card
+            // back, rather than always opening Properties.
+            QAction* sidePanelsAction = actionText(QStringLiteral("&Side Panels"));
+            check(sidePanelsAction != nullptr, "the window offers a side-panel key");
+            if (sidePanelsAction) {
+                sidePanelsAction->trigger();
+                check(!finishPanel->isVisibleTo(&window),
+                      "the side-panel key hides the open card");
+                sidePanelsAction->trigger();
+                check(finishPanel->isVisibleTo(&window),
+                      "pressing it again reopens the card that was open");
+                sidePanelsAction->trigger();
+            }
             materialsAction->setChecked(false);
         }
     }

@@ -69,6 +69,10 @@ void Camera::setZoomSpeed(double speed) { zoomSpeed_ = std::clamp(speed, 0.2, 3.
 
 void Camera::orbit(double dxPixels, double dyPixels)
 {
+    if (invertOrbit_) {
+        dxPixels = -dxPixels;
+        dyPixels = -dyPixels;
+    }
     yaw_ -= dxPixels * orbitRadiansPerPixel_;
     pitch_ = std::clamp(pitch_ + dyPixels * orbitRadiansPerPixel_, -kMaxPitch, kMaxPitch);
 
@@ -78,6 +82,10 @@ void Camera::orbit(double dxPixels, double dyPixels)
 
 void Camera::pan(double dxPixels, double dyPixels)
 {
+    if (invertPan_) {
+        dxPixels = -dxPixels;
+        dyPixels = -dyPixels;
+    }
     const double scale = worldPerPixel() * panSpeed_;
     target_ += (-right() * dxPixels + up() * dyPixels) * scale;
 }
@@ -86,6 +94,7 @@ void Camera::zoom(double steps, const glm::dvec2& cursorPixels,
                   const glm::dvec3* surfaceAnchor)
 {
     if (steps == 0.0) return;
+    if (invertZoom_) steps = -steps;
 
     const double factor = std::pow(kZoomFactorPerNotch, steps * zoomSpeed_);
 

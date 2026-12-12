@@ -10,6 +10,7 @@
 #include <cstdint>
 
 #include "model/document.h"
+#include "units/units.h"
 #include "ui/AppStyle.h"
 #include "ui/PreferencesDialog.h"
 
@@ -119,6 +120,9 @@ private:
     void createBottomBar();
     void setProjection(bool orthographic);
     void activateTool(ToolKind tool);
+    /// Shows the last side panel that was open, or hides whichever one is. One
+    /// key for the whole right-hand column rather than one key per card.
+    void toggleSidePanels();
     void setPropertiesVisible(bool visible);
     void setCollectionsVisible(bool visible);
     void setFinishVisible(bool visible);
@@ -249,6 +253,7 @@ private:
     QAction* parallelAct_ = nullptr;
     QAction* zoomExtentsAct_ = nullptr;
     QAction* resetViewAct_ = nullptr;
+    QAction* sidePanelsAct_ = nullptr;
     QAction* propertiesAct_ = nullptr;
     QAction* collectionsAct_ = nullptr;
     QAction* finishAct_ = nullptr;
@@ -264,6 +269,14 @@ private:
     /// running window: a widget's text is fixed when the widget is built, so the
     /// change lands at the next start.
     QString language_ = QStringLiteral("en");
+
+    /// Which side card the panel key reopens: 0 Properties, 1 Groups &
+    /// Components, 2 Materials, 3 Joints. Properties is the default, since it
+    /// is also the card that starts open.
+    int lastSidePanel_ = 0;
+    /// The project unit read from the settings, applied once the bottom bar and
+    /// its unit list exist.
+    wb::Unit startupUnit_ = wb::Unit::Millimeter;
 
     /// How much of what is behind the command bar and the tool palette shows
     /// through, as a percentage: 0 draws both solid. Read from the settings at

@@ -8,7 +8,8 @@ Draw -> Split -> Push/Pull -> Assemble
 ```
 
 Geometry is stored in metres. The project unit controls typed values and readouts; new documents
-default to millimetres.
+default to millimetres, and the unit chosen in the bottom bar is remembered for the next start.
+Changing it never moves geometry, it only changes the numbers you type and read.
 
 ## Starting the application
 
@@ -58,6 +59,7 @@ window and opens that project directly.
 | Perspective/parallel | View menu |
 | Frame model | View -> Zoom Extents |
 | X-ray on/off | Preferences -> Display, or Ctrl+Shift+X |
+| Show or hide the side panels | Ctrl+Shift+P; pressing it again reopens the card that was open |
 | Preferences (camera speed, display) | Settings -> Preferences..., or Ctrl+, |
 | Context menu | Right-click an object or empty ground |
 | Cancel the current tool action | Esc, or choose Cancel Current Tool from the context menu |
@@ -68,6 +70,10 @@ and the grid and axes stay visible behind the model. While it is off, a face hid
 behind it for the pointer as well: clicking a cube's front selects the face, never an edge or
 corner of the back that happens to project under the cursor. Turning X-ray on lets the pointer reach
 what is drawn through the surfaces, so the far edges and corners become selectable and erasable.
+
+**Preferences -> Camera -> Direction** can invert orbit, pan and zoom independently. Each switch
+only reverses the sense of its gesture; the speed set above it is unchanged. All three are off by
+default, so the view behaves as it always has.
 
 ### Section plane
 
@@ -724,7 +730,9 @@ inference under the cursor is recomputed as the view changes, so the marker stay
 nearest the cursor instead of drifting with the old zoom level. Endpoint and midpoint snaps have
 priority over an ordinary point along the same edge. Snap names appear only after the cursor rests
 briefly on an endpoint, midpoint, or edge; ground-plane and face labels are not shown as cursor
-popups.
+popups. With the Select tool, resting on an edge shows `On Edge` and, below it, that edge's length
+in the project unit. The length appears only for an actual edge hit, not for endpoints, midpoints,
+faces or other snaps.
 
 Once a drawing tool has created a point, that point remains marked with a green dot while the
 tool waits for the next point. This makes the current line anchor, rectangle corner, or circle
@@ -837,8 +845,12 @@ is what makes one object read as one piece: the grain, brick courses or concrete
 fields in space, so they run continuously across the faces of a solid instead of starting again on
 each face. The woods are boards cut off-centre from a shared log, so the growth rings arrive as
 cathedral arcs, with a slow wander, the occasional knot, and fine pores stretched along the board;
-a face cut across the log shows end grain instead, its rings closing around the pith. Each species
-sets its own tone, ring spacing and figure — walnut tight and dark, pine broad and pale, oak
+a face cut across the log shows end grain instead, its rings closing around the pith. The grain
+direction is guessed from the solid's longest axis, and only a piece with a clear long axis is
+allowed a cut end: on a cube, a short block or a near-square panel, two arbitrary sides used to read
+as tree rings, so those pieces now draw long grain on every face instead. End grain is also limited
+to faces close to square across that axis, so a chamfer or a slanted face stays long grain. Each
+species sets its own tone, ring spacing and figure — walnut tight and dark, pine broad and pale, oak
 mid-brown, mahogany deep red — so two boxes in different places look like two different boards.
 Brick keeps its courses level and offset on walls and floors alike, and the checker, stripe and
 herringbone patterns are laid out on the face's own plane, so they stay square rather than stretching
@@ -847,6 +859,11 @@ carries, so it is a few bytes per face and comes back identical.
 
 Only one of **Properties**, **Groups & Components** and **Materials** is open at a time: opening
 one minimizes the other, so the right-hand column always shows the card just asked for.
+
+The grain is still a guess. A solid made by joining several boards is one connected piece to the
+renderer, so all of it shares one grain axis; there is no way yet to point at a rail and say the
+grain runs along its length. Choosing a grain direction per group, component or face is the next
+step, and is recorded in the roadmap.
 
 The older **Wood Finish** and **Plain Finish** commands are still in the face right-click menu, and
 the face-colour commands beside them.

@@ -260,7 +260,10 @@ vec3 woodColor(vec3 p, vec3 normal, float code, vec4 params)
     vec3 wood = mix(early, deep, ringMix);
     wood *= 0.95 + 0.10 * yearTone * ringAA;
 
-    if (abs(dot(normal, axis)) > 0.65) {
+    // Only a face that is genuinely across the grain is a cut end. A wider
+    // angle used to send chamfers and other slanted faces to this branch, where
+    // their rings read as a tree cross-section on a side.
+    if (abs(dot(normal, axis)) > 0.85) {
         // End grain: radial medullary rays, cross-cut pores, and pith heart.
         float angle = atan(uvLog.y, uvLog.x);
         float spokes =
@@ -916,7 +919,10 @@ void MeshRenderer::drawOverlay(QOpenGLFunctions_3_3_Core* gl,
 {
     if (overlayVertexCount_ == 0 && overlayFillVertexCount_ == 0) return;
 
-    gl->glDisable(GL_DEPTH_TEST);
+    if (overlayDepthTest_)
+        gl->glEnable(GL_DEPTH_TEST);
+    else
+        gl->glDisable(GL_DEPTH_TEST);
     gl->glDepthMask(GL_FALSE);
     gl->glEnable(GL_BLEND);
     gl->glBlendFuncSeparate(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA, GL_ONE,

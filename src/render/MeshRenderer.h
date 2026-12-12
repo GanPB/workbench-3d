@@ -83,6 +83,11 @@ public:
     /// Screen-space decoration: tool previews and snap markers. Drawn without
     /// depth testing so the rubber band never hides behind the model.
     void setOverlay(QOpenGLFunctions_3_3_Core* gl, const std::vector<float>& interleaved);
+    /// Whether the overlay is hidden by the model like ordinary geometry. Off
+    /// by default; the fillet preview turns it on, because its strip lies on the
+    /// surface and must not be drawn through the faces with X-ray off.
+    void setOverlayDepthTest(bool on) { overlayDepthTest_ = on; }
+    bool overlayDepthTest() const { return overlayDepthTest_; }
     void setOverlayFill(QOpenGLFunctions_3_3_Core* gl,
                         const std::vector<float>& interleaved);
     void drawOverlay(QOpenGLFunctions_3_3_Core* gl, const glm::mat4& viewProjection);
@@ -117,6 +122,7 @@ private:
     unsigned int overlayFillVao_ = 0;
     unsigned int overlayFillVbo_ = 0;
     int overlayFillVertexCount_ = 0;
+    bool overlayDepthTest_ = false;
 
     bool xray_ = false;
     float pixelScale_ = 1.0f;

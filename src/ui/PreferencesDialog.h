@@ -38,6 +38,9 @@ public:
         double orbitDegreesPerPixel = Camera::kDefaultOrbitDegreesPerPixel;
         double panSpeed = Camera::kDefaultPanSpeed;
         double zoomSpeed = Camera::kDefaultZoomSpeed;
+        bool invertOrbit = false;
+        bool invertPan = false;
+        bool invertZoom = false;
         bool xray = false;
         bool referenceLines = false;
         bool cursorDot = false;
@@ -92,6 +95,9 @@ private:
     QDoubleSpinBox* orbit_ = nullptr;
     QDoubleSpinBox* pan_ = nullptr;
     QDoubleSpinBox* zoom_ = nullptr;
+    QCheckBox* invertOrbit_ = nullptr;
+    QCheckBox* invertPan_ = nullptr;
+    QCheckBox* invertZoom_ = nullptr;
     QComboBox* pointer_ = nullptr;
     QComboBox* swipe_ = nullptr;
     QCheckBox* lengthRounding_ = nullptr;

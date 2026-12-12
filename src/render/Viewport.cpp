@@ -363,6 +363,11 @@ void Viewport::paintGL()
         meshRenderer_.setSectionPlane(sectionAxis_ >= 0, normal, sectionPosition_);
     }
     meshRenderer_.draw(this, viewProjection);
+    // Tool previews normally draw over the model so a rubber band is never lost
+    // behind a face. The fillet's strip is different: it lies on the surface it
+    // is rounding, and drawing it through the neighbouring face reads as an edge
+    // that is already cut. With X-ray off it is depth-tested like geometry.
+    meshRenderer_.setOverlayDepthTest(tool_ == ToolKind::Fillet && !xray_);
     meshRenderer_.drawOverlay(this, viewProjection);
 
     const wb::SnapHit& snap = activeSnap();
@@ -429,6 +434,33 @@ void Viewport::paintGL()
                                             wb::formatLength(lineTool_.distance(), unit_))
                                       : snapName(snap.kind);
             drawCursorLabel(point, label, snapQColor(snap.kind, snap.axis));
+
+            // With the Select tool, resting on an edge names the snap and then
+            // reads the edge's own length beneath it. It describes the edge, not
+            // the point, so it appears only for an On Edge hit over an edge the
+            // selection tool actually picked; endpoints and midpoints get no
+            // second line.
+            if (!showLineMeasurement && snapLabelVisible_ && tool_ == ToolKind::Select &&
+                snap.kind == wb::SnapKind::OnEdge &&
+                selectTool_.hoveredKind() == wb::SelectionKind::Edge) {
+                const wb::Mesh& mesh = document_.mesh();
+                const int edge = selectTool_.hoveredEdge();
+                if (edge >= 0 && edge < mesh.halfEdgeCount()) {
+                    const wb::HalfEdge& halfEdge = mesh.halfEdges()[edge];
+                    if (halfEdge.origin >= 0 && halfEdge.next >= 0) {
+                        const int destination = mesh.halfEdges()[halfEdge.next].origin;
+                        if (destination >= 0) {
+                            const double length = glm::distance(
+                                mesh.vertices()[halfEdge.origin].position,
+                                mesh.vertices()[destination].position);
+                            drawCursorLabel(
+                                point,
+                                QString::fromStdString(wb::formatLength(length, unit_)),
+                                snapQColor(snap.kind, snap.axis));
+                        }
+                    }
+                }
+            }
         }
     }
 

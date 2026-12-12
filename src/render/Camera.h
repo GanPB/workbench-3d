@@ -32,6 +32,15 @@ public:
     void setZoomSpeed(double speed);
     double zoomSpeed() const { return zoomSpeed_; }
 
+    /// Reverse the direction of a gesture without changing its speed. All three
+    /// are off by default, so the view keeps the sense it has always had.
+    void setInvertOrbit(bool on) { invertOrbit_ = on; }
+    bool invertOrbit() const { return invertOrbit_; }
+    void setInvertPan(bool on) { invertPan_ = on; }
+    bool invertPan() const { return invertPan_; }
+    void setInvertZoom(bool on) { invertZoom_ = on; }
+    bool invertZoom() const { return invertZoom_; }
+
     void setOrthographic(bool on);
     bool orthographic() const { return ortho_; }
 
@@ -136,4 +145,7 @@ private:
     double orbitRadiansPerPixel_ = kDefaultOrbitDegreesPerPixel / kDegreesPerRadian;
     double panSpeed_ = kDefaultPanSpeed;
     double zoomSpeed_ = kDefaultZoomSpeed;
+    bool invertOrbit_ = false;
+    bool invertPan_ = false;
+    bool invertZoom_ = false;
 };

@@ -182,6 +182,98 @@ and an unchanged model; the existing landing cases must keep passing; `perf_test
 
 ---
 
+## 17. A typed rectangle can become a box — decision
+
+**Why.** The Rectangle tool already accepts `40` for a square and `40,20` for a rectangle. Typing a
+third number (`40,20,100`) could make the face and push it 100 mm along the face normal in one step.
+It is the draw → extrude loop, just written in one line.
+
+**It is coherent if it stays a shortcut, not a new primitive.** The implementation is the existing
+`addFace` followed by the existing push/pull, recorded as one command so one undo removes the whole
+box. Things to decide before building:
+
+- **Direction.** The third number pushes along the plane normal on the side the drawn face points
+  to. A negative third number pushes the other way, as Push/Pull already allows. The user cannot
+  see the normal before the box exists, so this has to be documented rather than inferred.
+- **Meaning of two numbers.** One stays a square and two stay a rectangle; only three make a solid.
+  There is no fourth number and no per-corner height.
+- **No CSG.** The box is a plain extrusion of its own face. It must not merge with, or cut through,
+  anything else; a push that would do that keeps Push/Pull's existing refusal.
+
+**Recommendation.** Worth building as a convenience after the current modelling queue, not as a
+replacement for Push/Pull. It shortens a common beginner path without adding a second way to model.
+
+**Where.** `src/tools/tools.cpp` (`RectangleTool`), `src/render/Viewport.cpp` (typed-input path and
+prompt), `docs/USER_GUIDE.md`, `src/ui/SpanishText.cpp`.
+
+**Verify.** `tools_test` types three dimensions on a fresh rectangle, checks the resulting solid's
+face count and volume, checks one undo removes it, and checks a refused push is reported rather
+than half-applied. A negative third number is checked in the opposite direction.
+
+---
+
+## 18. SketchUp's navigation and annotation tools — future palette
+
+**Why.** The user reviewed SketchUp Web's tool set. These are useful additions to the drawing loop
+and none of them changes the model's geometry, so they are cheaper than they look. They are recorded
+here so the descriptions and the order are not rediscovered later; none is planned for the current
+queue.
+
+| Tool | SketchUp behaviour | Fit in Workbench 3D |
+|---|---|---|
+| **Dimensions** | Select an edge, curve or two points to dimension, or drag one to move | Already roadmap item 8: a persistent `Dimension` entity with two anchors, offset and a length that follows the project unit. |
+| **Position Camera** | Select the camera position | Click a point and the view stands there looking at the orbit target; a natural use for the existing camera and picking code. |
+| **Look Around** | Drag in a direction to turn the camera | A drag mode that orbits from the eye instead of around the target. No new scene state. |
+| **Walk** | Click and drag to walk; Ctrl runs, Shift moves vertically/sideways, Alt disables collision | The largest of the four: it needs a ground-following eye, a walk speed and collision against faces. Worth doing only after a camera-state model exists. |
+
+**Deliberately left out.** SketchUp's **Scenes** are outside v1 by `PROJECT_GUIDE` §2: the project has
+no named views, styles or animation, and adding them would be a document-format feature, not a
+navigation tool.
+
+**Order if taken up.** Dimensions first (item 8 already describes it), then Position Camera and Look
+Around together, then Walk. The first three are camera and annotation work; Walk is the only one
+that needs new collision queries against the kernel.
+
+**Verify.** Camera moves are already covered headlessly by `camera_test`; a position/look-around
+mode adds checks that the eye lands on the picked point and the target stays fixed, and a UI check
+that the mode switches and cancels like the other tools. Walk needs a kernel test for the collision
+distance to a face before it can be judged.
+
+---
+
+## 19. Grain direction per object — product decision
+
+**Why.** The wood shader can draw long grain and end grain, but the renderer has no idea which way
+a board was sawn. It guesses from the connected solid's longest axis. That works for a single plank
+or post, but fails where it matters: a frame, a table or any solid made by joining boards is one
+connected component with one axis, so each rail's cut ends and long faces cannot all be right. A
+near-square block has no axis to guess from at all.
+
+**What.** Store a grain direction per group/component, and optionally per face, instead of deriving
+it from geometry:
+
+- A direction vector or a simple axis choice (X, Y, Z, or "pick an edge") on the object.
+- The face's finish sample uses that axis; a face close to perpendicular to it shows end grain, the
+  rest long grain.
+- A UI: a line in the Materials card or the face context menu, applied to the selection or to the
+  group/component. A default is filled from the longest axis when the object is first painted.
+- Saved in the document, which is a format bump (`kFormatVersion` and a loader guard, as every
+  previous entry type did). A face-level override can be added later; the object-level one covers
+  most of the value.
+
+**Recommendation.** Do this before adding more species or finishes. Better tones on a wrong grain do
+not read as wood; a plain board with the right grain does.
+
+**Where.** `src/model/document.{h,cpp}` (grain on groups/components), `src/kernel/triangulate.cpp`
+(`FinishSpace`), `src/render/MeshRenderer.cpp` (shader branch and threshold),
+`src/ui/FinishPanel.{h,cpp}`, `src/io/document_io.cpp`.
+
+**Verify.** `io_test` round-trips the direction; `kernel_test` checks that a component's faces get
+the stored axis and that only the perpendicular faces request end grain; `render_smoke` renders one
+board with the grain along its length and one turned across it and checks the two frames differ.
+
+---
+
 ## Not planned
 
 Kept here so the same ground is not re-argued: textures and a material library, sun and shadows,

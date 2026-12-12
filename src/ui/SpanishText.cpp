@@ -294,6 +294,11 @@ const Entry kSpanish[] = {
      "tranquilo.",
      nullptr},
     {"Orbit (middle-drag)", "Órbita (arrastrar con el botón central)", nullptr},
+    {"Direction", "Dirección", nullptr},
+    {"Invert orbit (middle-drag)", "Invertir órbita (botón central)", nullptr},
+    {"Invert pan (Shift + middle-drag)", "Invertir desplazamiento (Mayús + botón central)",
+     nullptr},
+    {"Invert zoom (wheel)", "Invertir zoom (rueda)", nullptr},
     {"How far the view slides for each pixel of a Shift + middle-drag, relative to\nthe drag "
      "distance.",
      "Cuánto se desplaza la vista por cada píxel de Mayús + botón central, respecto a la\n"
@@ -563,6 +568,7 @@ const Entry kSpanish[] = {
     {"Point", "Punto", nullptr},
     {"Midpoint", "Punto medio", nullptr},
     {"On Edge", "En arista", nullptr},
+    {"Side Panels", "Paneles laterales", nullptr},
     {"Intersection", "Intersección", nullptr},
     {"Perpendicular", "Perpendicular", nullptr},
     {"On Axis", "En eje", nullptr},

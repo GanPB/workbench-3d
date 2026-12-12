@@ -2,6 +2,95 @@
 
 Living handoff file. **Update this at the end of every work session.**
 
+## Session 286 — wood grain stops guessing on pieces with no long axis
+
+**Reported.** Painted wood showed tree rings on what looked like side faces; on some pieces a face
+that should be long grain read as a cut end.
+
+**Cause.** The shader has both branches already, but the grain axis is inferred from the connected
+solid's longest axis (`finishSpaces`). End grain was any face within about 49 degrees of that axis.
+On a cube or short block the chosen axis is arbitrary, so two side faces became cut ends, and a
+chamfer could be sent to the end-grain branch as well.
+
+**Fix.** A solid now needs a clear long axis (`maxSpan > 1.35 * midSpan`) before end grain is used.
+On a cube, short block or near-square panel, each face gets a grain direction in its own plane
+(chosen from the longer in-plane side of the solid), so every face reads as long grain and no face
+is treated as a cut end. The shader's end-grain angle tightened from `0.65` to `0.85` (about 32
+degrees), so slanted faces stay long grain rather than turning into rings.
+
+**Ideas recorded.** Roadmap item 19 is the real fix for joined work: an explicit grain direction per
+group/component (and later per face), stored in the document, rather than guessing from geometry.
+The user guide now says what the guess does and where it stops.
+
+**Where.** `src/kernel/triangulate.cpp` (`finishSpaces`), `src/render/MeshRenderer.cpp` (shader
+threshold), `tests/kernel_test.cpp` (the cube case in `testFinishScaleFollowsTheObject`),
+`docs/USER_GUIDE.md`, `docs/ROADMAP.md`.
+
+**Verified.** Build clean. `kernel_test` passes, including the new cube check that every face's
+finish axis lies in its own plane. `render_smoke` passes; the wood cube frame still has figure
+(luminance 61..146) rather than a flat tone, and the plank checks still pass. The full suite was
+rerun below.
+
+**Limits.** Nothing was viewed on a display, so "looks like wood" is still measured, not judged.
+Joined solids still share one grain axis, which is why item 19 exists. The new per-face fallback
+trades exact ring continuity across a cube's edges for the absence of arbitrary end grain.
+
+## Session 285 — side-panel key, fillet occlusion, units, edge lengths and inverted gestures
+
+**Asked.** Five changes plus two ideas: a key for the right-hand panels; stop the fillet preview
+drawing through a face with X-ray off; check the measurement units; show an edge's length under
+`On Edge` in Select; independently invert orbit, pan and zoom (all off by default). The typed
+`width,depth,height` rectangle and SketchUp's Dimensions / Position Camera / Look Around / Walk were
+ideas to judge, not to build now.
+
+**Side-panel key.** `View -> Side Panels` (**Ctrl+Shift+P**) hides whichever card is open and, pressed
+again, reopens that same card. It remembers the last card hidden this way; with none open it opens
+Properties. The individual cards and their rail buttons are unchanged. `ui_test` opens Materials,
+hides it with the key, reopens it and checks the same card comes back.
+
+**The fillet preview no longer draws through the model.** Tool previews normally skip depth testing
+so a rubber band never hides; the fillet's strip lies on the surface it rounds, so with X-ray off it
+was drawn straight through the neighbouring face. `MeshRenderer::setOverlayDepthTest` now lets one
+overlay pass be depth-tested, and the viewport turns it on only for `ToolKind::Fillet` while X-ray is
+off. Other previews and the fillet with X-ray on are unchanged.
+
+**Units.** `units_test` still passes every parse, format, area and round-trip check. The one gap was
+that the bottom-bar unit was not remembered: it reset to millimetres on every start even though
+everything else in the bar is a preference. `MainWindow` now reads `ui/unit` at start, applies it
+once the unit list exists, and writes it both when the combo changes and in `savePreferences`.
+`onUnitsChanged` also guards the measurements box, which is built after the unit list. Geometry is
+still metres; switching units still changes only input and readouts.
+
+**Edge length under the snap name.** While Select rests on an edge, the `On Edge` cursor label now
+has the edge's length in the project unit below it. It appears only for `SnapKind::OnEdge` over an
+edge the select tool picked; endpoints, midpoints, faces and other snaps get no second line.
+
+**Inverted gestures.** Preferences -> Camera -> Direction has three independent switches for orbit,
+pan and zoom. `Camera` reverses the gesture inside `orbit`, `pan` and `zoom`, so every caller —
+middle-drag, Shift-middle-drag, the wheel and touchpad swipes — follows one setting. All default
+off. `camera_test` checks each inversion against the opposite un-inverted gesture, and `ui_test`
+checks the switches exist, start off and are returned independently.
+
+**Ideas recorded, not built.** `docs/ROADMAP.md` item 17 assesses `40,20,100` as a rectangle shortcut
+that commits the existing face plus push/pull in one undo step, with the direction and the
+no-CSG limits written down. Item 18 records SketchUp's Dimensions (already roadmap 8), Position
+Camera, Look Around and Walk with their fit and order; Scenes stay out of scope.
+
+**Where.** `src/render/MeshRenderer.{h,cpp}`, `src/render/Viewport.cpp`, `src/render/Camera.{h,cpp}`,
+`src/ui/MainWindow.{h,cpp}`, `src/ui/PreferencesDialog.{h,cpp}`, `src/ui/SpanishText.cpp`,
+`tests/camera_test.cpp`, `tests/ui_test.cpp`, `docs/USER_GUIDE.md`, `docs/ROADMAP.md`.
+
+**Verified.** Build clean, no project warnings. Full suite under `xvfb-run` **11/11** (`render_smoke`,
+`camera_test`, `kernel_test`, `tools_test`, `io_test`, `language_test`, `units_test`, `perf_test`,
+`ui_test`, `screenshot_check`, `screenshot_check_2x`). The suite was rerun after the last source and
+test edits.
+
+**Limits.** The fillet preview's occlusion and the new edge-length label are QPainter/GL overlay
+drawings that were not looked at on a display; their geometry is unchanged and the depth-test switch
+is only compiled and run through the existing render checks. Unit *persistence* is exercised only
+by construction and the preferences code, not by a test that restarts the shell. The invert switches
+were not driven by a real mouse or touchpad. Nothing was committed.
+
 ## Session 283 — return to the fixed tool count
 
 **Reported:** the responsive palette still showed only one tool in Hyprland, including fullscreen.

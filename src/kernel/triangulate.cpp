@@ -408,8 +408,39 @@ std::vector<FinishSpace> finishSpaces(const Mesh& mesh, bool* anyFinish)
 
         double maxSpan = 0.0;
         double midSpan = 0.0;
-        space.axis =
-            principalAxis(cov[static_cast<std::size_t>(component)], fallbackAxis, &maxSpan, &midSpan);
+        const Vec3 componentAxis = principalAxis(cov[static_cast<std::size_t>(component)],
+                                                 fallbackAxis, &maxSpan, &midSpan);
+
+        // End grain is only a meaningful reading on a piece with a clear long
+        // axis. A cube, a short block or a plate whose two long sides are close
+        // together has no geometric way to say which way it was sawn: choosing
+        // one of its axes made two arbitrary side faces render as tree rings.
+        // Those pieces get a grain direction in each face's own plane instead,
+        // so every face reads as long grain and none is treated as a cut end.
+        const bool clearAxis = maxSpan > 1.35 * midSpan;
+        if (clearAxis) {
+            space.axis = componentAxis;
+        } else {
+            const Vec3 faceNormal = mesh.faceNormal(face);
+            const Vec3 worldAxes[3] = {Vec3(1.0, 0.0, 0.0), Vec3(0.0, 1.0, 0.0),
+                                       Vec3(0.0, 0.0, 1.0)};
+            const double spans[3] = {size.x, size.y, size.z};
+            double bestScore = -1.0;
+            Vec3 bestAxis(1.0, 0.0, 0.0);
+            for (int a = 0; a < 3; ++a) {
+                Vec3 inPlane = worldAxes[a] - faceNormal * glm::dot(worldAxes[a], faceNormal);
+                const double length = glm::length(inPlane);
+                if (length <= 1e-6) continue;
+                // Prefer the longer in-plane side: a long face reads as a board
+                // with the grain running its length, not across its width.
+                const double score = length * spans[a];
+                if (score > bestScore) {
+                    bestScore = score;
+                    bestAxis = inPlane / length;
+                }
+            }
+            space.axis = bestAxis;
+        }
 
         double sorted[3] = {size.x, size.y, size.z};
         std::sort(sorted, sorted + 3);

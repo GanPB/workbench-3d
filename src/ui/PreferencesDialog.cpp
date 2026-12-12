@@ -144,6 +144,32 @@ PreferencesDialog::PreferencesDialog(const Settings& current, QWidget* parent)
     zoom_->setObjectName(QStringLiteral("zoomSpeed"));
     cameraForm->addRow(tr("Zoom (wheel)"), zoom_);
 
+    // Direction is separate from speed: some pointers and touchpads feel
+    // backwards, and swapping only the sense of a gesture leaves its rate alone.
+    // All three start off, so the view behaves as it always has.
+    auto* directionBox = new QGroupBox(tr("Direction"), cameraTab);
+    auto* directionLayout = new QVBoxLayout(directionBox);
+    invertOrbit_ = new QCheckBox(tr("Invert orbit (middle-drag)"), directionBox);
+    invertOrbit_->setChecked(current.invertOrbit);
+    invertOrbit_->setObjectName(QStringLiteral("invertOrbit"));
+    invertOrbit_->setToolTip(tr("Turns the view the other way while the middle mouse button "
+                                "is dragged."));
+    directionLayout->addWidget(invertOrbit_);
+
+    invertPan_ = new QCheckBox(tr("Invert pan (Shift + middle-drag)"), directionBox);
+    invertPan_->setChecked(current.invertPan);
+    invertPan_->setObjectName(QStringLiteral("invertPan"));
+    invertPan_->setToolTip(tr("Slides the view the other way while the middle mouse button is "
+                              "dragged with Shift."));
+    directionLayout->addWidget(invertPan_);
+
+    invertZoom_ = new QCheckBox(tr("Invert zoom (wheel)"), directionBox);
+    invertZoom_->setChecked(current.invertZoom);
+    invertZoom_->setObjectName(QStringLiteral("invertZoom"));
+    invertZoom_->setToolTip(tr("A wheel notch toward the screen draws back instead of moving "
+                               "in."));
+    directionLayout->addWidget(invertZoom_);
+
     // The device the wheel gestures come from: a touchpad reports a smooth
     // stream of pixels rather than notches, so the same scroll would move the
     // view far more. The choice only changes how a gesture is read.
@@ -210,6 +236,7 @@ PreferencesDialog::PreferencesDialog(const Settings& current, QWidget* parent)
         cameraTab);
     cameraNote->setWordWrap(true);
     cameraLayout->addWidget(cameraBox);
+    cameraLayout->addWidget(directionBox);
     cameraLayout->addWidget(pointerBox);
     cameraLayout->addWidget(drawingBox);
     cameraLayout->addWidget(cameraNote);
@@ -436,6 +463,9 @@ void PreferencesDialog::restoreDefaults()
     orbit_->setValue(Camera::kDefaultOrbitDegreesPerPixel);
     pan_->setValue(Camera::kDefaultPanSpeed);
     zoom_->setValue(Camera::kDefaultZoomSpeed);
+    if (invertOrbit_) invertOrbit_->setChecked(false);
+    if (invertPan_) invertPan_->setChecked(false);
+    if (invertZoom_) invertZoom_->setChecked(false);
     xray_->setChecked(false);
     referenceLines_->setChecked(false);
     cursorDot_->setChecked(false);
@@ -469,6 +499,9 @@ PreferencesDialog::Settings PreferencesDialog::settings() const
     chosen.orbitDegreesPerPixel = orbit_->value();
     chosen.panSpeed = pan_->value();
     chosen.zoomSpeed = zoom_->value();
+    chosen.invertOrbit = invertOrbit_ && invertOrbit_->isChecked();
+    chosen.invertPan = invertPan_ && invertPan_->isChecked();
+    chosen.invertZoom = invertZoom_ && invertZoom_->isChecked();
     chosen.xray = xray_->isChecked();
     chosen.referenceLines = referenceLines_->isChecked();
     chosen.cursorDot = cursorDot_->isChecked();
