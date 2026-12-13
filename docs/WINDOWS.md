@@ -123,6 +123,13 @@ to Linux. That still verifies the kernel, tools, inference, units, the language 
 and the file format on Windows. Add the hidden-window path only if a render check on Windows is
 wanted for its own sake.
 
+The shell checks themselves (`ui_test`, `screenshot_check`,
+`screenshot_check_2x`) run under the same offscreen platform. The Windows test
+job also sets `QT_QPA_PLATFORMTHEME=none`: QApplication still creates Qt's
+Windows platform theme under offscreen, and that theme has hung headless runs.
+The shell checks need no theme. If a local Windows `ctest` hangs, export the
+same variable before running.
+
 **Shell screenshots are compared per platform.** `screenshot_check` looks for
 `tests/screenshots/<name>-<platform>.png`, because a golden is a raster of the fonts the render used:
 glyph shapes, hinting and widths differ between Windows and Linux, so a cross-platform comparison

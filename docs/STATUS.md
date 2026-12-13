@@ -2,6 +2,45 @@
 
 Living handoff file. **Update this at the end of every work session.**
 
+## Session 306 — the Windows check still hangs, and the platform theme behind it
+
+**Reported.** The Windows job is still the only red check. Run `49162979550`
+(commit `844a387`, the latest on `origin`) shows `windows` failed in 33m 23s. Its
+Test step ran 21:01:45–21:31:51 — 1806 s, exactly three 600 s ctest timeouts — and
+the three shell checks (`ui_test`, `screenshot_check`, `screenshot_check_2x`) are the
+ones that hit them. The other jobs, including `installer` and `sanitizers`, are green.
+Locally the same tree passes 11/11.
+
+**What the metadata shows.** The job log itself needs repository admin to read; the
+anonymous API gives the step list and a 7.22 KB `windows-test-log` artifact whose
+contents need a login. The durations are enough to see the shape: three GUI checks,
+each killed at the CMake `TIMEOUT` (600 at that commit), with the non-GUI tests
+passing. The three GUI checks are exactly the ones that construct a `QApplication`
+and run under `QT_QPA_PLATFORM=offscreen`.
+
+**The likely cause.** The Windows offscreen plugin is raster-only, but QApplication
+still creates Qt's Windows platform theme under it. That theme has hung headless
+Qt 6.8 test runs before, and this job pins Qt 6.8.0. The shell checks need neither
+a platform theme nor a real window. The fix suppresses the theme for the Windows
+test step and keeps the per-test cap at 180 s; the `TIMEOUT` property outranks
+`ctest --timeout`, which is why the cap lives in `CMakeLists.txt`.
+
+**What changed.** `.github/workflows/ci.yml`: the Windows Test step now sets
+`QT_QPA_PLATFORM=offscreen` and `QT_QPA_PLATFORMTHEME=none`. The 180 s cap is the
+local `b04aecf` change (not yet on `origin`). `docs/WINDOWS.md` records the setting.
+
+**Verified here.** A clean build and all 11 checks pass with
+`QT_QPA_PLATFORMTHEME=none` on Qt 6.12.1 and on a separate Qt 6.8.0 build; the
+workflow parses as YAML; `git diff --check` is clean. Nothing was run on Windows.
+
+**Limits.** The Windows run is the confirmation and is not available here. If the
+job still hangs, the trace's last `ui_test:`/`screenshot_check:` line names the
+check and the 180 s cap keeps the job to about nine minutes instead of thirty.
+The diagnosis rests on job metadata, the workflow, Qt's platform-theme behaviour,
+and local runs — not on the unread log.
+
+**Where.** `.github/workflows/ci.yml`, `docs/WINDOWS.md`, `docs/STATUS.md`.
+
 ## Session 305 — space out Camera speed rows
 
 **Asked.** The Orbit, Pan and Zoom options in Preferences → Camera → Speed looked crowded.

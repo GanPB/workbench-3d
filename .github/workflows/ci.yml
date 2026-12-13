@@ -87,10 +87,18 @@ jobs:
       # produces no output at all otherwise and the job then says only that it
       # timed out. The log is both streamed and kept: Tee-Object writes it beside
       # this step, which is where the artifact below looks for it.
+      # The Windows offscreen plugin is raster-only, but QApplication still creates
+      # Qt's Windows platform theme under it. That theme has hung headless test
+      # runs, and the shell checks need neither a theme nor a real window. The
+      # per-test TIMEOUT in CMakeLists.txt outranks ctest's --timeout, so the
+      # cap has to be there for a hang to fail in three minutes per check.
       - name: Test
         env:
           WB_TEST_TRACE: "1"
+          QT_QPA_PLATFORM: "offscreen"
+          QT_QPA_PLATFORMTHEME: "none"
         run: |
+          echo "Qt test environment: QT_QPA_PLATFORM=$QT_QPA_PLATFORM QT_QPA_PLATFORMTHEME=$QT_QPA_PLATFORMTHEME"
           ctest --test-dir build --output-on-failure -E render_smoke -V --timeout 180 2>&1 | Tee-Object -FilePath test.log
           $code = $LASTEXITCODE
           exit $code
