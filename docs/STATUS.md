@@ -2,6 +2,36 @@
 
 Living handoff file. **Update this at the end of every work session.**
 
+## Session 305 — space out Camera speed rows
+
+**Asked.** The Orbit, Pan and Zoom options in Preferences → Camera → Speed looked crowded.
+
+**What changed.** Increased the form's vertical spacing to 10 px so each control has a clearer
+gap from the next.
+
+**Verified.** Build clean; both screenshot checks pass; `git diff --check` is clean.
+
+**Where.** `src/ui/PreferencesDialog.cpp`.
+
+## Session 304 — keep Camera speed values vertically readable
+
+**Reported.** The number text in the three Preferences → Camera → Speed fields could be cut off
+vertically, with the lower part of the digits missing on some platform style and DPI combinations.
+
+**What changed.** `makeSpeedBox` now gives each speed field a minimum height based on its font
+metrics and the style's frame width, leaving room below the text while keeping the native step
+arrows. The UI regression check covers all three fields — orbit, pan and zoom — for sufficient
+width, height and formatted text.
+
+**Verified.** Build clean; `camera_test`, `kernel_test`, `tools_test`, `io_test`, `language_test`,
+`units_test`, `perf_test`, `ui_test`, `screenshot_check` and `screenshot_check_2x` pass; the updated
+Camera screenshot shows all three values and arrows intact; `git diff --check` is clean.
+
+**Limit.** `render_smoke` could not create its GL context because this session has no display
+server. The other ten checks do not require that display-backed GL context.
+
+**Where.** `src/ui/PreferencesDialog.cpp`, `tests/ui_test.cpp`.
+
 ## Session 303 — a corrupt Ninja cache, and two stale binaries
 
 **Reported.** The dark-theme mark and the Camera field fixes were not visible after building, and

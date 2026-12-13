@@ -536,21 +536,33 @@ int main(int argc, char** argv)
           "the tool card's hover sits above the quiet hover and below the chosen tool");
     {
         PreferencesDialog darkTheme(PreferencesDialog::Settings{}, &window);
-        auto* speed = darkTheme.findChild<QDoubleSpinBox*>(QStringLiteral("orbitSpeed"));
-        if (speed) {
+        for (const QString& objectName : {QStringLiteral("orbitSpeed"),
+                                           QStringLiteral("panSpeed"),
+                                           QStringLiteral("zoomSpeed")}) {
+            auto* speed = darkTheme.findChild<QDoubleSpinBox*>(objectName);
+            check(speed != nullptr, "Camera offers each speed field");
+            if (!speed) continue;
+
             // The field shows two decimals and a unit, and its step arrows take
             // their own share: a Windows-style form left it at the size hint, which
-            // clipped the value.
+            // clipped the value. Its text also needs room below the baseline;
+            // platform size hints have been too short for that at some DPI levels.
             const int enoughForTheText =
                 speed->fontMetrics().horizontalAdvance(speed->text()) + 30;
             check(speed->minimumWidth() >= enoughForTheText,
                   "a camera speed field is wide enough for its own value");
+            const int enoughHeight = speed->fontMetrics().height() + 2;
+            check(speed->minimumHeight() >= enoughHeight,
+                  "a camera speed field is tall enough for its value");
             check(speed->text() ==
-                      QStringLiteral("%1 deg/px").arg(speed->value(), 0, 'f', 2),
+                      QStringLiteral("%1%2")
+                          .arg(speed->value(), 0, 'f', 2)
+                          .arg(objectName == QStringLiteral("orbitSpeed")
+                                   ? QStringLiteral(" deg/px")
+                                   : QStringLiteral("x")),
                   "a camera speed field shows its decimals and unit");
         }
-        check(speed != nullptr, "Camera offers the orbit speed field");
-        if (speed)
+        if (auto* speed = darkTheme.findChild<QDoubleSpinBox*>(QStringLiteral("orbitSpeed")))
             check(speed->palette().color(QPalette::Base).lightness() < 100,
                   "the dark theme reaches a field the stylesheet does not draw");
         auto* combo = darkTheme.findChild<QComboBox*>(QStringLiteral("uiTheme"));

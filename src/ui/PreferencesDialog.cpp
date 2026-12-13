@@ -16,6 +16,7 @@
 #include <QLabel>
 #include <QListWidget>
 #include <QPushButton>
+#include <QStyle>
 #include <QSpinBox>
 #include <QStackedWidget>
 #include <QTableWidget>
@@ -46,6 +47,12 @@ QDoubleSpinBox* makeSpeedBox(QWidget* parent, double value, double minimum, doub
     const QFontMetrics metrics(box->fontMetrics());
     box->setMinimumWidth(
         qMax(160, metrics.horizontalAdvance(QStringLiteral("00.00") + suffix) + 56));
+    // Some platform styles report a height that is just enough for the frame,
+    // leaving the lower part of the digits clipped once the dialog stylesheet
+    // supplies the field's text colour. Keep the text clear of both borders;
+    // the style still owns the arrows and their exact placement.
+    const int frame = box->style()->pixelMetric(QStyle::PM_DefaultFrameWidth, nullptr, box);
+    box->setMinimumHeight(metrics.height() + 2 * frame + 6);
     box->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
     return box;
 }
@@ -137,6 +144,7 @@ PreferencesDialog::PreferencesDialog(const Settings& current, QWidget* parent)
     // row instead, so the whole number is readable.
     cameraForm->setFieldGrowthPolicy(QFormLayout::AllNonFixedFieldsGrow);
     cameraForm->setLabelAlignment(Qt::AlignLeft | Qt::AlignVCenter);
+    cameraForm->setVerticalSpacing(10);
 
     orbit_ = makeSpeedBox(
         cameraBox, current.orbitDegreesPerPixel, 0.05, 1.50, 0.05, tr(" deg/px"),
