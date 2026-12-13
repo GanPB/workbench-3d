@@ -2,6 +2,86 @@
 
 Living handoff file. **Update this at the end of every work session.**
 
+## Session 291 — the grain row checked, and the joint work committed
+
+**Asked.** Commit the session, and check a report that the Materials card's Grain option stays on Auto.
+
+**Checked.** The row is driven by `Document::grainForFace` for each selected grouped face, mapped back
+to one of the four choices, and the shell writes the chosen axis to every group or component the
+selection touches. `ui_test` now also checks that choosing Along Y still reads Along Y after the card
+is refreshed from the document, and that Auto still clears it. The component path and a material change
+in between were probed too. No path was found that resets the row to Auto while the selection stays on
+a grouped face: the plain card, a visible card and a component all keep the chosen axis.
+
+**Not reproduced.** A synthetic mouse click on the combo's popup list moves the list's current row but
+does not commit the combo. The same synthetic click fails for an ordinary `QComboBox` with no
+application code, so that probe does not evidence a UI fault. The real popup was not driven on a
+display.
+
+**Committed.** The session 290 joint fixes and their regression tests, plus the grain-row checks above.
+Build clean; all eleven checks pass with `DISPLAY=:1`; `git diff --check` clean.
+
+## Session 290 — joints on a Ctrl-extruded volume, including at its open rim
+
+**Reported.** A 40 x 40 x 1000 mm board, a line splitting one side into a 40 x 40 mm square, that
+square pushed out with Ctrl into an L foot; the dado preset on the new section was refused with
+"Joint: refused - the new faces could not be joined to the board". The same sequence without Ctrl
+worked.
+
+**Cause.** A Ctrl push stands a separate volume on the face, built on a private copy of the face's
+rim, so the volume's base edges lie exactly on the board's edges without being welded to them. The
+foot's wall faces therefore carry an unwelded rim. At the middle of a 40 x 40 wall the nearest-edge
+rule hit a four-way tie and picked that rim, so the through dado's footprint ran to it. Splitting
+the face along that footprint first failed in `Mesh::splitFaceByPolygon`: rebuilding the kept cells
+welded their boundary points by position, which handed the foot's rim the board's coincident
+vertices, and a cell then claimed an edge the board's face already owned. `cutJoint` reported the
+failure as `RebuildFailed`. The same rim stopped the presets that reach it: `Mesh::extrudeFaceOpen`
+required every footprint boundary to have a neighbouring face, so a rabbet or half lap (which span
+the whole reference edge), a dado hovered near the rim (whose width clamps against it) and a cut
+covering the whole face were refused as well.
+
+**Fix.** Three parts:
+
+- `splitFaceByPolygon` now keeps the identity of the face's own boundary vertices through the split,
+  reusing them for the rebuilt cells and welding only points that are new to the face. Splitting a
+detached volume's wall no longer re-welds it to the face below.
+- `JointTool::footprint` prefers a reference edge whose near and far boundaries both have a
+  neighbouring face when the hovered face has an open edge. On the foot's wall this moves the dado
+  off the unwelded rim and onto the two edges stitched to the foot's other walls. A closed face has
+  no open edge, so the nearest-edge behaviour there is unchanged; a lone sheet with no stitched pair
+  still falls back to the nearest edge as before.
+- `Mesh::extrudeFaceOpen` now treats an edge with no neighbouring face as an open side of the cut:
+  no wall stands on it and there is no neighbour face to trim. Its floor edge stays open, matching
+  the volume's existing open base. The cut still needs at least one standing wall, so a joint that
+  covers the whole face is refused instead of replacing the face with a shell.
+
+**Verified.** Build clean, `git diff --check` clean. All eleven checks pass with `DISPLAY=:1`.
+New `tools_test` cases:
+
+- `jointCutsADadoOnACtrlExtrudedFoot` builds the reported sequence (twelve faces), then for each of
+  the foot's four side faces rebuilds the scene, hovers the face middle, checks the dado previews,
+  cuts it, validates the mesh and checks the removed volume is 40 x 12 x 8 mm.
+- `jointsOnACtrlExtrudedFootOpenAtTheRim` covers a rabbet (40 x 12 x 12 mm), a half lap
+  (40 x 20 x 25 mm), a dado hovered 2 mm from the rim (40 x 12 x 8 mm), a second volume stacked on
+  the first, and full-width dado and rabbet requests that must refuse and leave the model
+  untouched.
+
+An audit of every preset on every wall and cap of a single and a stacked volume found these were
+the remaining failures; before the changes the rabbet, half lap, near-rim dado and stacked cases
+all refused.
+
+**Limits.** A joint sized to cover the whole face is still refused ("the cut cannot open along that
+edge"): with no wall left there is nothing to stitch, and moving the face is Push/Pull's job rather
+than a joint. The far boundary for the reference-edge preference is found with a ray from the
+edge's middle, exact for the rectangular walls here but a heuristic on a strongly concave face. A
+reference edge turned deliberately onto the unwelded rim with the arrow keys is still obeyed and
+can still refuse. A volume stacked on another has an open base, so its signed volume is not the
+volume it encloses; the stacked checks cover the cut and mesh validity, not a removed-volume
+figure. Nothing was judged on a display; the checks are geometric.
+
+**Where.** `src/kernel/mesh.cpp` (`splitFaceByPolygon`, `extrudeFaceOpen`), `src/tools/tools.cpp`
+(`JointTool::footprint`), `tests/tools_test.cpp`.
+
 ## Session 289 — the box preview shaded, three numbers after the commit, and a look at it
 
 **Asked.** The three follow-ups from session 288: shade the box preview so it reads as a volume,

@@ -5629,6 +5629,74 @@ std::vector<Vec3> JointTool::footprint(int face, const Vec3& point,
         return glm::dvec2(-d.y, d.x) / length * windingSign;
     };
 
+    // A volume standing on another face keeps a private copy of the rim it
+    // rests on, so that rim's edge has no neighbour: a joint run to it asks the
+    // kernel to open the cut into a piece's face without stitching the two, and
+    // the footprint cannot be split. Prefer a nearby edge whose cut stays
+    // between boundaries that do have a neighbour. On a closed face every edge
+    // qualifies, so the nearest one is unchanged; on a sheet with no such edge
+    // the nearest is used as before.
+    const auto edgeIsOpen = [&](std::size_t i) {
+        const int a = loop[i];
+        const int b = loop[(i + 1) % points.size()];
+        for (int h = 0; h < mesh.halfEdgeCount(); ++h) {
+            const HalfEdge& half = mesh.halfEdges()[h];
+            if (half.next < 0) continue;
+            const int from = half.origin;
+            const int to = mesh.halfEdges()[half.next].origin;
+            if ((from == a && to == b) || (from == b && to == a)) return half.twin < 0;
+        }
+        return false;
+    };
+    // The boundary a ray from the edge's middle meets going inward.
+    const auto farEdge = [&](std::size_t i) {
+        const glm::dvec2 from = (points[i] + points[(i + 1) % points.size()]) * 0.5;
+        const glm::dvec2 dir = edgeInward(i);
+        std::size_t hit = points.size();
+        double nearest = std::numeric_limits<double>::infinity();
+        for (std::size_t j = 0; j < points.size(); ++j) {
+            const glm::dvec2 a = points[j];
+            const glm::dvec2 e = points[(j + 1) % points.size()] - a;
+            const double denominator = dir.x * e.y - dir.y * e.x;
+            if (std::abs(denominator) <= 1e-18) continue;
+            const glm::dvec2 w = a - from;
+            const double reach = (w.x * e.y - w.y * e.x) / denominator;
+            const double segmentParam = (w.x * dir.y - w.y * dir.x) / denominator;
+            if (reach > kGeometryEpsilon && segmentParam >= -1e-9 &&
+                segmentParam <= 1.0 + 1e-9 && reach < nearest) {
+                nearest = reach;
+                hit = j;
+            }
+        }
+        return hit;
+    };
+    bool openFace = false;
+    for (std::size_t i = 0; i < points.size() && !openFace; ++i) openFace = edgeIsOpen(i);
+    if (openFace) {
+        const auto distanceTo = [&](std::size_t i) {
+            const glm::dvec2 a = points[i];
+            const glm::dvec2 ab = points[(i + 1) % points.size()] - a;
+            const double length2 = glm::dot(ab, ab);
+            const double t = length2 <= 1e-18
+                                 ? 0.0
+                                 : std::clamp(glm::dot(cursor - a, ab) / length2, 0.0, 1.0);
+            return glm::length(cursor - (a + ab * t));
+        };
+        std::size_t safeEdge = points.size();
+        double safeBest = std::numeric_limits<double>::infinity();
+        for (std::size_t i = 0; i < points.size(); ++i) {
+            if (edgeIsOpen(i)) continue;
+            const std::size_t far = farEdge(i);
+            if (far >= points.size() || edgeIsOpen(far)) continue;
+            const double distance = distanceTo(i);
+            if (distance < safeBest) {
+                safeBest = distance;
+                safeEdge = i;
+            }
+        }
+        if (safeEdge < points.size()) edge = safeEdge;
+    }
+
     // A turned direction wins over the nearest edge, and is matched as a
     // direction rather than an index: a cut this tool made rebuilds the loop
     // the index would have pointed into. Of the edges running that way with the

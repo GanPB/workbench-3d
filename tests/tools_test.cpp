@@ -8733,8 +8733,243 @@ void copyAndPasteGeometry()
     check(!document.pasteClipboard(wb::Vec3(1.0, 0.0, 0.0)), "an empty clipboard pastes nothing");
 }
 
+/// A 40 x 40 x 1000 mm board with a 40 x 40 mm square split off one side and
+/// pushed out by 40 mm with Ctrl: a volume standing on the board, built on its
+/// own rim. A through dado on any of the new volume's side faces has to cut
+/// inside that volume instead of running into the rim, which used to make the
+/// footprint fail to split and the tool report that the faces could not be
+/// joined. The same joint without Ctrl is covered by
+/// jointCutsADadoOnAnLShapedBoard.
+void jointCutsADadoOnACtrlExtrudedFoot()
+{
+    const auto build = [](wb::Document& document) {
+        check(document.addFace({wb::Vec3(0.0, 0.0, 0.0), wb::Vec3(0.04, 0.0, 0.0),
+                                wb::Vec3(0.04, 0.04, 0.0), wb::Vec3(0.0, 0.04, 0.0)}),
+              "the Ctrl foot's board base is drawn");
+        check(document.extrudeFace(0, 1.0) >= 0, "the 1 m board is built");
+        check(document.addEdge({0.0, 0.0, 0.04}, {0.04, 0.0, 0.04}),
+              "the front face is split into a 40 x 40 square");
+        int lower = -1;
+        for (int face = 0; face < document.mesh().faceCount(); ++face) {
+            const wb::Vec3 n = document.mesh().faceNormal(face);
+            if (n.y < -0.99 && document.mesh().faceCenter(face).z < 0.04) lower = face;
+        }
+        check(lower >= 0, "the 40 x 40 square is found");
+        check(document.extrudeFace(lower, 0.04, true) >= 0,
+              "Ctrl stands the 40 x 40 x 40 foot on the board");
+    };
+
+    wb::Document reference;
+    build(reference);
+    checkValid(reference, "after the Ctrl-extruded L");
+    check(reference.mesh().faceCount() == 12,
+          "the detached foot brings the board to twelve faces, got " +
+              std::to_string(reference.mesh().faceCount()));
+
+    // The foot's four side faces. Its outer cap already worked; these are the
+    // faces a joint on the new section lands on.
+    int examined = 0;
+    for (int candidate = 0; candidate < reference.mesh().faceCount(); ++candidate) {
+        const wb::Vec3 normal = reference.mesh().faceNormal(candidate);
+        const wb::Vec3 centre = reference.mesh().faceCenter(candidate);
+        if (centre.y > -0.005) continue;  // the board, and the foot's base rim
+        if (std::abs(normal.y) > 0.01) continue;  // the outer cap
+        ++examined;
+
+        wb::Document document;
+        build(document);
+        int face = -1;
+        for (int f = 0; f < document.mesh().faceCount(); ++f) {
+            if (glm::distance(document.mesh().faceCenter(f), centre) < 1e-9 &&
+                glm::distance(document.mesh().faceNormal(f), normal) < 1e-9)
+                face = f;
+        }
+        check(face >= 0, "the foot's side face is found after a rebuild");
+
+        Camera camera = testCamera();
+        camera.setTarget(centre);
+        camera.setDistance(0.3);
+        // Look at the face from its own side, so picking is not edge-on.
+        const double yaw = std::atan2(normal.y, normal.x);
+        const double pitch =
+            std::clamp(std::asin(std::clamp(normal.z, -1.0, 1.0)), -1.45, 1.45);
+        camera.orbit((-0.7853981633974483 - yaw) /
+                         camera.orbitDegreesPerPixel() * Camera::kDegreesPerRadian,
+                     (pitch - 0.5235987755982988) /
+                         camera.orbitDegreesPerPixel() * Camera::kDegreesPerRadian);
+
+        const wb::InferQuery query = queryAt(camera, document, centre, 10.0);
+        wb::JointTool joint(document);
+        joint.setPreset(wb::JointPreset::Dado);
+        joint.hover(query);
+        check(joint.hasFace() && joint.face() == face, "the foot's side face is picked");
+        check(joint.previewLines().size() == 8, "the dado previews on the foot");
+
+        const double before = volume(document);
+        const bool cut = joint.click(query);
+        check(cut, "the dado cuts the Ctrl-extruded foot");
+        checkValid(document, "after a dado on the Ctrl-extruded foot");
+        if (cut) {
+            check(near(before - volume(document), 0.04 * 0.012 * 0.008, 1e-9),
+                  "the dado removes 40 x 12 x 8 mm, got " +
+                      std::to_string(before - volume(document)));
+        }
+    }
+    check(examined == 4, "all four side faces of the foot were cut");
+}
+
+/// The rest of the joint presets on a Ctrl-extruded volume. A rabbet and a half
+/// lap span the whole reference edge, a dado hovered near the unwelded rim is
+/// clamped against it, and a second Ctrl volume stacks on the first. Each cut
+/// has to open out at that rim and still leave a valid mesh. A joint that
+/// covers the whole face has no wall left to stand on and is refused.
+void jointsOnACtrlExtrudedFootOpenAtTheRim()
+{
+    const auto build = [](wb::Document& document) {
+        check(document.addFace({wb::Vec3(0.0, 0.0, 0.0), wb::Vec3(0.04, 0.0, 0.0),
+                                wb::Vec3(0.04, 0.04, 0.0), wb::Vec3(0.0, 0.04, 0.0)}),
+              "the open-foot board base is drawn");
+        check(document.extrudeFace(0, 1.0) >= 0, "the open-foot board is built");
+        check(document.addEdge({0.0, 0.0, 0.04}, {0.04, 0.0, 0.04}),
+              "the open foot's square is split off");
+        int lower = -1;
+        for (int face = 0; face < document.mesh().faceCount(); ++face) {
+            if (document.mesh().faceNormal(face).y < -0.99 &&
+                document.mesh().faceCenter(face).z < 0.04)
+                lower = face;
+        }
+        check(lower >= 0, "the open foot's square is found");
+        check(document.extrudeFace(lower, 0.04, true) >= 0,
+              "Ctrl stands the open foot on the board");
+    };
+    const auto buildDouble = [&build](wb::Document& document) {
+        build(document);
+        int cap = -1;
+        for (int face = 0; face < document.mesh().faceCount(); ++face) {
+            if (document.mesh().faceNormal(face).y < -0.99 &&
+                document.mesh().faceCenter(face).y < -0.03)
+                cap = face;
+        }
+        check(cap >= 0, "the first foot's outer cap is found");
+        check(document.extrudeFace(cap, 0.04, true) >= 0,
+              "Ctrl stacks a second volume on the first");
+    };
+    const auto faceMatching = [](const wb::Document& document, const wb::Vec3& centre,
+                                 const wb::Vec3& normal) {
+        for (int face = 0; face < document.mesh().faceCount(); ++face) {
+            if (glm::distance(document.mesh().faceCenter(face), centre) < 1e-9 &&
+                glm::distance(document.mesh().faceNormal(face), normal) < 1e-9)
+                return face;
+        }
+        return -1;
+    };
+    const auto cameraFor = [](const wb::Vec3& centre, const wb::Vec3& normal) {
+        Camera camera = testCamera();
+        camera.setTarget(centre);
+        camera.setDistance(0.3);
+        const double yaw = std::atan2(normal.y, normal.x);
+        const double pitch =
+            std::clamp(std::asin(std::clamp(normal.z, -1.0, 1.0)), -1.45, 1.45);
+        camera.orbit((-0.7853981633974483 - yaw) / camera.orbitDegreesPerPixel() *
+                         Camera::kDegreesPerRadian,
+                     (pitch - 0.5235987755982988) / camera.orbitDegreesPerPixel() *
+                         Camera::kDegreesPerRadian);
+        return camera;
+    };
+    const auto attempt = [&](const std::string& what, bool stacked, const wb::Vec3& centre,
+                             const wb::Vec3& normal, const wb::Vec3& cursor,
+                             wb::JointPreset preset, double width, double depth,
+                             bool expectCut, double removed) {
+        wb::Document document;
+        if (stacked) buildDouble(document); else build(document);
+        const int face = faceMatching(document, centre, normal);
+        check(face >= 0, what + ": the face is found");
+        const Camera camera = cameraFor(centre, normal);
+        wb::JointTool joint(document);
+        joint.setPreset(preset);
+        if (width > 0.0) joint.previewDimensions(width, depth);
+        const wb::InferQuery query = queryAt(camera, document, cursor, 10.0);
+        joint.hover(query);
+        check(joint.hasFace() && joint.face() == face, what + ": the face is picked");
+        check(joint.previewLines().size() == 8, what + ": the footprint previews");
+
+        const double before = volume(document);
+        const bool cut = joint.click(query);
+        check(cut == expectCut,
+              what + (expectCut ? ": the joint is cut" : ": the joint is refused"));
+        std::string error;
+        check(document.mesh().validate(&error), what + ": the mesh stays valid: " + error);
+        if (!expectCut) {
+            check(near(volume(document), before, 1e-12), what + ": the model is unchanged");
+        } else if (removed >= 0.0) {
+            // A volume standing on another face keeps its base open, so its
+            // signed volume is not the volume it encloses; the stacked cases
+            // check the cut and the mesh instead.
+            check(near(before - volume(document), removed, 1e-9),
+                  what + ": removes the expected volume, got " +
+                      std::to_string(before - volume(document)));
+        }
+    };
+
+    wb::Document single;
+    build(single);
+    wb::Vec3 centre(0.0);
+    wb::Vec3 normal(0.0);
+    bool haveWall = false;
+    for (int face = 0; face < single.mesh().faceCount() && !haveWall; ++face) {
+        const wb::Vec3 c = single.mesh().faceCenter(face);
+        const wb::Vec3 n = single.mesh().faceNormal(face);
+        if (c.y < -0.005 && std::abs(n.y) < 0.01) {
+            centre = c;
+            normal = n;
+            haveWall = true;
+        }
+    }
+    check(haveWall, "a wall of the Ctrl foot is found");
+
+    attempt("Rabbet on a detached wall", false, centre, normal, centre,
+            wb::JointPreset::Rabbet, -1.0, -1.0, true, 0.04 * 0.012 * 0.012);
+    attempt("Half lap on a detached wall", false, centre, normal, centre,
+            wb::JointPreset::HalfLap, -1.0, -1.0, true, 0.04 * 0.020 * 0.025);
+
+    wb::Vec3 nearRim = centre;
+    nearRim.y = -0.002;
+    attempt("Dado hovered near the detached rim", false, centre, normal, nearRim,
+            wb::JointPreset::Dado, -1.0, -1.0, true, 0.04 * 0.012 * 0.008);
+
+    attempt("Full-width dado on a detached wall", false, centre, normal, centre,
+            wb::JointPreset::Dado, 0.04, 0.008, false, 0.0);
+    attempt("Full-width rabbet on a detached wall", false, centre, normal, centre,
+            wb::JointPreset::Rabbet, 0.04, 0.012, false, 0.0);
+
+    wb::Document twice;
+    buildDouble(twice);
+    wb::Vec3 upperCentre(0.0);
+    wb::Vec3 upperNormal(0.0);
+    bool haveUpperWall = false;
+    for (int face = 0; face < twice.mesh().faceCount() && !haveUpperWall; ++face) {
+        const wb::Vec3 c = twice.mesh().faceCenter(face);
+        const wb::Vec3 n = twice.mesh().faceNormal(face);
+        if (c.y < -0.045 && std::abs(n.y) < 0.01) {
+            upperCentre = c;
+            upperNormal = n;
+            haveUpperWall = true;
+        }
+    }
+    check(haveUpperWall, "a wall of the stacked volume is found");
+    attempt("Dado on the stacked volume", true, upperCentre, upperNormal, upperCentre,
+            wb::JointPreset::Dado, -1.0, -1.0, true, -1.0);
+
+    wb::Vec3 upperNearRim = upperCentre;
+    upperNearRim.y = -0.042;
+    attempt("Dado near the stacked volume's rim", true, upperCentre, upperNormal,
+            upperNearRim, wb::JointPreset::Dado, -1.0, -1.0, true, -1.0);
+}
+
 int main()
 {
+    jointCutsADadoOnACtrlExtrudedFoot();
+    jointsOnACtrlExtrudedFootOpenAtTheRim();
     moveCommitsAtTheCursorsHeight();
     moveSnapsToAnotherCorner();
     selectionBelowTheGroundIsMeasured();

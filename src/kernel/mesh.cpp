@@ -1970,12 +1970,35 @@ int Mesh::splitFaceByPolygon(int face, const std::vector<Vec3>& polygon)
         if (other != face) faceIds.push_back(faces_[other].id);
     }
 
+    // A face's own corners keep their identity through the split. A volume
+    // standing on another face keeps a private copy of the rim it rests on, so
+    // its boundary vertices sit exactly on the face below's vertices. Welding
+    // the rebuilt boundary by position would hand those points the other
+    // solid's vertices, and the cell would then claim an edge that face below
+    // already owns; the rebuild refuses it. Reuse the face's vertices here and
+    // weld only the points that are new to it.
+    std::vector<int> pointVertex(points.size(), -1);
+    for (const std::vector<int>& loop : faceLoops3) {
+        for (int vertex : loop) {
+            const glm::dvec2 projected = project(vertices_[vertex].position);
+            for (std::size_t pi = 0; pi < points.size(); ++pi) {
+                if (glm::distance(points[pi], projected) <= 1e-9) {
+                    pointVertex[pi] = vertex;
+                    break;
+                }
+            }
+        }
+    }
+
     const std::size_t vertexMark = vertices_.size();
     for (std::size_t ci = 0; ci < kept.size(); ++ci) {
         std::vector<int> loop;
         loop.reserve(kept[ci].size());
         for (int index : kept[ci]) {
-            const int vertex = addVertexWelded(unproject(points[static_cast<std::size_t>(index)]));
+            const int vertex = pointVertex[static_cast<std::size_t>(index)] >= 0
+                                   ? pointVertex[static_cast<std::size_t>(index)]
+                                   : addVertexWelded(
+                                         unproject(points[static_cast<std::size_t>(index)]));
             if (loop.empty() || loop.back() != vertex) loop.push_back(vertex);
         }
         while (loop.size() > 1 && loop.front() == loop.back()) loop.pop_back();
@@ -4290,22 +4313,36 @@ int Mesh::extrudeFaceOpen(int face, double distance, const std::vector<int>& ope
     for (int index : openEdges)
         if (index >= 0 && index < count) isOpen[static_cast<std::size_t>(index)] = 1;
 
+    // An edge with no neighbouring face is an open rim, such as the base of a
+    // volume stood on another face. A cut that reaches one opens out there:
+    // nothing stands on that side and there is no neighbour face to trim, so it
+    // is open without joining the trim list below.
+    std::vector<char> borderEdge(static_cast<std::size_t>(count), 0);
+    std::vector<int> trimEdges;
+    trimEdges.reserve(openEdges.size());
+    for (int i = 0; i < count; ++i) {
+        const auto slot = edgeSlots_.find(std::minmax(loop[i], loop[(i + 1) % count]));
+        bool border = slot == edgeSlots_.end();
+        if (!border) {
+            const int halfEdge = slot->second[loop[i] < loop[(i + 1) % count] ? 0 : 1];
+            border = halfEdge < 0 || halfEdges_[halfEdge].twin < 0;
+        }
+        if (border) {
+            borderEdge[static_cast<std::size_t>(i)] = 1;
+            isOpen[static_cast<std::size_t>(i)] = 1;
+        }
+    }
+    for (int index : openEdges) {
+        if (index >= 0 && index < count && !borderEdge[static_cast<std::size_t>(index)])
+            trimEdges.push_back(index);
+    }
+
     // The cut has to leave a wall standing somewhere: a footprint bounded only
     // by open edges is the whole surface, which is an ordinary push (or one
     // through the solid), not a joint.
     int interiorEdges = 0;
     for (int i = 0; i < count; ++i) interiorEdges += isOpen[i] ? 0 : 1;
     if (interiorEdges == 0) return refuse(PushPullRefusal::SweepsIntoNeighbour);
-
-    // Every boundary must be stitched: the cut is a recess whose sides are
-    // already part of the solid, and its floor must stay inside the far side.
-    for (int i = 0; i < count; ++i) {
-        const auto slot = edgeSlots_.find(std::minmax(loop[i], loop[(i + 1) % count]));
-        if (slot == edgeSlots_.end()) return refuse(PushPullRefusal::RecessNeedsFloor);
-        const int halfEdge = slot->second[loop[i] < loop[(i + 1) % count] ? 0 : 1];
-        if (halfEdge < 0 || halfEdges_[halfEdge].twin < 0)
-            return refuse(PushPullRefusal::RecessNeedsFloor);
-    }
 
     const Vec3 normal = faces_[face].normal;
     const Vec3 delta = normal * distance;
@@ -4329,7 +4366,7 @@ int Mesh::extrudeFaceOpen(int face, double distance, const std::vector<int>& ope
     // the neighbour's loop runs b -> a, and the rectangle b, b', a', a is removed
     // from it. The notch's own sides stay only where the footprint's neighbouring
     // edge is interior, because there a wall of the cut stands on them.
-    for (int i : openEdges) {
+    for (int i : trimEdges) {
         const int a = loop[static_cast<std::size_t>(i)];
         const int b = loop[static_cast<std::size_t>((i + 1) % count)];
         const auto slot = scratch.edgeSlots_.find(std::minmax(a, b));

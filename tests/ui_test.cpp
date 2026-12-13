@@ -716,11 +716,19 @@ int main(int argc, char** argv)
                 check(grain->currentIndex() == 0, "a fresh group reads as Auto");
 
                 grain->setCurrentIndex(2);  // Along Y
+                check(grain->currentIndex() == 2,
+                      "the grain row keeps the direction it was given");
                 check(std::abs(model.groups()[0].grain.y - 1.0) < 1e-9,
                       "choosing Along Y stores the direction on the group");
                 const std::vector<wb::Vec3> axes = model.faceGrainAxes();
                 check(axes.size() > 0 && axes[0].y > 0.99,
                       "the stored direction reaches the renderer's per-face table");
+
+                // The row reads the direction back from the object, so a refresh
+                // must not put it back on Auto while the group is still selected.
+                finish->setDocument(model);
+                check(grain->currentIndex() == 2,
+                      "the grain row reads Along Y back after a refresh");
 
                 grain->setCurrentIndex(0);
                 check(glm::length(model.groups()[0].grain) < 1e-9,
