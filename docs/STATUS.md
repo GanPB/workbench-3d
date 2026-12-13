@@ -2,6 +2,32 @@
 
 Living handoff file. **Update this at the end of every work session.**
 
+## Session 307 — the shell checks die in the joint readout block, not in the theme
+
+**Reported.** The Windows job is still the only red check. The log for run
+`49162979550` (commit `844a387`) shows all seven headless tests passing and then
+`ui_test`, `screenshot_check` and `screenshot_check_2x` each hitting the 180 s
+timeout after their last check: `ui_test` ends at "the status readout leaves the
+walking mode behind"; both screenshot checks end at "preferences-camera written,
+no windows golden yet". The next code in each test is the joint readout block,
+the first place either test paints with a `QPainter` into a `QImage` rather than
+a widget. The platform-theme hypothesis in Session 306 did not move the hang.
+
+**What changed.** `src/render/JointLabels.cpp` no longer applies a rotated
+painter transform when drawing each label box and its text; the labels are drawn
+upright and the dotted leaders still point at their gaps. The rotated painter was
+the only unusual operation in that block. The Linux golden
+`tests/screenshots/joint-labels-linux.png` was regenerated for the upright labels
+(the old render differed by 2.42% of pixels; the new comparison is 0.00).
+
+**Verified here.** Clean build; all 11 ctest checks pass, including `ui_test`,
+`screenshot_check` and `screenshot_check_2x`; `git diff --check` is clean. The
+Windows run itself is the confirmation and is not available here; the next
+Windows run must show the three shell checks finishing inside 180 s.
+
+**Where.** `src/render/JointLabels.cpp`, `tests/screenshots/joint-labels-linux.png`,
+`docs/STATUS.md`.
+
 ## Session 306 — the Windows check still hangs, and the platform theme behind it
 
 **Reported.** The Windows job is still the only red check. Run `49162979550`

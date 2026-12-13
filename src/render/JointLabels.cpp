@@ -11,7 +11,6 @@ namespace wb {
 namespace {
 
 constexpr double kLeaderPixels = 14.0;
-constexpr double kRadiansToDegrees = 57.2957795130823208768;
 
 }  // namespace
 
@@ -98,11 +97,11 @@ void drawJointPlacementLabels(QPainter& painter, const Camera& camera,
         painter.setBrush(Qt::NoBrush);
         painter.drawLine(edgePoint, nearEdge);
 
-        double angle = std::atan2(unitVector.y(), unitVector.x()) * kRadiansToDegrees;
-        if (angle > 90.0 || angle < -90.0) angle += 180.0;
+        // Keep the readout upright. The leader already points at the gap, and the
+        // headless tests paint this block into an image; a rotated painter
+        // buys nothing there.
         painter.save();
         painter.translate(centre);
-        painter.rotate(angle);
         painter.setPen(QPen(QColor(67, 91, 126, 210), 1.0));
         painter.setBrush(QColor(247, 249, 252, 232));
         painter.drawRoundedRect(box, 4.0, 4.0);
