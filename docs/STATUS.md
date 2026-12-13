@@ -2,6 +2,83 @@
 
 Living handoff file. **Update this at the end of every work session.**
 
+## Session 303 — a corrupt Ninja cache, and two stale binaries
+
+**Reported.** The dark-theme mark and the Camera field fixes were not visible after building, and
+Ninja rebuilt the tree on every invocation instead of reporting that there was nothing to do.
+
+**The builds.** `build/.ninja_log` ended mid-line (`ninja: warning: premature end of file;
+recovering`) and `.ninja_deps` had stale and missing records, so every target looked out of date —
+`stored deps info out of date` for each autogen timestamp and object, and `deps … are missing` for
+several targets. Both files are caches, not inputs: they were moved aside as `*.corrupt`, one full
+rebuild ran (175 steps), and `ninja -n` now reports `no work to do`. A build that always rebuilds is
+worth checking for this before believing a source change did nothing.
+
+**The binaries.** Only `build/workbench` was current. `build-release/workbench` dated from 4 December
+and `build-asan/workbench` from before this session's UI work; neither contained `themedLogoMark`
+(`nm -C … | grep themedLogoMark`). `build-release` has been rebuilt and both now carry it. Nothing
+named `workbench` is on `PATH` and no desktop entry is installed, so the only binaries a launch can
+reach are the three in this tree.
+
+**The logo decision.** The maintainer settled it: the logo is the light-theme drawing in both
+themes. The in-app mark therefore keeps its own black ink and gains the light chip where it would
+otherwise sit on a dark surface (start tile, About). The installed icon artwork was left alone —
+`resources/linux/icons/hicolor/*/workbench.png` measured ink at (0,0,0) — because it is the same
+drawing; on a dark dock it is faint for the same reason the app now needs a chip, and changing it is
+a separate decision about the icon set, not about the theme.
+
+**Verified.** Fresh build of `build` and `build-release`, both clean; all eleven checks pass on the
+rebuilt tree.
+
+## Session 302 — the mark in the dark theme, and the camera fields that were cut
+
+**Reported.** The logo was broken on the dark theme — likely because its white background was
+removed — and the value fields on Preferences → Camera were too small, with the numbers clipped.
+
+**The mark.** Session 300 cut the artwork to ink coverage in the alpha channel, which is right, but
+left the ink black; black line work on a dark surface is invisible. The first attempt recoloured it
+with `uiColors().ink`, which makes it a different drawing in each theme and was rejected: the mark
+now keeps the artwork's own ink everywhere, and the logo looks the same in both themes.
+`wb::logoMark(pixels, ratio)` in `AppStyle` only scales the bundled art and sets the pixel ratio;
+it does not touch a pixel. The two places that showed it against a dark surface carry the light
+theme's chip again — `QLabel#startLogo` (fixed `#f7f9fc` surface, `#d7dfea` outline) and the About
+window's mark (the same chip behind an 84 px copy) — so the drawing is identical in either theme and
+still visible on a dark one. The window icon is the resource as drawn, after the theme, because it no
+longer depends on it. `StartWindow` still keeps no copy of the artwork.
+
+**The fields.** A Windows-style `QFormLayout` leaves each field at its own size hint, and a spin box
+carrying two decimals and a ` deg/px` suffix spends much of that on the step arrows, so the number
+was cut. The Camera page's form now uses `AllNonFixedFieldsGrow`, and `makeSpeedBox` gives every
+speed box a minimum width measured from `00.00` plus its own suffix — measured, not guessed, so it
+holds for the Spanish interface and larger UI fonts too.
+
+**Checks.** `ui_test` now asserts that the dark theme's mark keeps the artwork's own black ink (read
+off its most solid pixels) and that a camera speed field is at least wide enough for its own text. `screenshot_check` writes three new images —
+`preferences-camera`, `start-window-dark` and `about-window-dark` — after every comparison, so a
+dark render cannot disturb the `joint-labels` golden. The dark ones are built by constructing the
+`MainWindow` *before* applying the dark theme: the window re-applies the theme from its stored
+preferences when it is built, which silently undid a dark theme set before it (the first capture came
+out light).
+
+**Verified.** Build clean; all eleven checks pass. The images were looked at, not only measured:
+`preferences-camera.png` shows `0.23 deg/px`, `1.00x` and `1.00x` whole with the arrows intact;
+`start-window-dark.png` and `about-window-dark.png` show the same black chair on a light chip inside
+the dark window, which is the light theme's drawing. Measured too: the dialog background is luminance
+33.5 while the chip reads 248.7, and the darkest mark pixel is 0.0 — black line work on a light
+surface, exactly as in the light theme. The `joint-labels` golden reports mean difference 1.49
+(1.83% moved) — inside its tolerance, and identical on a binary built before these edits, so that
+drift predates them.
+
+**Limits.** The mark was judged from offscreen `QWidget::grab()` renders, not on a real dark desktop,
+and the application/taskbar icon is drawn by the platform, so its colour is proven only through
+`themedLogoMark` and not seen in any capture. The Camera fields were checked in English; the Spanish
+labels are longer, which the measured floor should absorb but was not rendered. The Windows run of
+commit `844a387` had not been read when this entry was written: the anonymous GitHub API hit its
+rate limit, so the next session should read that job's `Test` step for the Windows diagnosis.
+
+**Where.** `src/ui/AppStyle.{h,cpp}`, `src/ui/StartWindow.{h,cpp}`, `src/ui/MainWindow.cpp`,
+`src/ui/PreferencesDialog.cpp`, `src/main.cpp`, `tests/ui_test.cpp`, `tests/screenshot_check.cpp`.
+
 ## Session 301 — the Windows check hangs, and the log that could not say where
 
 **Reported.** The Windows job is the only red check, so no release can be published. Its Test step
@@ -24,9 +101,12 @@ same way with the cap in place. The other jobs, including `sanitizers`, are gree
   the workspace root, so `test.log` landed beside `build/`, while the upload step asked for
   `build/test.log` and only warned that it was missing.
 
-**What changed.** The Windows Test step now runs `ctest -V` with `--timeout 180`, so each check's
-output is streamed as it runs and a red job costs about nine minutes instead of thirty; the same
-run is teed to `test.log` beside the step, which is the path the artifact uploads. `WB_TEST_TRACE=1`
+**What changed.** The Windows Test step now runs `ctest -V`, so each check's output is streamed as
+it runs; the same run is teed to `test.log` beside the step, which is the path the artifact uploads.
+The per-test cap moved from 600 to 180 seconds in `CMakeLists.txt`, where the `TIMEOUT` property
+outranks `ctest --timeout`: passing that flag while the property said 600 changed nothing, and the
+first run of `844a387` still spent thirty minutes — twenty-two of them with two checks already
+timed out — before that was noticed. `WB_TEST_TRACE=1`
 (preferences are not needed for it) makes `ui_test` and `screenshot_check` print `ok - <what>` for
 every check that completes, not only the failures. Both tests now set stdout unbuffered first thing,
 so a process killed mid-check keeps the line that was already printed. Each test's last line is still

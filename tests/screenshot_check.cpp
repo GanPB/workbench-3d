@@ -17,11 +17,14 @@
 #include <QColor>
 #include <QDialog>
 #include <QDir>
+#include <QDoubleSpinBox>
 #include <QImage>
 #include <QLabel>
+#include <QListWidget>
 #include <QPainter>
 #include <QPixmap>
 #include <QSettings>
+#include <QStackedWidget>
 #include <QStandardPaths>
 #include <QTemporaryDir>
 
@@ -31,6 +34,7 @@
 #include "model/document.h"
 #include "render/Camera.h"
 #include "render/JointLabels.h"
+#include "ui/AppStyle.h"
 #include "ui/JointsPanel.h"
 #include "ui/MainWindow.h"
 #include "ui/PreferencesDialog.h"
@@ -226,6 +230,22 @@ int main(int argc, char** argv)
         PreferencesDialog dialog(PreferencesDialog::Settings{}, nullptr);
         dialog.resize(dialog.sizeHint());
         save(QStringLiteral("preferences"), dialog.grab());
+
+        // The Camera page on its own: its three speed fields carry a suffix and a
+        // pair of step arrows, and the numbers were being clipped there. The page
+        // is picked through the field it holds, so reordering the list cannot
+        // silently capture a different one.
+        auto* pages = dialog.findChild<QStackedWidget*>(QStringLiteral("preferencePageStack"));
+        auto* orbit = dialog.findChild<QDoubleSpinBox*>(QStringLiteral("orbitSpeed"));
+        QWidget* cameraPage = orbit;
+        while (cameraPage && cameraPage->parentWidget() != pages)
+            cameraPage = cameraPage->parentWidget();
+        if (pages && cameraPage) {
+            if (auto* list = dialog.findChild<QListWidget*>(QStringLiteral("preferencePages")))
+                list->setCurrentRow(pages->indexOf(cameraPage));
+            dialog.resize(dialog.sizeHint());
+            save(QStringLiteral("preferences-camera"), dialog.grab());
+        }
     }
 
     {
@@ -258,6 +278,32 @@ int main(int argc, char** argv)
                                      width, height);
         painter.end();
         save(QStringLiteral("joint-labels"), QPixmap::fromImage(image));
+    }
+
+    {
+        // The two windows that carry the mark, in the dark theme. The artwork is
+        // black line work on transparency, so it only exists on a dark surface
+        // because it is drawn in the theme's ink; these images are what shows
+        // that. They are written after every comparison above, so a dark render
+        // can never disturb a golden.
+        //
+        // The window comes first: building it applies the theme from the stored
+        // preferences, which is the light one here, and that would undo a dark
+        // theme set before it. Only what is built afterwards reads the dark
+        // colours, and those are exactly the two captures.
+        MainWindow window;
+        applyAppStyle(*qApp, ThemeChoice::Dark);
+        {
+            StartWindow start;
+            start.resize(920, 620);
+            save(QStringLiteral("start-window-dark"), start.grab());
+        }
+        if (QDialog* about = window.createAboutDialog()) {
+            about->adjustSize();
+            save(QStringLiteral("about-window-dark"), about->grab());
+            delete about;
+        }
+        applyAppStyle(*qApp, kDefaultThemeChoice);
     }
 
     if (g_failures == 0) {

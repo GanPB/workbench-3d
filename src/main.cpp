@@ -69,11 +69,6 @@ int main(int argc, char** argv)
     // KDE and GNOME are asked to look up.
     QGuiApplication::setDesktopFileName(QStringLiteral("workbench.desktop"));
 #endif
-    // The mark with no background: an icon is drawn over the desktop's own
-    // surface, so a white square behind it reads as a block rather than a logo.
-    const QIcon appIcon(QStringLiteral(":/docs/images/logo-mark.png"));
-    app.setWindowIcon(appIcon);
-
     // Before any widget exists: Qt asks the translator for a string when the
     // widget is built, so a language installed after this point would only reach
     // widgets built later. Preferences therefore applies a change at next start.
@@ -97,6 +92,13 @@ int main(int argc, char** argv)
                                               .value(QStringLiteral("display/theme"),
                                                      themeKey(kDefaultThemeChoice))
                                               .toString()));
+
+    // The mark with no background: an icon is drawn over the desktop's own
+    // surface, so a white square behind it reads as a block rather than a logo.
+    // It is the artwork as drawn and does not follow the interface theme, the same
+    // way the mark inside the windows does not; the desktop supplies whatever it
+    // puts behind an icon.
+    app.setWindowIcon(QIcon(QStringLiteral(":/docs/images/logo-mark.png")));
 
     QString project = startupProject();
     bool creatingProject = false;

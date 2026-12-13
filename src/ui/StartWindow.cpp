@@ -423,7 +423,11 @@ StartWindow::StartWindow(QWidget* parent)
         "#startWindow { background: @window; color: @ink; }"
         "#startWindow QLabel { color: @ink; }"
         "QLabel#startTitle { color: @ink; font-size: 30px; font-weight: 600; }"
-        "QLabel#startLogo { background: @surface; border: 1px solid @border;"
+        // The tile keeps the light theme's surface in both themes. The mark is
+        // the artwork's own black line work, so it needs a light chip to be seen
+        // at all on a dark window, and with it the logo looks the same either
+        // way; a themed tile would need a themed mark to go with it.
+        "QLabel#startLogo { background: #f7f9fc; border: 1px solid #d7dfea;"
         "  border-radius: 13px; padding: 5px; }"
         "QLabel#startSubtitle { color: @muted; font-size: 14px; }"
         "QLabel#startSection { color: @hint; font-size: 11px; font-weight: 600;"
@@ -458,11 +462,9 @@ StartWindow::StartWindow(QWidget* parent)
     // The bundled mark is already cropped to the figure and drawn on a
     // transparent background, so the tile shows the drawing itself rather than a
     // white square behind it; the tile's own surface is the only background.
-    const QImage logoImage(QStringLiteral(":/docs/images/logo-mark.png"));
-    if (!logoImage.isNull()) {
-        logoMark_ = logoImage;
-        updateLogo();
-    }
+    // updateLogo() draws it in the active theme's ink, because the artwork's own
+    // black would disappear on the dark theme.
+    updateLogo();
     titleRow->addWidget(logo_, 0, Qt::AlignVCenter);
     titleRow->addWidget(title, 0, Qt::AlignVCenter);
     titleRow->addStretch(1);
@@ -653,15 +655,10 @@ void StartWindow::fitHeightToCards(int columns)
 
 void StartWindow::updateLogo()
 {
-    if (!logo_ || logoMark_.isNull()) return;
-    // The tile is 58 logical pixels with a 46 px mark inside it. Rounding the
-    // device size up keeps the mark crisp at 125% and 150% as well as at 200%.
-    const qreal ratio = devicePixelRatioF() > 1.0 ? devicePixelRatioF() : 1.0;
-    const int pixels = qRound(46.0 * ratio);
-    QPixmap pixmap = QPixmap::fromImage(
-        logoMark_.scaled(pixels, pixels, Qt::KeepAspectRatio, Qt::SmoothTransformation));
-    pixmap.setDevicePixelRatio(ratio);
-    logo_->setPixmap(pixmap);
+    if (!logo_) return;
+    // The tile is 58 logical pixels with a 46 px mark inside it.
+    const QPixmap mark = logoMark(46, devicePixelRatioF());
+    if (!mark.isNull()) logo_->setPixmap(mark);
 }
 
 bool StartWindow::event(QEvent* event)

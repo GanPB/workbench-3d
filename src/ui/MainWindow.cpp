@@ -2665,16 +2665,15 @@ QDialog* MainWindow::createAboutDialog()
     auto* mark = new QLabel(dialog);
     mark->setObjectName(QStringLiteral("aboutLogo"));
     mark->setAlignment(Qt::AlignCenter);
-    const QImage image(QStringLiteral(":/docs/images/logo-mark.png"));
-    if (!image.isNull()) {
-        constexpr int kMarkPixels = 84;
-        const qreal ratio = devicePixelRatioF() > 1.0 ? devicePixelRatioF() : 1.0;
-        const int pixels = qRound(kMarkPixels * ratio);
-        QPixmap pixmap = QPixmap::fromImage(
-            image.scaled(pixels, pixels, Qt::KeepAspectRatio, Qt::SmoothTransformation));
-        pixmap.setDevicePixelRatio(ratio);
-        mark->setPixmap(pixmap);
-    }
+    // The mark is the artwork's own black line work, the same in every theme, so
+    // it carries the light theme's surface behind it: identical in either theme
+    // and visible on the dark dialog, where bare black would vanish.
+    mark->setStyleSheet(QStringLiteral(
+        "background: #f7f9fc; border: 1px solid #d7dfea; border-radius: 16px;"));
+    mark->setContentsMargins(10, 10, 10, 10);
+    mark->setFixedSize(106, 106);
+    const QPixmap image = logoMark(84, devicePixelRatioF());
+    if (!image.isNull()) mark->setPixmap(image);
     layout->addWidget(mark, 0, Qt::AlignHCenter);
 
     auto* title = new QLabel(tr("Workbench 3D %1").arg(QStringLiteral(WORKBENCH_VERSION)), dialog);

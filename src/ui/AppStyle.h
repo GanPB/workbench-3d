@@ -2,6 +2,7 @@
 
 #include <QColor>
 #include <QPalette>
+#include <QPixmap>
 #include <QString>
 
 class QApplication;
@@ -82,6 +83,13 @@ const UiColors& uiColors();
 /// running app that follows the system reports the light or dark theme it is
 /// actually drawing.
 Theme appTheme();
+
+/// The Workbench mark from the bundled artwork, `pixels` logical pixels square
+/// (`devicePixelRatio` says how many device pixels that is). It is drawn in the
+/// artwork's own ink and does not take the theme's: the logo looks the same in
+/// every theme, and a place that would show it on a dark surface gives it a light
+/// chip of its own instead (see the start tile and the About window).
+QPixmap logoMark(int pixels, qreal devicePixelRatio);
 
 /// The palette for a theme: the roles a control paints itself with. The
 /// stylesheet cannot reach those parts (a spin box's field and arrows, a check

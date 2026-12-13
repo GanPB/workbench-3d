@@ -38,6 +38,15 @@ QDoubleSpinBox* makeSpeedBox(QWidget* parent, double value, double minimum, doub
     box->setValue(value);
     box->setSuffix(suffix);
     box->setToolTip(tooltip);
+
+    // The field carries two decimals and a suffix, and its step arrows take their
+    // share of the width; without a floor the text itself was clipped. The floor
+    // is measured from the text the box has to show rather than guessed, so it
+    // also holds for the Spanish interface and larger UI fonts.
+    const QFontMetrics metrics(box->fontMetrics());
+    box->setMinimumWidth(
+        qMax(160, metrics.horizontalAdvance(QStringLiteral("00.00") + suffix) + 56));
+    box->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
     return box;
 }
 
@@ -123,6 +132,11 @@ PreferencesDialog::PreferencesDialog(const Settings& current, QWidget* parent)
     auto* cameraLayout = new QVBoxLayout(cameraTab);
     auto* cameraBox = new QGroupBox(tr("Speed"), cameraTab);
     auto* cameraForm = new QFormLayout(cameraBox);
+    // A Windows-style form leaves each field at its own size hint, which squeezed
+    // these three into a column barely wider than the arrows. The fields take the
+    // row instead, so the whole number is readable.
+    cameraForm->setFieldGrowthPolicy(QFormLayout::AllNonFixedFieldsGrow);
+    cameraForm->setLabelAlignment(Qt::AlignLeft | Qt::AlignVCenter);
 
     orbit_ = makeSpeedBox(
         cameraBox, current.orbitDegreesPerPixel, 0.05, 1.50, 0.05, tr(" deg/px"),

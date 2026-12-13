@@ -4,8 +4,10 @@
 #include <QComboBox>
 #include <QEvent>
 #include <QGuiApplication>
+#include <QImage>
 #include <QListView>
 #include <QPair>
+#include <QPixmap>
 #include <QString>
 #include <QStyleHints>
 #include <QVector>
@@ -348,6 +350,22 @@ Theme resolveTheme(ThemeChoice choice)
 const UiColors& uiColors()
 {
     return colorsFor(activeTheme);
+}
+
+QPixmap logoMark(int pixels, qreal devicePixelRatio)
+{
+    const QImage source(QStringLiteral(":/docs/images/logo-mark.png"));
+    if (source.isNull() || pixels <= 0) return {};
+
+    // Round the device size up rather than down, so the mark stays crisp at 125%
+    // and 150% as well as at 200%. Nothing about the pixels is changed here: the
+    // mark is the artwork, in every theme.
+    const qreal ratio = devicePixelRatio > 1.0 ? devicePixelRatio : 1.0;
+    const int side = qMax(1, qRound(pixels * ratio));
+    QPixmap pixmap = QPixmap::fromImage(
+        source.scaled(side, side, Qt::KeepAspectRatio, Qt::SmoothTransformation));
+    pixmap.setDevicePixelRatio(ratio);
+    return pixmap;
 }
 
 Theme appTheme()

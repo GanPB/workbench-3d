@@ -507,6 +507,23 @@ int main(int argc, char** argv)
     applyAppStyle(app, ThemeChoice::Dark);
     check(app.palette().color(QPalette::Base).lightness() < 100,
           "the dark theme gives the application a dark palette");
+    {
+        // The mark is the artwork's own black line work in every theme: the logo
+        // looks the same in the dark interface as in the light one, and the two
+        // places that show it against a dark surface put a light chip behind it
+        // instead of recolouring the drawing.
+        const QImage mark = logoMark(46, 1.0).toImage();
+        check(!mark.isNull(), "the mark is drawn from the bundled artwork");
+        int darkest = 255;
+        for (int y = 0; y < mark.height(); ++y) {
+            for (int x = 0; x < mark.width(); ++x) {
+                const QColor pixel = mark.pixelColor(x, y);
+                if (pixel.alpha() < 200) continue;
+                darkest = std::min(darkest, pixel.lightness());
+            }
+        }
+        check(darkest < 90, "the dark theme keeps the mark's own black ink");
+    }
     check(uiColors().surface.lightness() < 100, "the dark theme's colour table is dark");
     check(uiColors().faint.lightness() > 100,
           "disabled ink is lifted so it can still be read on a dark surface");
@@ -520,6 +537,18 @@ int main(int argc, char** argv)
     {
         PreferencesDialog darkTheme(PreferencesDialog::Settings{}, &window);
         auto* speed = darkTheme.findChild<QDoubleSpinBox*>(QStringLiteral("orbitSpeed"));
+        if (speed) {
+            // The field shows two decimals and a unit, and its step arrows take
+            // their own share: a Windows-style form left it at the size hint, which
+            // clipped the value.
+            const int enoughForTheText =
+                speed->fontMetrics().horizontalAdvance(speed->text()) + 30;
+            check(speed->minimumWidth() >= enoughForTheText,
+                  "a camera speed field is wide enough for its own value");
+            check(speed->text() ==
+                      QStringLiteral("%1 deg/px").arg(speed->value(), 0, 'f', 2),
+                  "a camera speed field shows its decimals and unit");
+        }
         check(speed != nullptr, "Camera offers the orbit speed field");
         if (speed)
             check(speed->palette().color(QPalette::Base).lightness() < 100,
