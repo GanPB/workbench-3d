@@ -2,6 +2,50 @@
 
 Living handoff file. **Update this at the end of every work session.**
 
+## Session 301 — the Windows check hangs, and the log that could not say where
+
+**Reported.** The Windows job is the only red check, so no release can be published. Its Test step
+reports `ui_test`, `screenshot_check` and `screenshot_check_2x` as `***Timeout 600.02 sec`; every
+other check passes on the runner. Local Debug and sanitizer suites are 11/11.
+
+**What the run history says.** The hang is not new and not the screenshot golden. Run 94
+(`38e3aa3`, the first red Windows run) spent 75 minutes in that step — three 25-minute CTest
+defaults, one per GUI check — before the per-test cap existed, so the three shell checks were already
+hanging then. The golden comparison was a plausible red for `screenshot_check` alone and could not
+explain `ui_test`, and goldens have been per-platform since `7da0fad`. Run 103 (`b4dbc76`) fails the
+same way with the cap in place. The other jobs, including `sanitizers`, are green.
+
+**Why the log said nothing.** Two faults in the harness, not in the shell:
+
+- `ui_test` and `screenshot_check` print only their failures, so a check that hangs produces no
+  output at all. CTest prints nothing from a test it has killed either, so even the checks that do
+  print were invisible.
+- The log the previous session added never reached an artifact: `ctest --test-dir build` is run from
+  the workspace root, so `test.log` landed beside `build/`, while the upload step asked for
+  `build/test.log` and only warned that it was missing.
+
+**What changed.** The Windows Test step now runs `ctest -V` with `--timeout 180`, so each check's
+output is streamed as it runs and a red job costs about nine minutes instead of thirty; the same
+run is teed to `test.log` beside the step, which is the path the artifact uploads. `WB_TEST_TRACE=1`
+(preferences are not needed for it) makes `ui_test` and `screenshot_check` print `ok - <what>` for
+every check that completes, not only the failures. Both tests now set stdout unbuffered first thing,
+so a process killed mid-check keeps the line that was already printed. Each test's last line is still
+`all checks passed`, which distinguishes "stopped inside a check" from "finished and hung on the way
+out".
+
+**Verified here.** Build clean. All eleven checks pass under `DISPLAY=:1`, including both screenshot
+runs. With `WB_TEST_TRACE=1` the two shell checks print their checks in order and end with
+`all checks passed`; without it their output is unchanged (quiet on success). The workflow edit is
+syntax-checked by reading it only.
+
+**Limits.** Nothing here ran on Windows, and the cause of the hang is still unknown: this session
+fixed the diagnostics, not the fault. The hang now points at `MainWindow` construction, one of the
+checks in the middle of the shell tests, or Qt's teardown — the uploaded Windows screenshot set
+(341 KB against 289 KB for the complete 1x set here) hints the renders finished, but that is an
+inference from a compressed artifact size, not a measurement. Whether the two-fault theory above is
+complete also depends on the next run: if `-V` shows the checks finishing, the fault is in teardown
+and the next session should look there rather than at the window's construction.
+
 ## Session 300 — release polish, and the Windows check's screenshots
 
 **Asked.** Six changes before a public release, and a Windows CI job that has been failing:

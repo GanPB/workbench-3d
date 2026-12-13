@@ -53,8 +53,15 @@ namespace {
 
 int failures = 0;
 
+/// Set WB_TEST_TRACE=1 to have every check named as it completes, not only the
+/// ones that fail. A check that hangs -- as the shell checks did on the Windows
+/// runner -- prints nothing at all otherwise, so the log cannot say which one.
+/// The Windows job sets it; a normal run stays quiet.
+bool tracing = false;
+
 void check(bool condition, const char* what)
 {
+    if (tracing) std::printf("ui_test: ok - %s\n", what);
     if (condition) return;
     std::printf("ui_test: FAILED %s\n", what);
     ++failures;
@@ -67,6 +74,11 @@ void check(bool condition, const char* what)
 /// needs no display — and it is the only check that runs the shell's own wiring.
 int main(int argc, char** argv)
 {
+    // Unbuffered: when a check hangs the runner kills the process, and anything
+    // still sitting in the stdout buffer is lost with it.
+    std::setvbuf(stdout, nullptr, _IONBF, 0);
+    tracing = qEnvironmentVariableIsSet("WB_TEST_TRACE");
+
     QApplication app(argc, argv);
 
     // The window reads and writes QSettings while it is being built, so those go

@@ -40,8 +40,14 @@ namespace {
 
 int g_failures = 0;
 
+/// Set WB_TEST_TRACE=1 to have every check named as it completes, not only the
+/// ones that fail. A check that hangs -- as this one did on the Windows runner --
+/// prints nothing at all otherwise, so the log cannot say which one.
+bool g_tracing = false;
+
 void check(bool condition, const char* what)
 {
+    if (g_tracing) std::printf("screenshot_check: ok - %s\n", what);
     if (condition) return;
     std::printf("screenshot_check: FAIL - %s\n", what);
     ++g_failures;
@@ -130,6 +136,11 @@ void save(const QString& name, const QPixmap& shot)
 
 int main(int argc, char** argv)
 {
+    // Unbuffered: when a check hangs the runner kills the process, and anything
+    // still sitting in the stdout buffer is lost with it.
+    std::setvbuf(stdout, nullptr, _IONBF, 0);
+    g_tracing = qEnvironmentVariableIsSet("WB_TEST_TRACE");
+
     // Redirects the settings and the standard locations to a test area, so the
     // recents the start window lists are none and a developer's own projects do
     // not end up in a screenshot.
