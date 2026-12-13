@@ -487,5 +487,17 @@ if (BUILD_TESTING)
         ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_SCALE_FACTOR=2"
         WORKING_DIRECTORY "${CMAKE_BINARY_DIR}"
     )
+
+    # CTest's own default is 25 minutes per test, which a hang spends before the
+    # job can report anything. Ten is far above every test's real cost (the whole
+    # suite is under a minute here, and the slowest is perf_test) and still short
+    # enough that a hung check on a runner fails while the log is worth reading.
+    foreach(_test
+            render_smoke camera_test kernel_test tools_test io_test language_test
+            units_test perf_test ui_test screenshot_check screenshot_check_2x)
+        if(TEST ${_test})
+            set_tests_properties(${_test} PROPERTIES TIMEOUT 600)
+        endif()
+    endforeach()
 endif()
 

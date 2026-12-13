@@ -81,8 +81,23 @@ jobs:
 
       # render_smoke needs a GL 3.3 context, which a runner does not have; Qt's
       # offscreen plugin cannot supply one on Windows (docs/WINDOWS.md item 5).
+      # The log is kept as an artifact as well as printed: a test that hangs
+      # takes the job down without the runner ever showing the output that says
+      # which one it was.
       - name: Test
-        run: ctest --test-dir build --output-on-failure -E render_smoke
+        run: |
+          ctest --test-dir build --output-on-failure -E render_smoke *> test.log
+          $code = $LASTEXITCODE
+          Get-Content test.log
+          exit $code
+
+      - name: Keep the test log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-test-log
+          path: build/test.log
+          if-no-files-found: warn
 
       # The screenshots screenshot_check writes. Each platform is compared with
       # its own golden (the render includes the platform's font rasterisation),
