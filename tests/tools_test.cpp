@@ -20,6 +20,7 @@
 #include "model/document.h"
 #include "render/Camera.h"
 #include "tools/tools.h"
+#include "units/units.h"
 
 namespace {
 
@@ -2648,6 +2649,10 @@ void tapeMeasureLeavesAGuide()
     check(near(tape.measured(), 5.0, 1e-3), "the measurement is kept, got " +
                                                 std::to_string(tape.measured()));
     check(document.mesh().faceCount() == 0, "a guide is not mesh geometry");
+    check(!tape.hasSpan(), "a plain second click leaves nothing pending");
+    check(std::string(tape.prompt(wb::Unit::Millimeter).text).find("next start point") !=
+              std::string::npos,
+          "a plain measurement asks for the next start point");
 
     check(document.undo(), "the guide is undoable");
     check(document.guides().empty(), "undo removes the guide");
@@ -2661,6 +2666,182 @@ void tapeMeasureLeavesAGuide()
     check(eraser.click(queryAt(camera, document, wb::Vec3(1.5, 2.0, 0.0))),
           "clicking erases the guide");
     check(document.guides().empty(), "the guide is gone");
+}
+
+void tapeMeasurePlacesADimension()
+{
+    wb::Document document;
+    Camera camera = testCamera();
+
+    wb::TapeMeasureTool tape(document);
+    tape.activate();
+    tape.setKeepDimension(true);
+    tape.click(queryAt(camera, document, wb::Vec3(0.0, 0.0, 0.0)));
+    tape.hover(queryAt(camera, document, wb::Vec3(2.0, 0.0, 0.0)));
+    check(tape.click(queryAt(camera, document, wb::Vec3(2.0, 0.0, 0.0))),
+          "the second tape click leaves a guide");
+    check(tape.hasSpan(), "Ctrl holds the measured span for a dimension");
+
+    // On the span there is no clearance for a dimension line, so a click there
+    // must not stack a second annotation on the guide.
+    tape.hover(queryAt(camera, document, wb::Vec3(1.0, 0.0, 0.0)));
+    check(!tape.dimensionPlaceable(), "a cursor on the span places nothing");
+
+    tape.hover(queryAt(camera, document, wb::Vec3(1.0, 1.0, 0.0)));
+    check(tape.dimensionPlaceable(), "a cursor off the span lifts a dimension");
+    const wb::Vec3 offset = tape.dimensionOffset();
+    check(std::abs(glm::dot(offset, wb::Vec3(2.0, 0.0, 0.0))) < 1e-6,
+          "the lift is perpendicular to the span");
+    check(near(glm::length(offset), 1.0, 1e-6), "the lift follows the cursor, got " +
+                                                     std::to_string(glm::length(offset)));
+
+    check(tape.click(queryAt(camera, document, wb::Vec3(1.0, 1.0, 0.0))),
+          "the click places the dimension");
+    check(!tape.hasSpan(), "the pending span is done");
+    check(document.dimensions().size() == 1, "one dimension exists");
+    check(document.guides().size() == 1, "the guide the measurement came from is still there");
+
+    if (document.dimensions().size() == 1) {
+        const wb::Dimension& dimension = document.dimensions().front();
+        check(near(dimension.length(), 2.0, 1e-6), "the dimension measures the span, got " +
+                                                        std::to_string(dimension.length()));
+        // The value is formatted when it is drawn, not stored: the annotation is
+        // the same geometry in either unit and only the readout changes.
+        check(wb::formatLength(dimension.length(), wb::Unit::Millimeter) == "2000 mm",
+              "the dimension reads in millimetres");
+        check(wb::formatLength(dimension.length(), wb::Unit::Inch) !=
+                  wb::formatLength(dimension.length(), wb::Unit::Millimeter),
+              "changing the unit changes the readout");
+        check(near(dimension.a.x, 0.0) && near(dimension.a.z, 0.0) &&
+                  near(dimension.b.x, 2.0) && near(dimension.b.z, 0.0),
+              "the unit change does not move the anchors");
+    }
+
+    check(document.undo(), "placing the dimension is one undo step");
+    check(document.dimensions().empty(), "undo removes the dimension");
+    check(document.guides().size() == 1, "undo leaves the guide");
+    check(document.redo(), "redo brings the dimension back");
+
+    wb::SelectTool select(document);
+    select.activate();
+    check(select.selectDimension(0, false), "a dimension can be selected");
+    check(document.selection().dimensions.size() == 1 &&
+              document.selection().dimensions.front() == 0,
+          "the dimension is the selection");
+    check(!select.selectDimension(0, false), "selecting it again changes nothing");
+    check(document.deleteSelection(), "Delete removes the selected dimension");
+    check(document.dimensions().empty(), "the dimension is gone");
+    check(document.undo(), "the delete is one undo step");
+    check(document.dimensions().size() == 1, "undo brings the dimension back");
+
+    // The eraser takes the annotation and leaves the geometry it measured.
+    wb::EraserTool eraser(document);
+    eraser.activate();
+    eraser.hover(queryAt(camera, document, wb::Vec3(1.0, 1.0, 0.0)));
+    check(eraser.hoveredDimension() == 0, "the dimension under the cursor is picked");
+    check(eraser.click(queryAt(camera, document, wb::Vec3(1.0, 1.0, 0.0))),
+          "clicking erases the dimension");
+    check(document.dimensions().empty(), "the erased dimension is gone");
+    check(document.guides().size() == 1, "erasing a dimension leaves its guide");
+
+    // A click back on the span starts the next measurement rather than being
+    // swallowed by the pending dimension.
+    tape.activate();
+    tape.click(queryAt(camera, document, wb::Vec3(0.0, 0.0, 0.0)));
+    tape.hover(queryAt(camera, document, wb::Vec3(2.0, 0.0, 0.0)));
+    check(tape.click(queryAt(camera, document, wb::Vec3(2.0, 0.0, 0.0))),
+          "a second guide is measured");
+    tape.hover(queryAt(camera, document, wb::Vec3(1.0, 0.0, 0.0)));
+    check(!tape.dimensionPlaceable(), "on the line there is no dimension to place");
+    check(!tape.click(queryAt(camera, document, wb::Vec3(1.0, 0.0, 0.0))),
+          "a click on the span starts a new measurement");
+    check(tape.hasStart() && !tape.hasSpan(), "the click holds the new start point");
+
+    // A level view has no ground under the cursor; the lift is taken in the
+    // plane facing the camera, so a dimension can still be placed there.
+    {
+        wb::Document empty;
+        Camera level = testCamera();
+        level.orbit(0.0, -116.35528346628864);
+        level.setTarget(wb::Vec3(0.0, 0.0, 1.0));
+
+        wb::TapeMeasureTool side(empty);
+        side.activate();
+        side.setKeepDimension(true);
+        side.click(queryAt(level, empty, wb::Vec3(0.0, 0.0, 1.0)));
+        side.hover(queryAt(level, empty, wb::Vec3(2.0, 0.0, 1.0)));
+        check(side.click(queryAt(level, empty, wb::Vec3(2.0, 0.0, 1.0))),
+              "a level view measures a span");
+        side.hover(queryAt(level, empty, wb::Vec3(1.0, 2.0, 2.0)));
+        check(side.dimensionPlaceable(),
+              "a level view with no ground still gives the lift a plane");
+        check(std::abs(glm::dot(side.dimensionOffset(), wb::Vec3(2.0, 0.0, 0.0))) < 1e-6,
+              "the level view's lift is still perpendicular to the span");
+    }
+}
+
+void dimensionsCanBeEdited()
+{
+    wb::Document document;
+    Camera camera = testCamera();
+    check(document.addDimension(wb::Vec3(0.0, 0.0, 0.0), wb::Vec3(2.0, 0.0, 0.0),
+                               wb::Vec3(0.0, 1.0, 0.0)),
+          "a dimension is placed");
+
+    wb::DimensionEditTool edit(document);
+    check(edit.begin(0, wb::DimensionEditTool::Part::Line), "the line can be grabbed");
+    check(edit.active() && edit.index() == 0, "the drag is active on the dimension");
+
+    // Pulled 2 m off the span; the anchors do not move.
+    check(edit.hover(queryAt(camera, document, wb::Vec3(1.0, 2.0, 0.0))),
+          "moving across the span changes the candidate");
+    check(near(edit.candidate().offset.y, 2.0, 1e-6), "the candidate is 2 m out, got " +
+                                                          std::to_string(edit.candidate().offset.y));
+    check(near(edit.candidate().a.x, 0.0) && near(edit.candidate().b.x, 2.0),
+          "the anchors stay put");
+    check(near(edit.candidate().length(), 2.0), "the span is unchanged");
+
+    // On the span there is nothing to lift: the line keeps the lift it had.
+    const wb::Vec3 held = edit.candidate().offset;
+    edit.hover(queryAt(camera, document, wb::Vec3(1.0, 0.0, 0.0)));
+    check(near(edit.candidate().offset.y, held.y, 1e-9),
+          "the line cannot be laid back on the span");
+
+    check(edit.commit(), "the drag commits");
+    check(!edit.active(), "the drag is over");
+    check(near(document.dimensions()[0].offset.y, 2.0, 1e-6), "the lift is stored");
+    check(document.undo(), "moving the line is one undo step");
+    check(near(document.dimensions()[0].offset.y, 1.0, 1e-6), "undo restores the old lift");
+    check(document.redo(), "redo moves it again");
+
+    // Re-anchor the far end: the span grows and the line stays across it with
+    // the clearance it had.
+    check(edit.begin(0, wb::DimensionEditTool::Part::AnchorB), "the far end can be grabbed");
+    check(edit.hover(queryAt(camera, document, wb::Vec3(3.0, 0.0, 0.0))),
+          "the end follows a point on the ground");
+    check(near(edit.candidate().b.x, 3.0, 1e-6), "the far anchor moved, got " +
+                                                    std::to_string(edit.candidate().b.x));
+    check(near(edit.candidate().a.x, 0.0), "the near anchor stayed");
+    const wb::Vec3 span = edit.candidate().b - edit.candidate().a;
+    check(std::abs(glm::dot(edit.candidate().offset, span)) < 1e-6,
+          "the lift is still across the new span");
+    check(near(glm::length(edit.candidate().offset), 2.0, 1e-6),
+          "the line keeps its clearance from the span");
+    check(edit.commit(), "the re-anchor commits");
+    check(near(document.dimensions()[0].b.x, 3.0, 1e-6), "the new end is stored");
+    check(document.undo(), "a re-anchor is one undo step");
+    check(near(document.dimensions()[0].b.x, 2.0, 1e-6), "undo restores the old end");
+
+    // An end cannot be collapsed onto the other one.
+    check(edit.begin(0, wb::DimensionEditTool::Part::AnchorB), "the end can be grabbed again");
+    check(!edit.hover(queryAt(camera, document, wb::Vec3(0.0, 0.0, 0.0))),
+          "dropping the end on the other one changes nothing");
+    check(!edit.commit(), "a degenerate re-anchor does not commit");
+    check(near(document.dimensions()[0].b.x, 2.0, 1e-6), "the dimension is untouched");
+
+    check(!edit.begin(4, wb::DimensionEditTool::Part::Line),
+          "an unknown dimension cannot be grabbed");
+    check(!edit.begin(0, wb::DimensionEditTool::Part::None), "a grab needs a part");
 }
 
 void protractorReadsAnglesInThePlane()
@@ -4307,7 +4488,7 @@ void deletingAComponentMemberDeletesTheComponent()
         const int edge = edgeBetween(document, wb::Vec3(0.0, 0.0, 0.0),
                                     wb::Vec3(2.0, 0.0, 0.0));
         check(edge >= 0, "the component's edge is found");
-        document.selection() = wb::Selection{{}, {edge}, {}, {}, {}, {}, {}};
+        document.selection() = wb::Selection{{}, {edge}, {}, {}, {}, {}, {}, {}};
         check(document.deleteSelection(), "deleting an edge deletes the component");
         check(document.mesh().faceCount() == 1,
               "only the face outside the component is left, got " +
@@ -4334,7 +4515,7 @@ void deletingAComponentMemberDeletesTheComponent()
             if (near(p.x, 0.0) && near(p.y, 0.0) && near(p.z, 0.0)) vertex = v;
         }
         check(vertex >= 0, "the component's corner is found");
-        document.selection() = wb::Selection{{}, {}, {vertex}, {}, {}, {}, {}};
+        document.selection() = wb::Selection{{}, {}, {vertex}, {}, {}, {}, {}, {}};
         check(document.deleteSelection(), "deleting a vertex deletes the component");
         check(document.mesh().faceCount() == 1,
               "only the face outside the component is left after a vertex delete, got " +
@@ -5966,7 +6147,7 @@ void selectionBelowTheGroundIsMeasured()
 
     std::vector<int> faces;
     for (int face = 0; face < document.mesh().faceCount(); ++face) faces.push_back(face);
-    document.selection() = wb::Selection{faces, {}, {}, {}, {}, {}, {}};
+    document.selection() = wb::Selection{faces, {}, {}, {}, {}, {}, {}, {}};
     check(document.selectionLowestZ(&lowest) && near(lowest, 0.0, 1e-9),
           "a box standing on the ground is at z 0, got " + std::to_string(lowest));
 
@@ -5985,7 +6166,7 @@ void selectionBelowTheGroundIsMeasured()
     check(tool.snap().point.z < tool.base().z - 0.5, "Ctrl takes the box under the floor");
     check(tool.click(queryAtScreen(camera, document, below)), "the move down commits");
 
-    document.selection() = wb::Selection{faces, {}, {}, {}, {}, {}, {}};
+    document.selection() = wb::Selection{faces, {}, {}, {}, {}, {}, {}, {}};
     check(document.selectionLowestZ(&lowest) && lowest < -0.5,
           "the moved box is below the ground, z " + std::to_string(lowest));
 }
@@ -9036,6 +9217,8 @@ int main()
     ctrlLatchesAndTypedPullsRetarget();
     eraserErasesMeshEdges();
     eraserRemovesTextLabels();
+    tapeMeasurePlacesADimension();
+    dimensionsCanBeEdited();
     guidesSnapPoints();
     selectingAGuideDeletesIt();
     deleteRemovesTheSelection();

@@ -175,7 +175,7 @@ tool to see its shortcut. The following shortcuts also select tools:
 | Move | M | Move selected faces, edges, vertices, or points |
 | Rotate | Q | Turn the selection around the vertical axis through a pivot |
 | Scale | S | Scale the selection uniformly about a pivot |
-| Tape Measure | T | Measure between two points and leave a guide line |
+| Tape Measure | T | Measure between two points and leave a guide line; Ctrl on the second point keeps the measurement as a dimension |
 | Protractor | D | Read the angle between two edges |
 | Joint | J | Cut a preset rabbet, groove, through dado or half-lap notch |
 | Offset | F | Shrink or grow a face's boundary, keeping the plane covered |
@@ -541,6 +541,25 @@ view but store only the measured segment. They are reference geometry: never par
 they do not cut or push/pull. Points along a guide do snap (`On Guide`), which is what lets a
 guide line up the next line or rectangle. The measured length is shown in a small label aligned
 with the guide, and remains visible after the second point is committed.
+
+Hold **Ctrl** when you click the second point to keep the measurement as a **dimension**. Move
+the cursor off the line: a dimension line is previewed, parallel to what you measured and lifted
+by however far you move, with extension lines back to the two points. Click to place it. The
+dimension stays with the model, redraws its length in the project unit when the unit changes, is
+saved in the file, and can be picked with Select or removed with the Eraser without touching the
+geometry it measures. A click back on the measured line starts the next measurement instead;
+Escape after the second click keeps the guide and drops the pending dimension.
+
+Without Ctrl the second click is the ordinary two-click measurement: it leaves the guide and the
+reading and nothing pending, so the next click starts a new measurement as it always did.
+
+A selected dimension can be adjusted. Three small square handles appear: one at each measured end
+and one in the middle of the dimension line. Drag the middle handle — or anywhere along the
+line — to move it in or out: the ends stay where they are and the line stays parallel, with its
+length unchanged. Drag an end handle onto another point to measure to that instead; the end snaps
+to geometry the way the drawing tools do, and the line keeps the clearance and the side it had
+across the new span. The whole drag is one undo step, and Esc abandons it without changing the
+model.
 
 A guide is something you put on the canvas, so it can be taken off again. Click it anywhere along
 its drawn length with **Select** to pick it up: the whole line takes the selection colour and the

@@ -1423,6 +1423,20 @@ int pickSegment(const std::vector<Segment>& segments, const Camera& camera,
     return picked;
 }
 
+namespace {
+/// Distance from `screen` to the segment `a`-`b`, both already projected.
+double distanceToScreenSegment(const glm::dvec2& a, const glm::dvec2& b,
+                               const glm::dvec2& screen)
+{
+    const glm::dvec2 span = b - a;
+    const double lengthSquared = glm::dot(span, span);
+    if (lengthSquared <= 1e-12) return glm::distance(a, screen);
+    double t = glm::dot(screen - a, span) / lengthSquared;
+    t = t < 0.0 ? 0.0 : (t > 1.0 ? 1.0 : t);
+    return glm::distance(a + span * t, screen);
+}
+}  // namespace
+
 int pickGuide(const std::vector<Segment>& guides, const Camera& camera,
               const glm::dvec2& screen, double tolerancePixels)
 {
@@ -1443,6 +1457,39 @@ int pickGuide(const std::vector<Segment>& guides, const Camera& camera,
         if (lengthSquared <= 1e-12) continue;
         const double t = glm::dot(screen - screenA, ab) / lengthSquared;
         const double distance = glm::distance(screenA + ab * t, screen);
+        if (distance > bestDistance) continue;
+
+        bestDistance = distance;
+        picked = static_cast<int>(index);
+    }
+    return picked;
+}
+
+int pickDimension(const std::vector<Dimension>& dimensions, const Camera& camera,
+                  const glm::dvec2& screen, double tolerancePixels)
+{
+    int picked = -1;
+    double bestDistance = tolerancePixels;
+
+    for (std::size_t index = 0; index < dimensions.size(); ++index) {
+        const Dimension& dimension = dimensions[index];
+        const Vec3 anchorA = dimension.a;
+        const Vec3 anchorB = dimension.b;
+        const Vec3 lineA = dimension.a + dimension.offset;
+        const Vec3 lineB = dimension.b + dimension.offset;
+
+        glm::dvec2 screenA;
+        glm::dvec2 screenB;
+        glm::dvec2 screenLineA;
+        glm::dvec2 screenLineB;
+        if (!camera.project(anchorA, screenA) || !camera.project(anchorB, screenB) ||
+            !camera.project(lineA, screenLineA) || !camera.project(lineB, screenLineB))
+            continue;
+
+        const double distance = std::min(
+            distanceToScreenSegment(screenLineA, screenLineB, screen),
+            std::min(distanceToScreenSegment(screenA, screenLineA, screen),
+                     distanceToScreenSegment(screenB, screenLineB, screen)));
         if (distance > bestDistance) continue;
 
         bestDistance = distance;

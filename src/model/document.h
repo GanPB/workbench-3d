@@ -28,11 +28,15 @@ struct Selection {
     /// canvas, so
     /// it can be picked and deleted like a drawn line.
     std::vector<int> guides;
+    /// Measured dimensions, by index into `Document::dimensions()`. Like a
+    /// label, a dimension has no pickable geometry of its own in the mesh, so
+    /// this is how one is selected and deleted.
+    std::vector<int> dimensions;
 
     bool empty() const
     {
         return faces.empty() && edges.empty() && vertices.empty() && points.empty() &&
-               segments.empty() && texts.empty() && guides.empty();
+               segments.empty() && texts.empty() && guides.empty() && dimensions.empty();
     }
     void clear()
     {
@@ -43,6 +47,7 @@ struct Selection {
         segments.clear();
         texts.clear();
         guides.clear();
+        dimensions.clear();
     }
 };
 
@@ -129,11 +134,12 @@ struct SelectionIds {
     std::vector<int> segments;
     std::vector<int> texts;
     std::vector<int> guides;
+    std::vector<int> dimensions;
 
     bool empty() const
     {
         return faces.empty() && edges.empty() && vertices.empty() && points.empty() &&
-               segments.empty() && texts.empty() && guides.empty();
+               segments.empty() && texts.empty() && guides.empty() && dimensions.empty();
     }
 };
 
@@ -339,6 +345,18 @@ public:
     bool eraseGuide(int index);
     const std::vector<Segment>& guides() const { return guides_; }
 
+    /// A measured dimension between two points, lifted clear of the span by
+    /// `offset`. Reference geometry like a guide: it never cuts or pushes, and
+    /// it is drawn at the labels' pass with its length in the project unit.
+    /// Returns false for a span no longer than the weld tolerance.
+    bool addDimension(const Vec3& a, const Vec3& b, const Vec3& offset);
+    bool eraseDimension(int index);
+    /// Replaces a dimension's anchors and lift as one undo step. Returns false
+    /// for an unknown index, a span no longer than the weld tolerance, or a
+    /// dimension that would not change.
+    bool setDimension(int index, const Dimension& dimension);
+    const std::vector<Dimension>& dimensions() const { return dimensions_; }
+
     /// A point on its own, as one undo step. Returns its index, or -1 when a
     /// point is already at that position (within the weld tolerance) or when
     /// the position is not finite.
@@ -442,6 +460,7 @@ private:
         Mesh mesh;
         std::vector<Segment> looseEdges;
         std::vector<Segment> guides;
+        std::vector<Dimension> dimensions;
         std::vector<TextLabel> texts;
         std::vector<PointMarker> points;
         std::vector<Group> groups;
@@ -480,9 +499,9 @@ private:
         // them. At 20k faces the maps were most of the copy, and every edit
         // pays for that copy.
         return Snapshot{mesh_.copyWithoutIndices(), looseEdges_,     guides_,
-                        texts_,                    points_,         groups_,
-                        components_,               selection_,      nextGroupId_,
-                        nextComponentId_};
+                        dimensions_,               texts_,          points_,
+                        groups_,                   components_,     selection_,
+                        nextGroupId_,              nextComponentId_};
     }
     /// Softens the mesh edges that run between consecutive points of a just
     /// drawn curve. Matching by position is what lets a shape that was welded
@@ -581,6 +600,7 @@ private:
     Mesh mesh_;
     std::vector<Segment> looseEdges_;
     std::vector<Segment> guides_;
+    std::vector<Dimension> dimensions_;
     std::vector<TextLabel> texts_;
     std::vector<PointMarker> points_;
     std::vector<Group> groups_;

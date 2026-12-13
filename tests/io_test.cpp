@@ -40,6 +40,8 @@ wb::Document makeDocument()
     document.addText(wb::Vec3(1.0, 1.5, 0.0), "Front door");
     document.addText(wb::Vec3(4.0, 1.0, 0.0), wb::Vec3(4.0, 3.0, 0.0), "Name plate");
     document.addPoint(wb::Vec3(5.0, 5.0, 1.0));
+    document.addDimension(wb::Vec3(0.0, 0.0, 0.0), wb::Vec3(2.0, 0.0, 0.0),
+                          wb::Vec3(0.0, 0.0, 0.5));
     document.setFaceColors({0}, wb::Vec3(0.2, 0.7, 0.3));
     document.setFaceFinishes({0}, wb::FaceFinish::Oak);
     document.createGroup({0}, "Walls 2");
@@ -83,6 +85,17 @@ void roundTrip()
         }
         check(all, "the corners are at their original positions");
         check(near(loaded.mesh().faceNormal(0).z, 1.0, 1e-9), "the face still points up");
+    }
+
+    check(loaded.dimensions().size() == 1,
+          "the dimension comes back, got " +
+              std::to_string(loaded.dimensions().size()));
+    if (loaded.dimensions().size() == 1) {
+        const wb::Dimension& dimension = loaded.dimensions().front();
+        check(near(dimension.a.x, 0.0) && near(dimension.a.z, 0.0) &&
+                  near(dimension.b.x, 2.0) && near(dimension.offset.z, 0.5),
+              "the dimension keeps its anchors and lift");
+        check(near(dimension.length(), 2.0), "the dimension still measures 2 m");
     }
 
     check(loaded.mesh().faceFinish(0) == wb::FaceFinish::Oak,

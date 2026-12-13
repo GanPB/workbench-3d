@@ -44,8 +44,8 @@ const Entry kSpanish[] = {
     {"Click the point to label first.", "Haz clic primero en el punto que quieres etiquetar.",
      nullptr},
     {"Type a label first.", "Escribe primero una etiqueta.", nullptr},
-    {"Tape Measure takes two clicks; there is nothing to type.",
-     "La cinta métrica usa dos clics; no hay nada que escribir.", nullptr},
+    {"The tape measure reads clicks; there is nothing to type.",
+     "La cinta métrica se usa con clics; no hay nada que escribir.", nullptr},
     {"The protractor reads angles; there is nothing to type.",
      "El transportador lee ángulos; no hay nada que escribir.", nullptr},
     {"Type the bulge distance.", "Escribe la distancia de curvatura.", nullptr},
@@ -414,6 +414,8 @@ const Entry kSpanish[] = {
     {"guides", "guías", nullptr},
     {"text label", "etiqueta de texto", nullptr},
     {"text labels", "etiquetas de texto", nullptr},
+    {"dimension", "cota", nullptr},
+    {"dimensions", "cotas", nullptr},
     {"Label text", "Texto de la etiqueta", nullptr},
     {"Edit the selected text label", "Editar la etiqueta de texto seleccionada", nullptr},
     {"Total area: <b>%1</b>", "Área total: <b>%1</b>", nullptr},
@@ -618,8 +620,8 @@ const Entry kSpanish[] = {
      "width,depth,height to make a box",
      "Escribe ancho,profundidad — por ejemplo 20,30 en %1 — o una sola medida para un cuadrado, "
      "o ancho,profundidad,altura para hacer una caja", nullptr},
-    {"Select: click a face, edge, vertex, point, drawn line or guide, or drag a box",
-     "Seleccionar: haz clic en una cara, arista, vértice, punto, línea dibujada o guía, o "
+    {"Select: click a face, edge, vertex, point, drawn line, guide or dimension, or drag a box",
+     "Seleccionar: haz clic en una cara, arista, vértice, punto, línea dibujada, guía o cota, o "
      "arrastra un recuadro",
      nullptr},
     {"Select: %n entity selected - Shift-click to add or remove, M to move",
@@ -753,6 +755,12 @@ const Entry kSpanish[] = {
      "Cinta métrica: %1 - haz clic en el siguiente punto de inicio", nullptr},
     {"Tape Measure: %1 - click the end point to leave a guide",
      "Cinta métrica: %1 - haz clic en el punto final para dejar una guía", nullptr},
+    {"Tape Measure: %1 - click to place the dimension, Esc for the guide only",
+     "Cinta métrica: %1 - haz clic para colocar la cota, Esc deja solo la guía", nullptr},
+    {"Tape Measure: %1 - move off the line to place the dimension, or click to measure again",
+     "Cinta métrica: %1 - sepárate de la línea para colocar la cota, o haz clic para medir de "
+     "nuevo",
+     nullptr},
     {"Protractor: click the corner of the angle",
      "Transportador: haz clic en el vértice del ángulo", nullptr},
     {"Protractor: click a point along the first edge",

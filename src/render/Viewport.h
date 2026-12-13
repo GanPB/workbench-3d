@@ -294,6 +294,15 @@ private:
     void applyBoxSelect(const QPointF& to);
     /// Index of the text label whose screen box contains `position`, or -1.
     int textLabelAt(const QPointF& position) const;
+    /// Index of the dimension whose drawn line, extension lines or value is
+    /// under `position`, or -1.
+    int dimensionAt(const QPointF& position) const;
+    /// A grab point on a selected dimension: its line or one of its ends.
+    struct DimensionGrip {
+        int index = -1;
+        wb::DimensionEditTool::Part part = wb::DimensionEditTool::Part::None;
+    };
+    DimensionGrip dimensionGripAt(const QPointF& position) const;
     /// Opens the box the label is typed into, over the point it will sit at.
     /// With an index it rewrites that label instead: the same field, opened over
     /// the label itself and carrying its text.
@@ -330,6 +339,7 @@ private:
     wb::RotateTool rotateTool_;
     wb::ScaleTool scaleTool_;
     wb::TapeMeasureTool tapeTool_;
+    wb::DimensionEditTool dimensionEdit_;
     wb::ProtractorTool protractorTool_;
     wb::TextTool textTool_;
     wb::LineTool lineTool_;

@@ -2,6 +2,131 @@
 
 Living handoff file. **Update this at the end of every work session.**
 
+## Session 294 — the tape measures again unless Ctrl asks for a dimension
+
+**Reported.** The tape measure was confusing: a plain second click left the tool waiting to see
+whether the next click placed a dimension, so measuring again from empty space created one.
+Sessions 292 and 293 had made the dimension an automatic third state; that was the wrong entry
+point, and the confusion was a design fault rather than a user error.
+
+**Fix.** A plain second click now behaves exactly as it did before dimensions existed: it leaves
+the guide and the reading and nothing pending, and the next click starts a new measurement. The
+span is only held when **Ctrl** is down on that second click, so the intent is declared before the
+extra click instead of being inferred from where the next one lands. From there the flow is
+unchanged: move off the line for a preview, click to place the dimension, click back on the span
+to measure again, Escape to keep just the guide. `TapeMeasureTool::setKeepDimension` is the
+input; the viewport samples Ctrl on every tape press.
+
+**Verified.** Build clean; all eleven checks pass under `DISPLAY=:1`; `git diff --check` clean.
+`tools_test`'s `tapeMeasureLeavesAGuide` now also checks that a plain second click leaves no span
+and returns to the "next start point" prompt; `tapeMeasurePlacesADimension` opts in with
+`setKeepDimension(true)`, as does its level-view case. No new prompt strings were needed; both
+dimension-placement prompts already exist in the Spanish table.
+
+**Limits.** The Ctrl wiring lives in `Viewport::mousePressEvent` and was not driven by a real
+mouse. A user who holds Ctrl for the first point but not the second gets no kept span, and the
+status prompt does not mention Ctrl until the span is held.
+
+## Session 293 — a placed dimension can be dragged
+
+**Asked.** The dimensions feature left one gap: a mis-placed dimension had to be deleted and
+measured again. This session added the edit pass the previous entry listed as a limit.
+
+**The command.** `Document::setDimension(index, dimension)` replaces the anchors and lift as one
+undo step. It refuses an unknown index, a span no longer than the weld tolerance, a non-finite
+coordinate, and a dimension that would not change, so a drag that ends where it started leaves the
+history alone.
+
+**The drag.** `DimensionEditTool` (in `src/tools/tools.cpp`, Qt-free like every other tool) holds
+which dimension and which part is being dragged — `Line`, `AnchorA` or `AnchorB` — and a
+*candidate* dimension. It never writes the document while hovering: `hover` updates the candidate
+and `commit` writes it once, on release, so the whole drag is one step and `cancel` leaves the
+model untouched. A line drag reuses the tape measure's rule through two new shared helpers:
+`dimensionCursor` resolves the cursor with inference, falling back to the camera-facing plane when
+nothing is under it, and `liftAcrossSpan` takes only the part of the move across the span and
+requires a few pixels of clearance, so the line cannot be dropped back onto what it measures. An
+end drag only follows a real inference hit, so it cannot let go of the model; the lift is turned to
+stay across the new span and scaled back to the clearance and side it had.
+
+**In the window.** With Select active, a selected dimension draws three small square handles: at
+both anchors and at the middle of its line. The anchors grab within 8 px and the whole dimension
+line within 6 px, so the line can be pulled anywhere along its length. The press starts the drag
+before box selection can, the move feeds the tool, and the release commits and restores the arrow
+cursor. Escape or switching tools cancels through `resetToolActions`, and the drag counts as a
+pending action so Escape abandons it before it touches the selection. While dragging, the paint
+pass draws the candidate in place of the stored dimension, so the change is visible before it is
+written.
+
+**Verified.** Build clean with no new warnings; all eleven checks pass under `DISPLAY=:1`;
+`git diff --check` clean. `tools_test`'s `dimensionsCanBeEdited` checks that the line grabs, a
+move across the span changes the candidate to 2 m out while the anchors and span stay put, a hover
+back on the span leaves the lift alone, the commit stores it and undo/redo each move it once; that
+re-anchoring the far end grows the span, keeps the near end, leaves the lift perpendicular to the
+new span at its old 2 m clearance, commits and undoes; that collapsing an end onto the other
+changes nothing and does not commit; and that an unknown index or a missing part cannot be grabbed.
+
+**Limits.** The handles and the 6–8 px grab budget are viewport code and were not driven by a real
+mouse or judged on a display. Only a selected dimension can be dragged: the first click selects it,
+the second drags. There is no typed offset, no snap of the dimension line itself to other geometry
+(it is perpendicular by construction), and no multi-dimension drag. Dragging an end onto geometry
+behind a face follows inference, which does not check occlusion for this pass.
+
+## Session 292 — dimensions kept as model entities (roadmap 8)
+
+**Asked.** Take roadmap item 8: the tape measure kept its reading only in the status line, so the
+measurement disappeared as soon as the next action started.
+
+**The entity.** `Dimension` lives in `src/kernel/types.h` beside `Segment` and `PointMarker`: two
+anchors, `a` and `b`, plus an `offset` vector that is added to both. The dimension line runs from
+`a + offset` to `b + offset`, with an extension line from each anchor to it; storing the lift as a
+vector keeps the line parallel to the span in any plane without storing that plane. `Document`
+keeps `dimensions_` beside guides, texts and points: `addDimension` refuses a span no longer than
+the weld tolerance, `eraseDimension` is one undo step, the list is in the snapshot and in
+`bounds`, and `Selection::dimensions` / `SelectionIds::dimensions` let one be picked and deleted
+through the same paths labels and guides use.
+
+**Creating one.** The tape measure holds the measured span after its second click. Moving the
+cursor off the line lifts a preview of the dimension line; only the part of the move across the
+span counts, so it stays parallel however far along the span the cursor is. Where nothing is under
+the cursor (a level view with no ground) the lift is taken in the plane facing the camera, so a
+dimension can still be placed. A click places the dimension when the lift is more than four screen
+pixels, and a click back on the span starts the next measurement instead of being swallowed by the
+pending one. Escape after the second click keeps the guide and drops the pending dimension. Both
+prompts are translated, as is the changed typed-input message and the Select prompt that now
+names dimensions.
+
+**Drawing it.** The viewport's QPainter label pass draws the extension lines, the dimension line
+with an oblique tick at each end, and the value in the same rounded box as a guide's length,
+rotated to follow the line. The value is formatted at draw time with
+`wb::formatLength(dimension.length(), unit)`, so changing the project unit reformats every
+annotation and moves nothing. A selected dimension takes the selection blue; the eraser hovers and
+marks one in crimson.
+
+**Picking and deleting.** `wb::pickDimension` (in `infer`) measures the cursor against the three
+drawn segments; the viewport tries it after a text label and before geometry, so a click on the
+line or its value selects the annotation rather than the face behind it. Select plus Delete and
+the Eraser both remove it as one step; the Properties panel names it in the selection summary and
+reads out its length when it is selected alone.
+
+**In the file.** Format **version 14**: `dimension <ax> <ay> <az> <bx> <by> <bz> <ox> <oy> <oz>`,
+refused below version 14 like every other versioned entry. `PROJECT_GUIDE` 7.11 and `USER_GUIDE`'s
+tape section describe it; roadmap item 8 is gone.
+
+**Verified.** Build clean with no new warnings; all eleven checks pass under `DISPLAY=:1`.
+`io_test`'s round trip carries a dimension and checks its anchors, lift and length.
+`tools_test`'s `tapeMeasurePlacesADimension` checks the span is held, a cursor on the line places
+nothing, the lift is perpendicular (and one metre at the test cursor), the click stores it with a
+2 m length, the same length reads as "2000 mm" and differently in inches while the anchors stay
+put, undo/redo, selection and Delete, the eraser, that a click on the span starts a new measurement, and
+that a level view with no ground still gives the lift a plane.
+
+**Limits.** A placed dimension cannot be moved, re-offset or re-anchored yet: there is no grip and
+no command for it, so a wrong placement is deleted and remeasured. Its anchors are fixed world
+points, so moving the geometry it measures does not stretch the dimension — that needs anchors on
+stable entity ids and is a later item. Dimensions are drawn over the model rather than depth-tested
+like guides, so one behind a solid is still visible. Box selection does not catch them, and nothing
+was judged on a display; the checks are geometric and headless.
+
 ## Session 291 — the grain row checked, and the joint work committed
 
 **Asked.** Commit the session, and check a report that the Materials card's Grain option stays on Auto.

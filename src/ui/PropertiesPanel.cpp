@@ -342,7 +342,8 @@ void PropertiesPanel::setDocument(const wb::Document& document, wb::Unit unit)
 
     const std::size_t otherSelectionCount = selection.faces.size() + selection.edges.size() +
                                            selection.vertices.size() + selection.points.size() +
-                                           selection.segments.size() + selection.guides.size();
+                                           selection.segments.size() + selection.guides.size() +
+                                           selection.dimensions.size();
     editingLabel_ = -1;
     if (otherSelectionCount == 0 && selection.texts.size() == 1) {
         const int index = selection.texts.front();
@@ -374,7 +375,8 @@ void PropertiesPanel::setDocument(const wb::Document& document, wb::Unit unit)
     wb::Vec3 high(0.0);
     document.bounds(low, high);
     const bool hasGeometry = mesh.faceCount() > 0 || !document.looseEdges().empty() ||
-                             !document.points().empty() || !document.guides().empty();
+                             !document.points().empty() || !document.guides().empty() ||
+                             !document.dimensions().empty();
     extentValue_->setText(hasGeometry ? sizeText(low, high, unit) : tr("—"));
 
     unitValue_->setText(tr("%1 (1 m = %2)")
@@ -392,7 +394,7 @@ void PropertiesPanel::setDocument(const wb::Document& document, wb::Unit unit)
     const std::size_t total = selection.faces.size() + selection.edges.size() +
                               selection.vertices.size() + selection.points.size() +
                               selection.segments.size() + selection.guides.size() +
-                              selection.texts.size();
+                              selection.texts.size() + selection.dimensions.size();
 
     if (total == 0) {
         summary_->setText(tr("Nothing selected"));
@@ -413,6 +415,7 @@ void PropertiesPanel::setDocument(const wb::Document& document, wb::Unit unit)
     addPart(selection.segments.size(), tr("drawn line"), tr("drawn lines"));
     addPart(selection.guides.size(), tr("guide"), tr("guides"));
     addPart(selection.texts.size(), tr("text label"), tr("text labels"));
+    addPart(selection.dimensions.size(), tr("dimension"), tr("dimensions"));
     summary_->setText(parts.join(QStringLiteral(", ")));
 
     QStringList lines;
@@ -481,6 +484,13 @@ void PropertiesPanel::setDocument(const wb::Document& document, wb::Unit unit)
                       << tr("Faces on this edge: %1").arg(adjacent);
             }
         }
+    }
+
+    if (selection.dimensions.size() == 1) {
+        const int index = selection.dimensions.front();
+        if (index >= 0 && index < static_cast<int>(document.dimensions().size()))
+            lines << tr("Length: %1").arg(
+                length(document.dimensions()[index].length(), unit));
     }
 
     if (selection.faces.size() == 1) {

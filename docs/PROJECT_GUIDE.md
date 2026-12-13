@@ -31,7 +31,7 @@ push a face and the side walls follow; erase an edge and two coplanar faces heal
 | Navigation | orbit, pan, zoom-to-cursor, perspective ⇄ parallel |
 | Draw | Line, Rectangle, Circle, Polygon, Arc |
 | Modify | Push/Pull (extrude a planar face), Joint (preset rabbet, groove, dado, half lap, dovetail), Erase, Move/Copy, Rotate, Scale, Offset, Fillet |
-| Annotate | Tape Measure (distance + guide line), Protractor (angle between two edges), Text (screen-facing leader) |
+| Annotate | Tape Measure (distance, guide line, and a saved dimension), Protractor (angle between two edges), Text (screen-facing leader) |
 | Core | Inference/snapping, numeric entry (VCB), selection, undo/redo |
 | Document | Groups, named components, save/load own format, flat colours and procedural finishes |
 
@@ -305,7 +305,7 @@ on import/export, later.
 
 ### 7.11 The saved file carries the mesh's vertex table
 
-The `.wb` format (version 12) writes every referenced vertex once and each face lists vertex indices,
+The `.wb` format (version 14) writes every referenced vertex once and each face lists vertex indices,
 instead of writing face corners as bare coordinates. Loading therefore restores the topology the
 model actually has; nothing is welded by position. That matters because coincident-but-separate
 corners are deliberate geometry: a Ctrl push stands a volume on the face it was pulled from, and the
@@ -324,9 +324,11 @@ wood species, version 10 the pattern finishes (checker, stripes, herringbone), v
 softened edges (`smooth <a> <b>`, by file vertex pair; a hard edge is absent), version 12 the
 dotted angle guide (`guide-dotted <a> <b>`, which a file older than version 12 cannot contain), and
 version 13 the stored grain direction (`grain <x> <y> <z>` on the line after the group or component
-it belongs to, so the entry means "the object just written" and the name stays free-form). A file
-without a line simply has a plain face, a hard edge, a solid guide or a shape-guessed grain there,
-so every older version still loads.
+it belongs to, so the entry means "the object just written" and the name stays free-form), and
+version 14 the measured dimension (`dimension <ax> <ay> <az> <bx> <by> <bz> <ox> <oy> <oz>`: the two
+anchors and the vector that lifts the dimension line clear of them). A file without a line simply
+has a plain face, a hard edge, a solid guide, a shape-guessed grain or no dimension there, so every
+older version still loads.
 
 ## 8. Rendering plan
 

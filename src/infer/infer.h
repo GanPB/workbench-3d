@@ -123,6 +123,13 @@ int pickSegment(const std::vector<Segment>& segments, const Camera& camera,
 int pickGuide(const std::vector<Segment>& guides, const Camera& camera,
               const glm::dvec2& screen, double tolerancePixels = 10.0);
 
+/// Picks the nearest dimension within `tolerancePixels`, or -1. A dimension is
+/// drawn as a line lifted clear of the measured span plus the two extension
+/// lines joining it back to the anchors, and all three are pickable, so clicking
+/// either the value or the line selects it.
+int pickDimension(const std::vector<Dimension>& dimensions, const Camera& camera,
+                  const glm::dvec2& screen, double tolerancePixels = 10.0);
+
 /// True when a face lies between the eye and `point`, so the point is hidden
 /// from this view. Picking uses it to ignore geometry behind surfaces; x-ray
 /// drawing turns it off, because then looking through them is the point.

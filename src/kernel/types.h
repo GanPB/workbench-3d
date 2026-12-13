@@ -26,6 +26,23 @@ struct PointMarker {
     Vec3 position{0.0};
 };
 
+/// A measured annotation: the span between two model points, plus the offset
+/// that lifts its dimension line clear of them. It is not mesh geometry — it
+/// never snaps, cuts or pushes — but it stays with the document, can be picked
+/// and deleted, and draws its length in the project unit.
+///
+/// `offset` is added to both anchors: the dimension line runs from `a + offset`
+/// to `b + offset`, and an extension line joins each anchor to it. Keeping the
+/// offset as a vector rather than a distance and a side is what makes it work
+/// for a span in any plane without storing that plane.
+struct Dimension {
+    Vec3 a{0.0};
+    Vec3 b{0.0};
+    Vec3 offset{0.0};
+
+    double length() const { return glm::length(b - a); }
+};
+
 /// Tolerance for exact-ish geometric comparisons (orientation, coplanarity).
 inline constexpr double kGeometryEpsilon = 1e-9;
 

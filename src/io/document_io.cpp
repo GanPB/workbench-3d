@@ -27,8 +27,9 @@ namespace {
 // two file vertex indices the edge runs between; 12 adds the dotted guide, a
 // protractor's angle line written as `guide-dotted <a> <b>`; 13 adds the stored
 // grain direction, written as `grain <x> <y> <z>` on the line after the group or
-// component it belongs to.
-constexpr int kFormatVersion = 13;
+// component it belongs to; 14 adds a measured dimension, written as
+// `dimension <a> <b> <offset>` with both anchors and the lift of its line.
+constexpr int kFormatVersion = 14;
 
 /// The path handed in is UTF-8, which is what QString::toStdString() produces.
 /// Building the filesystem path from char8_t keeps that meaning on Windows too,
@@ -220,6 +221,16 @@ bool saveDocument(const Document& document, std::ostream& out, std::string* erro
             << cleanText(label.text) << "\n";
     }
 
+    // A dimension is its two anchors and the offset that lifts its line clear of
+    // them: that is the whole annotation, so it writes as nine numbers.
+    for (const Dimension& dimension : document.dimensions()) {
+        const Vec3& a = dimension.a;
+        const Vec3& b = dimension.b;
+        const Vec3& offset = dimension.offset;
+        out << "dimension " << a.x << ' ' << a.y << ' ' << a.z << ' ' << b.x << ' ' << b.y << ' '
+            << b.z << ' ' << offset.x << ' ' << offset.y << ' ' << offset.z << "\n";
+    }
+
     // Points drawn on their own are coordinates and nothing else: no topology
     // refers to them, so they need no vertex table of their own.
     for (const PointMarker& point : document.points())
@@ -397,6 +408,16 @@ bool loadDocument(Document& document, std::istream& in, std::string* error)
             const bool added = version >= 6 ? loaded.addText(anchor, position, text)
                                             : loaded.addText(position, text);
             if (!added) return bad("a text label is empty.");
+        } else if (kind == "dimension") {
+            if (version < 14) return bad("a dimension in an older file.");
+            Vec3 a;
+            Vec3 b;
+            Vec3 offset;
+            if (!parsePoint(stream, &a) || !parsePoint(stream, &b) ||
+                !parsePoint(stream, &offset) || !atEnd(stream))
+                return bad("malformed dimension.");
+            if (!loaded.addDimension(a, b, offset))
+                return bad("a dimension has no length.");
         } else if (kind == "facecolor") {
             int ordinal = 0;
             Vec3 color;

@@ -432,6 +432,34 @@ SnapHit planeFallback(const InferQuery& query, const ShapePlane& plane, const Sn
     return projected.valid ? projected : hit;
 }
 
+/// Where the cursor pulls a dimension line from: inference first, then the
+/// plane facing the camera when nothing is under it. A level view with no
+/// ground below the pointer can then still carry a dimension.
+SnapHit dimensionCursor(const InferQuery& query, const Vec3& spanMiddle)
+{
+    SnapHit hit = infer(query);
+    if (!hit.valid) hit = rayPlaneHit(query, cameraPlaneAt(query, spanMiddle));
+    return hit;
+}
+
+/// The part of the cursor's move across the span `a`-`b`, which is what lifts a
+/// dimension line clear of it. `enough` says the lift clears a few pixels, so a
+/// line is never laid on top of the span it measures.
+Vec3 liftAcrossSpan(const Vec3& a, const Vec3& b, const Vec3& point, double worldPerPixel,
+                    bool* enough)
+{
+    if (enough) *enough = false;
+    const Vec3 span = b - a;
+    const double length = glm::length(span);
+    if (length <= kGeometryEpsilon) return Vec3(0.0);
+    const Vec3 unit = span / length;
+    const Vec3 middle = (a + b) * 0.5;
+    const Vec3 across = point - middle;
+    const Vec3 lift = across - unit * glm::dot(across, unit);
+    if (enough) *enough = glm::length(lift) > std::max(4.0 * worldPerPixel, kGeometryEpsilon);
+    return lift;
+}
+
 /// Inference first, but only hits on the shape's plane are accepted; otherwise
 /// the cursor ray is intersected with that plane. This is what keeps a shape on
 /// the face it started on instead of jumping to the ground or a nearby wall.
@@ -2050,8 +2078,8 @@ bool SelectTool::selectText(int index, bool additive)
         // replaces what was selected, whatever kind it was.
         const bool unchanged = current.faces.empty() && current.edges.empty() &&
                                current.vertices.empty() && current.points.empty() &&
-                               current.segments.empty() && current.texts.size() == 1 &&
-                               current.texts.front() == index;
+                               current.segments.empty() && current.dimensions.empty() &&
+                               current.texts.size() == 1 && current.texts.front() == index;
         if (unchanged) return false;
         current.clear();
         current.texts = {index};
@@ -2063,6 +2091,35 @@ bool SelectTool::selectText(int index, bool additive)
         current.texts.erase(found);
     else
         current.texts.push_back(index);
+    return true;
+}
+
+bool SelectTool::selectDimension(int index, bool additive)
+{
+    Selection& current = document_.selection();
+    if (index < 0 || index >= static_cast<int>(document_.dimensions().size())) {
+        if (current.dimensions.empty()) return false;
+        current.dimensions.clear();
+        return true;
+    }
+
+    if (!additive) {
+        const bool unchanged = current.faces.empty() && current.edges.empty() &&
+                               current.vertices.empty() && current.points.empty() &&
+                               current.segments.empty() && current.texts.empty() &&
+                               current.guides.empty() && current.dimensions.size() == 1 &&
+                               current.dimensions.front() == index;
+        if (unchanged) return false;
+        current.clear();
+        current.dimensions = {index};
+        return true;
+    }
+
+    const auto found = std::find(current.dimensions.begin(), current.dimensions.end(), index);
+    if (found != current.dimensions.end())
+        current.dimensions.erase(found);
+    else
+        current.dimensions.push_back(index);
     return true;
 }
 
@@ -2117,12 +2174,12 @@ bool SelectTool::click(const InferQuery& query, bool additive)
         const std::vector<int> guides = hoveredKind_ == SelectionKind::Guide
                                             ? std::vector<int>{hoveredGuide_}
                                             : std::vector<int>{};
-        // A label selected before this click makes it a change even when the
-        // geometry being picked is the same as last time.
-        if (current.texts.empty() &&
+        // A label or dimension selected before this click makes it a change even
+        // when the geometry being picked is the same as last time.
+        if (current.texts.empty() && current.dimensions.empty() &&
             sameSelection(faces, edges, vertices, points, segments, guides))
             return false;
-        current = Selection{faces, edges, vertices, points, segments, {}, guides};
+        current = Selection{faces, edges, vertices, points, segments, {}, guides, {}};
         return true;
     }
 
@@ -2316,7 +2373,7 @@ bool SelectTool::boxSelect(const InferQuery& query, const glm::dvec2& other, boo
     }
 
     if (sameSelection(hits, edgeHits, {}, pointHits, segmentHits)) return false;
-    current = Selection{hits, edgeHits, {}, pointHits, segmentHits, {}, {}};
+    current = Selection{hits, edgeHits, {}, pointHits, segmentHits, {}, {}, {}};
     return true;
 }
 
@@ -2325,9 +2382,11 @@ Prompt SelectTool::prompt() const
     const Selection& current = document_.selection();
     const std::size_t count = current.faces.size() + current.edges.size() +
                               current.vertices.size() + current.points.size() +
-                              current.segments.size() + current.guides.size();
+                              current.segments.size() + current.guides.size() +
+                              current.dimensions.size();
     if (count == 0)
-        return {"Select: click a face, edge, vertex, point, drawn line or guide, or drag a box"};
+        return {"Select: click a face, edge, vertex, point, drawn line, guide or dimension, or "
+                "drag a box"};
 
     // The next step after picking is usually moving what is held, so the line
     // names the way there; copying is only a face gesture.
@@ -2817,6 +2876,7 @@ void EraserTool::activate()
     hoveredLooseEdge_ = -1;
     hoveredGuide_ = -1;
     hoveredText_ = -1;
+    hoveredDimension_ = -1;
     hoveredPoint_ = -1;
     stroking_ = false;
     hasStrokeScreen_ = false;
@@ -2834,6 +2894,7 @@ void EraserTool::clearMarks()
     markedLooseEdges_.clear();
     markedGuides_.clear();
     markedTexts_.clear();
+    markedDimensions_.clear();
     markedPoints_.clear();
     markedPreview_.clear();
 }
@@ -2907,6 +2968,19 @@ void EraserTool::findTarget(const InferQuery& query)
             hoveredMeshEdge_ = -1;
         }
         if (hoveredMeshEdge_ >= 0) return;
+    }
+
+    // A dimension is drawn over the model like a label — and over its own guide,
+    // which runs along the span — so it is picked before either. Erasing one
+    // removes the annotation without touching the geometry it measures.
+    hoveredDimension_ =
+        pickDimension(document_.dimensions(), *query.camera, query.screen, 8.0);
+    if (hoveredDimension_ >= 0) {
+        const Dimension& dimension = document_.dimensions()[hoveredDimension_];
+        const Vec3 lineA = dimension.a + dimension.offset;
+        const Vec3 lineB = dimension.b + dimension.offset;
+        hoverPreview_ = {dimension.a, lineA, dimension.b, lineB, lineA, lineB};
+        return;
     }
 
     // A guide is drawn over the model, so it is picked before the face it crosses:
@@ -2997,6 +3071,15 @@ void EraserTool::markCurrent()
             markedTexts_.push_back(hoveredText_);
         return;
     }
+    if (hoveredDimension_ >= 0) {
+        if (std::find(markedDimensions_.begin(), markedDimensions_.end(), hoveredDimension_) ==
+            markedDimensions_.end()) {
+            markedDimensions_.push_back(hoveredDimension_);
+            markedPreview_.insert(markedPreview_.end(), hoverPreview_.begin(),
+                                  hoverPreview_.end());
+        }
+        return;
+    }
     if (hoveredGuide_ >= 0) {
         if (!guideMarked(hoveredGuide_)) {
             markedGuides_.push_back(hoveredGuide_);
@@ -3074,6 +3157,7 @@ bool EraserTool::endStroke()
     ids.segments = markedLooseEdges_;
     ids.texts = markedTexts_;
     ids.guides = markedGuides_;
+    ids.dimensions = markedDimensions_;
 
     stroking_ = false;
     hasStrokeScreen_ = false;
@@ -4933,20 +5017,53 @@ Prompt ScaleTool::prompt(Unit) const
 void TapeMeasureTool::activate()
 {
     hasStart_ = false;
+    hasSpan_ = false;
     measured_ = 0.0;
     snap_ = SnapHit{};
     placementPlane_ = ShapePlane{};
+    dimensionOffset_ = Vec3(0.0);
+    dimensionPlaceable_ = false;
     preview_.clear();
 }
 
 void TapeMeasureTool::hover(const InferQuery& query)
 {
+    preview_.clear();
+
+    if (hasSpan_) {
+        // The span is settled; the cursor now pulls the dimension line away from
+        // it. Only the part of the move across the span counts, so the line stays
+        // parallel to what it measures however far along the span the cursor is.
+        const Vec3 middle = (spanStart_ + spanEnd_) * 0.5;
+        snap_ = dimensionCursor(query, middle);
+        if (!snap_.valid) {
+            dimensionOffset_ = Vec3(0.0);
+            dimensionPlaceable_ = false;
+            return;
+        }
+
+        const double pixels = query.camera ? query.camera->worldPerPixelAt(middle) : 0.0;
+        dimensionOffset_ = liftAcrossSpan(spanStart_, spanEnd_, snap_.point, pixels,
+                                          &dimensionPlaceable_);
+
+        if (dimensionPlaceable_) {
+            // Paired like every tool preview: the two extension lines and the
+            // dimension line between them.
+            preview_.push_back(spanStart_);
+            preview_.push_back(spanStart_ + dimensionOffset_);
+            preview_.push_back(spanEnd_);
+            preview_.push_back(spanEnd_ + dimensionOffset_);
+            preview_.push_back(spanStart_ + dimensionOffset_);
+            preview_.push_back(spanEnd_ + dimensionOffset_);
+        }
+        return;
+    }
+
     InferQuery local = query;
     local.anchor = hasStart_ ? &start_ : nullptr;
     snap_ = infer(local);
     if (hasStart_) snap_ = planeFallback(local, placementPlane_, snap_);
 
-    preview_.clear();
     if (hasStart_ && snap_.valid) {
         preview_.push_back(start_);
         preview_.push_back(snap_.point);
@@ -4957,6 +5074,27 @@ bool TapeMeasureTool::click(const InferQuery& query)
 {
     hover(query);
     if (!snap_.valid) return false;
+
+    if (hasSpan_) {
+        if (dimensionPlaceable_) {
+            const bool changed = document_.addDimension(spanStart_, spanEnd_, dimensionOffset_);
+            hasSpan_ = false;
+            dimensionOffset_ = Vec3(0.0);
+            dimensionPlaceable_ = false;
+            preview_.clear();
+            return changed;
+        }
+        // Back on the line there is nothing to lift, so the click is the start
+        // of the next measurement instead of being swallowed by the pending
+        // dimension.
+        hasSpan_ = false;
+        dimensionOffset_ = Vec3(0.0);
+        measured_ = 0.0;
+        start_ = snap_.point;
+        placementPlane_ = planeAt(query, snap_);
+        hasStart_ = true;
+        return false;
+    }
 
     if (!hasStart_) {
         start_ = snap_.point;
@@ -4971,6 +5109,16 @@ bool TapeMeasureTool::click(const InferQuery& query)
     const Vec3 end = snap_.point;
     const bool changed = document_.addGuide(start_, end);
     measured_ = distance;
+    // Ctrl asks for the measurement to be kept: the span stays held so the next
+    // move can pull a dimension out of it. Without it the tool measures and
+    // resets, exactly as it did before dimensions existed.
+    hasSpan_ = keepDimension_;
+    if (hasSpan_) {
+        spanStart_ = start_;
+        spanEnd_ = end;
+        dimensionOffset_ = Vec3(0.0);
+        dimensionPlaceable_ = false;
+    }
     hasStart_ = false;
     placementPlane_ = ShapePlane{};
     preview_.clear();
@@ -4979,12 +5127,109 @@ bool TapeMeasureTool::click(const InferQuery& query)
 
 Prompt TapeMeasureTool::prompt(Unit unit) const
 {
-    if (!hasStart_ && measured_ > kGeometryEpsilon)
+    if (hasStart_)
+        return {"Tape Measure: %1 - click the end point to leave a guide", nullptr,
+                formatLength(distance(), unit)};
+    if (hasSpan_ && dimensionPlaceable_)
+        return {"Tape Measure: %1 - click to place the dimension, Esc for the guide only",
+                nullptr, formatLength(measured_, unit)};
+    if (hasSpan_)
+        return {"Tape Measure: %1 - move off the line to place the dimension, or click to "
+                "measure again",
+                nullptr, formatLength(measured_, unit)};
+    if (measured_ > kGeometryEpsilon)
         return {"Tape Measure: %1 - click the next start point", nullptr,
                 formatLength(measured_, unit)};
-    if (!hasStart_) return {"Tape Measure: click the start point"};
-    return {"Tape Measure: %1 - click the end point to leave a guide", nullptr,
-            formatLength(distance(), unit)};
+    return {"Tape Measure: click the start point"};
+}
+
+// ---------------------------------------------------------------------------
+// Editing a placed dimension
+// ---------------------------------------------------------------------------
+
+bool DimensionEditTool::begin(int index, Part part)
+{
+    cancel();
+    if (index < 0 || index >= static_cast<int>(document_.dimensions().size())) return false;
+    if (part == Part::None) return false;
+
+    index_ = index;
+    part_ = part;
+    candidate_ = document_.dimensions()[index];
+    active_ = true;
+    return true;
+}
+
+void DimensionEditTool::cancel()
+{
+    index_ = -1;
+    part_ = Part::None;
+    active_ = false;
+    candidate_ = Dimension{};
+}
+
+bool DimensionEditTool::hover(const InferQuery& query)
+{
+    if (!active_ || !query.camera) return false;
+    const Dimension before = candidate_;
+
+    if (part_ == Part::Line) {
+        // The line is pulled by the cursor across the span, the same rule the
+        // tape measure uses when it first places one.
+        const Vec3 middle = (candidate_.a + candidate_.b) * 0.5;
+        const SnapHit hit = dimensionCursor(query, middle);
+        if (!hit.valid) return false;
+        bool enough = false;
+        const Vec3 lift = liftAcrossSpan(candidate_.a, candidate_.b, hit.point,
+                                         query.camera->worldPerPixelAt(middle), &enough);
+        if (enough) candidate_.offset = lift;
+    } else {
+        // An end only moves onto real geometry or the ground, so a dimension
+        // cannot be let go of something by clicking empty space.
+        const SnapHit hit = infer(query);
+        if (!hit.valid) return false;
+
+        const Vec3 oldSpan = candidate_.b - candidate_.a;
+        const double oldLength = glm::length(oldSpan);
+        if (part_ == Part::AnchorA)
+            candidate_.a = hit.point;
+        else
+            candidate_.b = hit.point;
+        if (glm::distance(candidate_.a, candidate_.b) <= kWeldTolerance) {
+            candidate_ = before;
+            return false;
+        }
+
+        // Keep the clearance and the side: the lift's part along the new span
+        // would tilt the line off parallel, so only its part across survives,
+        // scaled back to the distance it had before.
+        const Vec3 span = candidate_.b - candidate_.a;
+        const Vec3 unit = span / glm::length(span);
+        Vec3 lift = candidate_.offset;
+        lift -= unit * glm::dot(lift, unit);
+        const double across = glm::length(lift);
+        if (across > kGeometryEpsilon) {
+            const Vec3 oldUnit = oldLength > kGeometryEpsilon ? oldSpan / oldLength : Vec3(0.0);
+            const double clearance = glm::length(candidate_.offset -
+                                                 oldUnit * glm::dot(candidate_.offset, oldUnit));
+            // A dimension placed with no clearance has none to keep; the lift
+            // itself is already across the new span, so it is left alone.
+            candidate_.offset = clearance > kGeometryEpsilon ? lift * (clearance / across) : lift;
+        }
+    }
+
+    return glm::distance(before.a, candidate_.a) > kGeometryEpsilon ||
+           glm::distance(before.b, candidate_.b) > kGeometryEpsilon ||
+           glm::distance(before.offset, candidate_.offset) > kGeometryEpsilon;
+}
+
+bool DimensionEditTool::commit()
+{
+    if (!active_) return false;
+    const int index = index_;
+    const Dimension dimension = candidate_;
+    cancel();
+    return document_.setDimension(index, dimension);
 }
 
 // ---------------------------------------------------------------------------

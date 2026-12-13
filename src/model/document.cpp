@@ -586,6 +586,7 @@ SelectionIds Document::selectionIds() const
     ids.segments = selection_.segments;
     ids.texts = selection_.texts;
     ids.guides = selection_.guides;
+    ids.dimensions = selection_.dimensions;
     return ids;
 }
 
@@ -612,6 +613,10 @@ void Document::reconcileEntities(const SelectionIds& ids)
     }
     for (int id : ids.guides) {
         if (id >= 0 && id < static_cast<int>(guides_.size())) remapped.guides.push_back(id);
+    }
+    for (int id : ids.dimensions) {
+        if (id >= 0 && id < static_cast<int>(dimensions_.size()))
+            remapped.dimensions.push_back(id);
     }
     selection_ = remapped;
 
@@ -1396,6 +1401,7 @@ int Document::cutJoint(int face, const std::vector<Vec3>& footprint, double dept
         mesh_.rebuildDerivedIndices();
         looseEdges_ = before.looseEdges;
         guides_ = before.guides;
+        dimensions_ = before.dimensions;
         texts_ = before.texts;
         points_ = before.points;
         groups_ = before.groups;
@@ -1715,6 +1721,54 @@ bool Document::eraseGuide(int index)
     return true;
 }
 
+bool Document::addDimension(const Vec3& a, const Vec3& b, const Vec3& offset)
+{
+    if (glm::distance(a, b) <= kWeldTolerance) return false;
+    const auto finite = [](const Vec3& point) {
+        return std::isfinite(point.x) && std::isfinite(point.y) && std::isfinite(point.z);
+    };
+    if (!finite(a) || !finite(b) || !finite(offset)) return false;
+
+    const Snapshot before = snapshot();
+    dimensions_.push_back(Dimension{a, b, offset});
+    record(before);
+    touch();
+    return true;
+}
+
+bool Document::eraseDimension(int index)
+{
+    if (index < 0 || index >= static_cast<int>(dimensions_.size())) return false;
+
+    const Snapshot before = snapshot();
+    dimensions_.erase(dimensions_.begin() + index);
+    record(before);
+    touch();
+    return true;
+}
+
+bool Document::setDimension(int index, const Dimension& dimension)
+{
+    if (index < 0 || index >= static_cast<int>(dimensions_.size())) return false;
+    if (glm::distance(dimension.a, dimension.b) <= kWeldTolerance) return false;
+    const auto finite = [](const Vec3& point) {
+        return std::isfinite(point.x) && std::isfinite(point.y) && std::isfinite(point.z);
+    };
+    if (!finite(dimension.a) || !finite(dimension.b) || !finite(dimension.offset)) return false;
+
+    const Dimension& current = dimensions_[index];
+    if (glm::distance(current.a, dimension.a) <= kGeometryEpsilon &&
+        glm::distance(current.b, dimension.b) <= kGeometryEpsilon &&
+        glm::distance(current.offset, dimension.offset) <= kGeometryEpsilon)
+        return false;
+
+    const Snapshot before = snapshot();
+    dimensions_[index] = dimension;
+    record(before);
+    touch();
+    return true;
+}
+
 int Document::addPoint(const Vec3& position)
 {
     if (!std::isfinite(position.x) || !std::isfinite(position.y) ||
@@ -1887,8 +1941,10 @@ bool Document::deleteEntities(const SelectionIds& ids, bool keepBorders)
     // Labels have no stable id to carry: they are indices into a list only this
     // edit shortens, and it erases them from the back like points and lines.
     const std::vector<int> textOrdinals = ids.texts;
-    // Guides are the same kind of thing: an index into a list this edit shortens.
+    // Guides and dimensions are the same kind of thing: an index into a list
+    // this edit shortens.
     const std::vector<int> guideOrdinals = ids.guides;
+    const std::vector<int> dimensionOrdinals = ids.dimensions;
     if (ids.empty()) return false;
 
     const Snapshot before = snapshot();
@@ -2058,6 +2114,15 @@ bool Document::deleteEntities(const SelectionIds& ids, bool keepBorders)
         changed = true;
     }
 
+    std::vector<int> dimensionIndices = dimensionOrdinals;
+    std::sort(dimensionIndices.begin(), dimensionIndices.end());
+    for (auto it = dimensionIndices.rbegin(); it != dimensionIndices.rend(); ++it) {
+        const int index = *it;
+        if (index < 0 || index >= static_cast<int>(dimensions_.size())) continue;
+        dimensions_.erase(dimensions_.begin() + index);
+        changed = true;
+    }
+
     if (!changed) return false;
 
     // Points and drawn lines are gone by now, so they are not part of the remap:
@@ -2067,11 +2132,14 @@ bool Document::deleteEntities(const SelectionIds& ids, bool keepBorders)
     surviving.points.clear();
     surviving.segments.clear();
     surviving.guides.clear();
+    surviving.dimensions.clear();
     reconcileEntities(surviving);
-    // A label or guide that was just removed cannot stay selected; the survivor
-    // remap has no ordinals for either, and the indices shifted as they went.
+    // A label, guide or dimension that was just removed cannot stay selected;
+    // the survivor remap has no ordinals for any of them, and the indices
+    // shifted as they went.
     selection_.texts.clear();
     selection_.guides.clear();
+    selection_.dimensions.clear();
     record(before);
     touch();
     return true;
@@ -3147,6 +3215,7 @@ void Document::clear()
     mesh_.clear();
     looseEdges_.clear();
     guides_.clear();
+    dimensions_.clear();
     texts_.clear();
     points_.clear();
     groups_.clear();
@@ -3196,6 +3265,7 @@ std::size_t Document::snapshotBytes(const Snapshot& state)
     bytes += state.mesh.memoryFootprint();
     bytes += state.looseEdges.capacity() * sizeof(Segment);
     bytes += state.guides.capacity() * sizeof(Segment);
+    bytes += state.dimensions.capacity() * sizeof(Dimension);
     bytes += state.texts.capacity() * sizeof(TextLabel);
     bytes += state.points.capacity() * sizeof(PointMarker);
     bytes += state.groups.capacity() * sizeof(Group);
@@ -3232,6 +3302,7 @@ void Document::applyState(Snapshot state)
     mesh_.rebuildDerivedIndices();
     looseEdges_ = std::move(state.looseEdges);
     guides_ = std::move(state.guides);
+    dimensions_ = std::move(state.dimensions);
     texts_ = std::move(state.texts);
     points_ = std::move(state.points);
     groups_ = std::move(state.groups);
@@ -3299,6 +3370,20 @@ void Document::bounds(Vec3& min, Vec3& max) const
     }
     for (const Segment& guide : guides_) {
         for (const Vec3& point : {guide.a, guide.b}) {
+            if (!any) {
+                min = max = point;
+                any = true;
+            } else {
+                min = glm::min(min, point);
+                max = glm::max(max, point);
+            }
+        }
+    }
+    // A dimension's visible extent is its dimension line, not the anchors: the
+    // line is what sits outside the model when one is pulled clear of an edge.
+    for (const Dimension& dimension : dimensions_) {
+        for (const Vec3& point : {dimension.a + dimension.offset,
+                                  dimension.b + dimension.offset}) {
             if (!any) {
                 min = max = point;
                 any = true;

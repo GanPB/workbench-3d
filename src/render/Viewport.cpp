@@ -55,7 +55,7 @@ bool sameSelection(const wb::Selection& a, const wb::Selection& b)
 {
     return a.faces == b.faces && a.edges == b.edges && a.vertices == b.vertices &&
            a.points == b.points && a.segments == b.segments && a.texts == b.texts &&
-           a.guides == b.guides;
+           a.guides == b.guides && a.dimensions == b.dimensions;
 }
 
 glm::vec3 axisColor(const wb::Vec3& axis)
@@ -242,6 +242,7 @@ Viewport::Viewport(QWidget* parent)
       rotateTool_(document_),
       scaleTool_(document_),
       tapeTool_(document_),
+      dimensionEdit_(document_),
       protractorTool_(document_),
       textTool_(document_),
       lineTool_(document_),
@@ -501,7 +502,8 @@ void Viewport::paintGL()
     // label is screen-facing but rotated to follow the measured segment, with
     // a small light backing so it does not disappear into the model.
     const auto drawMeasurementLabel = [this](QPainter& painter, const wb::Vec3& first,
-                                              const wb::Vec3& second, double distance) {
+                                              const wb::Vec3& second, double distance,
+                                              const QColor& border, const QColor& text) {
         glm::dvec2 firstProjected;
         glm::dvec2 secondProjected;
         if (!camera_.project(first, firstProjected) || !camera_.project(second, secondProjected))
@@ -525,10 +527,10 @@ void Viewport::paintGL()
         painter.save();
         painter.translate(midpoint);
         painter.rotate(angle);
-        painter.setPen(QPen(QColor(67, 91, 126, 210), 1.0));
+        painter.setPen(QPen(border, 1.0));
         painter.setBrush(QColor(247, 249, 252, 232));
         painter.drawRoundedRect(box, 4.0, 4.0);
-        painter.setPen(QColor(39, 52, 73));
+        painter.setPen(text);
         painter.drawText(box, Qt::AlignCenter, label);
         painter.restore();
     };
@@ -540,10 +542,104 @@ void Viewport::paintGL()
         // reading, so it carries no measurement label.
         for (const wb::Segment& guide : document_.guides()) {
             if (guide.dotted) continue;
-            drawMeasurementLabel(painter, guide.a, guide.b, glm::distance(guide.a, guide.b));
+            drawMeasurementLabel(painter, guide.a, guide.b, glm::distance(guide.a, guide.b),
+                                 QColor(67, 91, 126, 210), QColor(39, 52, 73));
         }
         if (tool_ == ToolKind::TapeMeasure && tapeTool_.hasStart() && snap.valid)
-            drawMeasurementLabel(painter, tapeTool_.start(), snap.point, tapeTool_.distance());
+            drawMeasurementLabel(painter, tapeTool_.start(), snap.point, tapeTool_.distance(),
+                                 QColor(67, 91, 126, 210), QColor(39, 52, 73));
+    }
+
+    // Dimensions: the measured span lifted clear of the model. The value is
+    // formatted here, when it is drawn, so changing the project unit changes how
+    // the length reads without touching the geometry or the saved anchors.
+    if (!document_.dimensions().empty()) {
+        QPainter painter(this);
+        painter.setRenderHint(QPainter::Antialiasing, true);
+        const glm::dvec2 viewport = camera_.viewportSize();
+        const double scaleX = viewport.x > 0.0 ? width() / viewport.x : 1.0;
+        const double scaleY = viewport.y > 0.0 ? height() / viewport.y : 1.0;
+        const std::vector<int>& selectedDimensions = document_.selection().dimensions;
+        const std::vector<int>& markedDimensions = eraserTool_.markedDimensions();
+
+        for (int index = 0; index < static_cast<int>(document_.dimensions().size()); ++index) {
+            // While a dimension is being dragged the candidate is drawn in its
+            // place, so the edit is visible before the document is written.
+            const bool editing = dimensionEdit_.active() && dimensionEdit_.index() == index;
+            const wb::Dimension& dimension =
+                editing ? dimensionEdit_.candidate() : document_.dimensions()[index];
+            glm::dvec2 anchorA;
+            glm::dvec2 anchorB;
+            glm::dvec2 lineA;
+            glm::dvec2 lineB;
+            if (!camera_.project(dimension.a, anchorA) ||
+                !camera_.project(dimension.b, anchorB) ||
+                !camera_.project(dimension.a + dimension.offset, lineA) ||
+                !camera_.project(dimension.b + dimension.offset, lineB))
+                continue;
+
+            const QPointF a(anchorA.x * scaleX, anchorA.y * scaleY);
+            const QPointF b(anchorB.x * scaleX, anchorB.y * scaleY);
+            const QPointF liftedA(lineA.x * scaleX, lineA.y * scaleY);
+            const QPointF liftedB(lineB.x * scaleX, lineB.y * scaleY);
+
+            const bool eraseMarked =
+                tool_ == ToolKind::Eraser &&
+                (index == eraserTool_.hoveredDimension() ||
+                 std::find(markedDimensions.begin(), markedDimensions.end(), index) !=
+                     markedDimensions.end());
+            const bool selected =
+                std::find(selectedDimensions.begin(), selectedDimensions.end(), index) !=
+                selectedDimensions.end();
+
+            QColor lineColour(76, 94, 118, 220);
+            QColor borderColour(67, 91, 126, 210);
+            QColor textColour(39, 52, 73);
+            if (eraseMarked) {
+                lineColour = QColor(220, 38, 38);
+                borderColour = QColor(220, 38, 38);
+                textColour = QColor(153, 27, 27);
+            } else if (selected) {
+                lineColour = QColor(37, 99, 235);
+                borderColour = QColor(37, 99, 235);
+                textColour = QColor(23, 63, 153);
+            }
+
+            painter.setPen(QPen(lineColour, selected || eraseMarked ? 1.9 : 1.1));
+            painter.setBrush(Qt::NoBrush);
+            painter.drawLine(a, liftedA);
+            painter.drawLine(b, liftedB);
+            painter.drawLine(liftedA, liftedB);
+
+            // An oblique tick at each end, the way a dimension marks its extent.
+            const QPointF span = liftedB - liftedA;
+            const double spanLength = std::hypot(span.x(), span.y());
+            if (spanLength > 1e-6) {
+                const QPointF along = span / spanLength;
+                constexpr double kTickAngle = 0.78539816339744830962;  // 45 degrees
+                const QPointF tick(std::cos(kTickAngle) * along.x() -
+                                       std::sin(kTickAngle) * along.y(),
+                                   std::sin(kTickAngle) * along.x() +
+                                       std::cos(kTickAngle) * along.y());
+                painter.drawLine(liftedA - tick * 4.0, liftedA + tick * 4.0);
+                painter.drawLine(liftedB - tick * 4.0, liftedB + tick * 4.0);
+            }
+
+            drawMeasurementLabel(painter, dimension.a + dimension.offset,
+                                 dimension.b + dimension.offset, dimension.length(),
+                                 borderColour, textColour);
+
+            // A selected dimension shows where it can be grabbed: its two ends
+            // and the middle of its line. The line itself is a grab as well.
+            if (tool_ == ToolKind::Select && selected) {
+                painter.setPen(QPen(QColor(37, 99, 235), 1.2));
+                painter.setBrush(QColor(255, 255, 255, 235));
+                const QPointF gripPoints[] = {a, b, (liftedA + liftedB) * 0.5};
+                for (const QPointF& gripPoint : gripPoints)
+                    painter.drawRect(
+                        QRectF(gripPoint.x() - 3.5, gripPoint.y() - 3.5, 7.0, 7.0));
+            }
+        }
     }
 
     // The joint's clear space on each side of its footprint, drawn where the
@@ -1024,6 +1120,7 @@ void Viewport::resetToolActions()
     rotateTool_.activate();
     scaleTool_.activate();
     tapeTool_.activate();
+    dimensionEdit_.cancel();
     protractorTool_.activate();
     textTool_.activate();
     lineTool_.activate();
@@ -1354,7 +1451,8 @@ bool Viewport::toolHasPendingAction() const
         case ToolKind::Move: return moveTool_.hasBase();
         case ToolKind::Rotate: return rotateTool_.hasPivot();
         case ToolKind::Scale: return scaleTool_.hasPivot();
-        case ToolKind::TapeMeasure: return tapeTool_.hasStart();
+        case ToolKind::TapeMeasure: return tapeTool_.hasStart() || tapeTool_.hasSpan();
+        case ToolKind::Select: return dimensionEdit_.active();
         case ToolKind::Protractor: return protractorTool_.hasPivot();
         case ToolKind::Text: return textTool_.hasAnchor();
         case ToolKind::Eraser: return eraserTool_.stroking();
@@ -2360,7 +2458,7 @@ bool Viewport::submitMeasurement(const QString& text, QString* error)
     }
 
     if (tool_ == ToolKind::TapeMeasure)
-        return fail(tr("Tape Measure takes two clicks; there is nothing to type."));
+        return fail(tr("The tape measure reads clicks; there is nothing to type."));
 
     if (tool_ == ToolKind::Protractor)
         return fail(tr("The protractor reads angles; there is nothing to type."));
@@ -2652,6 +2750,18 @@ void Viewport::mousePressEvent(QMouseEvent* event)
     // Selection decides on release: a short press is a click, a drag is a box.
     if (event->button() == Qt::LeftButton && tool_ == ToolKind::Select) {
         setFocus();
+        // A selected dimension drags directly, the way a scale handle does: the
+        // line changes its lift and an end is re-anchored. The document is
+        // written once, when the button comes back up.
+        const DimensionGrip grip = dimensionGripAt(event->position());
+        if (grip.index >= 0 && dimensionEdit_.begin(grip.index, grip.part)) {
+            if (editComponent_ >= 0) endComponentEdit();
+            setCursor(Qt::SizeAllCursor);
+            updateOverlay();
+            update();
+            event->accept();
+            return;
+        }
         selecting_ = true;
         boxSelecting_ = false;
         boxStart_ = event->position();
@@ -2667,6 +2777,10 @@ void Viewport::mousePressEvent(QMouseEvent* event)
         const wb::InferQuery query = inferQueryAt(event->position());
         if (tool_ == ToolKind::PushPull)
             pushPullTool_.setCreateNew(event->modifiers().testFlag(Qt::ControlModifier));
+        // Ctrl on a tape click keeps the measurement as a dimension; without it
+        // the tape measures and resets, exactly as it always did.
+        if (tool_ == ToolKind::TapeMeasure)
+            tapeTool_.setKeepDimension(event->modifiers().testFlag(Qt::ControlModifier));
         // Ctrl lets a move go under the grid; Alt leaves a copy behind.
         if (tool_ == ToolKind::Move) {
             moveTool_.setAllowBelowGround(event->modifiers().testFlag(Qt::ControlModifier));
@@ -2766,6 +2880,14 @@ void Viewport::mouseMoveEvent(QMouseEvent* event)
         return;
     }
 
+    if (dimensionEdit_.active()) {
+        dimensionEdit_.hover(inferQueryAt(event->position()));
+        updateOverlay();
+        update();
+        event->accept();
+        return;
+    }
+
     if (draggingScaleHandle_) {
         const wb::InferQuery query = inferQueryAt(event->position());
         const Ray ray = camera_.rayThrough(query.screen);
@@ -2847,6 +2969,18 @@ void Viewport::mouseMoveEvent(QMouseEvent* event)
 
 void Viewport::mouseReleaseEvent(QMouseEvent* event)
 {
+    if (event->button() == Qt::LeftButton && dimensionEdit_.active()) {
+        const bool changed = dimensionEdit_.commit();
+        if (changed) rebuildModel();
+        applyToolCursor();
+        updateHighlight();
+        updateOverlay();
+        emitToolStatus();
+        update();
+        event->accept();
+        return;
+    }
+
     // A circle, polygon, arc or rectangle is usually drawn with a press, a drag
     // and a release, as well as with two clicks. The second press commits, but a
     // drag ends with the button coming up; without this the release left only
@@ -2920,12 +3054,21 @@ void Viewport::mouseReleaseEvent(QMouseEvent* event)
             // A label is drawn over the model it annotates, so its box and its
             // leader are picked before the face behind them.
             const int label = textLabelAt(event->position());
+            const int dimension = label < 0 ? dimensionAt(event->position()) : -1;
             if (label >= 0) {
                 // Labels belong to the model, not to a component, so picking one
                 // is a click outside the edit like any other. Without this the
                 // label was selected and the component stayed open.
                 if (editComponent_ >= 0) endComponentEdit();
                 if (selectTool_.selectText(label, boxAdditive_)) emit selectionChanged();
+                updateHighlight();
+                emitToolStatus();
+            } else if (dimension >= 0) {
+                // A dimension is drawn over the model the same way, and it also
+                // belongs to no component.
+                if (editComponent_ >= 0) endComponentEdit();
+                if (selectTool_.selectDimension(dimension, boxAdditive_))
+                    emit selectionChanged();
                 updateHighlight();
                 emitToolStatus();
             } else {
@@ -2955,6 +3098,81 @@ void Viewport::mouseReleaseEvent(QMouseEvent* event)
         return;
     }
     QOpenGLWidget::mouseReleaseEvent(event);
+}
+
+int Viewport::dimensionAt(const QPointF& position) const
+{
+    if (document_.dimensions().empty()) return -1;
+    const glm::dvec2 viewport = camera_.viewportSize();
+    if (viewport.x <= 0.0 || viewport.y <= 0.0) return -1;
+    const double scaleX = width() / viewport.x;
+    const double scaleY = height() / viewport.y;
+    return wb::pickDimension(document_.dimensions(), camera_,
+                             glm::dvec2(position.x() / scaleX, position.y() / scaleY), 10.0);
+}
+
+Viewport::DimensionGrip Viewport::dimensionGripAt(const QPointF& position) const
+{
+    DimensionGrip grip;
+    if (tool_ != ToolKind::Select) return grip;
+    const std::vector<int>& selected = document_.selection().dimensions;
+    if (selected.empty()) return grip;
+
+    const glm::dvec2 viewport = camera_.viewportSize();
+    if (viewport.x <= 0.0 || viewport.y <= 0.0) return grip;
+    const double scaleX = width() / viewport.x;
+    const double scaleY = height() / viewport.y;
+
+    double best = 8.0;
+    for (int index : selected) {
+        if (index < 0 || index >= static_cast<int>(document_.dimensions().size())) continue;
+        const wb::Dimension& dimension = document_.dimensions()[index];
+        glm::dvec2 anchorA;
+        glm::dvec2 anchorB;
+        glm::dvec2 lineA;
+        glm::dvec2 lineB;
+        if (!camera_.project(dimension.a, anchorA) ||
+            !camera_.project(dimension.b, anchorB) ||
+            !camera_.project(dimension.a + dimension.offset, lineA) ||
+            !camera_.project(dimension.b + dimension.offset, lineB))
+            continue;
+
+        const QPointF a(anchorA.x * scaleX, anchorA.y * scaleY);
+        const QPointF b(anchorB.x * scaleX, anchorB.y * scaleY);
+        const QPointF liftedA(lineA.x * scaleX, lineA.y * scaleY);
+        const QPointF liftedB(lineB.x * scaleX, lineB.y * scaleY);
+
+        const std::pair<QPointF, wb::DimensionEditTool::Part> grips[] = {
+            {a, wb::DimensionEditTool::Part::AnchorA},
+            {b, wb::DimensionEditTool::Part::AnchorB},
+            {(liftedA + liftedB) * 0.5, wb::DimensionEditTool::Part::Line}};
+        for (const auto& gripPoint : grips) {
+            const double distance =
+                std::hypot(position.x() - gripPoint.first.x(), position.y() - gripPoint.first.y());
+            if (distance > best) continue;
+            best = distance;
+            grip.index = index;
+            grip.part = gripPoint.second;
+        }
+
+        // The whole dimension line is a grab as well, so a selected dimension
+        // can be pulled anywhere along it rather than only by its middle tick.
+        const QPointF span = liftedB - liftedA;
+        const double lengthSquared = QPointF::dotProduct(span, span);
+        double t = 0.0;
+        if (lengthSquared > 0.0)
+            t = QPointF::dotProduct(position - liftedA, span) / lengthSquared;
+        t = t < 0.0 ? 0.0 : (t > 1.0 ? 1.0 : t);
+        const QPointF nearest = liftedA + span * t;
+        const double lineDistance =
+            std::hypot(position.x() - nearest.x(), position.y() - nearest.y());
+        if (lineDistance <= 6.0 && lineDistance < best) {
+            best = lineDistance;
+            grip.index = index;
+            grip.part = wb::DimensionEditTool::Part::Line;
+        }
+    }
+    return grip;
 }
 
 int Viewport::textLabelAt(const QPointF& position) const

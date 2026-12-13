@@ -15,7 +15,6 @@ before it ships.
 | # | Task | Kind | Effort |
 |---|---|---|---|
 | 5 | A rectangle that crosses its face's edge is refused | kernel | L |
-| 8 | Dimensions as model entities | product | M |
 | 10 | Sign the Windows builds | distribution | S–M |
 | 12 | Component instancing | product decision | L |
 | 13 | Undo deltas and picking acceleration | performance | L |
@@ -75,26 +74,6 @@ that refusal is reported as refusal; the new case asserts the call succeeds, the
 areas add up, and `validate` stays clean. For the touching cases: two adjacent rectangles on one
 wall, a rectangle beside a recess mouth, and a recess mouth on a seam each assert success, exactly
 one added face, and `validate` clean.
-
----
-
-## 8. Dimensions as model entities — P1
-
-**Why.** The tape measure leaves a guide line, but nothing persistent and editable. A tool that sells
-measuring should keep the measurement: an annotation that stays with the model, follows the project
-unit, and can be selected and deleted. SketchUp needs a plugin for this; here it is mostly a render
-change plus one new entity.
-
-**What.** A `Dimension` entity: two anchors, an offset, a displayed length. Created from the tape
-measure or a new tool; drawn like the tape's label today; saved in the document (which means a
-format version bump — `kFormatVersion` and a `version < N` guard in the loader, as the loader already
-does for every entry type).
-
-**Where.** `src/model/document.h/.cpp`, `src/io/document_io.cpp`, `src/render/Viewport.cpp`
-(`paintGL` labels), `src/tools/tools.cpp`.
-
-**Verify.** `io_test` round-trips a dimension; `tools_test` checks the displayed length follows a
-unit change without moving the geometry.
 
 ---
 
@@ -180,7 +159,7 @@ queue.
 
 | Tool | SketchUp behaviour | Fit in Workbench 3D |
 |---|---|---|
-| **Dimensions** | Select an edge, curve or two points to dimension, or drag one to move | Already roadmap item 8: a persistent `Dimension` entity with two anchors, offset and a length that follows the project unit. |
+| **Dimensions** | Select an edge, curve or two points to dimension, or drag one to move | Landed: Ctrl on the tape's second point keeps the span as a `Dimension` with two anchors, a lift and a length that follows the project unit; a selected dimension drags by its line to move it, or by an end to re-anchor it. |
 | **Position Camera** | Select the camera position | Click a point and the view stands there looking at the orbit target; a natural use for the existing camera and picking code. |
 | **Look Around** | Drag in a direction to turn the camera | A drag mode that orbits from the eye instead of around the target. No new scene state. |
 | **Walk** | Click and drag to walk; Ctrl runs, Shift moves vertically/sideways, Alt disables collision | The largest of the four: it needs a ground-following eye, a walk speed and collision against faces. Worth doing only after a camera-state model exists. |
@@ -189,9 +168,9 @@ queue.
 no named views, styles or animation, and adding them would be a document-format feature, not a
 navigation tool.
 
-**Order if taken up.** Dimensions first (item 8 already describes it), then Position Camera and Look
-Around together, then Walk. The first three are camera and annotation work; Walk is the only one
-that needs new collision queries against the kernel.
+**Order if taken up.** Dimensions have landed; next are Position Camera and Look Around together,
+then Walk. Those two are camera work; Walk is the only one that needs new collision queries
+against the kernel.
 
 **Verify.** Camera moves are already covered headlessly by `camera_test`; a position/look-around
 mode adds checks that the eye lands on the picked point and the target stays fixed, and a UI check

@@ -395,13 +395,13 @@ public:
     void clearSelection() { document_.selection().clear(); }
     void setSelection(const std::vector<int>& faces)
     {
-        document_.selection() = Selection{faces, {}, {}, {}, {}, {}, {}};
+        document_.selection() = Selection{faces, {}, {}, {}, {}, {}, {}, {}};
     }
     void setSelection(const std::vector<int>& faces, const std::vector<int>& edges,
                       const std::vector<int>& vertices, const std::vector<int>& points = {},
                       const std::vector<int>& segments = {})
     {
-        document_.selection() = Selection{faces, edges, vertices, points, segments, {}, {}};
+        document_.selection() = Selection{faces, edges, vertices, points, segments, {}, {}, {}};
     }
 
     const std::vector<int>& selection() const { return document_.selection().faces; }
@@ -411,10 +411,17 @@ public:
     const std::vector<int>& segmentSelection() const { return document_.selection().segments; }
     const std::vector<int>& guideSelection() const { return document_.selection().guides; }
     const std::vector<int>& textSelection() const { return document_.selection().texts; }
+    const std::vector<int>& dimensionSelection() const
+    {
+        return document_.selection().dimensions;
+    }
     /// Selects the label with this index, or clears the label selection for -1.
     /// Labels are picked in the viewport, which is the only place that knows
     /// where their screen boxes and leader lines are.
     bool selectText(int index, bool additive);
+    /// The same for a measured dimension: it is picked where it is drawn, which
+    /// only the viewport can decide.
+    bool selectDimension(int index, bool additive);
     int hoveredFace() const { return hoveredFace_; }
     int hoveredEdge() const { return hoveredEdge_; }
     int hoveredVertex() const { return hoveredVertex_; }
@@ -942,7 +949,10 @@ private:
 };
 
 /// Tape Measure: click two points to read the distance and leave a guide line
-/// between them. The guide is reference geometry, not a mesh edge.
+/// between them. Holding Ctrl on the second click keeps the span, so moving the
+/// cursor off the line and clicking again stores the measurement as a dimension;
+/// Escape then keeps the guide and drops the pending dimension. A plain second
+/// click is exactly the old two-click measurement, with nothing left pending.
 class TapeMeasureTool {
 public:
     explicit TapeMeasureTool(Document& document) : document_(document) {}
@@ -957,6 +967,20 @@ public:
                                         : 0.0; }
     double measured() const { return measured_; }
 
+    /// Whether the next completed measurement keeps its span so a dimension can
+    /// be pulled out of it. The shell sets this from Ctrl when the tape clicks;
+    /// left false, the tool measures and resets like it always did.
+    void setKeepDimension(bool on) { keepDimension_ = on; }
+
+    /// True between a Ctrl second click and the click that places the dimension.
+    bool hasSpan() const { return hasSpan_; }
+    /// The pending dimension's lift off the measured segment, zero until the
+    /// cursor leaves the line.
+    const Vec3& dimensionOffset() const { return dimensionOffset_; }
+    /// Whether the cursor is far enough off the line for the dimension to be
+    /// placed. A click on the span itself only re-measures from there.
+    bool dimensionPlaceable() const { return dimensionPlaceable_; }
+
     void hover(const InferQuery& query);
     bool click(const InferQuery& query);
 
@@ -970,8 +994,53 @@ private:
     Vec3 start_{0.0};
     ShapePlane placementPlane_;
     bool hasStart_ = false;
+    bool keepDimension_ = false;
+    bool hasSpan_ = false;
+    Vec3 spanStart_{0.0};
+    Vec3 spanEnd_{0.0};
+    Vec3 dimensionOffset_{0.0};
+    bool dimensionPlaceable_ = false;
     double measured_ = 0.0;
     std::vector<Vec3> preview_;
+};
+
+/// Dragging a placed dimension. The line itself changes the lift, keeping the
+/// dimension parallel to its span; an end is re-anchored where the cursor snaps,
+/// and its lift is turned to stay across the new span. Nothing is written to the
+/// document until `commit`, so the whole drag is one undo step and `cancel`
+/// leaves the model exactly as it was.
+class DimensionEditTool {
+public:
+    enum class Part { None, Line, AnchorA, AnchorB };
+
+    explicit DimensionEditTool(Document& document) : document_(document) {}
+
+    /// Grabs dimension `index` by `part`. False when the index or the part does
+    /// not name an editable dimension.
+    bool begin(int index, Part part);
+    bool active() const { return active_; }
+    int index() const { return index_; }
+    Part part() const { return part_; }
+
+    /// Follows the cursor and updates the candidate. False when the candidate did
+    /// not change: the line stays put when the cursor is on the span, and an end
+    /// only moves onto a real snap, so it cannot let go of the model.
+    bool hover(const InferQuery& query);
+
+    /// The dimension as the drag would leave it.
+    const Dimension& candidate() const { return candidate_; }
+
+    /// Writes the candidate as one undo step. False when nothing changed or the
+    /// candidate is degenerate.
+    bool commit();
+    void cancel();
+
+private:
+    Document& document_;
+    int index_ = -1;
+    Part part_ = Part::None;
+    bool active_ = false;
+    Dimension candidate_{};
 };
 
 /// Protractor: click the corner of the angle, click a point along the first
@@ -1099,7 +1168,7 @@ public:
     /// face behind it. During a stroke every marked face is tinted.
     int highlightFace() const {
         return hoveredMeshEdge_ >= 0 || hoveredLooseEdge_ >= 0 || hoveredGuide_ >= 0 ||
-                       hoveredText_ >= 0 || hoveredPoint_ >= 0
+                       hoveredText_ >= 0 || hoveredDimension_ >= 0 || hoveredPoint_ >= 0
                    ? -1
                    : hoveredFace_;
     }
@@ -1110,6 +1179,7 @@ public:
     int hoveredLooseEdge() const { return hoveredLooseEdge_; }
     int hoveredGuide() const { return hoveredGuide_; }
     int hoveredText() const { return hoveredText_; }
+    int hoveredDimension() const { return hoveredDimension_; }
     int hoveredPoint() const { return hoveredPoint_; }
     bool faceMarked(int face) const;
     bool meshEdgeMarked(int edge) const;
@@ -1118,10 +1188,12 @@ public:
     const std::vector<int>& markedPoints() const { return markedPoints_; }
     const std::vector<int>& markedTexts() const { return markedTexts_; }
     const std::vector<int>& markedGuides() const { return markedGuides_; }
+    const std::vector<int>& markedDimensions() const { return markedDimensions_; }
     int markedCount() const {
         return static_cast<int>(markedFaces_.size() + markedMeshEdges_.size() +
                                 markedLooseEdges_.size() + markedGuides_.size() +
-                                markedTexts_.size() + markedPoints_.size());
+                                markedTexts_.size() + markedDimensions_.size() +
+                                markedPoints_.size());
     }
     /// The edges, lines and guides the eraser has marked, drawn like a tool
     /// preview so the user can see what is about to go before letting go.
@@ -1142,6 +1214,7 @@ private:
     int hoveredLooseEdge_ = -1;
     int hoveredGuide_ = -1;
     int hoveredText_ = -1;
+    int hoveredDimension_ = -1;
     int hoveredPoint_ = -1;
     bool stroking_ = false;
     bool hasStrokeScreen_ = false;
@@ -1151,6 +1224,7 @@ private:
     std::vector<int> markedLooseEdges_;
     std::vector<int> markedGuides_;
     std::vector<int> markedTexts_;
+    std::vector<int> markedDimensions_;
     std::vector<int> markedPoints_;
     std::vector<Vec3> markedPreview_;
     std::vector<Vec3> hoverPreview_;
