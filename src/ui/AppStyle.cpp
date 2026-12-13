@@ -209,6 +209,13 @@ QString appStyleSheet(Theme theme, int chromeTranslucency)
             "  border-radius: 6px; padding: 3px; }"
             "QToolBar QToolButton:hover { background: @hover; }"
             "QToolBar QToolButton:pressed { background: @pressed; }"
+            // A checkable entry on the bar — a camera mode, Joint or Paint —
+            // reads as chosen the same way a palette tool does: the selected
+            // shade with the accent ring. Without this the button looked
+            // identical whether it was armed or idle.
+            "QToolBar QToolButton:checked { background: @selected;"
+            "  border: 1px solid @accent; }"
+            "QToolBar QToolButton:checked:hover { background: @selected; }"
             "QToolBar QToolButton:disabled { background: transparent; }"
             "QStatusBar { background: @bar; color: @muted; border-top: 1px solid @softBorder; }"
             "QStatusBar::item { border: none; }"

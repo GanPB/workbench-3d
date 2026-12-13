@@ -2,6 +2,75 @@
 
 Living handoff file. **Update this at the end of every work session.**
 
+## Session 300 — release polish, and the Windows check's screenshots
+
+**Asked.** Six changes before a public release, and a Windows CI job that has been failing:
+show Walk as selected like any other tool (and the same for anything outside the floating palette),
+make the Joints card's width and depth easier to click, centre the icon in the About window, drop the
+logo's white background everywhere the program uses it, show the repository address in About, and
+offer a row of the main tools on a right-click in empty space.
+
+**Why the bar looked unselected.** `AppStyle.cpp` styled `QToolBar QToolButton` for hover and
+pressed but had no `:checked` rule, so the camera modes, Joint and Paint were checkable and correctly
+checked while idle-looking: the only cue was the palette standing down. The bar now paints a checked
+button with the palette's selected shade and accent ring.
+
+**Joints fields.** The `mm` was the spin box's `suffix`, which lives inside the field's own line
+edit, so a click on it did not put the caret in the number and it took width from the digits. The
+unit is now a `QLabel` beside each field (`jointsUnit`), the fields take the spare column width, and
+`updateFields` rewrites both labels with the project unit.
+
+**About.** `QMessageBox::about` puts its icon at the left of the text. `MainWindow::about` is now a
+small `QDialog`: the mark centred above the name and version, a one-line description, and
+`https://github.com/GanPB/workbench-3d` as a clickable, selectable link. Spanish entries replace the
+old single HTML sentence.
+
+**The mark.** `docs/images/logo-mark.png` is cut from `logo.png`: alpha is the ink coverage
+(`255 - luminance`, black ink), the figure is cropped with 12% margin, and it is 1024 square. The
+window icon, the start-window tile and About use it, and the Linux hicolor set and
+`resources/windows/workbench.ico` (16 to 256) were regenerated from it, so neither a title bar nor a
+taskbar shows the white square any more. The site keeps the original artwork.
+
+**Empty right-click.** `Viewport` emits `emptyContextMenuRequested` for a right-click with no
+geometry, label, component edit or selection under it, and `MainWindow::showQuickToolsMenu` builds a
+`QMenu` whose first entry is a `QWidgetAction` holding one row of eight icon buttons — Select, Line,
+Rectangle, Circle, Push/Pull, Move, Tape Measure, Eraser — taken from the palette's own `QAction`s,
+plus Paste when the clipboard holds a copy. The menu is `popup`ped, not `exec`ked, and deletes itself
+on close. A right-click that cancels a tool or a camera mode sets `suppressContextMenu_`, so the
+menu does not open over the canvas that cancel just cleared. Right-clicking geometry and a
+right-click with a selection keep the existing menu.
+
+**The Windows check.** The last green Windows run is `30f2d3c`. The next run, `38e3aa3`, failed in
+its Test step, as has every run since; that push is the first to carry
+`tests/screenshots/joint-labels.png` (`98c51ac`), which is the only golden and the only check whose
+result depends on the exact font rasterisation — the window and start captures have no goldens. The
+job logs need repository admin, so the failure could not be read directly. `screenshot_check` now
+looks for `<name>-<platform>.png`: the Linux golden was renamed `joint-labels-linux.png`, which still
+compares, and the Windows job writes its images and uploads them as `shell-screenshots-windows`
+without a comparison, exactly as a first run does on a platform with no golden.
+
+**Verified.** Build clean with no project warnings; all eleven checks pass under `DISPLAY=:1`;
+`git diff --check` clean. `screenshot_check` reports `joint-labels mean difference 0.00, 0.00%`
+against the renamed golden. `ui_test` sends a context-menu event at empty canvas, finds the row of
+eight buttons, clicks Line, and checks that the tool is armed, the button reads checked and the menu
+closes. `screenshot_check` now also writes four more captures, and they were opened:
+`main-window-walk.png` shows the Walk button on the bar in the selected shade with its accent ring,
+with `Walking` in the status bar; `main-window-joints.png` shows `Width 12 mm` and `Depth 12 mm`
+with the unit outside each field and the Joint button pressed; `about-window.png` shows the mark
+centred over `Workbench 3D 1.0.2`, the description and the GitHub link; `start-window.png` shows
+the mark on its tile with no white square behind it.
+
+**Limits.** The Windows job was not reproduced here: the diagnosis is from the run history (first
+failure on the push that added the golden) and not from its log, so if that step still fails it is
+something else in the ten tests the job runs. The renders above are offscreen `QWidget::grab`
+captures, not a live window. The quick-tool row is covered only by `ui_test`, which checks its
+buttons and behaviour, not how the popup paints; there is no capture of it because it is a popup,
+and the About capture was taken from a timer inside its modal loop. The mark is black line art on
+transparency, so over a dark taskbar or dark title bar it is faint — that is the artwork with its
+background taken away, not a tinted icon. The start tile keeps its own rounded surface behind the
+mark, and the site keeps the original white-background artwork. Icon PNGs and the `.ico` were
+regenerated with Pillow, outside the build.
+
 ## Session 299 — the palette and status readout show a camera mode
 
 **Reported.** Walk worked, but the palette still showed a drawing tool selected, so the mode was not
@@ -25,7 +94,7 @@ Select is checked again and `Walking` is gone.
 
 **Limits.** The overflow button still shows the icon of the last overflow tool while a camera mode is
 armed; it is not a checked state, but it is the tool the list would open. Nothing was judged on a
-display. The camera sequence (sessions 295–299) is committed together.
+display. The camera sequence (sessions 295–299) is committed together (session 300 came after).
 
 ## Session 298 — Walk stops at thin posts and low beams, and keeps its height
 

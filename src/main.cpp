@@ -69,7 +69,9 @@ int main(int argc, char** argv)
     // KDE and GNOME are asked to look up.
     QGuiApplication::setDesktopFileName(QStringLiteral("workbench.desktop"));
 #endif
-    const QIcon appIcon(QStringLiteral(":/docs/images/logo.png"));
+    // The mark with no background: an icon is drawn over the desktop's own
+    // surface, so a white square behind it reads as a block rather than a logo.
+    const QIcon appIcon(QStringLiteral(":/docs/images/logo-mark.png"));
     app.setWindowIcon(appIcon);
 
     // Before any widget exists: Qt asks the translator for a string when the

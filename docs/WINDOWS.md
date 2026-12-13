@@ -123,6 +123,13 @@ to Linux. That still verifies the kernel, tools, inference, units, the language 
 and the file format on Windows. Add the hidden-window path only if a render check on Windows is
 wanted for its own sake.
 
+**Shell screenshots are compared per platform.** `screenshot_check` looks for
+`tests/screenshots/<name>-<platform>.png`, because a golden is a raster of the fonts the render used:
+glyph shapes, hinting and widths differ between Windows and Linux, so a cross-platform comparison
+measures the font, not the interface. Only Linux goldens are committed; the Windows job writes its
+images and keeps them as the `shell-screenshots-windows` artifact. To pin the Windows render, download
+that artifact, look at the images and commit the ones worth keeping under their `-windows` names.
+
 ### 6. Dependencies and packaging
 
 - Qt 6.4 or newer, MSVC 2022 (desktop C++ workload), CMake 3.21 or newer, Ninja, GLM.

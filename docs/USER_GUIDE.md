@@ -195,7 +195,9 @@ Joint and Paint. New and Open are left to the File menu. The icons are from
 [Lucide](https://lucide.dev) and are drawn by the program itself, so there are no image files to go
 missing. Commands that also have a menu entry carry the same action, shortcut, tooltip and enabled
 state there; the camera and Joint/Paint entries live only on the bar. Undo and Redo are greyed out
-until there is something to undo.
+until there is something to undo. A camera mode, Joint or Paint stays pressed while it is running,
+with the same selected shade and accent ring the floating palette uses, so the bar always shows what
+has the canvas.
 
 ## Tools
 
@@ -225,6 +227,12 @@ tool to see its shortcut. The following shortcuts also select tools:
 | Fillet | I | Round an edge with a radius between the two faces it joins |
 | Text | X | Place a screen-facing text label |
 | Paint | B | Fill faces with the material chosen in the Materials panel |
+
+Right-clicking an empty part of the canvas opens a row of the main tools as icons — Select, Line,
+Rectangle, Circle, Push/Pull, Move, Tape Measure and Eraser — plus Paste when the clipboard holds a
+copy. Clicking one arms it exactly as its palette button would. Right-clicking geometry keeps the
+menu for what is under the pointer, and right-clicking while a tool or a camera mode is running
+still only cancels it.
 
 Most tools use the same interaction pattern: click points, watch the preview, type a measurement
 if needed, then click or press Enter to commit. Tool shortcuts are scoped to the viewport, so
@@ -646,8 +654,9 @@ Five presets cycle with **[** and **]**:
 | Dovetail | a flared socket across the end face, narrow at the mouth | 12 mm mouth (16 mm inside), 25 mm deep |
 
 The **Joints** card in the right rail lists the same presets with their width and depth in the
-project's units. Choosing one there arms the Joint tool, so the presets can be found without knowing
-the bracket keys. The dovetail is a stopped socket with a floor: a socket that runs right through
+project's units. The unit stands beside each field rather than inside it, so the whole field takes a
+click straight into the number. Choosing a preset there arms the Joint tool, so the presets can be
+found without knowing the bracket keys. The dovetail is a stopped socket with a floor: a socket that runs right through
 the board is refused until the kernel can cut through a solid's far side.
 
 The joint takes its direction from the face edge nearest the cursor, which on a square face can
@@ -763,6 +772,11 @@ no importer, so the `.wb` project remains the document.
 A `.wb` file opens by double-clicking it where the system is told the type belongs to Workbench 3D:
 the Linux install lays down the desktop entry and MIME definition, and the Windows installer
 registers the extension with its own icon.
+
+## Help and about
+
+**Help -> About Workbench 3D** shows the mark, the version and a one-line description, and the
+project's repository address, <https://github.com/GanPB/workbench-3d>, which opens in the browser.
 
 ## Inference and snap labels
 

@@ -15,6 +15,7 @@
 
 #include <QApplication>
 #include <QColor>
+#include <QDialog>
 #include <QDir>
 #include <QImage>
 #include <QLabel>
@@ -23,6 +24,7 @@
 #include <QSettings>
 #include <QStandardPaths>
 #include <QTemporaryDir>
+#include <QTimer>
 
 #include <cmath>
 #include <cstdio>
@@ -30,6 +32,7 @@
 #include "model/document.h"
 #include "render/Camera.h"
 #include "render/JointLabels.h"
+#include "ui/JointsPanel.h"
 #include "ui/MainWindow.h"
 #include "ui/PreferencesDialog.h"
 #include "ui/StartWindow.h"
@@ -43,6 +46,22 @@ void check(bool condition, const char* what)
     if (condition) return;
     std::printf("screenshot_check: FAIL - %s\n", what);
     ++g_failures;
+}
+
+/// Which platform's goldens this run belongs to. A golden is a raster of the
+/// platform's own fonts: glyph shapes, hinting and widths differ between Windows,
+/// macOS and Linux, so comparing a render with another platform's image measures
+/// the font rather than the interface. Each platform keeps its own golden, and a
+/// platform without one writes its images and passes, exactly as a first run does.
+QString platformKey()
+{
+#if defined(Q_OS_WIN)
+    return QStringLiteral("windows");
+#elif defined(Q_OS_MACOS)
+    return QStringLiteral("macos");
+#else
+    return QStringLiteral("linux");
+#endif
 }
 
 QString outputDirectory()
@@ -69,12 +88,13 @@ void save(const QString& name, const QPixmap& shot)
     const QString path = outputDirectory() + QLatin1Char('/') + sized + QStringLiteral(".png");
     check(shot.save(path), "the screenshot is written");
 
-    const QString golden =
-        QStringLiteral(WORKBENCH_SOURCE_DIR) + QStringLiteral("/tests/screenshots/") + sized +
-        QStringLiteral(".png");
+    const QString golden = QStringLiteral(WORKBENCH_SOURCE_DIR) +
+                           QStringLiteral("/tests/screenshots/") + sized + QLatin1Char('-') +
+                           platformKey() + QStringLiteral(".png");
     const QImage reference(golden);
     if (reference.isNull()) {
-        std::printf("screenshot_check: %-16s written, no golden yet\n", qPrintable(name));
+        std::printf("screenshot_check: %-16s written, no %s golden yet\n", qPrintable(name),
+                    qPrintable(platformKey()));
         return;
     }
 
@@ -150,6 +170,47 @@ int main(int argc, char** argv)
         MainWindow window;
         window.resize(1280, 800);
         save(QStringLiteral("main-window"), window.grab());
+    }
+
+    {
+        // The command bar's pressed state. A camera mode, Joint or Paint has to
+        // read as chosen the way a palette tool does, so Walk is armed and the
+        // bar is grabbed: an image of it exists even though nothing asserts how
+        // the stylesheet paints.
+        MainWindow window;
+        window.resize(1280, 800);
+        if (auto* walk = window.findChild<QAction*>(QStringLiteral("walkAction"))) {
+            walk->trigger();
+            save(QStringLiteral("main-window-walk"), window.grab());
+        }
+    }
+
+    {
+        // The Joints card in place. The unit is a label beside each spin box
+        // rather than a suffix inside it, so the whole field takes a click in the
+        // number; arming Joint brings the card up as the user would see it.
+        MainWindow window;
+        window.resize(1280, 800);
+        for (QAction* action : window.findChildren<QAction*>()) {
+            if (action->text() != QStringLiteral("Joint")) continue;
+            action->trigger();
+            save(QStringLiteral("main-window-joints"), window.grab());
+            break;
+        }
+    }
+
+    {
+        // The About window, with the mark centred over the name and the
+        // repository link under it. `about` runs a modal dialog, so the grab
+        // happens from a timer inside it and the dialog then closes itself.
+        MainWindow window;
+        QTimer::singleShot(0, [] {
+            auto* dialog = qobject_cast<QDialog*>(QApplication::activeModalWidget());
+            if (!dialog) return;
+            save(QStringLiteral("about-window"), dialog->grab());
+            dialog->close();
+        });
+        QMetaObject::invokeMethod(&window, "about");
     }
 
     {

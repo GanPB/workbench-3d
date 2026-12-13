@@ -34,6 +34,7 @@ void JointsPanel::applyStyle()
         "QLabel#jointsTitle { color: @ink; font-size: 14px; font-weight: 600; }"
         "QLabel#jointsHint { color: @hint; font-size: 11px; }"
         "QLabel#jointsField { color: @ink; font-size: 12px; }"
+        "QLabel#jointsUnit { color: @hint; font-size: 11px; }"
         "QPushButton { background: @control; border: 1px solid @border; border-radius: 7px; "
         "color: @controlText; padding: 5px 8px; text-align: left; }"
         "QPushButton:hover { background: @hover; }"
@@ -118,6 +119,8 @@ JointsPanel::JointsPanel(QWidget* parent)
     width_->setSpecialValueText(tr("Half"));
     width_->setToolTip(tr("Width across the face. Half asks for half the face."));
     width_->setFocusPolicy(Qt::ClickFocus);
+    widthUnit_ = new QLabel(this);
+    widthUnit_->setObjectName(QStringLiteral("jointsUnit"));
 
     auto* depthLabel = new QLabel(tr("Depth"), this);
     depthLabel->setObjectName(QStringLiteral("jointsField"));
@@ -127,11 +130,16 @@ JointsPanel::JointsPanel(QWidget* parent)
     depth_->setMaximum(1000.0);
     depth_->setToolTip(tr("How far the joint cuts into the board."));
     depth_->setFocusPolicy(Qt::ClickFocus);
+    depthUnit_ = new QLabel(this);
+    depthUnit_->setObjectName(QStringLiteral("jointsUnit"));
 
     fields->addWidget(widthLabel, 0, 0);
     fields->addWidget(width_, 0, 1);
+    fields->addWidget(widthUnit_, 0, 2);
     fields->addWidget(depthLabel, 1, 0);
     fields->addWidget(depth_, 1, 1);
+    fields->addWidget(depthUnit_, 1, 2);
+    fields->setColumnStretch(1, 1);
     layout->addLayout(fields);
 
     auto* hint = new QLabel(
@@ -168,12 +176,9 @@ void JointsPanel::updateFields()
 {
     const bool millimetres = unit_ == wb::Unit::Millimeter;
     const int decimals = millimetres ? 0 : 3;
-    const QString suffix = QStringLiteral(" ") + QString::fromLatin1(wb::unitSuffix(unit_));
-
     updating_ = true;
     for (QDoubleSpinBox* field : {width_, depth_}) {
         field->setDecimals(decimals);
-        field->setSuffix(suffix);
         field->setSingleStep(millimetres ? 1.0 : 0.125);
     }
     // Only a half lap reads zero as "half the face". The other presets need a
@@ -182,6 +187,10 @@ void JointsPanel::updateFields()
     width_->setMinimum(preset_ == wb::JointPreset::HalfLap
                            ? 0.0
                            : wb::kMetersPerMillimeter / wb::unitInMeters(unit_));
+    // The unit stands outside the fields, so a click anywhere in a field puts the
+    // caret in the number: with it as the spin box's suffix, the same click had
+    // to miss the "mm" to reach the digits.
+    syncUnitLabels();
     updating_ = false;
 }
 
@@ -210,11 +219,23 @@ void JointsPanel::setDimensions(double width, double depth)
     width_->setValue(std::max(0.0, width / scale));
     depth_->setValue(std::max(0.0, depth / scale));
     updating_ = false;
+    syncUnitLabels();
+}
+
+void JointsPanel::syncUnitLabels()
+{
+    const QString unit = QString::fromLatin1(wb::unitSuffix(unit_));
+    if (depthUnit_) depthUnit_->setText(unit);
+    if (!widthUnit_) return;
+    widthUnit_->setText(unit);
+    widthUnit_->setVisible(!(preset_ == wb::JointPreset::HalfLap &&
+                             width_->value() <= width_->minimum() + 1e-9));
 }
 
 void JointsPanel::emitDimensions()
 {
     if (updating_) return;
+    syncUnitLabels();
     emit dimensionsChanged(width_->value() * wb::unitInMeters(unit_),
                            depth_->value() * wb::unitInMeters(unit_));
 }

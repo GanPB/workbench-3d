@@ -270,12 +270,13 @@ const Entry kSpanish[] = {
     {"%1  ·  distance %2  ·  %n face(s)", "%1  ·  distancia %2  ·  %n cara",
      "%1  ·  distancia %2  ·  %n caras"},
     {"About Workbench 3D", "Acerca de Workbench 3D", nullptr},
-    {"<b>Workbench 3D %1</b><br><br>A focused 3D sketching tool: draw, push/pull, measure.<br><br>"
-     "Line and Rectangle draw with live inference; drawing an edge across a face cuts it in two.",
-     "<b>Workbench 3D %1</b><br><br>Una herramienta de bocetos 3D centrada en lo esencial: dibuja, "
-     "empuja y tira, mide.<br><br>Línea y Rectángulo dibujan con inferencia en vivo; dibujar una "
-     "arista sobre una cara la divide en dos.",
+    {"Workbench 3D %1", "Workbench 3D %1", nullptr},
+    {"A focused 3D sketching tool: draw a shape, push and pull it into a solid, and measure it. "
+     "Line and Rectangle draw with live inference.",
+     "Una herramienta de bocetos 3D centrada en lo esencial: dibuja una forma, empújala y tírala "
+     "hasta convertirla en un sólido, y mídela. Línea y Rectángulo dibujan con inferencia en vivo.",
      nullptr},
+    {"Workbench 3D on GitHub", "Workbench 3D en GitHub", nullptr},
 
     // --- Preferences -------------------------------------------------------
     {"Preferences", "Preferencias", nullptr},

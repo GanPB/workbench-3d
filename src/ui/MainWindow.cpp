@@ -9,6 +9,8 @@
 #include <QCloseEvent>
 #include <QComboBox>
 #include <QDebug>
+#include <QDialog>
+#include <QDialogButtonBox>
 #include <QEvent>
 #include <QFile>
 #include <QFileDialog>
@@ -16,6 +18,7 @@
 #include <QGraphicsDropShadowEffect>
 #include <QGridLayout>
 #include <QGuiApplication>
+#include <QImage>
 #include <QInputDialog>
 #include <QFileInfo>
 #include <QHBoxLayout>
@@ -42,6 +45,7 @@
 #include <QVariant>
 #include <QVBoxLayout>
 #include <QWidget>
+#include <QWidgetAction>
 
 #include <algorithm>
 #include <cmath>
@@ -599,6 +603,8 @@ MainWindow::MainWindow(QWidget* parent)
     connect(viewport_, &Viewport::collectionsRequested, this, [this] {
         setCollectionsVisible(true);
     });
+    connect(viewport_, &Viewport::emptyContextMenuRequested, this,
+            &MainWindow::showQuickToolsMenu);
     savedRevision_ = viewport_->document().revision();
     updateWindowTitle();
     refreshProperties();
@@ -2640,10 +2646,129 @@ void MainWindow::refreshStatus()
 
 void MainWindow::about()
 {
-    QMessageBox::about(this, tr("About Workbench 3D"),
-                       tr("<b>Workbench 3D %1</b><br><br>"
-                          "A focused 3D sketching tool: draw, push/pull, measure.<br><br>"
-                          "Line and Rectangle draw with live inference; drawing an edge "
-                          "across a face cuts it in two.")
-                           .arg(QStringLiteral(WORKBENCH_VERSION)));
+    // A message box puts its icon at the left of the text. The mark belongs over
+    // the name, and the repository address has to be selectable and clickable,
+    // so this is a small dialog of its own rather than QMessageBox::about.
+    QDialog dialog(this);
+    dialog.setWindowTitle(tr("About Workbench 3D"));
+    dialog.setObjectName(QStringLiteral("aboutDialog"));
+    dialog.setStyleSheet(themedStyleSheet(QStringLiteral(
+        "#aboutDialog { background: @window; }"
+        "QLabel#aboutTitle { color: @ink; font-size: 17px; font-weight: 600; }"
+        "QLabel#aboutDescription { color: @muted; font-size: 12px; }"
+        "QLabel#aboutLink { color: @accent; font-size: 12px; }")));
+
+    auto* layout = new QVBoxLayout(&dialog);
+    layout->setContentsMargins(32, 26, 32, 22);
+    layout->setSpacing(10);
+
+    auto* mark = new QLabel(&dialog);
+    mark->setObjectName(QStringLiteral("aboutLogo"));
+    mark->setAlignment(Qt::AlignCenter);
+    const QImage image(QStringLiteral(":/docs/images/logo-mark.png"));
+    if (!image.isNull()) {
+        constexpr int kMarkPixels = 84;
+        const qreal ratio = this->devicePixelRatioF() > 1.0 ? this->devicePixelRatioF() : 1.0;
+        const int pixels = qRound(kMarkPixels * ratio);
+        QPixmap pixmap = QPixmap::fromImage(
+            image.scaled(pixels, pixels, Qt::KeepAspectRatio, Qt::SmoothTransformation));
+        pixmap.setDevicePixelRatio(ratio);
+        mark->setPixmap(pixmap);
+    }
+    layout->addWidget(mark, 0, Qt::AlignHCenter);
+
+    auto* title = new QLabel(tr("Workbench 3D %1").arg(QStringLiteral(WORKBENCH_VERSION)), &dialog);
+    title->setObjectName(QStringLiteral("aboutTitle"));
+    title->setAlignment(Qt::AlignCenter);
+    layout->addWidget(title);
+
+    auto* description = new QLabel(
+        tr("A focused 3D sketching tool: draw a shape, push and pull it into a solid, and "
+           "measure it. Line and Rectangle draw with live inference."),
+        &dialog);
+    description->setObjectName(QStringLiteral("aboutDescription"));
+    description->setWordWrap(true);
+    description->setAlignment(Qt::AlignCenter);
+    description->setMaximumWidth(360);
+    layout->addWidget(description, 0, Qt::AlignHCenter);
+
+    auto* link = new QLabel(
+        QStringLiteral("<a href=\"%1\">%2</a>")
+            .arg(QStringLiteral("https://github.com/GanPB/workbench-3d"),
+                 tr("Workbench 3D on GitHub")),
+        &dialog);
+    link->setObjectName(QStringLiteral("aboutLink"));
+    link->setAlignment(Qt::AlignCenter);
+    link->setTextInteractionFlags(Qt::TextBrowserInteraction);
+    link->setOpenExternalLinks(true);
+    layout->addWidget(link, 0, Qt::AlignHCenter);
+
+    auto* buttons = new QDialogButtonBox(QDialogButtonBox::Close, &dialog);
+    connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
+    layout->addWidget(buttons);
+
+    dialog.exec();
+}
+
+void MainWindow::showQuickToolsMenu(const QPoint& globalPosition)
+{
+    auto* menu = new QMenu(this);
+    menu->setObjectName(QStringLiteral("quickToolsMenu"));
+    // The menu is a popup shown without a nested event loop, so it deletes
+    // itself once it closes and neither an empty canvas nor a second click
+    // leaves one behind.
+    menu->setAttribute(Qt::WA_DeleteOnClose, true);
+
+    const auto actionFor = [this](ToolKind kind) -> QAction* {
+        for (const ToolEntry& entry : kTools) {
+            if (entry.kind != kind) continue;
+            return toolActions_.value(QString::fromUtf8(entry.name), nullptr);
+        }
+        return nullptr;
+    };
+
+    auto* row = new QWidget(menu);
+    row->setObjectName(QStringLiteral("quickToolsRow"));
+    row->setStyleSheet(themedStyleSheet(QStringLiteral(
+        "#quickToolsRow { background: transparent; }"
+        "#quickToolsRow QToolButton { border: none; border-radius: 7px;"
+        "  background: transparent; padding: 2px; }"
+        "#quickToolsRow QToolButton:hover { background: @hover; }"
+        "#quickToolsRow QToolButton:checked { background: @selected;"
+        "  border: 1px solid @accent; }")));
+    auto* layout = new QHBoxLayout(row);
+    layout->setContentsMargins(2, 2, 2, 2);
+    layout->setSpacing(2);
+
+    constexpr ToolKind kQuickTools[] = {
+        ToolKind::Select,  ToolKind::Line,   ToolKind::Rectangle, ToolKind::Circle,
+        ToolKind::PushPull, ToolKind::Move,  ToolKind::TapeMeasure, ToolKind::Eraser,
+    };
+    for (ToolKind kind : kQuickTools) {
+        QAction* action = actionFor(kind);
+        if (!action) continue;
+        auto* button = new QToolButton(row);
+        button->setObjectName(QStringLiteral("quickToolButton"));
+        button->setDefaultAction(action);
+        button->setToolButtonStyle(Qt::ToolButtonIconOnly);
+        button->setIconSize(QSize(20, 20));
+        button->setFixedSize(32, 32);
+        button->setFocusPolicy(Qt::NoFocus);
+        button->setCursor(Qt::PointingHandCursor);
+        connect(button, &QToolButton::clicked, menu, [menu] { menu->close(); });
+        layout->addWidget(button);
+    }
+
+    auto* rowAction = new QWidgetAction(menu);
+    rowAction->setDefaultWidget(row);
+    menu->addAction(rowAction);
+
+    // A copy waiting on the clipboard is the other thing an empty patch can do.
+    if (!viewport_->document().clipboardEmpty()) {
+        menu->addSeparator();
+        QAction* paste = menu->addAction(tr("Paste"));
+        connect(paste, &QAction::triggered, menu, [this] { viewport_->pasteClipboard(); });
+    }
+
+    menu->popup(globalPosition);
 }

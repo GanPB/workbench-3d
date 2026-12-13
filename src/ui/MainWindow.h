@@ -23,6 +23,7 @@ class QFrame;
 class QGridLayout;
 class QLabel;
 class QLineEdit;
+class QPoint;
 class QScrollArea;
 class QSlider;
 class QShowEvent;
@@ -121,6 +122,10 @@ private:
     void createSidePanels();
     void layoutSidePanels();
     void createBottomBar();
+    /// The row of main tool icons an empty right-click on the canvas opens. It
+    /// is built from the palette's own actions, so a button and the tool it arms
+    /// cannot go out of step with the floating palette.
+    void showQuickToolsMenu(const QPoint& globalPosition);
     void setProjection(bool orthographic);
     void activateTool(ToolKind tool);
     /// Shows the last side panel that was open, or hides whichever one is. One

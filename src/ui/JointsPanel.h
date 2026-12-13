@@ -49,6 +49,10 @@ signals:
 private:
     void applyStyle();
     void updateFields();
+    /// Writes the project unit beside the two fields. A half lap's width can read
+    /// "Half" instead of a number, and the unit stands down while it does: "Half
+    /// mm" is not a length.
+    void syncUnitLabels();
     void emitDimensions();
 
     wb::Unit unit_ = wb::Unit::Millimeter;
@@ -61,4 +65,10 @@ private:
     std::vector<QPushButton*> buttons_;
     QDoubleSpinBox* width_ = nullptr;
     QDoubleSpinBox* depth_ = nullptr;
+    /// The unit beside each field. It is a label of its own rather than the spin
+    /// box's suffix: a suffix sits inside the field's text, so a click on it does
+    /// not put the caret in the number, and the unit takes width away from the
+    /// digits.
+    QLabel* widthUnit_ = nullptr;
+    QLabel* depthUnit_ = nullptr;
 };

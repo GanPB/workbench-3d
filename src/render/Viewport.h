@@ -245,6 +245,10 @@ signals:
     void makeGroupRequested();
     void makeComponentRequested();
     void collectionsRequested();
+    /// An empty patch of canvas was right-clicked, at `globalPosition`. The shell
+    /// owns the tool actions and their icons, so it shows the quick-tool row
+    /// rather than the viewport building a second copy of them.
+    void emptyContextMenuRequested(const QPoint& globalPosition);
 
     /// Prompt for the status bar: what the tool expects next, and what the
     /// cursor is currently snapped to. `alert` is set for a refusal, which the
@@ -466,4 +470,8 @@ private:
     /// The second text click has landed: the box for the label opens when the
     /// button comes back up.
     bool textAwaitingEditor_ = false;
+    /// A right-click just ended a tool or a camera mode. The platform still sends
+    /// the context-menu event that follows, and that click was a cancel, not a
+    /// request for a menu.
+    bool suppressContextMenu_ = false;
 };

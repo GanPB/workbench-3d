@@ -2973,6 +2973,7 @@ void Viewport::mousePressEvent(QMouseEvent* event)
         }
         if (event->button() == Qt::RightButton) {
             cancelCameraTool();
+            suppressContextMenu_ = true;
             event->accept();
             return;
         }
@@ -3006,6 +3007,7 @@ void Viewport::mousePressEvent(QMouseEvent* event)
             update();
         } else if (event->button() == Qt::RightButton) {
             cancelCameraTool();
+            suppressContextMenu_ = true;
         }
         event->accept();
         return;
@@ -3022,6 +3024,7 @@ void Viewport::mousePressEvent(QMouseEvent* event)
         }
         if (event->button() == Qt::RightButton) {
             cancelCameraTool();
+            suppressContextMenu_ = true;
             event->accept();
             return;
         }
@@ -3154,6 +3157,7 @@ void Viewport::mousePressEvent(QMouseEvent* event)
     if (event->button() == Qt::RightButton && tool_ != ToolKind::None &&
         tool_ != ToolKind::Select) {
         cancelTool();
+        suppressContextMenu_ = true;
         event->accept();
         return;
     }
@@ -3676,6 +3680,14 @@ int Viewport::scaleHandleAt(const QPointF& position) const
 
 void Viewport::contextMenuEvent(QContextMenuEvent* event)
 {
+    // The press that ended a tool was a cancel; the menu event that follows it
+    // must not open the quick tools over the canvas the cancel just cleared.
+    if (suppressContextMenu_) {
+        suppressContextMenu_ = false;
+        event->accept();
+        return;
+    }
+
     cursorPosition_ = event->pos();
     hasCursor_ = true;
 
@@ -3775,6 +3787,15 @@ void Viewport::contextMenuEvent(QContextMenuEvent* event)
     }
 
     const int labelHit = textLabelAt(event->pos());
+    // An empty patch of canvas has no actions of its own, so it offers the tools
+    // a user reaches for next, as a row of icons. The shell builds that row from
+    // its own actions, so it and the palette cannot disagree about a tool.
+    if (!hasTarget && labelHit < 0 && editComponent_ < 0 && document_.selection().empty()) {
+        emit emptyContextMenuRequested(event->globalPos());
+        event->accept();
+        return;
+    }
+
     QMenu menu(this);
     if (editComponent_ >= 0) {
         QAction* finish = menu.addAction(tr("Finish Component Edit"));

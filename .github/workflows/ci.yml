@@ -84,6 +84,18 @@ jobs:
       - name: Test
         run: ctest --test-dir build --output-on-failure -E render_smoke
 
+      # The screenshots screenshot_check writes. Each platform is compared with
+      # its own golden (the render includes the platform's font rasterisation),
+      # so Windows has none yet: these images are what a golden would be made
+      # from once they have been looked at.
+      - name: Keep the shell screenshots
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: shell-screenshots-windows
+          path: build/screenshots
+          if-no-files-found: warn
+
   # Address and undefined-behaviour sanitizers over the whole suite. The kernel
   # does its own graph surgery and float comparisons, which is exactly what they
   # catch, and none of it needs a display. Leak reporting is off because Qt's

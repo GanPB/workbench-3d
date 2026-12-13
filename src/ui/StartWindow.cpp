@@ -455,40 +455,13 @@ StartWindow::StartWindow(QWidget* parent)
     logo_->setFixedSize(58, 58);
     logo_->setAlignment(Qt::AlignCenter);
     logo_->setAccessibleName(tr("Workbench 3D logo"));
-    const QImage logoImage(QStringLiteral(":/docs/images/logo.png"));
+    // The bundled mark is already cropped to the figure and drawn on a
+    // transparent background, so the tile shows the drawing itself rather than a
+    // white square behind it; the tile's own surface is the only background.
+    const QImage logoImage(QStringLiteral(":/docs/images/logo-mark.png"));
     if (!logoImage.isNull()) {
-        // The supplied square artwork has generous white margins around the
-        // figure. Find the figure on a small thumbnail, then crop the original
-        // at full resolution so the mark, rather than the canvas, is centered
-        // and legible in the startup tile. Any ink counts: reading only the
-        // near-black strokes found little more than the ear and the nose, which
-        // put the light fur lines outside the crop and left the mark low in the
-        // tile, touching its bottom edge.
-        const QImage thumbnail = logoImage.scaled(256, 256, Qt::IgnoreAspectRatio,
-                                                  Qt::SmoothTransformation)
-                                     .convertToFormat(QImage::Format_RGB32);
-        QRect figureBounds;
-        for (int y = 0; y < thumbnail.height(); ++y) {
-            const QRgb* row = reinterpret_cast<const QRgb*>(thumbnail.constScanLine(y));
-            for (int x = 0; x < thumbnail.width(); ++x) {
-                if (qGray(row[x]) < 240) figureBounds |= QRect(x, y, 1, 1);
-            }
-        }
-
-        if (!figureBounds.isNull()) {
-            const double scaleX = static_cast<double>(logoImage.width()) / thumbnail.width();
-            const double scaleY = static_cast<double>(logoImage.height()) / thumbnail.height();
-            QRect sourceBounds(qFloor(figureBounds.left() * scaleX),
-                               qFloor(figureBounds.top() * scaleY),
-                               qCeil(figureBounds.width() * scaleX),
-                               qCeil(figureBounds.height() * scaleY));
-            const int side = qCeil(qMax(sourceBounds.width(), sourceBounds.height()) * 1.2);
-            const QPoint center = sourceBounds.center();
-            const QRect crop = QRect(center.x() - side / 2, center.y() - side / 2, side, side)
-                                   .intersected(logoImage.rect());
-            logoMark_ = logoImage.copy(crop);
-            updateLogo();
-        }
+        logoMark_ = logoImage;
+        updateLogo();
     }
     titleRow->addWidget(logo_, 0, Qt::AlignVCenter);
     titleRow->addWidget(title, 0, Qt::AlignVCenter);

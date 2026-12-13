@@ -6,6 +6,7 @@
 #include <QCheckBox>
 #include <QColor>
 #include <QComboBox>
+#include <QContextMenuEvent>
 #include <QCoreApplication>
 #include <QDoubleSpinBox>
 #include <QFile>
@@ -219,6 +220,38 @@ int main(int argc, char** argv)
             check(chosen(finish) == 1, "the Materials card shows its swatch while Paint runs");
             backToSelect->trigger();
             check(chosen(finish) == 0, "leaving Paint leaves no swatch chosen");
+        }
+    }
+
+    // An empty patch of canvas offers the tools a user reaches for next, as a row
+    // of icons. The row is built from the palette's own actions, so a button and
+    // the tool it arms cannot disagree with the floating palette.
+    {
+        Viewport* canvas = window.viewport();
+        canvas->resize(800, 600);
+        const QPoint at(400, 300);
+        QContextMenuEvent request(QContextMenuEvent::Mouse, at, canvas->mapToGlobal(at));
+        QCoreApplication::sendEvent(canvas, &request);
+
+        auto* quickMenu = window.findChild<QMenu*>(QStringLiteral("quickToolsMenu"));
+        check(quickMenu != nullptr, "an empty right-click offers the quick tools");
+        if (quickMenu) {
+            const QList<QToolButton*> buttons = quickMenu->findChildren<QToolButton*>();
+            check(buttons.size() == 8, "the quick tools are one row of eight icons");
+            QToolButton* lineButton = nullptr;
+            for (QToolButton* button : buttons) {
+                if (button->defaultAction() &&
+                    button->defaultAction()->text() == QStringLiteral("Line"))
+                    lineButton = button;
+            }
+            check(lineButton != nullptr, "the quick row includes the Line tool");
+            if (lineButton) {
+                lineButton->click();
+                check(canvas->tool() == ToolKind::Line, "a quick tool button arms its tool");
+                check(lineButton->isChecked(), "the armed quick tool reads as selected");
+            }
+            check(quickMenu->isHidden(), "choosing a tool closes the quick row");
+            quickMenu->close();
         }
     }
 
