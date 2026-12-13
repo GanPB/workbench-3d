@@ -2,6 +2,178 @@
 
 Living handoff file. **Update this at the end of every work session.**
 
+## Session 299 — the palette and status readout show a camera mode
+
+**Reported.** Walk worked, but the palette still showed a drawing tool selected, so the mode was not
+obvious from the interface even though the Walk button was pressed.
+
+**The palette.** `MainWindow::syncToolPaletteWithCameraMode` unchecks every palette tool while
+Position Camera, Look Around or Walk is armed, and checks the current tool again when the mode ends.
+It runs from `Viewport::cameraModeChanged`, which every start and end of a mode already emits, so
+there is no second state to keep in step. The active tool itself is unchanged: it resumes when the
+mode ends, and choosing a tool still ends the mode as before.
+
+**The readout.** The permanent label at the right of the status bar now reads `Walking`, `Look
+Around` or `Position Camera` while that mode is active, ahead of the component-edit and projection
+modes it already named. It falls back to the previous text when the mode ends. `Walking` has a
+Spanish entry (`Caminando`); the other two reuse their existing translations.
+
+**Verified.** Build clean with no new warnings; all eleven checks pass under `DISPLAY=:1`;
+`git diff --check` clean. `ui_test` starts from Select through the palette, enters Walk, checks that
+Select is unchecked and the readout contains `Walking`, then leaves with Escape and checks that
+Select is checked again and `Walking` is gone.
+
+**Limits.** The overflow button still shows the icon of the last overflow tool while a camera mode is
+armed; it is not a checked state, but it is the tool the list would open. Nothing was judged on a
+display. The camera sequence (sessions 295–299) is committed together.
+
+## Session 298 — Walk stops at thin posts and low beams, and keeps its height
+
+**Asked.** Take the followups left by the Walk session: give the walker a body that thin posts cannot
+slip past, stop it under a low ceiling, and keep its height when orbit or zoom moves the eye.
+
+**The body.** Each horizontal substep now sweeps a segment across the walk direction, 18 cm either
+side of the centre at both the destination eye height and the waist probe height. A thin post or a
+door jamb beside the path is caught by that sweep even when both forward probes miss it. The sweep
+is a line, not a capsule: it finds a face whose plane the width crosses.
+
+**The head.** A vertical probe runs from 2 cm above the destination eye to 15 cm above it. A beam
+over the path is above both the forward eye ray and the waist probe, so without this probe the walk
+passed under a ceiling that the eye would have hit. Alt skips it with the rest of the collision.
+
+**The height.** `walkBy` now takes the walking height from the support under the eye at the start of
+every horizontal step instead of trusting the value recorded when Walk was armed. An orbit or zoom
+while Walk is armed therefore moves the eye and the next step keeps that new height; before, it
+snapped back to the height Walk started with. Shift still sets a height explicitly and the next
+step keeps it.
+
+**Tooltips.** The three camera bar buttons now name their shortcut in their tooltip as well as in
+the menu-style hover text the action already carried: `Position Camera (Ctrl+Shift+C)`, `Look
+Around (Ctrl+Shift+L)` and `Walk (Ctrl+Shift+W)`, translated around the shortcut.
+
+**Verified.** Build clean with no new warnings; all eleven checks pass under `DISPLAY=:1`;
+`git diff --check` clean. `ui_test` adds a beam over the path (the walk stops at it), a thin post
+beside the path (the body sweep stops at it), and an orbit before the next step (the eye height is
+unchanged by the step). It also checks each camera button's tooltip contains its shortcut.
+
+**Limits.** The body is one 36 cm line across the walk, so an obstacle resting exactly beyond that
+line is outside the body, and there is still no lower-body collision below the waist probe. The
+head probe covers 15 cm above the eye only; a beam just above that passes. There is no jump,
+crouch, or slope steeper than the step limit still counts as a wall. Nothing was judged on a
+display. The camera sequence (sessions 295–298) remains uncommitted.
+
+## Session 297 — camera shortcuts, pressed buttons and Walk
+
+**Asked.** Take the three followups from the command-bar camera work: shortcuts, an active pressed
+state on the camera buttons, and the Walk tool with collision against the model.
+
+**Shortcuts and state.** Position Camera, Look Around and Walk are now checkable actions with
+**Ctrl+Shift+C**, **Ctrl+Shift+L** and **Ctrl+Shift+W**. Each button stays pressed while its mode is
+armed and comes back up when the click, release, Escape, a right-click or another tool ends it.
+Pressing the active button again puts its mode away. `Viewport::cameraModeChanged` is the single
+signal behind that; `MainWindow` reads the three mode flags on it, so no button can drift out of
+step. The shortcut keys are fixed rather than added to the rebindable tool-key list, because these
+are view commands and not tools.
+
+**Walk.** The third command-bar button is a persistent mode rather than a one-shot gesture.
+`Camera::moveEyeTo` moves the eye and carries the target with it, so walking never changes the view
+direction. `Viewport::beginWalk` records the eye's height above the support under it (the ground
+when no face is there); `walkBy` turns first for a horizontal drag, then walks along the horizontal
+view direction. Ctrl multiplies the distance by three, Shift moves the eye up or down and remembers
+the new height, and Alt skips the collision probes. Forward movement is split into 12 cm substeps.
+At each one the surface under the destination is sampled: a rise above 35 cm stops the walk, and the
+eye is placed at the sampled support plus the walking height. Two probes guard the path at eye height
+and at 40 cm above the destination support, so a wall above the eye and a waist-high wall are both
+caught. The command-bar action uses Lucide's `PersonStanding` glyph.
+
+**Kernel support.** `Mesh::firstFaceAlongSegment` returns the first face a segment crosses and the
+fraction along it, with hits within a tolerance of the start ignored so a probe does not jam on the
+surface it leaves. `Mesh::supportBelow` finds the highest face directly below a point, starting just
+above it so a surface the eye rests on is included. Both use `pointWithinFace`, so openings are
+handled and either side of a face counts.
+
+**Verified.** Build clean with no new warnings; all eleven checks pass under `DISPLAY=:1`;
+`git diff --check` clean. `kernel_test` covers a segment hitting a box wall midway, a segment above
+or short of it missing, support below an elevated point and none beside the box, and the start
+tolerance. `camera_test` checks that moving the eye keeps the view direction and distance. `ui_test`
+checks the three shortcuts, the pressed state coming up on Escape and on a look-around release,
+Walk staying armed after a drag, a 3 m walk into a wall stopping before it, Alt passing through the
+same wall, Shift raising the eye with the next forward step keeping that height, and Ctrl covering
+about three times the same drag. The command bar count is now ten entries, five of them checkable.
+
+**Limits.** Nothing was judged on a display. Walk collision is a set of thin segment probes rather
+than a body with width, so a thin post can slip between them; there is no head or ceiling probe, no
+jump or crouch, and steep ground is treated as a wall when the rise is over the step limit. Orbit
+or zoom during Walk leaves the stored eye height from the start, so a later step returns to it.
+The whole camera sequence (sessions 295–297) remains uncommitted.
+
+## Session 296 — the camera commands move to the command bar
+
+**Asked.** Keep Position Camera and Look Around out of the View menu and put them on the top
+command bar with Joint and Paint. Remove the duplicate Materials and Joints entries from View,
+since the bar already carries those tools.
+
+**The bar.** Both camera actions now follow Zoom Extents, before the Joint/Paint group, with their
+own icons: Lucide's `Camera` and `Eye`, added to `LucideGlyph` beside the other command glyphs.
+`MainWindow::refreshIcons` repaints them with the rest when the theme changes. They are still
+one-shot view modes, so they are not checkable and do not join the tool group or the tool palette.
+
+**The menu.** View no longer lists Position Camera, Look Around, Materials or Joints. The Materials
+and Joints cards still open from the Paint and Joint tools on the bar and from the right-side rail,
+and Properties and Groups & Components keep their View entries. `finishAct_` and `jointsAct_`
+remain the panel actions; they are simply not repeated in the menu.
+
+**Verified.** Build clean with no new warnings; all eleven checks pass under `DISPLAY=:1`;
+`git diff --check` clean. `ui_test` now expects nine entries on the command bar, checks both camera
+actions are among them, checks neither camera action nor the Materials/Joints actions appears in the
+View menu, and still drives both camera modes through their bar actions. `language_test` passes
+with the Spanish keys updated to the unmnemonic labels.
+
+**Limits.** The two new glyphs were drawn by the icon code but not looked at on a display, and the
+buttons still have no keyboard shortcuts. The camera work from session 295 remains uncommitted, now
+with this placement change.
+
+## Session 295 — Position Camera and Look Around (roadmap 18)
+
+**Asked.** After the dimensions work, take the next navigation tools from roadmap item 18. Walk
+was deferred: it needs a ground-following eye, a walk speed and collision against faces, none of
+which exists yet.
+
+**The camera.** `Camera::standAt(point)` puts the eye on a picked point and keeps the orbit target,
+so the view stands there looking back at the same place. It refuses, leaving the camera untouched,
+when the point is closer than the 8 mm distance floor, is not finite, or is within a degree of
+straight above or below the target, where the pitch clamp and a `lookAt` with a parallel up vector
+cannot hold the eye on the point. `Camera::lookAround(dx, dy)` turns the view with the eye fixed:
+it captures the eye, changes yaw and pitch at the orbit rate (including the orbit inversion), then
+puts the target back along the new direction at the same distance. The view height therefore does
+not change during a turn.
+
+**The modes.** Both are one-shot navigation modes in `Viewport`, not drawing tools. **View ->
+Position Camera** arms a click that resolves the usual inference (with axis guides off) and calls
+`standAt`; it ends on a successful placement, and a refused point keeps it armed with a prompt for
+another. **View -> Look Around** arms a drag: the press starts a turn, the moves call
+`lookAround`, and the release ends the mode and hands the cursor and keyboard back to the drawing
+tool. Both set a camera cursor, show their prompt in the status line, use the existing snap marker,
+and are cancelled by Escape or a right-click through the usual `resetToolActions` path. They do not
+touch the document, the selection or the active tool, and they are not undo steps.
+
+**Verified.** Build clean with no new warnings; all eleven checks pass under `DISPLAY=:1`;
+`git diff --check` clean. `camera_test` adds `lookAroundTurnsFromTheEye` (the eye stays within 1e-9,
+the distance is unchanged, the direction turns at the orbit rate, the inverted drag lands in the
+same place, and a drag past the pole stays finite and still turns about the eye) and
+`testPositionCameraStandsOnThePoint` (the eye lands exactly on the point, the target stays fixed,
+the target remains centred, and the target itself or a point straight above it is refused without
+moving the camera). `ui_test` finds the two View actions, checks Position Camera waits for its
+click and Escape leaves the camera alone, drives a ground click and checks the target did not move,
+and drives a look-around drag checking the eye stays put, the direction changes and release ends
+the mode.
+
+**Limits.** Walk is not built. Nothing was judged on a display and neither mode was driven by a
+real mouse; the wiring is exercised only by `ui_test`'s synthetic events. Look Around is one drag
+per menu choice rather than a persistent tool, Position Camera does not switch parallel views to
+perspective, and a near-vertical placement is refused rather than supported. This work is
+uncommitted.
+
 ## Session 294 — the tape measures again unless Ctrl asks for a dimension
 
 **Reported.** The tape measure was confusing: a plain second click left the tool waiting to see

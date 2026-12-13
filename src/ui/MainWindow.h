@@ -114,6 +114,9 @@ private:
     void createToolBar();
     void createToolActions();
     void layoutToolPalette();
+    /// Shows no tool while a camera mode is armed, and restores the selected
+    /// tool when the mode ends.
+    void syncToolPaletteWithCameraMode();
     void updateActivePaletteTool(ToolKind tool);
     void createSidePanels();
     void layoutSidePanels();
@@ -253,6 +256,9 @@ private:
     QAction* parallelAct_ = nullptr;
     QAction* zoomExtentsAct_ = nullptr;
     QAction* resetViewAct_ = nullptr;
+    QAction* positionCameraAct_ = nullptr;
+    QAction* lookAroundAct_ = nullptr;
+    QAction* walkAct_ = nullptr;
     QAction* sidePanelsAct_ = nullptr;
     QAction* propertiesAct_ = nullptr;
     QAction* collectionsAct_ = nullptr;

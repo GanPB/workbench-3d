@@ -160,22 +160,23 @@ queue.
 | Tool | SketchUp behaviour | Fit in Workbench 3D |
 |---|---|---|
 | **Dimensions** | Select an edge, curve or two points to dimension, or drag one to move | Landed: Ctrl on the tape's second point keeps the span as a `Dimension` with two anchors, a lift and a length that follows the project unit; a selected dimension drags by its line to move it, or by an end to re-anchor it. |
-| **Position Camera** | Select the camera position | Click a point and the view stands there looking at the orbit target; a natural use for the existing camera and picking code. |
-| **Look Around** | Drag in a direction to turn the camera | A drag mode that orbits from the eye instead of around the target. No new scene state. |
-| **Walk** | Click and drag to walk; Ctrl runs, Shift moves vertically/sideways, Alt disables collision | The largest of the four: it needs a ground-following eye, a walk speed and collision against faces. Worth doing only after a camera-state model exists. |
+| **Position Camera** | Select the camera position | Landed: the command bar's Position Camera button arms one click that puts the eye on the picked point and keeps the orbit target. The mode ends on the click and Escape cancels it. |
+| **Look Around** | Drag in a direction to turn the camera | Landed: the command bar's Look Around button arms one drag that turns about the eye, at the orbit rate and with its inversion. Releasing ends the mode. |
+| **Walk** | Click and drag to walk; Ctrl runs, Shift moves vertically/sideways, Alt disables collision | Landed: the command bar's Walk button is a persistent mode. The eye keeps its height above the support under it, Ctrl runs, Shift changes that height, and Alt ignores collision. Walls and rises over the step limit stop the walk, a sweep across the body's width catches thin posts, and a head probe stops it under a low beam. Orbiting or zooming while armed keeps the height the eye has then. The kernel exposes the segment and support probes it uses. |
 
 **Deliberately left out.** SketchUp's **Scenes** are outside v1 by `PROJECT_GUIDE` §2: the project has
 no named views, styles or animation, and adding them would be a document-format feature, not a
 navigation tool.
 
-**Order if taken up.** Dimensions have landed; next are Position Camera and Look Around together,
-then Walk. Those two are camera work; Walk is the only one that needs new collision queries
-against the kernel.
+**Order if taken up.** All four have landed: Dimensions, Position Camera, Look Around and Walk.
+Nothing in this section remains queued.
 
-**Verify.** Camera moves are already covered headlessly by `camera_test`; a position/look-around
-mode adds checks that the eye lands on the picked point and the target stays fixed, and a UI check
-that the mode switches and cancels like the other tools. Walk needs a kernel test for the collision
-distance to a face before it can be judged.
+**Verify.** Position Camera and Look Around are covered by `camera_test` (the eye lands on the
+picked point and the target stays fixed; a look-around drag keeps the eye and distance) and by
+`ui_test` (the command-bar entries arm, place or turn, and Escape cancels). `kernel_test` covers the
+segment and support probes, and `ui_test` walks into a wall and checks that the eye stops, that Alt
+passes through, that Shift changes the height and Ctrl increases the distance, that an orbit does
+not reset it, and that a low beam and a thin post beside the path both block the walk.
 
 ---
 

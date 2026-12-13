@@ -80,6 +80,51 @@ void Camera::orbit(double dxPixels, double dyPixels)
     while (yaw_ < -kPi) yaw_ += 2.0 * kPi;
 }
 
+void Camera::lookAround(double dxPixels, double dyPixels)
+{
+    if (invertOrbit_) {
+        dxPixels = -dxPixels;
+        dyPixels = -dyPixels;
+    }
+
+    // The eye must not move, so capture it before the angles change and put the
+    // target back along the new direction from it. Orbiting around the target
+    // and then sliding the target to keep the eye fixed is the same turn seen
+    // from the other end; the distance, and with it the view height, stays put.
+    const glm::dvec3 fixedEye = eye();
+    yaw_ -= dxPixels * orbitRadiansPerPixel_;
+    pitch_ = std::clamp(pitch_ + dyPixels * orbitRadiansPerPixel_, -kMaxPitch, kMaxPitch);
+
+    while (yaw_ > kPi) yaw_ -= 2.0 * kPi;
+    while (yaw_ < -kPi) yaw_ += 2.0 * kPi;
+
+    target_ = fixedEye - offsetDirection() * distance_;
+}
+
+bool Camera::standAt(const glm::dvec3& point)
+{
+    if (!std::isfinite(point.x) || !std::isfinite(point.y) || !std::isfinite(point.z))
+        return false;
+
+    const glm::dvec3 fromTarget = point - target_;
+    const double newDistance = glm::length(fromTarget);
+    if (!std::isfinite(newDistance) || newDistance < kMinDistance ||
+        newDistance > kMaxDistance)
+        return false;
+
+    // The turntable cannot hold the eye on a point directly above or below the
+    // target: the pitch clamp would tilt the eye away from it, and a lookAt
+    // straight up or down has no usable up vector. Refuse rather than move the
+    // camera somewhere other than the picked point.
+    const glm::dvec3 direction = fromTarget / newDistance;
+    if (std::abs(direction.z) > std::sin(kMaxPitch)) return false;
+
+    yaw_ = std::atan2(direction.y, direction.x);
+    pitch_ = std::asin(direction.z);
+    distance_ = newDistance;
+    return true;
+}
+
 void Camera::pan(double dxPixels, double dyPixels)
 {
     if (invertPan_) {
@@ -160,6 +205,15 @@ void Camera::zoom(double steps, const glm::dvec2& cursorPixels,
 void Camera::setDistance(double distance)
 {
     distance_ = std::clamp(distance, kMinDistance, kMaxDistance);
+}
+
+void Camera::moveEyeTo(const glm::dvec3& point)
+{
+    if (!std::isfinite(point.x) || !std::isfinite(point.y) || !std::isfinite(point.z))
+        return;
+    // Carrying the target along by the same delta keeps yaw, pitch and distance
+    // exactly as they were; only the standpoint changes.
+    target_ += point - eye();
 }
 
 void Camera::reset()

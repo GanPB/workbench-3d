@@ -95,6 +95,22 @@ public:
     /// Abandons the current tool action (the tool stays selected).
     void cancelTool();
 
+    /// Camera tools from the View menu. Position Camera arms one click that
+    /// stands the eye on the picked point and keeps the orbit target; Look
+    /// Around arms one drag that turns the view with the eye fixed. Both are
+    /// one-shot and end on release, so the drawing tool is ready again.
+    void beginPositionCamera();
+    void beginLookAround();
+    /// Walk: a persistent first-person mode. Dragging walks along the ground
+    /// with collision against the model; Ctrl runs, Shift moves up and down,
+    /// and Alt ignores collision. Escape or another tool leaves it.
+    void beginWalk();
+    /// Leaves a camera mode without touching the model or the camera.
+    void cancelCameraTool();
+    bool positioningCamera() const { return positioningCamera_; }
+    bool lookingAround() const { return lookingAround_; }
+    bool walking() const { return walking_; }
+
     /// Replaces the selection with these faces, as the group inspector does.
     /// Does not change the active tool.
     void selectFaces(const std::vector<int>& faces);
@@ -197,6 +213,9 @@ public:
 signals:
     /// Emitted whenever the view changes, so the shell can refresh its readouts.
     void viewChanged();
+    /// The camera mode (Position Camera, Look Around or Walk) started, changed
+    /// or ended, so the command-bar buttons can show which one is armed.
+    void cameraModeChanged();
     /// The Joint tool's preset or dimensions changed, including from a bracket
     /// key, so the joints card can follow it.
     void jointSettingsChanged();
@@ -413,6 +432,31 @@ private:
     int scaleHandleAxis_ = 0;
     wb::Vec3 scaleHandlePivot_{0.0};
     wb::Vec3 scaleHandlePosition_{0.0};
+
+    /// View-menu camera modes. A placement is waiting for its click; a look
+    /// around is waiting for its drag, and `turningCamera_` says the button is
+    /// down. All three are one-shot and cleared by Escape, a tool change or a
+    /// drawing press.
+    bool positioningCamera_ = false;
+    bool lookingAround_ = false;
+    bool turningCamera_ = false;
+    /// The last placement was refused (too close to the target, or almost
+    /// straight above or below it), so the prompt asks for another point.
+    bool cameraPlacementRefused_ = false;
+
+    /// Walk is a persistent mode rather than a one-shot gesture: `walking_`
+    /// stays true between drags and `walkingDrag_` says a button is down.
+    /// `walkEyeHeight_` is the height above the support under the eye that the
+    /// walk keeps while crossing the model.
+    bool walking_ = false;
+    bool walkingDrag_ = false;
+    QPointF walkLast_;
+    double walkEyeHeight_ = 0.0;
+    /// One walk drag: turn by `dxPixels`, walk by `dyPixels`. `run` is Ctrl,
+    /// `vertical` is Shift and `noCollision` is Alt. Returns true when the eye
+    /// or the direction changed.
+    bool walkBy(double dxPixels, double dyPixels, bool run, bool vertical,
+                bool noCollision);
 
     /// The label being typed, in a box over the viewport. Null until the first
     /// text is drawn.

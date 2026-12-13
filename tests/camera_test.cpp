@@ -92,6 +92,115 @@ void testOrbitKeepsTheTarget()
     check(std::abs(forward.z) < 0.9999, "orbit clamps just short of the pole");
 }
 
+/// Look Around turns the view from the eye instead of around the target: the
+/// eye must stay put, the direction must change, and the view height must not.
+void testLookAroundTurnsFromTheEye()
+{
+    Camera camera;
+    camera.setViewport(kWidth, kHeight);
+
+    const glm::dvec3 eye = camera.eye();
+    const glm::dvec3 target = camera.target();
+    const glm::dvec3 forward = glm::normalize(target - eye);
+    const double distance = camera.distance();
+    const auto yawOf = [](const Camera& subject) {
+        const glm::dvec3 direction = subject.eye() - subject.target();
+        return std::atan2(direction.y, direction.x);
+    };
+    const double yawBefore = yawOf(camera);
+
+    camera.lookAround(160.0, -55.0);
+
+    check(glm::length(camera.eye() - eye) < 1e-9, "look around keeps the eye still");
+    check(near(camera.distance(), distance, 1e-9),
+          "look around keeps the eye-to-target distance");
+    check(glm::length(camera.target() - target) > 1e-6, "look around moves the target");
+    const glm::dvec3 turned = glm::normalize(camera.target() - camera.eye());
+    check(glm::length(glm::cross(forward, turned)) > 1e-6, "look around turns the view");
+
+    constexpr double kTwoPi = 6.28318530717958647693;
+    double yawDelta = yawOf(camera) - yawBefore;
+    while (yawDelta > 3.14159265358979323846) yawDelta -= kTwoPi;
+    while (yawDelta < -3.14159265358979323846) yawDelta += kTwoPi;
+    check(near(std::abs(yawDelta),
+               160.0 * camera.orbitDegreesPerPixel() * 3.14159265358979323846 / 180.0,
+               1e-9),
+          "look around turns at the orbit rate");
+
+    // Inverting the orbit also inverts the look-around drag, because it is the
+    // same hand movement seen from the other end of the camera.
+    Camera inverted;
+    inverted.setViewport(kWidth, kHeight);
+    inverted.setInvertOrbit(true);
+    inverted.lookAround(-160.0, 55.0);
+    check(glm::length(inverted.target() - camera.target()) < 1e-9,
+          "inverting the orbit reverses look around");
+    check(glm::length(inverted.eye() - camera.eye()) < 1e-9,
+          "an inverted look around keeps the same eye");
+
+    // Dragging past the pole clamps the pitch, but still turns about the eye.
+    const glm::dvec3 fixedEye = camera.eye();
+    camera.lookAround(0.0, 100000.0);
+    check(glm::length(camera.eye() - fixedEye) < 1e-6,
+          "look around past the pole keeps the eye");
+    check(std::isfinite(camera.target().x) && std::isfinite(camera.target().y) &&
+              std::isfinite(camera.target().z),
+          "look around stays finite past the pole");
+}
+
+/// Position Camera puts the eye on the picked point and leaves the orbit target
+/// where it was, so the view looks back at the same place.
+void testPositionCameraStandsOnThePoint()
+{
+    Camera camera;
+    camera.setViewport(kWidth, kHeight);
+
+    const glm::dvec3 target = camera.target();
+    const glm::dvec3 point = target + glm::dvec3(2.0, -3.0, 1.0);
+    const double expectedDistance = glm::length(point - target);
+
+    check(camera.standAt(point), "the camera stands on a picked point");
+    check(glm::length(camera.eye() - point) < 1e-9, "the eye lands exactly on the point");
+    check(glm::length(camera.target() - target) < 1e-12, "standing keeps the target fixed");
+    check(near(camera.distance(), expectedDistance, 1e-9),
+          "standing measures the distance to the target");
+
+    const Ray centre = camera.rayThrough({kWidth * 0.5, kHeight * 0.5});
+    const glm::dvec3 toTarget = target - centre.origin;
+    check(glm::length(glm::cross(glm::normalize(toTarget), centre.dir)) < 1e-9,
+          "standing keeps the target in the centre of the view");
+
+    // A refused placement must leave the camera exactly as it was.
+    const glm::dvec3 eye = camera.eye();
+    const double distance = camera.distance();
+    check(!camera.standAt(target), "the target itself is not somewhere to stand");
+    check(!camera.standAt(target + glm::dvec3(0.0, 0.0, 5.0)),
+          "straight above the target is refused rather than tilting the eye away");
+    check(glm::length(camera.eye() - eye) < 1e-12 && near(camera.distance(), distance, 1e-12),
+          "a refused placement does not move the camera");
+}
+
+/// Walk carries the eye without touching the orientation: the target must move
+/// by the same delta and the eye-to-target distance must stay put.
+void testMovingTheEyeKeepsTheDirection()
+{
+    Camera camera;
+    camera.setViewport(kWidth, kHeight);
+
+    const glm::dvec3 forward = glm::normalize(camera.target() - camera.eye());
+    const double distance = camera.distance();
+    const glm::dvec3 point = camera.eye() + glm::dvec3(1.0, -2.0, 0.5);
+
+    camera.moveEyeTo(point);
+
+    check(glm::length(camera.eye() - point) < 1e-12, "the eye lands on the new standpoint");
+    check(near(camera.distance(), distance, 1e-12),
+          "moving the eye keeps the eye-to-target distance");
+    const glm::dvec3 moved = glm::normalize(camera.target() - camera.eye());
+    check(glm::length(glm::cross(forward, moved)) < 1e-12,
+          "moving the eye keeps the view direction");
+}
+
 void testPanMovesExactlyByPixels()
 {
     Camera camera;
@@ -550,6 +659,9 @@ int main()
     testDefaults();
     testCameraSpeedsScaleTheDrag();
     testOrbitKeepsTheTarget();
+    testLookAroundTurnsFromTheEye();
+    testPositionCameraStandsOnThePoint();
+    testMovingTheEyeKeepsTheDirection();
     testPanMovesExactlyByPixels();
     testZoomKeepsTheCursorAnchored(false);
     testZoomKeepsTheCursorAnchored(true);

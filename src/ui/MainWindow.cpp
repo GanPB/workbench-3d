@@ -291,7 +291,16 @@ QIcon panelIcon(PanelIcon which)
 /// Icons for the bar's commands, from Lucide's outlines drawn in its own 24 x 24
 /// space: no resource bundle, and sharp at any device pixel ratio. Lucide draws
 /// strokes, not fills, so every glyph is a path with a 2-wide round-capped pen.
-enum class CommandIcon { Save, SaveAs, Undo, Redo, ZoomExtents };
+enum class CommandIcon {
+    Save,
+    SaveAs,
+    Undo,
+    Redo,
+    ZoomExtents,
+    PositionCamera,
+    LookAround,
+    Walk
+};
 
 QIcon commandIcon(CommandIcon which)
 {
@@ -345,6 +354,15 @@ QIcon commandIcon(CommandIcon which)
             break;
         case CommandIcon::ZoomExtents:
             painter.drawPath(wb::lucidePath(wb::LucideGlyph::Scan));
+            break;
+        case CommandIcon::PositionCamera:
+            painter.drawPath(wb::lucidePath(wb::LucideGlyph::Camera));
+            break;
+        case CommandIcon::LookAround:
+            painter.drawPath(wb::lucidePath(wb::LucideGlyph::Eye));
+            break;
+        case CommandIcon::Walk:
+            painter.drawPath(wb::lucidePath(wb::LucideGlyph::PersonStanding));
             break;
     }
 
@@ -492,6 +510,7 @@ MainWindow::MainWindow(QWidget* parent)
     // below sets the display toggles, and their handlers report the new state,
     // so a message can arrive before the rest of the window exists.
     modeLabel_ = new QLabel(this);
+    modeLabel_->setObjectName(QStringLiteral("modeLabel"));
     statusBar()->addPermanentWidget(modeLabel_);
 
     // Refusals go here rather than through showMessage: QStatusBar paints a
@@ -676,6 +695,68 @@ void MainWindow::createActions()
     resetViewAct_->setShortcut(QKeySequence(tr("Ctrl+0")));
     connect(resetViewAct_, &QAction::triggered, this, &MainWindow::resetView);
 
+    // The two navigation tools are view modes, not drawing tools: each is a
+    // one-shot gesture from the command bar and leaves the active tool in place.
+    // Each is a mode toggle: the button stays pressed while the mode is armed,
+    // and pressing it again puts the mode away. The viewport unchecks them when
+    // a click, a release, Escape or a tool change ends the mode.
+    positionCameraAct_ = new QAction(tr("Position Camera"), this);
+    positionCameraAct_->setObjectName(QStringLiteral("positionCameraAction"));
+    positionCameraAct_->setCheckable(true);
+    positionCameraAct_->setShortcut(QKeySequence(tr("Ctrl+Shift+C")));
+    positionCameraAct_->setToolTip(
+        tr("%1 (%2)").arg(tr("Position Camera"), positionCameraAct_->shortcut().toString()));
+    positionCameraAct_->setIcon(commandIcon(CommandIcon::PositionCamera));
+    positionCameraAct_->setStatusTip(
+        tr("Click a point to stand the camera there, looking at the orbit centre."));
+    connect(positionCameraAct_, &QAction::triggered, this, [this] {
+        if (viewport_->positioningCamera())
+            viewport_->cancelCameraTool();
+        else
+            viewport_->beginPositionCamera();
+    });
+
+    lookAroundAct_ = new QAction(tr("Look Around"), this);
+    lookAroundAct_->setObjectName(QStringLiteral("lookAroundAction"));
+    lookAroundAct_->setCheckable(true);
+    lookAroundAct_->setShortcut(QKeySequence(tr("Ctrl+Shift+L")));
+    lookAroundAct_->setToolTip(
+        tr("%1 (%2)").arg(tr("Look Around"), lookAroundAct_->shortcut().toString()));
+    lookAroundAct_->setIcon(commandIcon(CommandIcon::LookAround));
+    lookAroundAct_->setStatusTip(tr("Drag to turn the view from where the camera stands."));
+    connect(lookAroundAct_, &QAction::triggered, this, [this] {
+        if (viewport_->lookingAround())
+            viewport_->cancelCameraTool();
+        else
+            viewport_->beginLookAround();
+    });
+
+    walkAct_ = new QAction(tr("Walk"), this);
+    walkAct_->setObjectName(QStringLiteral("walkAction"));
+    walkAct_->setCheckable(true);
+    walkAct_->setShortcut(QKeySequence(tr("Ctrl+Shift+W")));
+    walkAct_->setToolTip(tr("%1 (%2)").arg(tr("Walk"), walkAct_->shortcut().toString()));
+    walkAct_->setIcon(commandIcon(CommandIcon::Walk));
+    walkAct_->setStatusTip(
+        tr("Walk through the model; Ctrl runs, Shift moves up and down, Alt ignores collision."));
+    connect(walkAct_, &QAction::triggered, this, [this] {
+        if (viewport_->walking())
+            viewport_->cancelCameraTool();
+        else
+            viewport_->beginWalk();
+    });
+
+    connect(viewport_, &Viewport::cameraModeChanged, this, [this] {
+        if (positionCameraAct_) positionCameraAct_->setChecked(viewport_->positioningCamera());
+        if (lookAroundAct_) lookAroundAct_->setChecked(viewport_->lookingAround());
+        if (walkAct_) walkAct_->setChecked(viewport_->walking());
+        // A camera mode suspends the drawing tool. Leaving the palette's last
+        // tool checked says the tool is still running, so stand it down until
+        // the mode ends and then restore the tool that is still selected.
+        syncToolPaletteWithCameraMode();
+        refreshStatus();
+    });
+
     propertiesAct_ = new QAction(tr("&Properties"), this);
     propertiesAct_->setCheckable(true);
     propertiesAct_->setChecked(true);
@@ -841,11 +922,11 @@ void MainWindow::createMenus()
     viewMenu->addAction(zoomExtentsAct_);
     viewMenu->addAction(resetViewAct_);
     viewMenu->addSeparator();
+    // Materials and Joints are tools on the command bar, and the cards open
+    // with them; their panel toggles are not repeated here.
     viewMenu->addAction(sidePanelsAct_);
     viewMenu->addAction(propertiesAct_);
     viewMenu->addAction(collectionsAct_);
-    viewMenu->addAction(finishAct_);
-    viewMenu->addAction(jointsAct_);
 
     // Section plane: the half on the chosen side is not drawn, so a solid opens
     // up. Off by default; the bottom bar's slider appears with it.
@@ -1202,6 +1283,9 @@ void MainWindow::refreshIcons()
     if (undoAct_) undoAct_->setIcon(commandIcon(CommandIcon::Undo));
     if (redoAct_) redoAct_->setIcon(commandIcon(CommandIcon::Redo));
     if (zoomExtentsAct_) zoomExtentsAct_->setIcon(commandIcon(CommandIcon::ZoomExtents));
+    if (positionCameraAct_) positionCameraAct_->setIcon(commandIcon(CommandIcon::PositionCamera));
+    if (lookAroundAct_) lookAroundAct_->setIcon(commandIcon(CommandIcon::LookAround));
+    if (walkAct_) walkAct_->setIcon(commandIcon(CommandIcon::Walk));
     if (propertiesAct_) propertiesAct_->setIcon(panelIcon(PanelIcon::Properties));
     if (collectionsAct_) collectionsAct_->setIcon(panelIcon(PanelIcon::Collections));
     if (finishAct_) finishAct_->setIcon(panelIcon(PanelIcon::Finish));
@@ -1341,6 +1425,10 @@ void MainWindow::createMainToolBar()
     bar->addAction(redoAct_);
     bar->addSeparator();
     bar->addAction(zoomExtentsAct_);
+    bar->addSeparator();
+    bar->addAction(positionCameraAct_);
+    bar->addAction(lookAroundAct_);
+    bar->addAction(walkAct_);
 }
 
 void MainWindow::createToolActions()
@@ -1549,6 +1637,17 @@ void MainWindow::layoutToolPalette()
     }
 }
 
+void MainWindow::syncToolPaletteWithCameraMode()
+{
+    const bool cameraMode = viewport_->positioningCamera() || viewport_->lookingAround() ||
+                            viewport_->walking();
+    for (const ToolEntry& entry : kTools) {
+        QAction* action = toolActions_.value(QString::fromUtf8(entry.name), nullptr);
+        if (!action) continue;
+        action->setChecked(!cameraMode && entry.kind == viewport_->tool());
+    }
+}
+
 void MainWindow::updateActivePaletteTool(ToolKind tool)
 {
     if (!activeOverflowButton_) return;
@@ -1636,13 +1735,7 @@ void MainWindow::activateTool(ToolKind tool)
     // A tool can be started from outside the palette — a materials swatch starts
     // Paint — and the palette still has to show which tool is running. The
     // actions are an exclusive group, so checking one clears the rest.
-    for (const ToolEntry& entry : kTools) {
-        if (entry.kind != tool) continue;
-        if (QAction* action = toolActions_.value(QString::fromUtf8(entry.name), nullptr)) {
-            if (!action->isChecked()) action->setChecked(true);
-        }
-        break;
-    }
+    syncToolPaletteWithCameraMode();
     updateActivePaletteTool(tool);
     if (moreToolsPalette_ && !moreToolsPalette_->isHidden()) {
         moreToolsPalette_->hide();
@@ -2525,9 +2618,16 @@ void MainWindow::showStatusMessage(const QString& text, int milliseconds, bool a
 void MainWindow::refreshStatus()
 {
     const Camera& camera = viewport_->camera();
-    const QString mode = viewport_->editingComponent() >= 0
-                             ? tr("Editing %1").arg(viewport_->editingComponentName())
-                             : camera.orthographic() ? tr("Parallel") : tr("Perspective");
+    const QString mode =
+        viewport_->walking()
+            ? tr("Walking")
+            : viewport_->lookingAround()
+                  ? tr("Look Around")
+                  : viewport_->positioningCamera()
+                        ? tr("Position Camera")
+                        : viewport_->editingComponent() >= 0
+                              ? tr("Editing %1").arg(viewport_->editingComponentName())
+                              : camera.orthographic() ? tr("Parallel") : tr("Perspective");
     const int faces = viewport_->document().mesh().faceCount();
     modeLabel_->setText(tr("%1  ·  distance %2  ·  %n face(s)", nullptr, faces)
                             .arg(mode)

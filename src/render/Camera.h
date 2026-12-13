@@ -46,6 +46,15 @@ public:
 
     /// Rotate about the target. Deltas are in pixels.
     void orbit(double dxPixels, double dyPixels);
+    /// Turn the view in place: the eye stays where it is and the view
+    /// direction rotates, so the target slides along the orbit sphere around
+    /// the eye. Deltas are in pixels, at the orbit rate and with its inversion.
+    void lookAround(double dxPixels, double dyPixels);
+    /// Stand the camera at `point`, still looking at the current target.
+    /// Returns false and leaves the camera untouched when the point is too
+    /// close to the target or almost straight above or below it, where the
+    /// turntable could not keep the eye on the point.
+    bool standAt(const glm::dvec3& point);
     /// Slide the target in the view plane. Deltas are in pixels.
     void pan(double dxPixels, double dyPixels);
     /// Zoom by `steps` wheel notches while keeping the world point under
@@ -72,6 +81,9 @@ public:
 
     void setTarget(const glm::dvec3& target) { target_ = target; }
     void setDistance(double distance);
+    /// Move the eye to `point` without changing the view direction or the
+    /// distance to the target. Walk uses this to follow the ground under it.
+    void moveEyeTo(const glm::dvec3& point);
 
     glm::mat4 viewMatrix() const;
     glm::mat4 projectionMatrix() const;

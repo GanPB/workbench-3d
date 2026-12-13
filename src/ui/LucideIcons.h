@@ -18,6 +18,9 @@ enum class LucideGlyph {
     Undo,
     Redo,
     Scan,
+    Camera,
+    Eye,
+    PersonStanding,
     // The tool palette.
     MousePointer,
     Eraser,

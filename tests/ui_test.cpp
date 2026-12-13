@@ -12,6 +12,7 @@
 #include <QFileInfo>
 #include <QImage>
 #include <QKeyEvent>
+#include <QLabel>
 #include <QLineEdit>
 #include <QListWidget>
 #include <QMenu>
@@ -104,10 +105,11 @@ int main(int argc, char** argv)
             if (action->isCheckable()) ++tools;
             if (action->icon().isNull()) everyCommandHasAnIcon = false;
         }
-        // Joint and Paint share the command bar; the other sixteen tools float
-        // over the canvas.
-        check(commands == 5 + 2, "the bar holds its commands, Joint and Paint");
-        check(tools == 2, "only Joint and Paint are checkable entries on the bar");
+        // Save, Save As, Undo, Redo, Zoom Extents, Position Camera, Look Around
+        // and Walk are commands; Joint and Paint share the bar as tools; the
+        // other sixteen tools float over the canvas.
+        check(commands == 8 + 2, "the bar holds its commands, Joint and Paint");
+        check(tools == 5, "the camera modes and Joint/Paint are the checkable entries");
         check(everyCommandHasAnIcon, "every entry on the bar has an icon");
     }
     QWidget* palette = window.findChild<QWidget*>(QStringLiteral("toolPalette"));
@@ -750,7 +752,7 @@ int main(int argc, char** argv)
         auto* propertiesPanel = window.findChild<PropertiesPanel*>();
         auto* finishPanel = window.findChild<FinishPanel*>();
         check(propertiesAction != nullptr && materialsAction != nullptr,
-              "the side cards have menu actions");
+              "the side cards have actions");
         if (propertiesAction && materialsAction && propertiesPanel && finishPanel) {
             propertiesAction->setChecked(true);
             check(propertiesPanel->isVisibleTo(&window), "Properties opens");
@@ -1346,6 +1348,240 @@ int main(int argc, char** argv)
               "a groove's width stops at 1 mm");
 
         canvas->setTool(ToolKind::Select);
+    }
+
+    // The command bar's camera tools are one-shot view modes. Position Camera
+    // waits for one click and ends there; Look Around turns with the eye fixed
+    // for one drag. Escape must leave either mode without touching the camera,
+    // and neither may leave a half-finished action in the drawing tool.
+    {
+        Viewport* canvas = window.viewport();
+        canvas->camera().setViewport(800, 600);
+        canvas->camera().reset();
+        canvas->camera().setTarget(glm::dvec3(0.0));
+        canvas->camera().setDistance(10.0);
+        canvas->camera().setOrthographic(false);
+
+        auto* position = window.findChild<QAction*>(QStringLiteral("positionCameraAction"));
+        auto* look = window.findChild<QAction*>(QStringLiteral("lookAroundAction"));
+        auto* walk = window.findChild<QAction*>(QStringLiteral("walkAction"));
+        QToolBar* commandBar = window.findChild<QToolBar*>(QStringLiteral("mainToolBar"));
+        check(position != nullptr && look != nullptr && walk != nullptr,
+              "the window offers Position Camera, Look Around and Walk");
+        check(commandBar != nullptr && commandBar->actions().contains(position) &&
+                  commandBar->actions().contains(look) && commandBar->actions().contains(walk),
+              "the three camera commands sit on the command bar");
+        check(position && position->shortcut() == QKeySequence(QStringLiteral("Ctrl+Shift+C")),
+              "Position Camera has a shortcut");
+        check(look && look->shortcut() == QKeySequence(QStringLiteral("Ctrl+Shift+L")),
+              "Look Around has a shortcut");
+        check(walk && walk->shortcut() == QKeySequence(QStringLiteral("Ctrl+Shift+W")),
+              "Walk has a shortcut");
+        check(position && position->toolTip().contains(QStringLiteral("Ctrl+Shift+C")),
+              "the Position Camera tooltip names its shortcut");
+        check(look && look->toolTip().contains(QStringLiteral("Ctrl+Shift+L")),
+              "the Look Around tooltip names its shortcut");
+        check(walk && walk->toolTip().contains(QStringLiteral("Ctrl+Shift+W")),
+              "the Walk tooltip names its shortcut");
+
+        QMenu* viewMenu = nullptr;
+        for (QMenu* menu : window.findChildren<QMenu*>()) {
+            if (menu->title() == QStringLiteral("&View")) viewMenu = menu;
+        }
+        check(viewMenu != nullptr, "the View menu is there");
+        if (viewMenu) {
+            const QList<QAction*> entries = viewMenu->actions();
+            check(!entries.contains(position) && !entries.contains(look) &&
+                      !entries.contains(walk),
+                  "the camera commands are not duplicated in View");
+            QAction* materials = nullptr;
+            QAction* joints = nullptr;
+            for (QAction* action : window.findChildren<QAction*>()) {
+                if (action->text() == QStringLiteral("&Materials")) materials = action;
+                if (action->text() == QStringLiteral("&Joints")) joints = action;
+            }
+            check(materials != nullptr && joints != nullptr,
+                  "the Materials and Joints card actions still exist");
+            check(!entries.contains(materials) && !entries.contains(joints),
+                  "their duplicate entries are gone from View");
+        }
+
+        if (position) {
+            position->trigger();
+            check(canvas->positioningCamera(), "Position Camera waits for a click");
+            check(position->isChecked(), "the Position Camera button reads as pressed");
+
+            const glm::dvec3 before = canvas->camera().eye();
+            QKeyEvent escape(QEvent::KeyPress, Qt::Key_Escape, Qt::NoModifier);
+            QCoreApplication::sendEvent(canvas, &escape);
+            check(!canvas->positioningCamera(), "Escape leaves Position Camera");
+            check(!position->isChecked(), "the Position Camera button comes back up");
+            check(glm::distance(canvas->camera().eye(), before) < 1e-12,
+                  "leaving Position Camera does not move the camera");
+
+            position->trigger();
+            const QPointF groundAt(600.0, 500.0);
+            QMouseEvent press(QEvent::MouseButtonPress, groundAt, groundAt,
+                              Qt::LeftButton, Qt::LeftButton, Qt::NoModifier);
+            QCoreApplication::sendEvent(canvas, &press);
+            QMouseEvent release(QEvent::MouseButtonRelease, groundAt, groundAt,
+                                Qt::LeftButton, Qt::NoButton, Qt::NoModifier);
+            QCoreApplication::sendEvent(canvas, &release);
+            check(!canvas->positioningCamera(), "the placement click ends Position Camera");
+            check(glm::length(canvas->camera().target()) < 1e-9,
+                  "standing leaves the orbit target where it was");
+            check(glm::distance(canvas->camera().eye(), canvas->camera().target()) > 1.0,
+                  "the eye lands away from the target on the picked ground");
+        }
+
+        if (look) {
+            look->trigger();
+            check(canvas->lookingAround(), "Look Around waits for a drag");
+            check(look->isChecked(), "the Look Around button reads as pressed");
+
+            const glm::dvec3 eye = canvas->camera().eye();
+            const glm::dvec3 forward =
+                glm::normalize(canvas->camera().target() - canvas->camera().eye());
+            const QPointF from(400.0, 300.0);
+            const QPointF to(520.0, 300.0);
+            QMouseEvent press(QEvent::MouseButtonPress, from, from, Qt::LeftButton,
+                              Qt::LeftButton, Qt::NoModifier);
+            QCoreApplication::sendEvent(canvas, &press);
+            QMouseEvent move(QEvent::MouseMove, to, to, Qt::NoButton, Qt::LeftButton,
+                             Qt::NoModifier);
+            QCoreApplication::sendEvent(canvas, &move);
+
+            const glm::dvec3 turned =
+                glm::normalize(canvas->camera().target() - canvas->camera().eye());
+            check(glm::distance(canvas->camera().eye(), eye) < 1e-9,
+                  "Look Around keeps the eye still while dragging");
+            check(glm::length(glm::cross(forward, turned)) > 1e-6,
+                  "dragging turns the view");
+
+            QMouseEvent release(QEvent::MouseButtonRelease, to, to, Qt::LeftButton,
+                                Qt::NoButton, Qt::NoModifier);
+            QCoreApplication::sendEvent(canvas, &release);
+            check(!canvas->lookingAround(), "releasing the drag ends Look Around");
+            check(!look->isChecked(), "the Look Around button comes back up");
+        }
+
+        if (walk) {
+            // Enter from a selected tool through the palette itself, so the check
+            // covers the state the user actually sees.
+            QAction* selectTool = nullptr;
+            for (QAction* action : window.findChildren<QAction*>()) {
+                if (action->isCheckable() && action->text() == QStringLiteral("Select"))
+                    selectTool = action;
+            }
+            check(selectTool != nullptr, "the palette has a Select tool");
+            if (selectTool) selectTool->trigger();
+            auto* modeLabel = window.findChild<QLabel*>(QStringLiteral("modeLabel"));
+            check(modeLabel != nullptr, "the status bar has a mode readout");
+
+            canvas->camera().reset();
+            canvas->camera().setTarget(glm::dvec3(0.0, 100.0, 1.0));
+            check(canvas->camera().standAt(glm::dvec3(0.0, 104.0, 2.0)),
+                  "the walk test places the eye facing the wall");
+            check(canvas->document().mesh().addFaceWelded(
+                      {wb::Vec3(-2.0, 102.0, 0.0), wb::Vec3(2.0, 102.0, 0.0),
+                       wb::Vec3(2.0, 102.0, 3.0), wb::Vec3(-2.0, 102.0, 3.0)}) >= 0,
+                  "a wall is built across the walk path");
+
+            walk->trigger();
+            check(canvas->walking(), "Walk stays armed until it is left");
+            check(walk->isChecked(), "the Walk button reads as pressed");
+            check(selectTool && !selectTool->isChecked(),
+                  "Walk leaves no drawing tool selected in the palette");
+            check(modeLabel && modeLabel->text().contains(QStringLiteral("Walking")),
+                  "the status readout names the walking mode");
+
+            const auto drag = [canvas](const QPointF& from, const QPointF& to,
+                                       Qt::KeyboardModifiers modifiers) {
+                QMouseEvent press(QEvent::MouseButtonPress, from, from, Qt::LeftButton,
+                                  Qt::LeftButton, modifiers);
+                QCoreApplication::sendEvent(canvas, &press);
+                QMouseEvent move(QEvent::MouseMove, to, to, Qt::NoButton, Qt::LeftButton,
+                                 modifiers);
+                QCoreApplication::sendEvent(canvas, &move);
+                QMouseEvent release(QEvent::MouseButtonRelease, to, to, Qt::LeftButton,
+                                    Qt::NoButton, modifiers);
+                QCoreApplication::sendEvent(canvas, &release);
+            };
+
+            drag(QPointF(400.0, 500.0), QPointF(400.0, 0.0), Qt::NoModifier);
+            const double blockedY = canvas->camera().eye().y;
+            check(blockedY > 102.0 && blockedY < 104.0,
+                  "walking stops at the wall instead of passing through it");
+            check(canvas->walking(), "the drag leaves Walk armed for the next step");
+
+            drag(QPointF(400.0, 500.0), QPointF(400.0, 0.0), Qt::AltModifier);
+            check(canvas->camera().eye().y < 102.0,
+                  "Alt lets the walk pass through the wall");
+
+            // Shift lifts the eye, and the next forward step keeps that height.
+            const double heightBefore = canvas->camera().eye().z;
+            drag(QPointF(400.0, 300.0), QPointF(400.0, 200.0), Qt::ShiftModifier);
+            const double lifted = canvas->camera().eye().z;
+            check(lifted > heightBefore + 0.5, "Shift raises the walking eye");
+            drag(QPointF(400.0, 300.0), QPointF(400.0, 200.0), Qt::NoModifier);
+            check(std::abs(canvas->camera().eye().z - lifted) < 1e-9,
+                  "a forward step keeps the height Shift set");
+
+            // Ctrl runs: the same drag carries about three times as far.
+            const double walkStart = canvas->camera().eye().y;
+            drag(QPointF(400.0, 300.0), QPointF(400.0, 400.0), Qt::NoModifier);
+            const double walked = canvas->camera().eye().y - walkStart;
+            const double runStart = canvas->camera().eye().y;
+            drag(QPointF(400.0, 300.0), QPointF(400.0, 400.0), Qt::ControlModifier);
+            const double ran = canvas->camera().eye().y - runStart;
+            check(walked > 0.0 && ran > walked * 2.5,
+                  "Ctrl makes the same drag walk about three times as far");
+
+            // An orbit while Walk is armed moves the eye. The next step must keep
+            // the height the eye has then, not snap back to where Walk started.
+            canvas->camera().setTarget(glm::dvec3(40.0, 110.0, 2.0));
+            check(canvas->camera().standAt(glm::dvec3(40.0, 114.0, 2.0)),
+                  "the walk test places the eye for the orbit check");
+            canvas->camera().orbit(0.0, -60.0);
+            const double afterOrbit = canvas->camera().eye().z;
+            drag(QPointF(400.0, 300.0), QPointF(400.0, 200.0), Qt::NoModifier);
+            check(std::abs(canvas->camera().eye().z - afterOrbit) < 1e-9,
+                  "an orbit does not reset the walking height");
+
+            // A beam over the path is above the eye ray and the low probe, so
+            // only a head probe stops the walk under it.
+            canvas->camera().setTarget(glm::dvec3(20.0, 110.0, 2.0));
+            check(canvas->camera().standAt(glm::dvec3(20.0, 114.0, 2.0)),
+                  "the walk test places the eye under the beam");
+            check(canvas->document().mesh().addFaceWelded(
+                      {wb::Vec3(19.0, 108.0, 2.10), wb::Vec3(21.0, 108.0, 2.10),
+                       wb::Vec3(21.0, 112.0, 2.10), wb::Vec3(19.0, 112.0, 2.10)}) >= 0,
+                  "a low beam is built over the walk path");
+            drag(QPointF(400.0, 500.0), QPointF(400.0, 0.0), Qt::NoModifier);
+            check(canvas->camera().eye().y > 111.9,
+                  "a low beam stops the walk instead of being walked through");
+
+            // A thin post beside the walking line is still in the body's width.
+            canvas->camera().setTarget(glm::dvec3(40.0, 110.0, 2.0));
+            check(canvas->camera().standAt(glm::dvec3(40.0, 114.0, 2.0)),
+                  "the walk test places the eye beside the thin post");
+            check(canvas->document().mesh().addFaceWelded(
+                      {wb::Vec3(40.12, 110.0, 0.0), wb::Vec3(40.12, 113.0, 0.0),
+                       wb::Vec3(40.12, 113.0, 3.0), wb::Vec3(40.12, 110.0, 3.0)}) >= 0,
+                  "a thin post is built beside the walk path");
+            drag(QPointF(400.0, 500.0), QPointF(400.0, -200.0), Qt::NoModifier);
+            check(canvas->camera().eye().y > 112.9,
+                  "the body's width stops at a thin post beside the path");
+
+            QKeyEvent leaveWalk(QEvent::KeyPress, Qt::Key_Escape, Qt::NoModifier);
+            QCoreApplication::sendEvent(canvas, &leaveWalk);
+            check(!canvas->walking(), "Escape leaves Walk");
+            check(!walk->isChecked(), "the Walk button comes back up");
+            check(selectTool && selectTool->isChecked(),
+                  "leaving Walk restores the selected tool in the palette");
+            check(modeLabel && !modeLabel->text().contains(QStringLiteral("Walking")),
+                  "the status readout leaves the walking mode behind");
+        }
     }
 
     // --- The joint's placement readouts, painted rather than compiled ------

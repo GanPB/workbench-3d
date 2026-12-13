@@ -330,6 +330,25 @@ const char* const kScanData[] = {
     "M21 17v2a2 2 0 0 1-2 2h-2",
     "M7 21H5a2 2 0 0 1-2-2v-2",
 };
+const char* const kCameraData[] = {
+    "M14.5 4h-5L7 7H4a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V9a2 2 0 "
+    "0-2-2h-3l-2.5-3z",
+    // `circle cx="12" cy="13" r="3"` from the same icon, written as two arcs.
+    "M12 10a3 3 0 1 0 0 6 3 3 0 1 0 0-6",
+};
+const char* const kEyeData[] = {
+    "M2.062 12.348a1 1 0 0 1 0-.696 10.75 10.75 0 0 1 19.876 0 1 1 0 0 1 0 .696 10.75 "
+    "10.75 0 0 1-19.876 0",
+    // `circle cx="12" cy="12" r="3"` from the same icon, written as two arcs.
+    "M12 9a3 3 0 1 0 0 6 3 3 0 1 0 0-6",
+};
+const char* const kPersonStandingData[] = {
+    // `circle cx="12" cy="5" r="1"` from the same icon, written as two arcs.
+    "M12 4a1 1 0 1 0 0 2 1 1 0 1 0 0-2",
+    "m9 20 3-6 3 6",
+    "m6 8 6 2 6-2",
+    "M12 10v4",
+};
 
 const char* const kMousePointerData[] = {
     "M4.037 4.688a.495.495 0 0 1 .651-.651l16 6.5a.5.5 0 0 1-.063.947l-6.124 1.58a2 2 0 0 "
@@ -443,6 +462,19 @@ QPainterPath lucidePath(LucideGlyph glyph)
         case LucideGlyph::Scan:
             data = kScanData;
             count = static_cast<int>(sizeof(kScanData) / sizeof(kScanData[0]));
+            break;
+        case LucideGlyph::Camera:
+            data = kCameraData;
+            count = static_cast<int>(sizeof(kCameraData) / sizeof(kCameraData[0]));
+            break;
+        case LucideGlyph::Eye:
+            data = kEyeData;
+            count = static_cast<int>(sizeof(kEyeData) / sizeof(kEyeData[0]));
+            break;
+        case LucideGlyph::PersonStanding:
+            data = kPersonStandingData;
+            count = static_cast<int>(sizeof(kPersonStandingData) /
+                                     sizeof(kPersonStandingData[0]));
             break;
         case LucideGlyph::MousePointer:
             data = kMousePointerData;

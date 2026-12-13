@@ -180,6 +180,20 @@ public:
     /// covers the same patch. Tools use it to check a footprint before cutting.
     bool pointWithinFace(int face, const Vec3& point) const;
 
+    /// The first face the segment from `from` to `to` crosses, with the fraction
+    /// `t` along the segment. Both sides of a face count, so a probe can start
+    /// inside a solid and still meet its walls. Hits closer than `tolerance`
+    /// (in world units) to `from` are ignored, so a probe leaving a surface does
+    /// not immediately meet that same surface again. Used by Walk for collision.
+    bool firstFaceAlongSegment(const Vec3& from, const Vec3& to, double* t = nullptr,
+                               int* face = nullptr, double tolerance = kWeldTolerance) const;
+
+    /// The highest point of the mesh directly below `point`, or false when no
+    /// face lies under it. `support` receives the hit position. The probe starts
+    /// a hair above `point`, so a face the eye rests on is still found. Walk uses
+    /// this to keep the eye at a constant height above the surface it crosses.
+    bool supportBelow(const Vec3& point, Vec3* support = nullptr) const;
+
     /// Flat per-face colour. An unset face uses the renderer's default. The
     /// colour is keyed by the face's stable id, so it survives splits and
     /// rebuilds the same way a selection does.

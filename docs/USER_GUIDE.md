@@ -57,6 +57,9 @@ window and opens that project directly.
 | Fine zoom | Shift + wheel (quarter steps, for millimetre work) |
 | Frame a face | Double-click it (Select tool or no tool) |
 | Perspective/parallel | View menu |
+| Position Camera | Command bar's camera button (Ctrl+Shift+C), then click a point |
+| Look Around | Command bar's eye button (Ctrl+Shift+L), then drag |
+| Walk | Command bar's walking button (Ctrl+Shift+W), then drag; Ctrl runs, Shift changes height, Alt ignores collision |
 | Frame model | View -> Zoom Extents |
 | X-ray on/off | Preferences -> Display, or Ctrl+Shift+X |
 | Show or hide the side panels | Ctrl+Shift+P; pressing it again reopens the card that was open |
@@ -74,6 +77,45 @@ what is drawn through the surfaces, so the far edges and corners become selectab
 **Preferences -> Camera -> Direction** can invert orbit, pan and zoom independently. Each switch
 only reverses the sense of its gesture; the speed set above it is unchanged. All three are off by
 default, so the view behaves as it always has.
+
+### Position Camera, Look Around and Walk
+
+The three navigation buttons sit together on the command bar and show a pressed state while their
+mode is armed; pressing the same button again puts the mode away. While a camera mode is armed the
+tool palette shows no drawing tool selected and the permanent status readout names the mode, so it
+is clear that the next drag walks or turns rather than drawing. Leaving the mode restores the tool
+that was selected. The tools themselves are untouched: the active drawing tool is still the one
+that resumes when the mode ends. **Position Camera** and **Look
+Around** are one-shot: they last for the click or the drag they were chosen for, then the drawing
+tool is ready again. **Walk** stays armed between drags so it can be used for a whole tour. None of
+them changes the document, the selection or the active tool, and none is an undo step, because a
+camera move never is. Escape or a right-click leaves any of them without moving the camera.
+
+**Position Camera** (the camera button, Ctrl+Shift+C) turns the next click into a camera placement.
+The eye moves to the point under the cursor — a corner, midpoint, edge, face or the ground, with the
+usual snap marker — and the orbit centre stays where it was, so the view stands there looking back
+at the same place. A point on or within a few millimetres of that centre cannot be stood on, and
+neither can a point almost straight above or below it, where the turntable could not keep the eye on
+the point; the status line asks for another point instead.
+
+**Look Around** (the eye button, Ctrl+Shift+L) turns the view from where the eye already is: the eye
+stays fixed and the direction swings, while the distance to the orbit centre — and with it the view
+height — is unchanged. The drag uses the same rate as orbit and follows the **Camera -> Direction**
+inversion setting. Releasing the button ends the mode. This is the tool for looking around from a
+placed camera; it does not move the camera through the model.
+
+**Walk** (the walking button, Ctrl+Shift+W) moves the eye through the model at the height it starts
+with above the surface under it. Drag up to walk forward, down to walk back, and left or right to
+turn; the eye follows a shallow step or a slope up and down as it goes. **Ctrl** runs, covering about
+three times the distance for the same drag; **Shift** with an up/down drag raises or lowers the eye
+and keeps that new height for later steps; **Alt** ignores collision, so the walk can pass through a
+wall. Without Alt, walls and rises taller than about 35 cm stop the walk rather than being crossed.
+The walker has a body about 36 cm wide, so a thin post beside the path stops it even when the centre
+line would pass, and a beam less than about 15 cm above the eye stops it as well. Orbiting or
+zooming while Walk is armed moves the eye; the next step keeps the height the eye has there instead
+of returning to the one Walk started with. The mode stays armed after the button comes up: press
+once and drag as many times as needed. Escape, clicking the button again, or choosing another tool
+leaves it.
 
 ### Section plane
 
@@ -147,11 +189,12 @@ with the system while it is open.
 
 ## The command bar
 
-Directly under the menu bar sits a row of icons for the commands used most often: Save and Save As,
-then Undo and Redo, then Zoom Extents. New and Open are left to the File menu. The icons are from
+Directly under the menu bar sits a row of icons for the commands used most often: Save and Save
+As, then Undo and Redo, then Zoom Extents, then Position Camera, Look Around and Walk, and finally
+Joint and Paint. New and Open are left to the File menu. The icons are from
 [Lucide](https://lucide.dev) and are drawn by the program itself, so there are no image files to go
-missing. Each one is the same action as its menu entry,
-so it carries the same shortcut, name, tooltip and enabled state — Undo and Redo are greyed out
+missing. Commands that also have a menu entry carry the same action, shortcut, tooltip and enabled
+state there; the camera and Joint/Paint entries live only on the bar. Undo and Redo are greyed out
 until there is something to undo.
 
 ## Tools

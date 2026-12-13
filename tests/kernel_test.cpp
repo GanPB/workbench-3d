@@ -131,6 +131,40 @@ void testBoxOrientation()
           "signed volume is positive and correct, got " + std::to_string(volumeOf(renderMesh)));
 }
 
+void testSegmentCollisionAndSupport()
+{
+    const wb::Mesh box = wb::makeBox(wb::Vec3(0.0), wb::Vec3(2.0, 2.0, 1.0));
+
+    double t = 0.0;
+    int face = -1;
+    check(box.firstFaceAlongSegment(wb::Vec3(-1.0, 1.0, 0.5), wb::Vec3(1.0, 1.0, 0.5), &t,
+                                    &face),
+          "a segment into the box meets its wall");
+    check(near(t, 0.5, 1e-9), "the wall hit is halfway along the segment, got " +
+                                  std::to_string(t));
+    check(face >= 0 && face < box.faceCount(), "the wall's face index is returned");
+
+    check(!box.firstFaceAlongSegment(wb::Vec3(-1.0, 1.0, 2.0), wb::Vec3(1.0, 1.0, 2.0)),
+          "a segment above the box meets nothing");
+    check(!box.firstFaceAlongSegment(wb::Vec3(-1.0, 1.0, 0.5), wb::Vec3(-0.5, 1.0, 0.5)),
+          "a segment that stops short of the wall meets nothing");
+
+    wb::Vec3 support(0.0);
+    check(box.supportBelow(wb::Vec3(1.0, 1.0, 5.0), &support),
+          "a point above the box has the box top as its support");
+    check(near(support.z, 1.0, 1e-9), "the support is the top of the box");
+    check(near(support.x, 1.0, 1e-9) && near(support.y, 1.0, 1e-9),
+          "the support keeps the probe's column");
+    check(!box.supportBelow(wb::Vec3(3.0, 3.0, 5.0)),
+          "a point beside the box has no support");
+
+    // A probe leaving a wall ignores it within the tolerance, which is how a
+    // walk that starts close to a surface does not jam on its own position.
+    check(!box.firstFaceAlongSegment(wb::Vec3(-0.0005, 1.0, 0.5), wb::Vec3(0.0005, 1.0, 0.5),
+                                     nullptr, nullptr, 0.001),
+          "a hit inside the tolerance from the start is ignored");
+}
+
 void testStickyGeometry()
 {
     wb::Mesh mesh;
@@ -2224,6 +2258,7 @@ int main()
 {
     testBoxTopology();
     testBoxOrientation();
+    testSegmentCollisionAndSupport();
     testStickyGeometry();
     testCoplanarMerge();
     testMergeLeavesCornersAlone();

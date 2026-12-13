@@ -38,6 +38,19 @@ constexpr float kInk[] = {0.13f, 0.14f, 0.17f};
 // middle-drag of the same length would.
 constexpr double kSwipePixelsPerNotch = 40.0;
 
+// Walk: how far a dragged pixel carries the eye, how much Ctrl multiplies it,
+// and the body the collision probes. The eye follows the surface below it at a
+// constant height; a step taller than kWalkStepUp stops the walk instead of
+// climbing it. Substeps keep a fast drag from skipping a thin wall.
+constexpr double kWalkMetresPerPixel = 0.006;
+constexpr double kWalkRunMultiplier = 3.0;
+constexpr double kWalkStepUp = 0.35;
+constexpr double kWalkSubstep = 0.12;
+constexpr double kWalkBodyProbe = 0.40;
+constexpr double kWalkBodyRadius = 0.18;
+constexpr double kWalkHeadClearance = 0.15;
+constexpr double kWalkMinimumEyeHeight = 0.05;
+
 // Screen-space marker sizes, in pixels. Filled markers remain readable at
 // millimetre zoom without turning into large targets.
 constexpr double kSnapMarkerPixels = 4.5;
@@ -1067,6 +1080,8 @@ void Viewport::reloadDocument()
 const wb::SnapHit& Viewport::activeSnap() const
 {
     static const wb::SnapHit kNone;
+    if (lookingAround_ || turningCamera_ || walking_ || walkingDrag_) return kNone;
+    if (positioningCamera_) return hoverSnap_;
     if (tool_ == ToolKind::Select) return hoverSnap_;
     if (tool_ == ToolKind::Move) return moveTool_.snap();
     if (tool_ == ToolKind::Line) return lineTool_.snap();
@@ -1104,6 +1119,8 @@ const std::vector<wb::Vec3>& Viewport::activePreview() const
 
 void Viewport::resetToolActions()
 {
+    const bool hadCameraMode = positioningCamera_ || lookingAround_ || turningCamera_ ||
+                               walking_ || walkingDrag_;
     emit measurementReset();
     rectangleMeasurementPreview_ = false;
     // A scale handle drag is part of a tool action; abandoning the action must
@@ -1123,6 +1140,12 @@ void Viewport::resetToolActions()
     dimensionEdit_.cancel();
     protractorTool_.activate();
     textTool_.activate();
+    positioningCamera_ = false;
+    lookingAround_ = false;
+    turningCamera_ = false;
+    walking_ = false;
+    walkingDrag_ = false;
+    cameraPlacementRefused_ = false;
     lineTool_.activate();
     rectangleTool_.activate();
     circleTool_.activate();
@@ -1134,6 +1157,10 @@ void Viewport::resetToolActions()
     offsetTool_.activate();
     filletTool_.activate();
     jointTool_.activate();
+    // Cancelling a camera mode (undo, reload, a tool change) must also take its
+    // hand or crosshair cursor away, or the drawing tool looks stuck in it.
+    applyToolCursor();
+    if (hadCameraMode) emit cameraModeChanged();
 }
 
 std::vector<int> Viewport::hoverFaces() const
@@ -1442,6 +1469,8 @@ bool Viewport::selectTargetOutsideComponent(const QPointF& position) const
 
 bool Viewport::toolHasPendingAction() const
 {
+    if (positioningCamera_ || lookingAround_ || turningCamera_ || walking_ || walkingDrag_)
+        return true;
     switch (tool_) {
         case ToolKind::Line: return lineTool_.hasAnchor();
         case ToolKind::Rectangle: return rectangleTool_.hasCorner();
@@ -1510,6 +1539,19 @@ bool Viewport::event(QEvent* event)
 
 void Viewport::applyToolCursor()
 {
+    if (positioningCamera_) {
+        setCursor(makeCrosshairCursor(devicePixelRatioF(), cursorDot_, CursorBadge::None));
+        return;
+    }
+    if (turningCamera_ || walkingDrag_) {
+        setCursor(Qt::ClosedHandCursor);
+        return;
+    }
+    if (lookingAround_ || walking_) {
+        setCursor(Qt::OpenHandCursor);
+        return;
+    }
+
     const bool arrow = tool_ == ToolKind::None || tool_ == ToolKind::Select;
     if (arrow) {
         setCursor(QCursor(Qt::ArrowCursor));
@@ -1523,6 +1565,201 @@ void Viewport::applyToolCursor()
         badge = CursorBadge::PushPull;
 
     setCursor(makeCrosshairCursor(devicePixelRatioF(), cursorDot_, badge));
+}
+
+void Viewport::beginPositionCamera()
+{
+    resetToolActions();
+    positioningCamera_ = true;
+    lookingAround_ = false;
+    turningCamera_ = false;
+    cameraPlacementRefused_ = false;
+    hoverSnap_ = wb::SnapHit{};
+    setFocus();
+    applyToolCursor();
+    updateOverlay();
+    emitToolStatus();
+    emit cameraModeChanged();
+    update();
+}
+
+void Viewport::beginLookAround()
+{
+    resetToolActions();
+    positioningCamera_ = false;
+    lookingAround_ = true;
+    turningCamera_ = false;
+    cameraPlacementRefused_ = false;
+    hoverSnap_ = wb::SnapHit{};
+    setFocus();
+    applyToolCursor();
+    updateOverlay();
+    emitToolStatus();
+    emit cameraModeChanged();
+    update();
+}
+
+void Viewport::beginWalk()
+{
+    resetToolActions();
+    positioningCamera_ = false;
+    lookingAround_ = false;
+    turningCamera_ = false;
+    walking_ = true;
+    walkingDrag_ = false;
+    cameraPlacementRefused_ = false;
+    hoverSnap_ = wb::SnapHit{};
+
+    // Keep the eye at the height it already has above whatever is under it, so
+    // entering Walk does not drop the viewpoint to the floor. With nothing
+    // below, the ground plane is the support.
+    const glm::dvec3 eye = camera_.eye();
+    wb::Vec3 support(0.0);
+    const double supportZ = document_.mesh().supportBelow(eye, &support) ? support.z : 0.0;
+    walkEyeHeight_ = std::max(kWalkMinimumEyeHeight, eye.z - supportZ);
+
+    setFocus();
+    applyToolCursor();
+    updateOverlay();
+    emitToolStatus();
+    emit cameraModeChanged();
+    update();
+}
+
+bool Viewport::walkBy(double dxPixels, double dyPixels, bool run, bool vertical,
+                      bool noCollision)
+{
+    const glm::dvec3 eyeBefore = camera_.eye();
+    const glm::dvec3 forwardBefore = glm::normalize(camera_.target() - camera_.eye());
+
+    // Turn first, so the walk follows the direction the drag leaves the camera
+    // facing rather than the one it had when the move began.
+    if (dxPixels != 0.0) camera_.lookAround(dxPixels, 0.0);
+
+    const double speed = kWalkMetresPerPixel * (run ? kWalkRunMultiplier : 1.0);
+    if (vertical) {
+        // Shift lifts or lowers the eye and remembers the new height, so the
+        // next forward step keeps it instead of snapping back to the old one.
+        const double newHeight = std::max(kWalkMinimumEyeHeight, walkEyeHeight_ - dyPixels * speed);
+        wb::Vec3 support(0.0);
+        const double supportZ =
+            document_.mesh().supportBelow(camera_.eye(), &support) ? support.z : 0.0;
+        const glm::dvec3 eye = camera_.eye();
+        camera_.moveEyeTo(glm::dvec3(eye.x, eye.y, supportZ + newHeight));
+        walkEyeHeight_ = newHeight;
+    } else {
+        // Orbit or zoom can move the eye while Walk is armed. Take the height
+        // from where the eye is now rather than from the start of the mode, so
+        // the next step does not snap back to an old viewpoint.
+        wb::Vec3 startSupport(0.0);
+        const double startSupportZ = document_.mesh().supportBelow(camera_.eye(), &startSupport)
+                                         ? startSupport.z
+                                         : 0.0;
+        walkEyeHeight_ =
+            std::max(kWalkMinimumEyeHeight, camera_.eye().z - startSupportZ);
+
+        const double distance = -dyPixels * speed;
+        if (std::abs(distance) > 1e-12) {
+            glm::dvec3 forward = camera_.target() - camera_.eye();
+            forward.z = 0.0;
+            const double forwardLength = glm::length(forward);
+            if (forwardLength > 1e-9) {
+                forward /= forwardLength;
+                // The body's width runs across the walk, in the horizontal
+                // plane. A sweep along it catches a thin post that would slip
+                // between two forward probes.
+                const glm::dvec3 right(-forward.y, forward.x, 0.0);
+                const int steps = std::max(
+                    1, static_cast<int>(std::ceil(std::abs(distance) / kWalkSubstep)));
+                const double step = distance / static_cast<double>(steps);
+                glm::dvec3 eye = camera_.eye();
+
+                for (int i = 0; i < steps; ++i) {
+                    const glm::dvec3 candidate = eye + forward * step;
+                    wb::Vec3 support(0.0);
+                    const bool hasSupport = document_.mesh().supportBelow(candidate, &support);
+                    const double supportZ = hasSupport ? support.z : 0.0;
+                    const double currentSupport = eye.z - walkEyeHeight_;
+                    const double destinationEyeZ = supportZ + walkEyeHeight_;
+
+                    if (!noCollision) {
+                        // A rise taller than a step is a wall or a table, not
+                        // ground to climb.
+                        if (supportZ > currentSupport + kWalkStepUp) break;
+
+                        // The eye's own ray catches walls above the support;
+                        // the low probe catches waist-high walls that the eye
+                        // looks over.
+                        if (document_.mesh().firstFaceAlongSegment(eye, candidate)) break;
+                        // Measure from the higher of the two supports, so a step
+                        // down does not start the low probe inside the floor
+                        // being left.
+                        const double bodyZ = std::max(currentSupport, supportZ) + kWalkBodyProbe;
+                        if (bodyZ > supportZ + 0.02 && bodyZ < eye.z - 0.02) {
+                            const wb::Vec3 lowFrom(eye.x, eye.y, bodyZ);
+                            const wb::Vec3 lowTo(candidate.x, candidate.y, bodyZ);
+                            if (document_.mesh().firstFaceAlongSegment(lowFrom, lowTo)) break;
+                        }
+
+                        // Sweep the body's width at both heights. This is what
+                        // stops the walk at a thin post or the jamb of a door
+                        // rather than only when the centre line meets it.
+                        bool bodyBlocked = false;
+                        for (const double z : {destinationEyeZ, bodyZ}) {
+                            if (z <= supportZ + 0.02) continue;
+                            const wb::Vec3 acrossFrom = wb::Vec3(
+                                candidate.x - right.x * kWalkBodyRadius,
+                                candidate.y - right.y * kWalkBodyRadius, z);
+                            const wb::Vec3 acrossTo = wb::Vec3(
+                                candidate.x + right.x * kWalkBodyRadius,
+                                candidate.y + right.y * kWalkBodyRadius, z);
+                            if (document_.mesh().firstFaceAlongSegment(acrossFrom, acrossTo)) {
+                                bodyBlocked = true;
+                                break;
+                            }
+                        }
+                        if (bodyBlocked) break;
+
+                        // A low beam over the path is not underfoot and not
+                        // straight ahead, so only a probe above the eye finds
+                        // it.
+                        const wb::Vec3 headFrom(candidate.x, candidate.y,
+                                                destinationEyeZ + 0.02);
+                        const wb::Vec3 headTo(candidate.x, candidate.y,
+                                              destinationEyeZ + kWalkHeadClearance);
+                        if (document_.mesh().firstFaceAlongSegment(headFrom, headTo)) break;
+                    }
+
+                    eye = candidate;
+                    eye.z = destinationEyeZ;
+                }
+                camera_.moveEyeTo(eye);
+            }
+        }
+    }
+
+    const glm::dvec3 forwardAfter = glm::normalize(camera_.target() - camera_.eye());
+    return glm::length(camera_.eye() - eyeBefore) > 1e-12 ||
+           glm::length(glm::cross(forwardBefore, forwardAfter)) > 1e-12;
+}
+
+void Viewport::cancelCameraTool()
+{
+    if (!positioningCamera_ && !lookingAround_ && !turningCamera_ && !walking_ &&
+        !walkingDrag_)
+        return;
+    positioningCamera_ = false;
+    lookingAround_ = false;
+    turningCamera_ = false;
+    walking_ = false;
+    walkingDrag_ = false;
+    cameraPlacementRefused_ = false;
+    hoverSnap_ = wb::SnapHit{};
+    applyToolCursor();
+    updateOverlay();
+    emitToolStatus();
+    emit cameraModeChanged();
+    update();
 }
 
 void Viewport::cancelTool()
@@ -2249,6 +2486,16 @@ void Viewport::emitToolStatus()
     QString status = promptText(prompt);
     if (tool_ == ToolKind::Text && textEditor_ && textEditor_->isVisible())
         status = tr("Text: type the label and press Enter");
+    if (positioningCamera_) {
+        status = cameraPlacementRefused_
+                     ? tr("Position Camera: pick a point away from the view centre")
+                     : tr("Position Camera: click where the camera should stand  ·  Esc cancels");
+    } else if (lookingAround_ || turningCamera_) {
+        status = tr("Look Around: drag to turn the view  ·  Esc cancels");
+    } else if (walking_ || walkingDrag_) {
+        status = tr("Walk: drag to walk, Ctrl runs, Shift moves up/down, Alt ignores "
+                     "collision  ·  Esc ends");
+    }
 
     const wb::SnapHit& snap = activeSnap();
     const bool lineHasDistance = tool_ == ToolKind::Line && lineTool_.hasAnchor();
@@ -2712,6 +2959,74 @@ void Viewport::mousePressEvent(QMouseEvent* event)
         return;
     }
 
+    // Walk stays armed between drags, so each press starts another step and the
+    // release leaves the mode running until Escape or another tool.
+    if (walking_) {
+        if (event->button() == Qt::LeftButton) {
+            setFocus();
+            walkingDrag_ = true;
+            walkLast_ = event->position().toPoint();
+            setCursor(Qt::ClosedHandCursor);
+            updateOverlay();
+            event->accept();
+            return;
+        }
+        if (event->button() == Qt::RightButton) {
+            cancelCameraTool();
+            event->accept();
+            return;
+        }
+    }
+
+    // The command bar's camera modes take the left button before any drawing
+    // tool. Position Camera is one click; Look Around starts a turn that lasts
+    // until the button comes back up.
+    if (positioningCamera_) {
+        if (event->button() == Qt::LeftButton) {
+            wb::InferQuery query = inferQueryAt(event->position());
+            // An axis guide is a direction, not somewhere to stand.
+            query.allowAxis = false;
+            const wb::SnapHit hit = wb::infer(query);
+            if (hit.valid && camera_.standAt(hit.point)) {
+                positioningCamera_ = false;
+                cameraPlacementRefused_ = false;
+                hoverSnap_ = wb::SnapHit{};
+                applyToolCursor();
+                refreshHoverAtCursor();
+                emit viewChanged();
+                emit cameraModeChanged();
+            } else {
+                // Stay armed so the next click can try a different point, and
+                // drop the marker so it does not advertise the refused point.
+                cameraPlacementRefused_ = true;
+                hoverSnap_ = wb::SnapHit{};
+            }
+            updateOverlay();
+            emitToolStatus();
+            update();
+        } else if (event->button() == Qt::RightButton) {
+            cancelCameraTool();
+        }
+        event->accept();
+        return;
+    }
+
+    if (lookingAround_) {
+        if (event->button() == Qt::LeftButton) {
+            turningCamera_ = true;
+            lastMouse_ = event->position().toPoint();
+            setCursor(Qt::ClosedHandCursor);
+            updateOverlay();
+            event->accept();
+            return;
+        }
+        if (event->button() == Qt::RightButton) {
+            cancelCameraTool();
+            event->accept();
+            return;
+        }
+    }
+
     // A scale handle drags directly, bypassing the click-pivot/reference flow.
     if (event->button() == Qt::LeftButton && tool_ == ToolKind::Scale) {
         const int handleIndex = scaleHandleAt(event->position());
@@ -2880,6 +3195,60 @@ void Viewport::mouseMoveEvent(QMouseEvent* event)
         return;
     }
 
+    if (walkingDrag_) {
+        const QPoint now = event->position().toPoint();
+        const double dx = now.x() - walkLast_.x();
+        const double dy = now.y() - walkLast_.y();
+        walkLast_ = now;
+
+        const glm::dvec2 cameraPixels = camera_.viewportSize();
+        const double sx = cameraPixels.x / std::max(1.0, static_cast<double>(width()));
+        const double sy = cameraPixels.y / std::max(1.0, static_cast<double>(height()));
+        const Qt::KeyboardModifiers modifiers = event->modifiers();
+        walkBy(dx * sx, dy * sy, modifiers.testFlag(Qt::ControlModifier),
+               modifiers.testFlag(Qt::ShiftModifier),
+               modifiers.testFlag(Qt::AltModifier));
+
+        updateOverlay();
+        emit viewChanged();
+        update();
+        event->accept();
+        return;
+    }
+
+    if (turningCamera_) {
+        const QPoint now = event->position().toPoint();
+        const double dx = now.x() - lastMouse_.x();
+        const double dy = now.y() - lastMouse_.y();
+        lastMouse_ = now;
+
+        const glm::dvec2 cameraPixels = camera_.viewportSize();
+        const double sx = cameraPixels.x / std::max(1.0, static_cast<double>(width()));
+        const double sy = cameraPixels.y / std::max(1.0, static_cast<double>(height()));
+        camera_.lookAround(dx * sx, dy * sy);
+
+        // Every world-space marker is sized against the view and points are
+        // projected with the camera, so the overlay is stale after a turn.
+        updateOverlay();
+        emit viewChanged();
+        update();
+        event->accept();
+        return;
+    }
+
+    if (positioningCamera_) {
+        wb::InferQuery query = inferQueryAt(event->position());
+        query.allowAxis = false;
+        hoverSnap_ = wb::infer(query);
+        cameraPlacementRefused_ = false;
+        scheduleSnapLabel();
+        updateOverlay();
+        emitToolStatus();
+        update();
+        event->accept();
+        return;
+    }
+
     if (dimensionEdit_.active()) {
         dimensionEdit_.hover(inferQueryAt(event->position()));
         updateOverlay();
@@ -2969,6 +3338,36 @@ void Viewport::mouseMoveEvent(QMouseEvent* event)
 
 void Viewport::mouseReleaseEvent(QMouseEvent* event)
 {
+    if (event->button() == Qt::LeftButton && walkingDrag_) {
+        // The drag is over but Walk stays armed for the next step.
+        walkingDrag_ = false;
+        applyToolCursor();
+        refreshHoverAtCursor();
+        updateOverlay();
+        emit viewChanged();
+        emitToolStatus();
+        update();
+        event->accept();
+        return;
+    }
+
+    if (event->button() == Qt::LeftButton && turningCamera_) {
+        // Look Around is one drag: releasing ends the mode and hands the
+        // keyboard and the cursor back to whatever tool was running.
+        turningCamera_ = false;
+        lookingAround_ = false;
+        hoverSnap_ = wb::SnapHit{};
+        applyToolCursor();
+        refreshHoverAtCursor();
+        updateOverlay();
+        emit viewChanged();
+        emitToolStatus();
+        emit cameraModeChanged();
+        update();
+        event->accept();
+        return;
+    }
+
     if (event->button() == Qt::LeftButton && dimensionEdit_.active()) {
         const bool changed = dimensionEdit_.commit();
         if (changed) rebuildModel();

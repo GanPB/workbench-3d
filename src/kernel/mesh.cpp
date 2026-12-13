@@ -2916,6 +2916,80 @@ bool Mesh::pointWithinFace(int face, const Vec3& point) const
     return true;
 }
 
+bool Mesh::firstFaceAlongSegment(const Vec3& from, const Vec3& to, double* outT,
+                                 int* outFace, double tolerance) const
+{
+    const Vec3 delta = to - from;
+    const double length = glm::length(delta);
+    if (!std::isfinite(length) || length <= kGeometryEpsilon) return false;
+    const Vec3 direction = delta / length;
+
+    double closest = std::numeric_limits<double>::max();
+    int closestFace = -1;
+    for (int face = 0; face < faceCount(); ++face) {
+        const Vec3 normal = faces_[face].normal;
+        const double denominator = glm::dot(direction, normal);
+        if (std::abs(denominator) < 1e-12) continue;  // parallel: no crossing
+
+        const int start = faces_[face].halfEdge;
+        if (start < 0) continue;
+        const int originVertex = halfEdges_[start].origin;
+        if (originVertex < 0) continue;
+        const Vec3 planePoint = vertices_[originVertex].position;
+
+        const double along = glm::dot(planePoint - from, normal) / denominator;
+        if (!(along > tolerance) || along > length + kGeometryEpsilon || along >= closest)
+            continue;
+
+        Vec3 hit = from + direction * along;
+        // Put the sample exactly on the plane. At large world coordinates the
+        // division and multiplication can leave a plane error above the weld
+        // tolerance, which would otherwise hide every wall in a far-off model.
+        hit -= normal * glm::dot(hit - planePoint, normal);
+        if (!pointWithinFace(face, hit)) continue;
+        closest = along;
+        closestFace = face;
+    }
+
+    if (closestFace < 0) return false;
+    if (outT) *outT = closest / length;
+    if (outFace) *outFace = closestFace;
+    return true;
+}
+
+bool Mesh::supportBelow(const Vec3& point, Vec3* support) const
+{
+    // Starting just above the point keeps a face the eye is already standing on
+    // from being ignored as a zero-length hit.
+    const Vec3 origin = point + Vec3(0.0, 0.0, kWeldTolerance * 2.0);
+    double closest = std::numeric_limits<double>::max();
+    bool found = false;
+
+    for (int face = 0; face < faceCount(); ++face) {
+        const Vec3 normal = faces_[face].normal;
+        const double denominator = -normal.z;
+        if (std::abs(denominator) < 1e-12) continue;  // vertical face
+
+        const int start = faces_[face].halfEdge;
+        if (start < 0) continue;
+        const int originVertex = halfEdges_[start].origin;
+        if (originVertex < 0) continue;
+        const Vec3 planePoint = vertices_[originVertex].position;
+
+        const double along = glm::dot(planePoint - origin, normal) / denominator;
+        if (!(along > 0.0) || along >= closest) continue;
+
+        Vec3 hit = origin + Vec3(0.0, 0.0, -along);
+        hit -= normal * glm::dot(hit - planePoint, normal);
+        if (!pointWithinFace(face, hit)) continue;
+        closest = along;
+        found = true;
+    }
+
+    if (found && support) *support = origin + Vec3(0.0, 0.0, -closest);
+    return found;
+}
+
 int Mesh::faceCoveringLoop(const std::vector<int>& loop, int skip) const
 {
     if (loop.size() < 3) return -1;
