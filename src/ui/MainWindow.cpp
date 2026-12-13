@@ -2644,31 +2644,31 @@ void MainWindow::refreshStatus()
     if (redoAct_) redoAct_->setEnabled(viewport_->document().canRedo());
 }
 
-void MainWindow::about()
+QDialog* MainWindow::createAboutDialog()
 {
     // A message box puts its icon at the left of the text. The mark belongs over
     // the name, and the repository address has to be selectable and clickable,
     // so this is a small dialog of its own rather than QMessageBox::about.
-    QDialog dialog(this);
-    dialog.setWindowTitle(tr("About Workbench 3D"));
-    dialog.setObjectName(QStringLiteral("aboutDialog"));
-    dialog.setStyleSheet(themedStyleSheet(QStringLiteral(
+    auto* dialog = new QDialog(this);
+    dialog->setWindowTitle(tr("About Workbench 3D"));
+    dialog->setObjectName(QStringLiteral("aboutDialog"));
+    dialog->setStyleSheet(themedStyleSheet(QStringLiteral(
         "#aboutDialog { background: @window; }"
         "QLabel#aboutTitle { color: @ink; font-size: 17px; font-weight: 600; }"
         "QLabel#aboutDescription { color: @muted; font-size: 12px; }"
         "QLabel#aboutLink { color: @accent; font-size: 12px; }")));
 
-    auto* layout = new QVBoxLayout(&dialog);
+    auto* layout = new QVBoxLayout(dialog);
     layout->setContentsMargins(32, 26, 32, 22);
     layout->setSpacing(10);
 
-    auto* mark = new QLabel(&dialog);
+    auto* mark = new QLabel(dialog);
     mark->setObjectName(QStringLiteral("aboutLogo"));
     mark->setAlignment(Qt::AlignCenter);
     const QImage image(QStringLiteral(":/docs/images/logo-mark.png"));
     if (!image.isNull()) {
         constexpr int kMarkPixels = 84;
-        const qreal ratio = this->devicePixelRatioF() > 1.0 ? this->devicePixelRatioF() : 1.0;
+        const qreal ratio = devicePixelRatioF() > 1.0 ? devicePixelRatioF() : 1.0;
         const int pixels = qRound(kMarkPixels * ratio);
         QPixmap pixmap = QPixmap::fromImage(
             image.scaled(pixels, pixels, Qt::KeepAspectRatio, Qt::SmoothTransformation));
@@ -2677,7 +2677,7 @@ void MainWindow::about()
     }
     layout->addWidget(mark, 0, Qt::AlignHCenter);
 
-    auto* title = new QLabel(tr("Workbench 3D %1").arg(QStringLiteral(WORKBENCH_VERSION)), &dialog);
+    auto* title = new QLabel(tr("Workbench 3D %1").arg(QStringLiteral(WORKBENCH_VERSION)), dialog);
     title->setObjectName(QStringLiteral("aboutTitle"));
     title->setAlignment(Qt::AlignCenter);
     layout->addWidget(title);
@@ -2685,7 +2685,7 @@ void MainWindow::about()
     auto* description = new QLabel(
         tr("A focused 3D sketching tool: draw a shape, push and pull it into a solid, and "
            "measure it. Line and Rectangle draw with live inference."),
-        &dialog);
+        dialog);
     description->setObjectName(QStringLiteral("aboutDescription"));
     description->setWordWrap(true);
     description->setAlignment(Qt::AlignCenter);
@@ -2696,21 +2696,28 @@ void MainWindow::about()
         QStringLiteral("<a href=\"%1\">%2</a>")
             .arg(QStringLiteral("https://github.com/GanPB/workbench-3d"),
                  tr("Workbench 3D on GitHub")),
-        &dialog);
+        dialog);
     link->setObjectName(QStringLiteral("aboutLink"));
     link->setAlignment(Qt::AlignCenter);
     link->setTextInteractionFlags(Qt::TextBrowserInteraction);
     link->setOpenExternalLinks(true);
     layout->addWidget(link, 0, Qt::AlignHCenter);
 
-    auto* buttons = new QDialogButtonBox(QDialogButtonBox::Close, &dialog);
-    connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
+    auto* buttons = new QDialogButtonBox(QDialogButtonBox::Close, dialog);
+    connect(buttons, &QDialogButtonBox::rejected, dialog, &QDialog::reject);
     layout->addWidget(buttons);
 
-    dialog.exec();
+    return dialog;
 }
 
-void MainWindow::showQuickToolsMenu(const QPoint& globalPosition)
+void MainWindow::about()
+{
+    QDialog* dialog = createAboutDialog();
+    dialog->exec();
+    delete dialog;
+}
+
+QMenu* MainWindow::createQuickToolsMenu()
 {
     auto* menu = new QMenu(this);
     menu->setObjectName(QStringLiteral("quickToolsMenu"));
@@ -2770,5 +2777,11 @@ void MainWindow::showQuickToolsMenu(const QPoint& globalPosition)
         connect(paste, &QAction::triggered, menu, [this] { viewport_->pasteClipboard(); });
     }
 
+    return menu;
+}
+
+void MainWindow::showQuickToolsMenu(const QPoint& globalPosition)
+{
+    QMenu* menu = createQuickToolsMenu();
     menu->popup(globalPosition);
 }

@@ -24,7 +24,6 @@
 #include <QSettings>
 #include <QStandardPaths>
 #include <QTemporaryDir>
-#include <QTimer>
 
 #include <cmath>
 #include <cstdio>
@@ -201,16 +200,15 @@ int main(int argc, char** argv)
 
     {
         // The About window, with the mark centred over the name and the
-        // repository link under it. `about` runs a modal dialog, so the grab
-        // happens from a timer inside it and the dialog then closes itself.
+        // repository link under it. Built and rendered without being shown: a
+        // modal dialog here would wait on events of its own, which is one thing
+        // this check must never do.
         MainWindow window;
-        QTimer::singleShot(0, [] {
-            auto* dialog = qobject_cast<QDialog*>(QApplication::activeModalWidget());
-            if (!dialog) return;
-            save(QStringLiteral("about-window"), dialog->grab());
-            dialog->close();
-        });
-        QMetaObject::invokeMethod(&window, "about");
+        if (QDialog* about = window.createAboutDialog()) {
+            about->adjustSize();
+            save(QStringLiteral("about-window"), about->grab());
+            delete about;
+        }
     }
 
     {

@@ -18,6 +18,8 @@ class Viewport;
 class QAction;
 class QCloseEvent;
 class QComboBox;
+class QDialog;
+class QMenu;
 class QEvent;
 class QFrame;
 class QGridLayout;
@@ -59,6 +61,14 @@ public:
     /// since a glyph is a painted pixmap rather than a shape drawn from the
     /// palette.
     void setInterfaceTheme(ThemeChoice choice);
+
+    /// The About window, built but not shown. `about()` runs it; the screenshot
+    /// check renders it without entering a modal event loop.
+    QDialog* createAboutDialog();
+
+    /// The row of main tool icons an empty right-click opens, built but not
+    /// shown, so a check can inspect and drive it without a popup.
+    QMenu* createQuickToolsMenu();
 
     /// Starts an empty document and saves it at `path`, so a project made from
     /// the start window is a real file with a name from the first moment.

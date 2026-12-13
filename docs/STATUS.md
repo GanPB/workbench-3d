@@ -49,23 +49,33 @@ looks for `<name>-<platform>.png`: the Linux golden was renamed `joint-labels-li
 compares, and the Windows job writes its images and uploads them as `shell-screenshots-windows`
 without a comparison, exactly as a first run does on a platform with no golden.
 
+**The first tag run hung.** The v1.1.0 run built on Windows and then sat in its Test step for
+25 minutes. `screenshot_check` opened the About window with `exec()` and closed it from a timer;
+on the Windows runner the timer found no active modal window, returned, and nothing ever closed the
+dialog. `MainWindow::about` and `showQuickToolsMenu` now sit on two builders that do not show what
+they make, `createAboutDialog` and `createQuickToolsMenu`, and the checks render and drive those
+instead of entering a modal loop or opening a popup. The tag was moved onto this fix, since no
+release had been published from the hung run.
+
 **Verified.** Build clean with no project warnings; all eleven checks pass under `DISPLAY=:1`;
 `git diff --check` clean. `screenshot_check` reports `joint-labels mean difference 0.00, 0.00%`
-against the renamed golden. `ui_test` sends a context-menu event at empty canvas, finds the row of
-eight buttons, clicks Line, and checks that the tool is armed, the button reads checked and the menu
-closes. `screenshot_check` now also writes four more captures, and they were opened:
+against the renamed golden. `ui_test` builds the quick-tool row, finds its eight buttons, clicks
+Line, and checks that the tool is armed and the button reads checked. `screenshot_check` now also
+writes four more captures, and they were opened:
 `main-window-walk.png` shows the Walk button on the bar in the selected shade with its accent ring,
 with `Walking` in the status bar; `main-window-joints.png` shows `Width 12 mm` and `Depth 12 mm`
 with the unit outside each field and the Joint button pressed; `about-window.png` shows the mark
-centred over `Workbench 3D 1.0.2`, the description and the GitHub link; `start-window.png` shows
-the mark on its tile with no white square behind it.
+centred over the version, the description and the GitHub link; `start-window.png` shows the mark
+on its tile with no white square behind it.
 
-**Limits.** The Windows job was not reproduced here: the diagnosis is from the run history (first
-failure on the push that added the golden) and not from its log, so if that step still fails it is
-something else in the ten tests the job runs. The renders above are offscreen `QWidget::grab`
+**Limits.** The earlier Windows failures were not reproduced here: that diagnosis is from the run
+history (first failure on the push that added the golden) and not from its log. The tag run then
+hung in the same step for a reason the run did show — the modal About capture — so whether the
+golden change alone would have passed that job is still unproven until a run gets past it. The renders above are offscreen `QWidget::grab`
 captures, not a live window. The quick-tool row is covered only by `ui_test`, which checks its
-buttons and behaviour, not how the popup paints; there is no capture of it because it is a popup,
-and the About capture was taken from a timer inside its modal loop. The mark is black line art on
+buttons and behaviour, not how the popup paints: the popup itself is never opened by a check, and
+`showQuickToolsMenu` is the one line that does so. The About window is rendered from its builder
+and never shown. The mark is black line art on
 transparency, so over a dark taskbar or dark title bar it is faint — that is the artwork with its
 background taken away, not a tinted icon. The start tile keeps its own rounded surface behind the
 mark, and the site keeps the original white-background artwork. Icon PNGs and the `.ico` were
