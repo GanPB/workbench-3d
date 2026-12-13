@@ -489,14 +489,16 @@ if (BUILD_TESTING)
     )
 
     # CTest's own default is 25 minutes per test, which a hang spends before the
-    # job can report anything. Ten is far above every test's real cost (the whole
-    # suite is under a minute here, and the slowest is perf_test) and still short
-    # enough that a hung check on a runner fails while the log is worth reading.
+    # job can report anything, and this property outranks ctest's --timeout, so
+    # the number has to be right here. Three is far above every test's real cost
+    # (the whole suite is under a minute here, and the slowest is perf_test, which
+    # is a few seconds even under the sanitizers) and short enough that three hung
+    # checks cost nine minutes instead of thirty.
     foreach(_test
             render_smoke camera_test kernel_test tools_test io_test language_test
             units_test perf_test ui_test screenshot_check screenshot_check_2x)
         if(TEST ${_test})
-            set_tests_properties(${_test} PROPERTIES TIMEOUT 600)
+            set_tests_properties(${_test} PROPERTIES TIMEOUT 180)
         endif()
     endforeach()
 endif()
