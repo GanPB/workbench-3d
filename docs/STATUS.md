@@ -22,8 +22,10 @@ fast-forward (`a411587..9ce245f`).
 (STATUS.md changes every session, so it conflicts); after such a merge, run
 `git rm -r --cached projects AGENTS.md docs/{BUILDING,CODE_SIGNING,PROJECT_GUIDE,RELEASING,ROADMAP,STATUS,WINDOWS}.md`
 on `main` and commit it before pushing. Later in the session that rule, and the full list of what
-`main` publishes, was written into `AGENTS.md` under "Keeping `main` clean" and committed on `dev`
-along with this entry.
+`main` publishes, was written into `AGENTS.md` under "Keeping `main` clean", together with a rule
+that all development happens on `dev` and `main` is only merged into, and committed on `dev` along
+with this entry. Switching the checkout to `main` removes the untracked-on-`main` files from the
+working tree; `git switch dev` restores them.
 
 **Where.** `main`: `.gitignore`, `README.md`, deletions above. `dev`: `AGENTS.md`, `docs/STATUS.md`.
 

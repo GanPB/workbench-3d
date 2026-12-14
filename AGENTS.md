@@ -60,6 +60,13 @@ things it must keep: a missing entry falls back to English, counts inflect, and 
     Typed lengths go through `wb::parseLength(text, unit, allowNegative, &metres)`. The default
     project unit is millimetres.
 
+## Branches — work on `dev`
+
+All development happens on `dev`: features, bug fixes, refactors, tests, docs, build and
+configuration changes. Do not edit, commit to, or push `main` directly. `main` only receives `dev`
+when it is merged there on purpose, and it must be kept clean before it is pushed (see the next
+section).
+
 ## Committing — required procedure
 
 The user's standing rule: when they say "commit", do exactly this.
@@ -92,9 +99,11 @@ is the public branch and publishes only user-facing files: `src/`, `tests/`, `re
 `docs/USER_GUIDE.md`, `docs/PRIVACY.md`, `docs/images/`, `.github/`, `.gitignore`, `CMakeLists.txt`,
 `LICENSE`, `README.md`.
 
-These paths are untracked on `main` (listed in its `.gitignore`) but stay in the local checkout and
-on `dev`: `projects/`, `AGENTS.md`, and the internal docs (`docs/BUILDING.md`, `CODE_SIGNING.md`,
-`PROJECT_GUIDE.md`, `RELEASING.md`, `ROADMAP.md`, `STATUS.md`, `WINDOWS.md`).
+These paths are tracked on `dev` but untracked on `main` (listed in its `.gitignore`): `projects/`,
+`AGENTS.md`, and the internal docs (`docs/BUILDING.md`, `CODE_SIGNING.md`, `PROJECT_GUIDE.md`,
+`RELEASING.md`, `ROADMAP.md`, `STATUS.md`, `WINDOWS.md`). They remain on disk on `dev`, but
+switching the checkout to `main` removes them from the working tree; `git switch dev` brings them
+back.
 
 When merging `dev` into `main`, resolve `docs/STATUS.md` by keeping the deletion, then untrack the
 internal paths again before pushing:
