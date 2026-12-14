@@ -130,6 +130,15 @@ Windows platform theme under offscreen, and that theme has hung headless runs.
 The shell checks need no theme. If a local Windows `ctest` hangs, export the
 same variable before running.
 
+**Do not pipe ctest's stderr under `$ErrorActionPreference = 'Stop'`.** A
+PowerShell step sets that preference, and ctest writes its "Errors while running
+CTest" summary to stderr when a check fails. Under `2>&1` that becomes a
+terminating error, so the step stops before it can exit with ctest's status and
+reports exit code 1, and the summary that names the failing checks is lost. The
+Windows test step sets `$ErrorActionPreference = 'Continue'` before the run and
+then exits with `$LASTEXITCODE`, so a red test run reports ctest's 8 and keeps
+its log.
+
 **Shell screenshots are compared per platform.** `screenshot_check` looks for
 `tests/screenshots/<name>-<platform>.png`, because a golden is a raster of the fonts the render used:
 glyph shapes, hinting and widths differ between Windows and Linux, so a cross-platform comparison

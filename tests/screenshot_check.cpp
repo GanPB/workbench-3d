@@ -18,6 +18,7 @@
 #include <QDialog>
 #include <QDir>
 #include <QDoubleSpinBox>
+#include <QFont>
 #include <QImage>
 #include <QLabel>
 #include <QListWidget>
@@ -274,6 +275,16 @@ int main(int argc, char** argv)
 
         QPainter painter(&image);
         painter.setRenderHint(QPainter::Antialiasing, true);
+        // Pinned so the golden is a picture of the boxes and the leaders rather
+        // than of the machine's default font. The readouts in the viewport use
+        // the application font, and that font's family and size come from the
+        // desktop session and the Qt version, so a golden regenerated on one
+        // machine did not match the render another made. DejaVu Sans is in the
+        // font set of an ordinary Linux install, and a pixel size does not
+        // depend on the screen's DPI.
+        QFont labelFont(QStringLiteral("DejaVu Sans"));
+        labelFont.setPixelSize(12);
+        painter.setFont(labelFont);
         wb::drawJointPlacementLabels(painter, camera, footprint, gaps, wb::Unit::Millimeter,
                                      width, height);
         painter.end();

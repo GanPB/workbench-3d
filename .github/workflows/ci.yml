@@ -97,10 +97,19 @@ jobs:
           WB_TEST_TRACE: "1"
           QT_QPA_PLATFORM: "offscreen"
           QT_QPA_PLATFORMTHEME: "none"
+        # CTest writes its "Errors while running CTest" summary to stderr, and a
+        # PowerShell step runs with $ErrorActionPreference = 'Stop'. Under the
+        # 2>&1 redirect that summary is a terminating error: the step aborted
+        # after the tests had run and reported exit code 1 instead of ctest's
+        # own code, which hid both the failing checks and the reason. Continue
+        # past it so ctest's real status is the step's status.
         run: |
+          $ErrorActionPreference = 'Continue'
           echo "Qt test environment: QT_QPA_PLATFORM=$QT_QPA_PLATFORM QT_QPA_PLATFORMTHEME=$QT_QPA_PLATFORMTHEME"
           ctest --test-dir build --output-on-failure -E render_smoke -V --timeout 180 2>&1 | Tee-Object -FilePath test.log
           $code = $LASTEXITCODE
+          if ($null -eq $code) { $code = 1 }
+          if ($code -ne 0) { echo "ctest exited with $code" }
           exit $code
 
       - name: Keep the test log

@@ -554,12 +554,14 @@ int main(int argc, char** argv)
             const int enoughHeight = speed->fontMetrics().height() + 2;
             check(speed->minimumHeight() >= enoughHeight,
                   "a camera speed field is tall enough for its value");
-            check(speed->text() ==
-                      QStringLiteral("%1%2")
-                          .arg(speed->value(), 0, 'f', 2)
-                          .arg(objectName == QStringLiteral("orbitSpeed")
-                                   ? QStringLiteral(" deg/px")
-                                   : QStringLiteral("x")),
+            // The number is formatted in the field's own locale: a system set to
+            // Spanish shows "0,23 deg/px". Asking for the C-locale form here would
+            // measure the machine's language rather than the field.
+            const QString expected =
+                speed->locale().toString(speed->value(), 'f', 2) +
+                (objectName == QStringLiteral("orbitSpeed") ? QStringLiteral(" deg/px")
+                                                            : QStringLiteral("x"));
+            check(speed->text() == expected,
                   "a camera speed field shows its decimals and unit");
         }
         if (auto* speed = darkTheme.findChild<QDoubleSpinBox*>(QStringLiteral("orbitSpeed")))

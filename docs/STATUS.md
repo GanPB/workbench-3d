@@ -2,6 +2,71 @@
 
 Living handoff file. **Update this at the end of every work session.**
 
+## Session 308 — the golden that only matched one machine, and the Windows exit code that lied
+
+**Reported.** The Windows check was red, the last commit tried to fix it, and now several checks
+fail: run `49176854428` (commit `dbde18e`) is red in `linux`, `sanitizers` and `windows`.
+
+**What the runs say.** `linux` and `sanitizers` fail in `Test` with exit code 8 (ctest: some tests
+failed). `windows` fails in `Test` with **exit code 1** after only 26 s — no timeout. Run `49171565743`
+(`eb668c8`, before the joint-label change) was green on Linux and the sanitizers and red on Windows
+with about 9 minutes in `Test` (three 180 s timeouts), so the joint block's hang is gone and what
+remains is a normal failure. The step logs need repository admin, and the `windows-test-log` artifact
+needs a login to download, so its failing check names could not be read.
+
+**Reproduced here (Linux).** Configured and built both `build` and `build-asan` and ran ctest with the
+session's Spanish locale and with `LC_ALL=C.UTF-8`. Three checks failed in both builds:
+`ui_test` ("a camera speed field shows its decimals and unit"), `screenshot_check` and
+`screenshot_check_2x` ("the render matches its golden", `joint-labels` mean difference 3.02,
+3.22 % moved). The `.github` job exit 8 matches, so that is the Linux and sanitizer failure.
+
+**Cause 1 — the committed golden was not a render of the default environment.** The
+`joint-labels-linux.png` from `dbde18e` was drawn with a smaller font than any default render: in the
+first label box its ink measured 57 x 30 px with 148 dark pixels, against 76 x 37 px with 347 dark
+pixels in a default render, and the two images differed by 3.02 mean / 3.22 %. Regenerating from the
+current tree was not enough by itself, because the image's font came from `QApplication`'s default,
+which depends on the desktop session and the Qt version (this machine's offscreen default is 12 pt,
+16 px, and a 12 px render fits the older goldens best), so the checked image was a picture of the
+machine rather than of the layout.
+
+**Cause 2 — the check's number was formatted in the C locale only.** `ui_test` compared the spin
+box's text with `QString::arg(value, 0, 'f', 2)`, and a Spanish-locale system shows `0,23 deg/px`, so
+the check failed for the language of the machine, not for the field. It now compares against
+`speed->locale().toString(speed->value(), 'f', 2) + suffix`.
+
+**Cause 3 (Windows) — the step threw away ctest's status.** The Windows `Test` step runs
+`ctest ... 2>&1 | Tee-Object`. A PowerShell step runs with `$ErrorActionPreference = 'Stop'`, and
+ctest writes its "Errors while running CTest" summary to stderr when any test fails; under `2>&1`
+that summary is a terminating error, so the step aborted and reported exit code 1 instead of ctest's
+8, and the failure list after it was lost. The run block now sets `$ErrorActionPreference = 'Continue'`
+and echoes ctest's code when it is not zero, so the step's status is ctest's own and the log keeps the
+failing check names.
+
+**What changed.** `tests/screenshot_check.cpp` pins the joint-label image to DejaVu Sans at 12 px
+before painting, because a golden must not depend on the desktop font or on the Qt version's default
+size; `tests/screenshots/joint-labels-linux.png` is regenerated from that render; `tests/ui_test.cpp`
+formats the expected field text in the field's own locale; `.github/workflows/ci.yml` sets
+`$ErrorActionPreference = 'Continue'` in the Windows test step.
+
+**Verified here.** Clean build; 11/11 pass in `build` with the Spanish locale and with
+`LC_ALL=C.UTF-8`; 11/11 pass in the ASan/UBSan `build-asan` with `ASAN_OPTIONS=detect_leaks=0`; the
+new golden compares at 0.00 mean / 0.00 % in the 1x run and 0.13 / 0.26 % in the 2x run; the written
+image was opened (upright boxes, 320/330 mm, accented leaders); `git diff --check` clean.
+
+**Limits.** No Windows run was available. The missing Windows log means the failing check there is
+still unidentified: the exit-1 fix changes how the step reports, not what the tests do. If a test is
+really failing on Windows the next run will now name it with exit code 8 instead of 1. The golden is
+now reproducible for a fixed font, but it was regenerated on Qt 6.12.1 while CI runs the Ubuntu Qt
+6.4; the layout comes from the font metrics, which should not move, but the glyph rasterisation is
+unproved on 6.4. `docs/WINDOWS.md` was not updated for the exit-code change.
+
+**Where.** `tests/screenshot_check.cpp`, `tests/screenshots/joint-labels-linux.png`,
+`tests/ui_test.cpp`, `.github/workflows/ci.yml`, `docs/STATUS.md`.
+
+**Next.** Read the next Windows `Test` step. If it still fails, use the check name it prints. If the
+Linux golden mismatches on Qt 6.4, commit a golden rendered by that job's own artifact (or lower the
+comparison to the layout by drawing the labels with a bundled font).
+
 ## Session 307 — the shell checks die in the joint readout block, not in the theme
 
 **Reported.** The Windows job is still the only red check. The log for run
