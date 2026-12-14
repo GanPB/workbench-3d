@@ -42,14 +42,15 @@ Get the latest packages from the [Workbench 3D Releases page](https://github.com
 
 ## Build from source
 
-See [Building Workbench 3D](docs/BUILDING.md) for Linux instructions and the
-[Windows guide](docs/WINDOWS.md) for Windows.
+See [Building Workbench 3D](https://github.com/GanPB/workbench-3d/blob/dev/docs/BUILDING.md) for Linux
+instructions and the [Windows guide](https://github.com/GanPB/workbench-3d/blob/dev/docs/WINDOWS.md)
+for Windows.
 
 ## Documentation
 
 - [User Guide](docs/USER_GUIDE.md)
-- [Roadmap](docs/ROADMAP.md)
-- [Code signing policy](docs/CODE_SIGNING.md)
+- [Roadmap](https://github.com/GanPB/workbench-3d/blob/dev/docs/ROADMAP.md)
+- [Code signing policy](https://github.com/GanPB/workbench-3d/blob/dev/docs/CODE_SIGNING.md)
 - [Privacy](docs/PRIVACY.md)
 
 ## License

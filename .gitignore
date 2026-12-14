@@ -12,3 +12,15 @@ Testing/
 !resources/**/*.png
 !site/**/*.png
 .cache/
+
+# Internal working files. They live on dev and stay in the local checkout,
+# but main only publishes what a user of the project needs.
+/projects/
+/AGENTS.md
+/docs/BUILDING.md
+/docs/CODE_SIGNING.md
+/docs/PROJECT_GUIDE.md
+/docs/RELEASING.md
+/docs/ROADMAP.md
+/docs/STATUS.md
+/docs/WINDOWS.md
