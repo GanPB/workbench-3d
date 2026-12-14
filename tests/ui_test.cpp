@@ -30,6 +30,7 @@
 #include <QTemporaryDir>
 #include <QToolBar>
 #include <QToolButton>
+#include <QWidgetAction>
 #include <QWheelEvent>
 
 #include <algorithm>
@@ -259,6 +260,26 @@ int main(int argc, char** argv)
                 check(canvas->tool() == ToolKind::Line, "a quick tool button arms its tool");
                 check(lineButton->isChecked(), "the armed quick tool reads as selected");
             }
+
+            // The row is the addition; the commands an empty patch has always
+            // offered stay in the menu, below it. The row is the first entry.
+            const QList<QAction*> entries = quickMenu->actions();
+            auto* rowAction = entries.isEmpty() ? nullptr : qobject_cast<QWidgetAction*>(entries.front());
+            check(rowAction != nullptr && rowAction->defaultWidget() != nullptr &&
+                      rowAction->defaultWidget()->objectName() ==
+                          QStringLiteral("quickToolsRow"),
+                  "the quick tools are the first entry in the menu");
+            const auto offers = [&entries](const QString& text) {
+                for (QAction* action : entries)
+                    if (!action->isSeparator() && action->text() == text) return true;
+                return false;
+            };
+            check(offers(QStringLiteral("Zoom Extents")),
+                  "an empty right-click still offers Zoom Extents");
+            check(offers(QStringLiteral("Reset View")),
+                  "an empty right-click still offers Reset View");
+            check(offers(QStringLiteral("Groups & Components…")),
+                  "an empty right-click still opens Groups & Components");
             delete quickMenu;
         }
     }

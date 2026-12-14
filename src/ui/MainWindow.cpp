@@ -2776,6 +2776,11 @@ QMenu* MainWindow::createQuickToolsMenu()
         connect(paste, &QAction::triggered, menu, [this] { viewport_->pasteClipboard(); });
     }
 
+    // The row is the first entry, not the whole menu: the view commands the
+    // canvas has always offered for an empty patch sit below it, from the
+    // viewport's own list, so the two menus cannot drift apart.
+    viewport_->appendCanvasCommands(menu);
+
     return menu;
 }
 

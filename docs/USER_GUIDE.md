@@ -230,9 +230,10 @@ tool to see its shortcut. The following shortcuts also select tools:
 
 Right-clicking an empty part of the canvas opens a row of the main tools as icons — Select, Line,
 Rectangle, Circle, Push/Pull, Move, Tape Measure and Eraser — plus Paste when the clipboard holds a
-copy. Clicking one arms it exactly as its palette button would. Right-clicking geometry keeps the
-menu for what is under the pointer, and right-clicking while a tool or a camera mode is running
-still only cancels it.
+copy. The row sits above the commands the menu has always offered there: **Zoom Extents**, **Reset
+View** and **Groups & Components…**. Clicking a tool arms it exactly as its palette button would.
+Right-clicking geometry keeps the menu for what is under the pointer, and right-clicking while a
+tool or a camera mode is running still only cancels it.
 
 Most tools use the same interaction pattern: click points, watch the preview, type a measurement
 if needed, then click or press Enter to commit. Tool shortcuts are scoped to the viewport, so

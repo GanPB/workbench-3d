@@ -3963,19 +3963,24 @@ void Viewport::contextMenuEvent(QContextMenuEvent* event)
         connect(clearAction, &QAction::triggered, this, [this] { cancelTool(); });
     }
 
-    menu.addSeparator();
-    QAction* zoomAction = menu.addAction(tr("Zoom Extents"));
+    appendCanvasCommands(&menu);
+
+    menu.exec(event->globalPos());
+    event->accept();
+}
+
+void Viewport::appendCanvasCommands(QMenu* menu)
+{
+    menu->addSeparator();
+    QAction* zoomAction = menu->addAction(tr("Zoom Extents"));
     connect(zoomAction, &QAction::triggered, this, &Viewport::zoomExtents);
-    QAction* resetAction = menu.addAction(tr("Reset View"));
+    QAction* resetAction = menu->addAction(tr("Reset View"));
     connect(resetAction, &QAction::triggered, this, [this] {
         camera_.reset();
         refreshView();
     });
-    QAction* collectionsAction = menu.addAction(tr("Groups & Components…"));
+    QAction* collectionsAction = menu->addAction(tr("Groups & Components…"));
     connect(collectionsAction, &QAction::triggered, this, &Viewport::collectionsRequested);
-
-    menu.exec(event->globalPos());
-    event->accept();
 }
 
 void Viewport::mouseDoubleClickEvent(QMouseEvent* event)

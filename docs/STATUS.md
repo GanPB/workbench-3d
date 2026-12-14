@@ -2,6 +2,28 @@
 
 Living handoff file. **Update this at the end of every work session.**
 
+## Session 310 — the quick tools are a row above the old empty-canvas menu
+
+**Asked.** Right-clicking empty ground must still offer the options it did before: the tool row is
+an addition, not a replacement. It goes on top, and the rest of the menu sits below it.
+
+**What changed.** The three commands every canvas menu ends with — **Zoom Extents**, **Reset View**
+and **Groups & Components…** — moved out of `Viewport::contextMenuEvent` into
+`Viewport::appendCanvasCommands(QMenu*)`, which both menus call. A menu over geometry ends with it as
+before, and `MainWindow::createQuickToolsMenu` adds it after the tool row and the optional Paste, so
+an empty patch shows the row first and those commands under it. The disabled **Clear Selection** the
+old empty menu carried is not put back: with nothing selected it was greyed out and did nothing.
+
+**Verified here.** Clean build; 11/11 pass in `build` (with `DISPLAY=:0` for `render_smoke`);
+`git diff --check` clean. `ui_test` now also checks that the tool row is the menu's first entry and
+that Zoom Extents, Reset View and Groups & Components… follow it.
+
+**Limits.** The menu was not opened on a display: the checks build it and read its actions, they do
+not look at how it paints. The row and the commands below it were not seen together.
+
+**Where.** `src/render/Viewport.{h,cpp}`, `src/ui/MainWindow.cpp`, `tests/ui_test.cpp`,
+`docs/USER_GUIDE.md`, `docs/STATUS.md`.
+
 ## Session 309 — the Windows failure is a headless run with no fonts
 
 **Reported.** The Windows job is red again, run `49194573602` (commit `70263ab`), and the maintainer

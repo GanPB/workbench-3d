@@ -9,6 +9,7 @@
 #include <vector>
 
 class QContextMenuEvent;
+class QMenu;
 
 #include "Camera.h"
 #include "Grid.h"
@@ -190,6 +191,12 @@ public:
     /// Deletes the current selection in one undo step, abandoning any
     /// half-finished tool action first.
     bool deleteSelection();
+
+    /// Adds the commands every right-click on the canvas offers — the view
+    /// commands and the Groups & Components card — to `menu`, after a separator.
+    /// The shell uses it too: an empty patch shows its quick-tool row and then
+    /// these, so the row is an addition to that menu rather than a replacement.
+    void appendCanvasCommands(QMenu* menu);
 
     /// Copies the selected faces to the internal clipboard, and pastes them
     /// back as one undo step. A paste lands under the cursor when the cursor is
