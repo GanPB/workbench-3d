@@ -169,7 +169,9 @@ no named views, styles or animation, and adding them would be a document-format 
 navigation tool.
 
 **Order if taken up.** All four have landed: Dimensions, Position Camera, Look Around and Walk.
-Nothing in this section remains queued.
+Nothing in this section remains queued. An **Orbit** command-bar mode (Ctrl+Shift+O) was added later
+for machines without a usable middle mouse button: it is persistent like Walk, and left-dragging
+orbits at the middle-drag rate and inversion.
 
 **Verify.** Position Camera and Look Around are covered by `camera_test` (the eye lands on the
 picked point and the target stays fixed; a look-around drag keeps the eye and distance) and by

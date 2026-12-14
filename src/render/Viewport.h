@@ -102,6 +102,11 @@ public:
     /// one-shot and end on release, so the drawing tool is ready again.
     void beginPositionCamera();
     void beginLookAround();
+    /// Orbit: a persistent view mode for a mouse or trackpad with no usable
+    /// middle button. Left-dragging orbits about the target at the same rate
+    /// and inversion as middle-drag; the mode stays armed between drags until
+    /// Escape, the right button, another view mode or a tool change.
+    void beginOrbit();
     /// Walk: a persistent first-person mode. Dragging walks along the ground
     /// with collision against the model; Ctrl runs, Shift moves up and down,
     /// and Alt ignores collision. Escape or another tool leaves it.
@@ -110,6 +115,7 @@ public:
     void cancelCameraTool();
     bool positioningCamera() const { return positioningCamera_; }
     bool lookingAround() const { return lookingAround_; }
+    bool orbitingTool() const { return orbitTool_; }
     bool walking() const { return walking_; }
 
     /// Replaces the selection with these faces, as the group inspector does.
@@ -454,6 +460,11 @@ private:
     /// The last placement was refused (too close to the target, or almost
     /// straight above or below it), so the prompt asks for another point.
     bool cameraPlacementRefused_ = false;
+
+    /// Orbit is a persistent mode like Walk: `orbitTool_` stays true between
+    /// drags and `orbitDrag_` says the left button is down.
+    bool orbitTool_ = false;
+    bool orbitDrag_ = false;
 
     /// Walk is a persistent mode rather than a one-shot gesture: `walking_`
     /// stays true between drags and `walkingDrag_` says a button is down.

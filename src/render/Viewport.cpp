@@ -1080,7 +1080,8 @@ void Viewport::reloadDocument()
 const wb::SnapHit& Viewport::activeSnap() const
 {
     static const wb::SnapHit kNone;
-    if (lookingAround_ || turningCamera_ || walking_ || walkingDrag_) return kNone;
+    if (lookingAround_ || turningCamera_ || orbitTool_ || orbitDrag_ || walking_ || walkingDrag_)
+        return kNone;
     if (positioningCamera_) return hoverSnap_;
     if (tool_ == ToolKind::Select) return hoverSnap_;
     if (tool_ == ToolKind::Move) return moveTool_.snap();
@@ -1120,7 +1121,7 @@ const std::vector<wb::Vec3>& Viewport::activePreview() const
 void Viewport::resetToolActions()
 {
     const bool hadCameraMode = positioningCamera_ || lookingAround_ || turningCamera_ ||
-                               walking_ || walkingDrag_;
+                               orbitTool_ || orbitDrag_ || walking_ || walkingDrag_;
     emit measurementReset();
     rectangleMeasurementPreview_ = false;
     // A scale handle drag is part of a tool action; abandoning the action must
@@ -1143,6 +1144,8 @@ void Viewport::resetToolActions()
     positioningCamera_ = false;
     lookingAround_ = false;
     turningCamera_ = false;
+    orbitTool_ = false;
+    orbitDrag_ = false;
     walking_ = false;
     walkingDrag_ = false;
     cameraPlacementRefused_ = false;
@@ -1469,7 +1472,8 @@ bool Viewport::selectTargetOutsideComponent(const QPointF& position) const
 
 bool Viewport::toolHasPendingAction() const
 {
-    if (positioningCamera_ || lookingAround_ || turningCamera_ || walking_ || walkingDrag_)
+    if (positioningCamera_ || lookingAround_ || turningCamera_ || orbitTool_ || orbitDrag_ ||
+        walking_ || walkingDrag_)
         return true;
     switch (tool_) {
         case ToolKind::Line: return lineTool_.hasAnchor();
@@ -1543,11 +1547,11 @@ void Viewport::applyToolCursor()
         setCursor(makeCrosshairCursor(devicePixelRatioF(), cursorDot_, CursorBadge::None));
         return;
     }
-    if (turningCamera_ || walkingDrag_) {
+    if (turningCamera_ || orbitDrag_ || walkingDrag_) {
         setCursor(Qt::ClosedHandCursor);
         return;
     }
-    if (lookingAround_ || walking_) {
+    if (lookingAround_ || orbitTool_ || walking_) {
         setCursor(Qt::OpenHandCursor);
         return;
     }
@@ -1573,6 +1577,8 @@ void Viewport::beginPositionCamera()
     positioningCamera_ = true;
     lookingAround_ = false;
     turningCamera_ = false;
+    orbitTool_ = false;
+    orbitDrag_ = false;
     cameraPlacementRefused_ = false;
     hoverSnap_ = wb::SnapHit{};
     setFocus();
@@ -1589,6 +1595,26 @@ void Viewport::beginLookAround()
     positioningCamera_ = false;
     lookingAround_ = true;
     turningCamera_ = false;
+    orbitTool_ = false;
+    orbitDrag_ = false;
+    cameraPlacementRefused_ = false;
+    hoverSnap_ = wb::SnapHit{};
+    setFocus();
+    applyToolCursor();
+    updateOverlay();
+    emitToolStatus();
+    emit cameraModeChanged();
+    update();
+}
+
+void Viewport::beginOrbit()
+{
+    resetToolActions();
+    positioningCamera_ = false;
+    lookingAround_ = false;
+    turningCamera_ = false;
+    orbitTool_ = true;
+    orbitDrag_ = false;
     cameraPlacementRefused_ = false;
     hoverSnap_ = wb::SnapHit{};
     setFocus();
@@ -1605,6 +1631,8 @@ void Viewport::beginWalk()
     positioningCamera_ = false;
     lookingAround_ = false;
     turningCamera_ = false;
+    orbitTool_ = false;
+    orbitDrag_ = false;
     walking_ = true;
     walkingDrag_ = false;
     cameraPlacementRefused_ = false;
@@ -1745,12 +1773,14 @@ bool Viewport::walkBy(double dxPixels, double dyPixels, bool run, bool vertical,
 
 void Viewport::cancelCameraTool()
 {
-    if (!positioningCamera_ && !lookingAround_ && !turningCamera_ && !walking_ &&
-        !walkingDrag_)
+    if (!positioningCamera_ && !lookingAround_ && !turningCamera_ && !orbitTool_ &&
+        !orbitDrag_ && !walking_ && !walkingDrag_)
         return;
     positioningCamera_ = false;
     lookingAround_ = false;
     turningCamera_ = false;
+    orbitTool_ = false;
+    orbitDrag_ = false;
     walking_ = false;
     walkingDrag_ = false;
     cameraPlacementRefused_ = false;
@@ -2492,6 +2522,8 @@ void Viewport::emitToolStatus()
                      : tr("Position Camera: click where the camera should stand  ·  Esc cancels");
     } else if (lookingAround_ || turningCamera_) {
         status = tr("Look Around: drag to turn the view  ·  Esc cancels");
+    } else if (orbitTool_ || orbitDrag_) {
+        status = tr("Orbit: drag to turn the view around its centre  ·  Esc ends");
     } else if (walking_ || walkingDrag_) {
         status = tr("Walk: drag to walk, Ctrl runs, Shift moves up/down, Alt ignores "
                      "collision  ·  Esc ends");
@@ -3030,6 +3062,26 @@ void Viewport::mousePressEvent(QMouseEvent* event)
         }
     }
 
+    // Orbit stays armed between drags, so each press starts another orbit and
+    // the release leaves the mode running until Escape, the right button or
+    // another tool.
+    if (orbitTool_) {
+        if (event->button() == Qt::LeftButton) {
+            orbitDrag_ = true;
+            lastMouse_ = event->position().toPoint();
+            setCursor(Qt::ClosedHandCursor);
+            updateOverlay();
+            event->accept();
+            return;
+        }
+        if (event->button() == Qt::RightButton) {
+            cancelCameraTool();
+            suppressContextMenu_ = true;
+            event->accept();
+            return;
+        }
+    }
+
     // A scale handle drags directly, bypassing the click-pivot/reference flow.
     if (event->button() == Qt::LeftButton && tool_ == ToolKind::Scale) {
         const int handleIndex = scaleHandleAt(event->position());
@@ -3170,7 +3222,7 @@ void Viewport::mouseMoveEvent(QMouseEvent* event)
     cursorPosition_ = event->position();
     hasCursor_ = true;
 
-    if (orbiting_ || panning_) {
+    if (orbiting_ || panning_ || orbitDrag_) {
         const QPoint now = event->position().toPoint();
         const double dx = now.x() - lastMouse_.x();
         const double dy = now.y() - lastMouse_.y();
@@ -3345,6 +3397,19 @@ void Viewport::mouseReleaseEvent(QMouseEvent* event)
     if (event->button() == Qt::LeftButton && walkingDrag_) {
         // The drag is over but Walk stays armed for the next step.
         walkingDrag_ = false;
+        applyToolCursor();
+        refreshHoverAtCursor();
+        updateOverlay();
+        emit viewChanged();
+        emitToolStatus();
+        update();
+        event->accept();
+        return;
+    }
+
+    if (event->button() == Qt::LeftButton && orbitDrag_) {
+        // The drag is over but Orbit stays armed for the next one.
+        orbitDrag_ = false;
         applyToolCursor();
         refreshHoverAtCursor();
         updateOverlay();
@@ -3988,7 +4053,7 @@ void Viewport::mouseDoubleClickEvent(QMouseEvent* event)
     // Zoom to the face under the cursor without changing the view direction.
     // Drawing tools keep their own double-click behaviour, and the pointer
     // tools use it as a shortcut for "frame this face".
-    if (event->button() == Qt::LeftButton &&
+    if (event->button() == Qt::LeftButton && !orbitTool_ && !lookingAround_ && !walking_ &&
         (tool_ == ToolKind::None || tool_ == ToolKind::Select)) {
         // A label sits on top of the face it annotates, so edit it first: the
         // same field the label was typed into opens over it, carrying the text.

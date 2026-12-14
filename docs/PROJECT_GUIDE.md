@@ -352,7 +352,7 @@ Requirements already established:
 
 | Action | Binding |
 |---|---|
-| Orbit | middle-drag |
+| Orbit | middle-drag; Orbit tool (Ctrl+Shift+O), then left-drag |
 | Pan | Shift + middle-drag |
 | Zoom (cursor-anchored) | wheel |
 | Activate tool | toolbar / shortcut (Space selects) |

@@ -303,6 +303,7 @@ enum class CommandIcon {
     ZoomExtents,
     PositionCamera,
     LookAround,
+    Orbit,
     Walk
 };
 
@@ -364,6 +365,9 @@ QIcon commandIcon(CommandIcon which)
             break;
         case CommandIcon::LookAround:
             painter.drawPath(wb::lucidePath(wb::LucideGlyph::Eye));
+            break;
+        case CommandIcon::Orbit:
+            painter.drawPath(wb::lucidePath(wb::LucideGlyph::Orbit));
             break;
         case CommandIcon::Walk:
             painter.drawPath(wb::lucidePath(wb::LucideGlyph::PersonStanding));
@@ -737,6 +741,21 @@ void MainWindow::createActions()
             viewport_->beginLookAround();
     });
 
+    orbitAct_ = new QAction(tr("Orbit"), this);
+    orbitAct_->setObjectName(QStringLiteral("orbitAction"));
+    orbitAct_->setCheckable(true);
+    orbitAct_->setShortcut(QKeySequence(tr("Ctrl+Shift+O")));
+    orbitAct_->setToolTip(
+        tr("%1 (%2)").arg(tr("Orbit"), orbitAct_->shortcut().toString()));
+    orbitAct_->setIcon(commandIcon(CommandIcon::Orbit));
+    orbitAct_->setStatusTip(tr("Drag to turn the view around its centre."));
+    connect(orbitAct_, &QAction::triggered, this, [this] {
+        if (viewport_->orbitingTool())
+            viewport_->cancelCameraTool();
+        else
+            viewport_->beginOrbit();
+    });
+
     walkAct_ = new QAction(tr("Walk"), this);
     walkAct_->setObjectName(QStringLiteral("walkAction"));
     walkAct_->setCheckable(true);
@@ -755,6 +774,7 @@ void MainWindow::createActions()
     connect(viewport_, &Viewport::cameraModeChanged, this, [this] {
         if (positionCameraAct_) positionCameraAct_->setChecked(viewport_->positioningCamera());
         if (lookAroundAct_) lookAroundAct_->setChecked(viewport_->lookingAround());
+        if (orbitAct_) orbitAct_->setChecked(viewport_->orbitingTool());
         if (walkAct_) walkAct_->setChecked(viewport_->walking());
         // A camera mode suspends the drawing tool. Leaving the palette's last
         // tool checked says the tool is still running, so stand it down until
@@ -1291,6 +1311,7 @@ void MainWindow::refreshIcons()
     if (zoomExtentsAct_) zoomExtentsAct_->setIcon(commandIcon(CommandIcon::ZoomExtents));
     if (positionCameraAct_) positionCameraAct_->setIcon(commandIcon(CommandIcon::PositionCamera));
     if (lookAroundAct_) lookAroundAct_->setIcon(commandIcon(CommandIcon::LookAround));
+    if (orbitAct_) orbitAct_->setIcon(commandIcon(CommandIcon::Orbit));
     if (walkAct_) walkAct_->setIcon(commandIcon(CommandIcon::Walk));
     if (propertiesAct_) propertiesAct_->setIcon(panelIcon(PanelIcon::Properties));
     if (collectionsAct_) collectionsAct_->setIcon(panelIcon(PanelIcon::Collections));
@@ -1434,6 +1455,7 @@ void MainWindow::createMainToolBar()
     bar->addSeparator();
     bar->addAction(positionCameraAct_);
     bar->addAction(lookAroundAct_);
+    bar->addAction(orbitAct_);
     bar->addAction(walkAct_);
 }
 
@@ -1646,7 +1668,7 @@ void MainWindow::layoutToolPalette()
 void MainWindow::syncToolPaletteWithCameraMode()
 {
     const bool cameraMode = viewport_->positioningCamera() || viewport_->lookingAround() ||
-                            viewport_->walking();
+                            viewport_->orbitingTool() || viewport_->walking();
     for (const ToolEntry& entry : kTools) {
         QAction* action = toolActions_.value(QString::fromUtf8(entry.name), nullptr);
         if (!action) continue;
@@ -2627,13 +2649,15 @@ void MainWindow::refreshStatus()
     const QString mode =
         viewport_->walking()
             ? tr("Walking")
-            : viewport_->lookingAround()
-                  ? tr("Look Around")
-                  : viewport_->positioningCamera()
-                        ? tr("Position Camera")
-                        : viewport_->editingComponent() >= 0
-                              ? tr("Editing %1").arg(viewport_->editingComponentName())
-                              : camera.orthographic() ? tr("Parallel") : tr("Perspective");
+            : viewport_->orbitingTool()
+                  ? tr("Orbit")
+                  : viewport_->lookingAround()
+                        ? tr("Look Around")
+                        : viewport_->positioningCamera()
+                              ? tr("Position Camera")
+                              : viewport_->editingComponent() >= 0
+                                    ? tr("Editing %1").arg(viewport_->editingComponentName())
+                                    : camera.orthographic() ? tr("Parallel") : tr("Perspective");
     const int faces = viewport_->document().mesh().faceCount();
     modeLabel_->setText(tr("%1  ·  distance %2  ·  %n face(s)", nullptr, faces)
                             .arg(mode)

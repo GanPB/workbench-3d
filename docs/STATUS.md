@@ -2,6 +2,27 @@
 
 Living handoff file. **Update this at the end of every work session.**
 
+## Session 315 — an Orbit tool for mice with no middle button
+
+**Asked.** Add an Orbit tool because a test machine's middle mouse button did not work and the
+view could not be moved.
+
+**What changed.** The command bar has an **Orbit** button (`Ctrl+Shift+O`, Lucide `orbit` glyph)
+that arms a persistent mode for the viewport: left-dragging orbits about the target at the same
+rate and inversion as middle-drag, and the mode stays armed between drags until Escape, right-click,
+another camera mode or a drawing tool. Cursor is an open hand when armed and a closed hand while
+dragging. The status bar reads "Orbit" and the prompt says how to drag. Middle-drag still works
+while the mode is armed. Spanish strings added; `USER_GUIDE`, `PROJECT_GUIDE` input table and
+`ROADMAP` item 18 note it.
+
+**Verified.** Full rebuild clean; 11/11 ctest checks pass under `DISPLAY=:1`, including the new
+`ui_test` checks that the action sits on the bar, arms with its shortcut, left-drag turns the view
+about the target at constant distance, release keeps it armed, and Escape leaves without moving the
+camera.
+
+**Where.** `src/render/Viewport.{h,cpp}`, `src/ui/MainWindow.{h,cpp}`, `src/ui/LucideIcons.{h,cpp}`,
+`src/ui/SpanishText.cpp`, `tests/ui_test.cpp`, `docs/{USER_GUIDE,PROJECT_GUIDE,ROADMAP,STATUS}.md`.
+
 ## Session 314 — main publishes only user-facing files
 
 **Asked.** Keep `main` clean on GitHub; `dev` stays the working branch with everything in it.

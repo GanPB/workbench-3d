@@ -390,6 +390,13 @@ const char* const kMoveData[] = {
     "m5 9-3 3 3 3",
     "m9 5 3-3 3 3",
 };
+const char* const kOrbitData[] = {
+    "M12 9a3 3 0 1 0 0 6 3 3 0 1 0 0-6",
+    "M19 3a2 2 0 1 0 0 4 2 2 0 1 0 0-4",
+    "M5 17a2 2 0 1 0 0 4 2 2 0 1 0 0-4",
+    "M10.4 21.9a10 10 0 0 0 9.941-15.416",
+    "M13.5 2.1a10 10 0 0 0-9.841 15.416",
+};
 const char* const kRotateCwData[] = {
     "M21 12a9 9 0 1 1-9-9c2.52 0 4.93 1 6.74 2.74L21 8",
     "M21 3v5h-5",
@@ -511,6 +518,10 @@ QPainterPath lucidePath(LucideGlyph glyph)
         case LucideGlyph::Move:
             data = kMoveData;
             count = static_cast<int>(sizeof(kMoveData) / sizeof(kMoveData[0]));
+            break;
+        case LucideGlyph::Orbit:
+            data = kOrbitData;
+            count = static_cast<int>(sizeof(kOrbitData) / sizeof(kOrbitData[0]));
             break;
         case LucideGlyph::RotateCw:
             data = kRotateCwData;

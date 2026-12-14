@@ -273,6 +273,7 @@ private:
     QAction* resetViewAct_ = nullptr;
     QAction* positionCameraAct_ = nullptr;
     QAction* lookAroundAct_ = nullptr;
+    QAction* orbitAct_ = nullptr;
     QAction* walkAct_ = nullptr;
     QAction* sidePanelsAct_ = nullptr;
     QAction* propertiesAct_ = nullptr;

@@ -59,6 +59,7 @@ window and opens that project directly.
 | Perspective/parallel | View menu |
 | Position Camera | Command bar's camera button (Ctrl+Shift+C), then click a point |
 | Look Around | Command bar's eye button (Ctrl+Shift+L), then drag |
+| Orbit tool | Command bar's orbit button (Ctrl+Shift+O), then left-drag; stays armed until Esc, right-click or another tool (for mice without a usable middle button) |
 | Walk | Command bar's walking button (Ctrl+Shift+W), then drag; Ctrl runs, Shift changes height, Alt ignores collision |
 | Frame model | View -> Zoom Extents |
 | X-ray on/off | Preferences -> Display, or Ctrl+Shift+X |

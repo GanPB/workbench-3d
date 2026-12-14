@@ -120,11 +120,11 @@ int main(int argc, char** argv)
             if (action->isCheckable()) ++tools;
             if (action->icon().isNull()) everyCommandHasAnIcon = false;
         }
-        // Save, Save As, Undo, Redo, Zoom Extents, Position Camera, Look Around
-        // and Walk are commands; Joint and Paint share the bar as tools; the
-        // other sixteen tools float over the canvas.
-        check(commands == 8 + 2, "the bar holds its commands, Joint and Paint");
-        check(tools == 5, "the camera modes and Joint/Paint are the checkable entries");
+        // Save, Save As, Undo, Redo, Zoom Extents, Position Camera, Look Around,
+        // Orbit and Walk are commands; Joint and Paint share the bar as tools;
+        // the other sixteen tools float over the canvas.
+        check(commands == 9 + 2, "the bar holds its commands, Joint and Paint");
+        check(tools == 6, "the camera modes and Joint/Paint are the checkable entries");
         check(everyCommandHasAnIcon, "every entry on the bar has an icon");
     }
     QWidget* palette = window.findChild<QWidget*>(QStringLiteral("toolPalette"));
@@ -1455,10 +1455,11 @@ int main(int argc, char** argv)
         canvas->setTool(ToolKind::Select);
     }
 
-    // The command bar's camera tools are one-shot view modes. Position Camera
-    // waits for one click and ends there; Look Around turns with the eye fixed
-    // for one drag. Escape must leave either mode without touching the camera,
-    // and neither may leave a half-finished action in the drawing tool.
+    // The command bar's camera tools are view modes. Position Camera waits for
+    // one click and ends there; Look Around turns with the eye fixed for one
+    // drag and ends on release; Orbit keeps orbiting between drags until it is
+    // left. Escape must leave any of them without touching the camera, and
+    // none may leave a half-finished action in the drawing tool.
     {
         Viewport* canvas = window.viewport();
         canvas->camera().setViewport(800, 600);
@@ -1469,23 +1470,29 @@ int main(int argc, char** argv)
 
         auto* position = window.findChild<QAction*>(QStringLiteral("positionCameraAction"));
         auto* look = window.findChild<QAction*>(QStringLiteral("lookAroundAction"));
+        auto* orbit = window.findChild<QAction*>(QStringLiteral("orbitAction"));
         auto* walk = window.findChild<QAction*>(QStringLiteral("walkAction"));
         QToolBar* commandBar = window.findChild<QToolBar*>(QStringLiteral("mainToolBar"));
-        check(position != nullptr && look != nullptr && walk != nullptr,
-              "the window offers Position Camera, Look Around and Walk");
+        check(position != nullptr && look != nullptr && orbit != nullptr && walk != nullptr,
+              "the window offers Position Camera, Look Around, Orbit and Walk");
         check(commandBar != nullptr && commandBar->actions().contains(position) &&
-                  commandBar->actions().contains(look) && commandBar->actions().contains(walk),
-              "the three camera commands sit on the command bar");
+                  commandBar->actions().contains(look) && commandBar->actions().contains(orbit) &&
+                  commandBar->actions().contains(walk),
+              "the camera commands sit on the command bar");
         check(position && position->shortcut() == QKeySequence(QStringLiteral("Ctrl+Shift+C")),
               "Position Camera has a shortcut");
         check(look && look->shortcut() == QKeySequence(QStringLiteral("Ctrl+Shift+L")),
               "Look Around has a shortcut");
+        check(orbit && orbit->shortcut() == QKeySequence(QStringLiteral("Ctrl+Shift+O")),
+              "Orbit has a shortcut");
         check(walk && walk->shortcut() == QKeySequence(QStringLiteral("Ctrl+Shift+W")),
               "Walk has a shortcut");
         check(position && position->toolTip().contains(QStringLiteral("Ctrl+Shift+C")),
               "the Position Camera tooltip names its shortcut");
         check(look && look->toolTip().contains(QStringLiteral("Ctrl+Shift+L")),
               "the Look Around tooltip names its shortcut");
+        check(orbit && orbit->toolTip().contains(QStringLiteral("Ctrl+Shift+O")),
+              "the Orbit tooltip names its shortcut");
         check(walk && walk->toolTip().contains(QStringLiteral("Ctrl+Shift+W")),
               "the Walk tooltip names its shortcut");
 
@@ -1497,7 +1504,7 @@ int main(int argc, char** argv)
         if (viewMenu) {
             const QList<QAction*> entries = viewMenu->actions();
             check(!entries.contains(position) && !entries.contains(look) &&
-                      !entries.contains(walk),
+                      !entries.contains(orbit) && !entries.contains(walk),
                   "the camera commands are not duplicated in View");
             QAction* materials = nullptr;
             QAction* joints = nullptr;
@@ -1568,6 +1575,49 @@ int main(int argc, char** argv)
             QCoreApplication::sendEvent(canvas, &release);
             check(!canvas->lookingAround(), "releasing the drag ends Look Around");
             check(!look->isChecked(), "the Look Around button comes back up");
+        }
+
+        if (orbit) {
+            orbit->trigger();
+            check(canvas->orbitingTool(), "Orbit arms a drag-to-orbit mode");
+            check(orbit->isChecked(), "the Orbit button reads as pressed");
+
+            const glm::dvec3 eye = canvas->camera().eye();
+            const glm::dvec3 target = canvas->camera().target();
+            const double distance = glm::distance(eye, target);
+            const glm::dvec3 forward = glm::normalize(target - eye);
+            const QPointF from(400.0, 300.0);
+            const QPointF to(520.0, 300.0);
+            QMouseEvent press(QEvent::MouseButtonPress, from, from, Qt::LeftButton,
+                              Qt::LeftButton, Qt::NoModifier);
+            QCoreApplication::sendEvent(canvas, &press);
+            QMouseEvent move(QEvent::MouseMove, to, to, Qt::NoButton, Qt::LeftButton,
+                             Qt::NoModifier);
+            QCoreApplication::sendEvent(canvas, &move);
+            QMouseEvent release(QEvent::MouseButtonRelease, to, to, Qt::LeftButton,
+                                Qt::NoButton, Qt::NoModifier);
+            QCoreApplication::sendEvent(canvas, &release);
+
+            const glm::dvec3 turned =
+                glm::normalize(canvas->camera().target() - canvas->camera().eye());
+            check(glm::length(glm::cross(forward, turned)) > 1e-6,
+                  "left-dragging in Orbit turns the view");
+            check(glm::distance(canvas->camera().eye(), canvas->camera().target()) > distance - 1e-6 &&
+                      glm::distance(canvas->camera().eye(), canvas->camera().target()) <
+                          distance + 1e-6,
+                  "Orbit turns about the target and keeps the distance");
+            check(glm::distance(canvas->camera().target(), target) < 1e-9,
+                  "Orbit leaves the target where it was");
+            check(canvas->orbitingTool(), "releasing leaves Orbit armed for the next drag");
+            check(orbit->isChecked(), "the Orbit button stays pressed between drags");
+
+            const glm::dvec3 after = canvas->camera().eye();
+            QKeyEvent escape(QEvent::KeyPress, Qt::Key_Escape, Qt::NoModifier);
+            QCoreApplication::sendEvent(canvas, &escape);
+            check(!canvas->orbitingTool(), "Escape leaves Orbit");
+            check(!orbit->isChecked(), "the Orbit button comes back up");
+            check(glm::distance(canvas->camera().eye(), after) < 1e-12,
+                  "leaving Orbit does not move the camera");
         }
 
         if (walk) {

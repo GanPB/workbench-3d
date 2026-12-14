@@ -20,6 +20,7 @@ enum class LucideGlyph {
     Scan,
     Camera,
     Eye,
+    Orbit,
     PersonStanding,
     // The tool palette.
     MousePointer,
