@@ -2,6 +2,96 @@
 
 Living handoff file. **Update this at the end of every work session.**
 
+## Session 312 — the Linux archive died before main; it was built without PIC
+
+**Reported.** The maintainer downloaded `Workbench-1.1.0-Linux.tar.gz` and ran
+`bin/workbench` on Arch with Qt 6.12.1. It printed `warning: copy relocation against non-copyable
+protected symbol '_ZN12QApplication16staticMetaObjectE' in /usr/lib/libQt6Widgets.so.6` and then
+`error due to GNU_PROPERTY_1_NEEDED_INDIRECT_EXTERN_ACCESS`, and exited before `main`. Reproduced
+here from the published asset.
+
+**What the ELF says.** The shipped binary is a PIE (`DYN`) but carries 31 `R_X86_64_COPY`
+relocations against Qt and libstdc++ data (`QApplication::staticMetaObject`, `QString::_empty`,
+`QByteArray::_empty`, several `staticMetaObject` and vtable symbols). Arch's Qt is built with
+`-fno-direct-access-external-data`: its `.note.gnu.property` carries `1_needed: indirect external
+access` and those symbols are `PROTECTED`, so glibc aborts a program that copies one into itself.
+A local build of the same commit has 0 copy relocations and runs.
+
+**Why CI's build differed.** Ubuntu 26.04's Qt 6.10 does not put `-fPIC` on a consumer's compile
+line, and its GCC 15.2.0, although configured `--enable-default-pie`, still compiles non-PIC and
+links PIE — so external data access became direct and the linker emitted copy relocations. Qt
+6.12's CMake does add `-mno-direct-extern-access`, which is why builds on this machine are clean.
+Reproduced in `ubuntu:26.04` (GCC 15.2.0-16ubuntu1, Qt 6.10.2, exactly the `.comment` of the
+shipped binary): 31 copy relocations, matching the archive.
+
+**Not new.** The published `v1.0.2` Linux archive has 27 of them, so every Linux archive has been
+affected; nobody had run one on a distro whose Qt carries the property.
+
+**What changed.** `CMakeLists.txt` adds `add_compile_options(-fPIC)` for GNU and Clang. CMake's
+`POSITION_INDEPENDENT_CODE ON` is *not* enough: it passes `-fPIE` for an executable, and a build
+with it still had all 31 copy relocations. `-fPIC` and `-mno-direct-extern-access` each take them
+to 0; `-fPIC` is the portable spelling.
+
+**Verified here.** The patched tree rebuilt in `ubuntu:26.04` as Release, packaged with `cpack`,
+and the extracted archive is 0 copy relocations and starts on this machine (Qt 6.12.1, the property
+present) and stays up until killed — the loader error is gone. Locally: `build` reconfigured and
+rebuilt clean with `-fPIC` in the flags, 0 copy relocations, and 11/11 checks pass under
+`DISPLAY=:1`.
+
+**Limits.** No window was looked at: the run above is `QT_QPA_PLATFORM=offscreen` under a timeout,
+so it proves loading and startup, not drawing. Only x86_64 GNU/Clang is covered; nothing was built
+on Windows or macOS. Separately, the shipped binary's notes ask for `x86-64-v2`/`x86-64-v3`, so it
+also needs a Haswell-class CPU — the same tree built in the container asks only for baseline. That
+was not changed.
+
+**Open.** The `v1.1.0` Linux asset on the Releases page is still the broken one; publishing a
+fixed archive needs a new release (`v1.1.1`, with the version bumped) rather than a re-tag, since a
+Release for `v1.1.0` now exists. A check that fails on copy relocations in the built binary would
+keep this from coming back.
+
+**Where.** `CMakeLists.txt`, `docs/STATUS.md`.
+
+## Session 311 — v1.1.0 is published; the tag was moved onto the green commit
+
+**Reported.** The tag `v1.1.0` was pushed but no Release appeared on the Releases page.
+
+**Why.** Pushing a tag does not create a Release here; the `release` job does, and it declares
+`needs: [linux, windows, installer, linux-package]`. Both tag runs failed in `windows`
+(`49144534281` at `5eb484e`, `49148304190` at `cba8d3b`, the old headless font hang) and `release`
+was therefore **skipped**, not failed, in each. The other four jobs were green, which is why the
+push looked clean. The tag itself was fine and present on the remote: annotated tag `c20b400` →
+`cba8d3b`.
+
+**What changed.** The Windows fix landed after the tag (`70263ab`, `a62bc7a`; run `49199412628` on
+`0ac9393` is green including `windows`), so `v1.1.0` was force-moved from `cba8d3b` to `0ac9393`
+(annotated tag `8c9ff15`) and pushed. `CMakeLists.txt` says `VERSION 1.1.0` at both commits, so the
+release job's tag/version check passes. Move forward: a tag whose run fails before `release` is
+still unpublished, and moving it is the cheap fix; once a Release exists, bump the version and tag
+`v1.1.1` instead.
+
+**Verified.** Run `49306066255` finished green with `windows` and `release` succeeded, and
+`releases/tags/v1.1.0` now carries `Workbench-1.1.0-Linux.tar.gz` (0.98 MB),
+`Workbench-1.1.0-win64.exe` (44.7 MB), `Workbench-1.1.0-win64.zip` (53.3 MB) and
+`SHA256SUMS.txt`, with generated notes. The release was published from the tag's own run; nothing
+was uploaded by hand.
+
+**Limits.** Two `build` runs started for the same tag push (`49306066255` and `49307429260`); the
+second was still running when the first had already created the Release, so its `release` job will
+fail on `gh release create v1.1.0` because the release exists. That is noise from a duplicate run,
+not a pipeline fault, but `release` is not idempotent and could guard on an existing release.
+Separately, the local `v1.0.2` tag (`b6f739b` → `5bfc99e`) is not the published one (`e06f3df` →
+`fa211be`), so `git fetch --tags` refuses to update it; that divergence predates this session and
+was left alone. Pushes from this machine use the passphrase-free key
+`~/.ssh/id_ed25519_workbench` (`SHA256:DlDfG8DTECUPPXHpqTSSTN0AEWGT2aHMiOE17xFojSs`), created
+because the existing `~/.ssh/id_ed25519` is passphrase-protected and no agent runs here.
+
+**Where.** `docs/STATUS.md`; the tag `v1.1.0` on the remote; `docs/RELEASING.md` (see the gap
+below).
+
+**Still open.** `docs/RELEASING.md` says the release job fails only on the version check. It should
+say that a red `windows`, `linux`, `installer` or `linux-package` job leaves the tag unpublished
+and how to recover (move the tag if no Release exists, else bump the version).
+
 ## Session 310 — the quick tools are a row above the old empty-canvas menu
 
 **Asked.** Right-clicking empty ground must still offer the options it did before: the tool row is

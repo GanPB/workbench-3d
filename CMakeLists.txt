@@ -12,6 +12,22 @@ find_package(Qt6 6.4 REQUIRED COMPONENTS Widgets OpenGL OpenGLWidgets)
 find_package(OpenGL REQUIRED)
 find_package(glm QUIET)
 
+# Qt 6.10 and later may be built with -fno-direct-access-external-data, which
+# makes its data symbols non-copyable: Qt then carries
+# GNU_PROPERTY_1_NEEDED_INDIRECT_EXTERN_ACCESS, and the loader aborts a program
+# that copies one of those symbols into itself
+# (`copy relocation against non-copyable protected symbol
+# _ZN12QApplication16staticMetaObjectE`). A release built on Ubuntu 26.04 with
+# Qt 6.10 died this way on Arch, whose Qt has the property, before main ran.
+# Position-independent code keeps external data access indirect. CMake's own
+# POSITION_INDEPENDENT_CODE is not sufficient: for an executable it passes
+# -fPIE, which still allows copy relocations, and the shipped binary kept all
+# 31 of them. -fPIC is the flag that removes them, for the program and the
+# checks alike.
+if (CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
+    add_compile_options(-fPIC)
+endif()
+
 function(workbench_warnings target)
     if (MSVC)
         # Non-ASCII text is everywhere in the sources: the Spanish table,
