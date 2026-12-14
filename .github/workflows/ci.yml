@@ -97,6 +97,12 @@ jobs:
           WB_TEST_TRACE: "1"
           QT_QPA_PLATFORM: "offscreen"
           QT_QPA_PLATFORMTHEME: "none"
+          # Qt's offscreen plugin on Windows reads fonts with its FreeType font
+          # database, which looks in QT_QPA_FONTDIR and nowhere else. Without
+          # this the headless run had no font at all: the joint readouts
+          # measured as nothing and painted four empty 10 x 6 px boxes, so
+          # ui_test failed on its ink count (session 309).
+          QT_QPA_FONTDIR: 'C:\Windows\Fonts'
         # CTest writes its "Errors while running CTest" summary to stderr, and a
         # PowerShell step runs with $ErrorActionPreference = 'Stop'. Under the
         # 2>&1 redirect that summary is a terminating error: the step aborted
@@ -105,7 +111,7 @@ jobs:
         # past it so ctest's real status is the step's status.
         run: |
           $ErrorActionPreference = 'Continue'
-          echo "Qt test environment: QT_QPA_PLATFORM=$QT_QPA_PLATFORM QT_QPA_PLATFORMTHEME=$QT_QPA_PLATFORMTHEME"
+          echo "Qt test environment: QT_QPA_PLATFORM=$env:QT_QPA_PLATFORM QT_QPA_PLATFORMTHEME=$env:QT_QPA_PLATFORMTHEME QT_QPA_FONTDIR=$env:QT_QPA_FONTDIR"
           ctest --test-dir build --output-on-failure -E render_smoke -V --timeout 180 2>&1 | Tee-Object -FilePath test.log
           $code = $LASTEXITCODE
           if ($null -eq $code) { $code = 1 }

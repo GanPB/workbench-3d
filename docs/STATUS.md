@@ -2,6 +2,50 @@
 
 Living handoff file. **Update this at the end of every work session.**
 
+## Session 309 — the Windows failure is a headless run with no fonts
+
+**Reported.** The Windows job is red again, run `49194573602` (commit `70263ab`), and the maintainer
+pasted the Test step. The exit-code fix works: the log now names the failing check and prints
+`ctest exited with 8`.
+
+**What the log says.** Nine checks pass (`camera_test`, `kernel_test`, `tools_test`, `io_test`,
+`language_test`, `units_test`, `perf_test`, `screenshot_check`, `screenshot_check_2x`) in 20.6 s, so
+the old hang is gone for good. `ui_test` fails on one check only: `the placement readouts put ink
+on the canvas, got 41` (it wants more than 200). Every other check in that test passes, and the two
+checks after it pass too — the ink is there, but there is far too little and it is all outside the
+footprint, as the leaders alone would be.
+
+**Cause.** Qt's offscreen platform plugin on Windows uses `QFreeTypeFontDatabase`, which reads
+fonts from `QT_QPA_FONTDIR` (or `<Qt>/lib/fonts`) and from nowhere else — it does not enumerate
+`C:\Windows\Fonts`. Unset, the font database is empty: `QFontMetrics` is null, so
+`JointLabels.cpp` measured every label as nothing and drew four 10 x 6 px pills with no text. The
+leaders (14 px of dotted line each) are exactly the 41 dark pixels in the log. The small
+`shell-screenshots-windows` artifact (401 KB for twenty images against 1.35 MB for the ten 1x ones
+on Linux) points the same way: that headless render had no text anywhere. The application itself is
+not affected — it runs on the `windows` plugin, with the real font database.
+
+**What changed.** `.github/workflows/ci.yml`: the Windows `Test` step sets
+`QT_QPA_FONTDIR: 'C:\Windows\Fonts'`, and its environment line now prints the variables from
+`$env:` (the old line read the PowerShell variables, which are never set, and printed them empty).
+`tests/ui_test.cpp` and `tests/screenshot_check.cpp` pin the joint-label font to a family list —
+DejaVu Sans first, then Segoe UI, Arial, Liberation Sans — at 12 px, so the readouts have real
+glyphs on both platforms and DejaVu Sans still wins on Linux.
+
+**Verified here.** Clean build; 11/11 pass in `build` (with `DISPLAY=:0` for `render_smoke`);
+`screenshot_check` compares `joint-labels` at mean difference 0.00, 0.00 % of pixels moved, so the
+committed Linux golden is unchanged by the family list.
+
+**Limits.** Nothing ran on Windows: the fix rests on the Qt source of the offscreen plugin
+(`qoffscreenintegration.cpp` selects `QFreeTypeFontDatabase` on `Q_OS_WIN`) and on
+`QPlatformFontDatabase::fontDir()`, plus the 41-pixel arithmetic above. If the next run still fails
+on the ink count, the pinned family probably resolved to nothing, and the next step is to commit a
+font beside the tests and register it with `QFontDatabase::addApplicationFont`. The step still
+reports exit code 1 on a red run while printing `ctest exited with 8`; that is cosmetic and not
+chased.
+
+**Where.** `.github/workflows/ci.yml`, `tests/ui_test.cpp`, `tests/screenshot_check.cpp`,
+`docs/WINDOWS.md`, `docs/STATUS.md`.
+
 ## Session 308 — the golden that only matched one machine, and the Windows exit code that lied
 
 **Reported.** The Windows check was red, the last commit tried to fix it, and now several checks

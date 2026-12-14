@@ -11,6 +11,7 @@
 #include <QDoubleSpinBox>
 #include <QFile>
 #include <QFileInfo>
+#include <QFont>
 #include <QImage>
 #include <QKeyEvent>
 #include <QLabel>
@@ -1694,6 +1695,18 @@ int main(int argc, char** argv)
         {
             QPainter painter(&image);
             painter.setRenderHint(QPainter::Antialiasing, true);
+            // Pinned, so the ink counted below is the readout's own and not the
+            // machine's default font. On Windows the offscreen platform reads
+            // fonts only from QT_QPA_FONTDIR; with that unset the font database is
+            // empty, every label measured as nothing and four 10 x 6 px boxes
+            // were all that was painted (41 dark pixels, session 309). DejaVu Sans
+            // is on an ordinary Linux install, Segoe UI and Arial on Windows, and
+            // Qt takes the first family that exists.
+            QFont labelFont;
+            labelFont.setFamilies({QStringLiteral("DejaVu Sans"), QStringLiteral("Segoe UI"),
+                                   QStringLiteral("Arial"), QStringLiteral("Liberation Sans")});
+            labelFont.setPixelSize(12);
+            painter.setFont(labelFont);
             wb::drawJointPlacementLabels(painter, labelCamera, footprint, gaps,
                                          wb::Unit::Millimeter, width, height);
         }

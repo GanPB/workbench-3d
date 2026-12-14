@@ -282,7 +282,13 @@ int main(int argc, char** argv)
         // machine did not match the render another made. DejaVu Sans is in the
         // font set of an ordinary Linux install, and a pixel size does not
         // depend on the screen's DPI.
-        QFont labelFont(QStringLiteral("DejaVu Sans"));
+        // DejaVu Sans first keeps the committed Linux golden byte-for-byte the
+        // same; the other families are what exists on a Windows runner, where
+        // DejaVu Sans is not installed (the offscreen platform there reads fonts
+        // from QT_QPA_FONTDIR only).
+        QFont labelFont;
+        labelFont.setFamilies({QStringLiteral("DejaVu Sans"), QStringLiteral("Segoe UI"),
+                               QStringLiteral("Arial"), QStringLiteral("Liberation Sans")});
         labelFont.setPixelSize(12);
         painter.setFont(labelFont);
         wb::drawJointPlacementLabels(painter, camera, footprint, gaps, wb::Unit::Millimeter,

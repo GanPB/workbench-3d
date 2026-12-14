@@ -130,6 +130,16 @@ Windows platform theme under offscreen, and that theme has hung headless runs.
 The shell checks need no theme. If a local Windows `ctest` hangs, export the
 same variable before running.
 
+**The offscreen plugin on Windows has no fonts unless it is told where they
+are.** It draws with `QFreeTypeFontDatabase`, which reads `QT_QPA_FONTDIR` or
+`<Qt>/lib/fonts` and does not enumerate `C:\Windows\Fonts`. Unset, every
+`QFontMetrics` is null: the shell checks still built their windows, but no text
+was painted anywhere (`ui_test` measured 41 dark pixels where it wants more than
+200, session 309). The Windows `Test` step sets `QT_QPA_FONTDIR: 'C:\Windows\Fonts'`.
+If a local Windows `ctest` shows a check failing on text or ink, export the same
+variable first. The application does not need it: it runs on the `windows`
+platform plugin, with its own font database.
+
 **Do not pipe ctest's stderr under `$ErrorActionPreference = 'Stop'`.** A
 PowerShell step sets that preference, and ctest writes its "Errors while running
 CTest" summary to stderr when a check fails. Under `2>&1` that becomes a
