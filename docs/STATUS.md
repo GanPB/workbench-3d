@@ -2,6 +2,31 @@
 
 Living handoff file. **Update this at the end of every work session.**
 
+## Session 314 — main publishes only user-facing files
+
+**Asked.** Keep `main` clean on GitHub; `dev` stays the working branch with everything in it.
+
+**What changed (on `main` only, `9ce245f`, pushed).** `projects/`, `AGENTS.md` and the internal guides
+(`docs/BUILDING.md`, `CODE_SIGNING.md`, `PROJECT_GUIDE.md`, `RELEASING.md`, `ROADMAP.md`, `STATUS.md`,
+`WINDOWS.md`) are no longer tracked there: `git rm --cached`, so every file is still in the local
+checkout. `main` now carries `.github/`, `.gitignore`, `CMakeLists.txt`, `LICENSE`, `README.md`,
+`docs/USER_GUIDE.md`, `docs/PRIVACY.md`, `docs/images/`, `resources/`, `site/`, `src/`, `tests/`.
+`.gitignore` on `main` lists the removed paths so they stay untracked in the local tree. README's
+links to BUILDING, WINDOWS, ROADMAP and CODE_SIGNING now point at the `dev` branch so they resolve
+on `main`.
+
+**Verified.** 11/11 ctest checks pass on that tree under `DISPLAY=:1`; the push was a plain
+fast-forward (`a411587..9ce245f`).
+
+**Limits.** The removed files still exist in `main`'s history. Any merge from `dev` puts them back
+(STATUS.md changes every session, so it conflicts); after such a merge, run
+`git rm -r --cached projects AGENTS.md docs/{BUILDING,CODE_SIGNING,PROJECT_GUIDE,RELEASING,ROADMAP,STATUS,WINDOWS}.md`
+on `main` and commit it before pushing. Later in the session that rule, and the full list of what
+`main` publishes, was written into `AGENTS.md` under "Keeping `main` clean" and committed on `dev`
+along with this entry.
+
+**Where.** `main`: `.gitignore`, `README.md`, deletions above. `dev`: `AGENTS.md`, `docs/STATUS.md`.
+
 ## Session 313 — 1.1.1 carries the Linux loader fix
 
 **Asked.** Commit the session's work and publish the next version.

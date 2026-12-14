@@ -84,3 +84,23 @@ Sets up the CMake build, an OpenGL 3.3 viewport with an adaptive procedural grid
 a double-precision turntable camera with cursor-anchored zoom, and a headless
 render check.
 ```
+
+## Keeping `main` clean
+
+`dev` is the working branch and tracks everything, including local tooling and sample files. `main`
+is the public branch and publishes only user-facing files: `src/`, `tests/`, `resources/`, `site/`,
+`docs/USER_GUIDE.md`, `docs/PRIVACY.md`, `docs/images/`, `.github/`, `.gitignore`, `CMakeLists.txt`,
+`LICENSE`, `README.md`.
+
+These paths are untracked on `main` (listed in its `.gitignore`) but stay in the local checkout and
+on `dev`: `projects/`, `AGENTS.md`, and the internal docs (`docs/BUILDING.md`, `CODE_SIGNING.md`,
+`PROJECT_GUIDE.md`, `RELEASING.md`, `ROADMAP.md`, `STATUS.md`, `WINDOWS.md`).
+
+When merging `dev` into `main`, resolve `docs/STATUS.md` by keeping the deletion, then untrack the
+internal paths again before pushing:
+
+```bash
+git rm -r --cached projects AGENTS.md docs/{BUILDING,CODE_SIGNING,PROJECT_GUIDE,RELEASING,ROADMAP,STATUS,WINDOWS}.md
+```
+
+Commit that with the merge so `main` never pushes the internal files back.
