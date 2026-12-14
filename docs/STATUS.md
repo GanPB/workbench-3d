@@ -2,6 +2,24 @@
 
 Living handoff file. **Update this at the end of every work session.**
 
+## Session 313 — 1.1.1 carries the Linux loader fix
+
+**Asked.** Commit the session's work and publish the next version.
+
+**What changed.** `project(Workbench VERSION 1.1.1)`; nothing else. The code is the tree of
+`b087e8d`, which adds `-fPIC` to the GNU/Clang build so the Linux archive stops carrying copy
+relocations (session 312), on top of the release that `v1.1.0` finally published (session 311).
+
+**Why a new number rather than a re-tag.** A Release for `v1.1.0` exists, so moving that tag would
+leave a release page whose artefacts came from a different commit. `1.1.1` is the same tree as
+`0ac9393` plus this one build flag.
+
+**Verified here.** The bumped tree rebuilt clean and 11/11 checks pass under `DISPLAY=:1`; the
+archive the pipeline builds from it was reproduced in `ubuntu:26.04` with 0 copy relocations and
+starts on this machine. The published assets are checked after the tag run.
+
+**Where.** `CMakeLists.txt`, `docs/STATUS.md`; tag `v1.1.1`.
+
 ## Session 312 — the Linux archive died before main; it was built without PIC
 
 **Reported.** The maintainer downloaded `Workbench-1.1.0-Linux.tar.gz` and ran
