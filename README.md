@@ -21,11 +21,11 @@ Draw → Split → Push/Pull → Assemble
 ## Screenshots
 
 <p align="center">
-  <img src="docs/images/01.png" alt="Workbench 3D modeling a 3D frame" width="720">
+  <img src="docs/images/01.png" alt="Workbench 3D modeling a wooden table lamp" width="720">
 </p>
 
 <p align="center">
-  <img src="docs/images/02.png" alt="Workbench 3D showing measurements and object properties" width="720">
+  <img src="docs/images/02.png" alt="Workbench 3D showing a measurement and object properties" width="720">
 </p>
 
 ## Download
