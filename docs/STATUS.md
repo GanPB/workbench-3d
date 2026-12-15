@@ -2,6 +2,27 @@
 
 Living handoff file. **Update this at the end of every work session.**
 
+## Session 331 — FPS readout clears when idle
+
+**Reported.** After switching from Select to View the FPS readout stopped updating, and the user
+asked whether Select is genuinely lagging.
+
+**Checked on Xwayland with the Release binary.** A middle-drag orbit over `house_detailed.wb` at
+761×1046 reported 111 FPS with Select active and 116 FPS with View active, so Select's hover work
+adds only a few percent while orbiting. The difference the user saw is that View does not redraw on
+plain mouse movement (so the readout keeps its last value and looks frozen), while Select redraws
+the whole frame on every hover move to move its cue; the frame cost itself is the finish shader
+measured in Session 330 (about 11.6 ms from above and 19.1 ms close inside at 1920×1080).
+
+**What changed.** `MainWindow` now starts a 1.5 s single-shot timer whenever `frameRateChanged`
+arrives; when it fires the bottom-bar label goes back to `— FPS`, so an idle View canvas shows
+that nothing is being redrawn instead of a stale number. The User Guide explains this.
+
+**Verified.** `ui_test` and `language_test` pass; `git diff --check` clean; Release `workbench`
+rebuilt.
+
+**Where.** `src/ui/MainWindow.{h,cpp}`, `docs/USER_GUIDE.md`, `docs/STATUS.md`.
+
 ## Session 330 — steadier FPS readout and lighter finish shader
 
 **Reported.** The FPS readout jumped between very low values (3.9) and 60–120, and Select on the

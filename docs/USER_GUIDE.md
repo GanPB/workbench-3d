@@ -796,7 +796,8 @@ registers the extension with its own icon.
 
 The bottom bar's right edge shows the redraw rate in **FPS** while the view is repainting, averaged
 over about a second of continuous redraws, so you can compare how smoothly different tools and views
-draw.
+draw. It reads `— FPS` when nothing has been redrawn for a moment; in View mode merely moving the
+pointer over the model does not redraw, while Select does redraw to move its hover cue.
 
 **Help -> Tool Guide…** (F1) opens a window with a search field and a grid of tool icons. Type
 a tool's name to narrow the icons, then click one to see its card: a short animated demonstration

@@ -247,8 +247,10 @@ private:
     double sectionLow_ = 0.0;
     double sectionHigh_ = 1.0;
     QLabel* modeLabel_ = nullptr;
-    /// The bottom bar's live redraw-rate readout.
+    /// The bottom bar's live redraw-rate readout. It returns to `— FPS`
+    /// after a moment without redraws, so it never looks frozen in View mode.
     QLabel* fpsLabel_ = nullptr;
+    QTimer* fpsIdleTimer_ = nullptr;
     /// The label a refusal is written into, at the left of the status bar where
     /// messages go.
     QLabel* alertLabel_ = nullptr;
