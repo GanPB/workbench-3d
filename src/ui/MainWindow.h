@@ -150,8 +150,11 @@ private:
     /// something; both are re-read whenever the selection or the model changes.
     void updateEditActions();
     void updateMeasurementPreview();
-    void showAutoSaveToast(const QString& fileName);
-    void layoutAutoSaveToast();
+    /// Shows the save confirmation over the canvas: the manual save and the
+    /// background auto-save share one toast, so a save is always acknowledged
+    /// the same way.
+    void showSaveToast(const QString& message);
+    void layoutSaveToast();
     /// Camera speed, display toggles and tool keys, saved with QSettings under
     /// the application's own organisation and name.
     void loadPreferences();
@@ -240,10 +243,10 @@ private:
     /// The label a refusal is written into, at the left of the status bar where
     /// messages go.
     QLabel* alertLabel_ = nullptr;
-    QFrame* autoSaveToast_ = nullptr;
-    QLabel* autoSaveToastIcon_ = nullptr;
-    QLabel* autoSaveToastText_ = nullptr;
-    QTimer* autoSaveToastTimer_ = nullptr;
+    QFrame* saveToast_ = nullptr;
+    QLabel* saveToastIcon_ = nullptr;
+    QLabel* saveToastText_ = nullptr;
+    QTimer* saveToastTimer_ = nullptr;
     /// Bumped for every refusal shown, so a timer for an older one cannot hide a
     /// newer message.
     int alertGeneration_ = 0;

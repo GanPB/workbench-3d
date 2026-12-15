@@ -600,8 +600,11 @@ the cursor off the line: a dimension line is previewed, parallel to what you mea
 by however far you move, with extension lines back to the two points. Click to place it. The
 dimension stays with the model, redraws its length in the project unit when the unit changes, is
 saved in the file, and can be picked with Select or removed with the Eraser without touching the
-geometry it measures. A click back on the measured line starts the next measurement instead;
-Escape after the second click keeps the guide and drops the pending dimension.
+geometry it measures. Under Select the dimension lights up as the pointer reaches it, and both the
+line and the boxed value are targets: click either to select it, Shift-click to add it, and press
+Delete to remove it. The value follows a shallow line and stays level on a steep one, so a vertical
+dimension reads left to right. A click back on the measured line starts the next measurement
+instead; Escape after the second click keeps the guide and drops the pending dimension.
 
 Without Ctrl the second click is the ordinary two-click measurement: it leaves the guide and the
 reading and nothing pending, so the next click starts a new measurement as it always did.
@@ -752,6 +755,11 @@ untouched.
 
 The title bar shows the file name and a `*` while the model has unsaved changes. New, Open and
 closing the window ask whether to save, discard, or cancel first.
+
+Every save is confirmed over the canvas: a small toast with the file name appears at the top right
+for a few seconds after Save or Save As, and the same toast says "Auto-saved" for a background
+write. The auto-save toast can be turned off in Preferences; the one for a manual save always shows,
+because the user asked for that write.
 
 A document that has unsaved changes is also written to its own file on a timer: **Preferences ->
 General -> Saving -> Auto-save the document** turns it on and off, and **Every** picks one, three,

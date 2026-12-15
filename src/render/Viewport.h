@@ -300,6 +300,10 @@ private:
     /// the display is scaled).
     wb::InferQuery inferQueryAt(const QPointF& position) const;
 
+    /// The dimension under the pointer while Select is armed, or -1. Drawn with
+    /// the hover cue so an annotation reads as a pickable target.
+    int hoveredDimension_ = -1;
+
     void hoverTool(const QPointF& position);
     /// Re-runs inference at the cursor after the camera changed, so the stored
     /// snap belongs to the current view rather than the previous zoom level.

@@ -12,6 +12,7 @@
 #include <QPainter>
 #include <QPainterPath>
 #include <QPixmap>
+#include <QPolygonF>
 #include <QWheelEvent>
 
 #include <algorithm>
@@ -245,6 +246,38 @@ bool parsePlainNumber(const QString& text, double* value)
 }
 
 constexpr double kDegreesToRadians = 0.01745329251994329577;
+
+/// How far a dimension's value may turn with its line before it is drawn
+/// level. A steep value rotated to follow the line reads bottom-to-top, which
+/// is slow to read on screen; keeping it level makes a vertical dimension as
+/// easy to read as a horizontal one.
+constexpr double kDimensionLabelMaxRotationDegrees = 55.0;
+
+double dimensionLabelAngle(const QPointF& a, const QPointF& b)
+{
+    double angle = std::atan2(b.y() - a.y(), b.x() - a.x()) * 180.0 / 3.14159265358979323846;
+    if (angle > 90.0 || angle < -90.0) angle += 180.0;
+    if (std::abs(angle) > kDimensionLabelMaxRotationDegrees) return 0.0;
+    return angle;
+}
+
+/// The four corners of the value's box in widget pixels: `box` centred on
+/// `midpoint` and turned by `angleDegrees`. The pick uses the same box the
+/// painter draws, so clicking the value hits the dimension it belongs to.
+QPolygonF dimensionLabelQuad(const QPointF& midpoint, double angleDegrees, const QRectF& box)
+{
+    const double radians = angleDegrees * 3.14159265358979323846 / 180.0;
+    const double c = std::cos(radians);
+    const double s = std::sin(radians);
+    const QPointF corners[4] = {box.topLeft(), box.topRight(), box.bottomRight(),
+                                box.bottomLeft()};
+    QPolygonF quad;
+    for (const QPointF& corner : corners) {
+        quad << midpoint +
+                    QPointF(corner.x() * c - corner.y() * s, corner.x() * s + corner.y() * c);
+    }
+    return quad;
+}
 
 }  // namespace
 
@@ -531,8 +564,7 @@ void Viewport::paintGL()
         const double screenLength = std::hypot(b.x() - a.x(), b.y() - a.y());
         if (screenLength < 14.0) return;
 
-        double angle = std::atan2(b.y() - a.y(), b.x() - a.x()) * 180.0 / 3.14159265358979323846;
-        if (angle > 90.0 || angle < -90.0) angle += 180.0;
+        const double angle = dimensionLabelAngle(a, b);
 
         const QString label = QString::fromStdString(wb::formatLength(distance, unit_));
         const QFontMetrics metrics(painter.font());
@@ -604,6 +636,8 @@ void Viewport::paintGL()
             const bool selected =
                 std::find(selectedDimensions.begin(), selectedDimensions.end(), index) !=
                 selectedDimensions.end();
+            const bool hovered =
+                tool_ == ToolKind::Select && index == hoveredDimension_ && !selected;
 
             QColor lineColour(76, 94, 118, 220);
             QColor borderColour(67, 91, 126, 210);
@@ -616,9 +650,14 @@ void Viewport::paintGL()
                 lineColour = QColor(37, 99, 235);
                 borderColour = QColor(37, 99, 235);
                 textColour = QColor(23, 63, 153);
+            } else if (hovered) {
+                lineColour = QColor(96, 143, 214);
+                borderColour = QColor(96, 143, 214);
+                textColour = QColor(39, 52, 73);
             }
 
-            painter.setPen(QPen(lineColour, selected || eraseMarked ? 1.9 : 1.1));
+            painter.setPen(
+                QPen(lineColour, selected || eraseMarked ? 1.9 : (hovered ? 1.5 : 1.1)));
             painter.setBrush(Qt::NoBrush);
             painter.drawLine(a, liftedA);
             painter.drawLine(b, liftedB);
@@ -1949,6 +1988,11 @@ void Viewport::hoverTool(const QPointF& position)
         wb::InferQuery local = query;
         local.allowAxis = false;
         hoverSnap_ = wb::infer(local);
+        // The drawn dimension lights up under the pointer, so an annotation
+        // reads as a pickable target the way a face or a guide does.
+        hoveredDimension_ = dimensionAt(position);
+    } else {
+        hoveredDimension_ = -1;
     }
     switch (tool_) {
         case ToolKind::Select: selectTool_.hover(query); break;
@@ -3575,8 +3619,31 @@ int Viewport::dimensionAt(const QPointF& position) const
     if (viewport.x <= 0.0 || viewport.y <= 0.0) return -1;
     const double scaleX = width() / viewport.x;
     const double scaleY = height() / viewport.y;
+
+    // The value is part of the annotation: clicking the number picks the
+    // dimension even where its box stands off the line, so the text the user
+    // reads is the target they would aim at.
+    const QFontMetrics metrics{font()};
+    for (int index = 0; index < static_cast<int>(document_.dimensions().size()); ++index) {
+        const wb::Dimension& dimension = document_.dimensions()[index];
+        glm::dvec2 first;
+        glm::dvec2 second;
+        if (!camera_.project(dimension.a + dimension.offset, first) ||
+            !camera_.project(dimension.b + dimension.offset, second))
+            continue;
+        const QPointF a(first.x * scaleX, first.y * scaleY);
+        const QPointF b(second.x * scaleX, second.y * scaleY);
+        if (std::hypot(b.x() - a.x(), b.y() - a.y()) < 14.0) continue;
+        const QString label =
+            QString::fromStdString(wb::formatLength(dimension.length(), unit_));
+        const QRectF box = metrics.boundingRect(label).adjusted(-5.0, -3.0, 5.0, 3.0);
+        const QPolygonF value =
+            dimensionLabelQuad((a + b) * 0.5, dimensionLabelAngle(a, b), box);
+        if (value.containsPoint(position, Qt::OddEvenFill)) return index;
+    }
+
     return wb::pickDimension(document_.dimensions(), camera_,
-                             glm::dvec2(position.x() / scaleX, position.y() / scaleY), 10.0);
+                             glm::dvec2(position.x() / scaleX, position.y() / scaleY), 12.0);
 }
 
 Viewport::DimensionGrip Viewport::dimensionGripAt(const QPointF& position) const

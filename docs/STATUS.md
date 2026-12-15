@@ -2,6 +2,67 @@
 
 Living handoff file. **Update this at the end of every work session.**
 
+## Session 317 — a save confirmation, level dimension values, and a dimension that lights up
+
+**Asked.** Notify the user when a project is saved; make dimension labels readable; and fix a
+report that a dimension made with the Tape Measure (Ctrl) could not be selected with the Select
+tool to delete it.
+
+**Save confirmation.** The auto-save toast is now the shell's one save toast (`saveToast`,
+`showSaveToast(message)`): `saveDocument` and `saveDocumentAs` show `Saved <file>` (5 s) and the
+background write still shows `Auto-saved <file>`, gated by the auto-save notification preference.
+The manual save no longer relies on the 3-second status-bar line alone.
+
+**Dimension labels.** `drawMeasurementLabel` no longer turns the value past 55°: a shallow line
+keeps the value along it, a steep line draws it level, so a vertical dimension reads left to
+right instead of bottom-to-top. The rotation rule and the box corners are shared helpers
+(`dimensionLabelAngle`, `dimensionLabelQuad`) in `Viewport.cpp`.
+
+**Picking dimensions.** `Viewport::dimensionAt` now tests the boxed value as a target before the
+three drawn segments (the same box the painter draws), and the line reach went from 10 to 12 px.
+Under Select the dimension under the pointer is tracked (`hoveredDimension_`) and drawn in the
+hover blue, so an annotation reads as pickable the way a face or a guide does.
+
+**Bug status.** The reported failure could not be reproduced on this tree: the headless checks
+pass with a Tape-Measure-created dimension clicked on its line (selected, Delete removes it, undo
+restores it). The value box and the hover cue are what changed; if the report persists, the next
+clue needed is whether it is the number or the line that was clicked, and whether the hover
+highlight appears.
+
+**Verified.** Full rebuild clean with no new warnings. `ui_test` gained the Tape Measure flow
+(Ctrl second click, lift, place) through the viewport's own mouse handling followed by a Select
+click on the line, Delete, undo, and a click on a vertical dimension's value drawn level beside
+the line; plus a manual save showing the `Saved <file>` toast. 11/11 ctest checks pass.
+
+**Where.** `src/ui/MainWindow.{h,cpp}`, `src/render/Viewport.{h,cpp}`, `tests/ui_test.cpp`,
+`docs/{USER_GUIDE,STATUS}.md`.
+
+## Session 316 — fresh README screenshots from a lamp model
+
+**Asked.** Delete the old screenshots in the repo, take new ones for the README, and build a lamp
+model to show.
+
+**What changed.** Removed the old `docs/images/0{1,2}.png` and their copies under `site/`
+(`tests/screenshots/joint-labels-linux.png` is a ctest golden, not an app screenshot, so it stayed).
+Built a wooden table lamp (walnut base, stem and holder, cream frustum shade, bulb) with the
+`Document` API and saved it as `projects/lamp.wb` (324 faces, 240 x 240 x 470 mm). New shots:
+`docs/images/01.png` (lamp on the grid, properties panel closed) and `docs/images/02.png` (lamp with
+a 470 mm dimension and the properties panel open), copied to `site/images/` and
+`site/workbench/images/`. README alt text updated to match.
+
+**How they were taken.** Two throwaway targets (`capture_shots`, `make_lamp`) under `build/`,
+removed again with the CMakeLists change reverted. The capture tool shows the real `MainWindow` in a
+`Qt::X11BypassWindowManagerHint` window at 1280 x 800 with a project loaded, because the desktop
+(Hyprland) tiles and overrides the size of ordinary windows, and the shoot reads the window back
+from the X server with ImageMagick `import`: `QWidget::grab()` leaves out what `paintGL` draws with
+`QPainter` (dimension lines and labels).
+
+**Verified.** Full rebuild clean after the temporary targets were removed. Both screenshots inspected
+rendered; `docs/images/0{1,2}.png` match their `site/` copies.
+
+**Where.** `README.md`, `docs/images/0{1,2}.png`, `site/images/0{1,2}.png`,
+`site/workbench/images/0{1,2}.png`, `projects/lamp.wb`, `docs/STATUS.md`.
+
 ## Session 315 — an Orbit tool for mice with no middle button
 
 **Asked.** Add an Orbit tool because a test machine's middle mouse button did not work and the

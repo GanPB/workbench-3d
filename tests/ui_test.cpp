@@ -12,6 +12,7 @@
 #include <QFile>
 #include <QFileInfo>
 #include <QFont>
+#include <QFontMetrics>
 #include <QImage>
 #include <QKeyEvent>
 #include <QLabel>
@@ -392,6 +393,85 @@ int main(int argc, char** argv)
         check(editor->isHidden(), "and the field closes");
     }
 
+    // A dimension made with the Tape Measure (Ctrl) is a hit target under the
+    // Select tool, so it can be picked and deleted like a label. The click goes
+    // through the viewport, where the pick happens — tools_test only calls
+    // SelectTool::selectDimension directly.
+    {
+        wb::Document& doc = viewport->document();
+        Camera& camera = viewport->camera();
+        camera.setViewport(800, 600);
+        camera.setTarget(wb::Vec3(0.5, 0.5, 0.0));
+        camera.setDistance(3.0);
+
+        glm::dvec2 startAt{0.0};
+        glm::dvec2 endAt{0.0};
+        glm::dvec2 liftAt{0.0};
+        check(camera.project(wb::Vec3(0.0, 0.0, 0.0), startAt) &&
+                  camera.project(wb::Vec3(1.0, 0.0, 0.0), endAt) &&
+                  camera.project(wb::Vec3(0.5, 1.0, 0.0), liftAt),
+              "the tape points project");
+
+        const auto tapeClick = [viewport](const QPointF& at, Qt::KeyboardModifiers modifiers) {
+            QMouseEvent press(QEvent::MouseButtonPress, at, at, Qt::LeftButton, Qt::LeftButton,
+                              modifiers);
+            QCoreApplication::sendEvent(viewport, &press);
+            QMouseEvent release(QEvent::MouseButtonRelease, at, at, Qt::LeftButton,
+                                Qt::NoButton, modifiers);
+            QCoreApplication::sendEvent(viewport, &release);
+        };
+
+        viewport->setTool(ToolKind::TapeMeasure);
+        tapeClick(QPointF(startAt.x, startAt.y), Qt::NoModifier);
+        tapeClick(QPointF(endAt.x, endAt.y), Qt::ControlModifier);
+        QMouseEvent hoverLift(QEvent::MouseMove, QPointF(liftAt.x, liftAt.y),
+                              QPointF(liftAt.x, liftAt.y), Qt::NoButton, Qt::NoButton,
+                              Qt::NoModifier);
+        QCoreApplication::sendEvent(viewport, &hoverLift);
+        tapeClick(QPointF(liftAt.x, liftAt.y), Qt::NoModifier);
+        check(doc.dimensions().size() == 1, "the Ctrl tape click places a dimension");
+
+        if (!doc.dimensions().empty()) {
+            const int index = static_cast<int>(doc.dimensions().size()) - 1;
+            const wb::Dimension placed = doc.dimensions().back();
+            glm::dvec2 onLine{0.0};
+            check(camera.project(placed.a + placed.offset + (placed.b - placed.a) * 0.5, onLine),
+                  "the middle of the dimension line projects");
+
+            viewport->setTool(ToolKind::Select);
+            clickAt(QPointF(onLine.x, onLine.y));
+            check(doc.selection().dimensions.size() == 1 &&
+                      doc.selection().dimensions.front() == index,
+                  "clicking the dimension selects it");
+            check(viewport->deleteSelection(), "Delete removes the selected dimension");
+            check(doc.dimensions().empty(), "the dimension is gone");
+            check(viewport->undo(), "the delete is one undo step");
+            check(doc.dimensions().size() == 1, "undo brings the dimension back");
+
+            // The value drawn beside the line is a target as well: a click on
+            // the box the number sits in picks the dimension, not the face
+            // underneath, which is where a user aims when they want to delete it.
+            // A vertical dimension's value is drawn level, so its box reaches
+            // sideways past the line's own pick reach; the click lands there.
+            clickAt(QPointF(4.0, 4.0));
+            check(doc.addDimension(wb::Vec3(0.5, 0.5, 0.0), wb::Vec3(0.5, 0.5, 0.5),
+                                   wb::Vec3(0.25, 0.0, 0.0)),
+                  "the value test has a vertical dimension");
+            const int vertical = static_cast<int>(doc.dimensions().size()) - 1;
+            const wb::Dimension& tall = doc.dimensions().back();
+            const wb::Vec3 tallMiddle = tall.a + tall.offset + (tall.b - tall.a) * 0.5;
+            glm::dvec2 tallAt{0.0};
+            check(camera.project(tallMiddle, tallAt), "the vertical value's midpoint projects");
+            const QFontMetrics valueMetrics(viewport->font());
+            const int valueText = valueMetrics.boundingRect(
+                QString::fromStdString(wb::formatLength(tall.length(), viewport->unit()))).width();
+            clickAt(QPointF(tallAt.x + valueText * 0.5 - 2.0, tallAt.y));
+            check(doc.selection().dimensions.size() == 1 &&
+                      doc.selection().dimensions.front() == vertical,
+                  "clicking the value beside a vertical dimension selects it");
+        }
+    }
+
     // A rectangle is usually drawn with a press, a drag and a release, the same
     // gesture the circle and polygon take. Only the second press used to commit,
     // so dragging left the preview on screen and no face at all.
@@ -455,6 +535,21 @@ int main(int argc, char** argv)
     check(wb::loadDocumentFile(previous, backup.toStdString(), &reloadError),
           "the copy beside the document can be read back");
     check(previous.texts().empty(), "the copy is the document as it was before the write");
+
+    // A manual save confirms itself over the canvas: the same toast as the
+    // background write, reading "Saved <file>" rather than "Auto-saved".
+    {
+        check(QMetaObject::invokeMethod(&window, "saveDocument"), "the manual save runs");
+        auto* toast = window.findChild<QFrame*>(QStringLiteral("saveToast"));
+        auto* toastText = window.findChild<QLabel*>(QStringLiteral("saveToastText"));
+        check(toast != nullptr && toastText != nullptr, "the window has its save toast");
+        if (toast && toastText) {
+            check(!toast->isHidden(), "saving shows the confirmation toast");
+            check(toastText->text() ==
+                      QStringLiteral("Saved %1").arg(QFileInfo(path).fileName()),
+                  "the toast names the file that was saved");
+        }
+    }
 
     // Auto-save can be switched off, and an off switch must not leave an interval
     // to choose on the page: the row goes with it.

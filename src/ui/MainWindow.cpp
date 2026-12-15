@@ -530,16 +530,16 @@ MainWindow::MainWindow(QWidget* parent)
     statusBar()->addWidget(alertLabel_, 0);
 
     viewport_ = new Viewport;
-    autoSaveToast_ = new QFrame(viewport_);
-    autoSaveToast_->setObjectName(QStringLiteral("autoSaveToast"));
-    autoSaveToast_->setAttribute(Qt::WA_StyledBackground, true);
-    autoSaveToast_->setAttribute(Qt::WA_TransparentForMouseEvents, true);
-    autoSaveToast_->setStyleSheet(QStringLiteral(
-        "QFrame#autoSaveToast { background: #eaf6ee; border: 1px solid #9bc9a7;"
+    saveToast_ = new QFrame(viewport_);
+    saveToast_->setObjectName(QStringLiteral("saveToast"));
+    saveToast_->setAttribute(Qt::WA_StyledBackground, true);
+    saveToast_->setAttribute(Qt::WA_TransparentForMouseEvents, true);
+    saveToast_->setStyleSheet(QStringLiteral(
+        "QFrame#saveToast { background: #eaf6ee; border: 1px solid #9bc9a7;"
         " border-radius: 8px; }"
         "QLabel { color: #267344; font-weight: 600; background: transparent; border: none; }"));
-    autoSaveToastIcon_ = new QLabel(autoSaveToast_);
-    autoSaveToastIcon_->setFixedSize(20, 20);
+    saveToastIcon_ = new QLabel(saveToast_);
+    saveToastIcon_->setFixedSize(20, 20);
     QPixmap saveCheckPixmap(40, 40);
     saveCheckPixmap.setDevicePixelRatio(2.0);
     saveCheckPixmap.fill(Qt::transparent);
@@ -551,19 +551,19 @@ MainWindow::MainWindow(QWidget* parent)
         painter.setBrush(Qt::NoBrush);
         painter.drawPath(wb::lucidePath(wb::LucideGlyph::SaveCheck));
     }
-    autoSaveToastIcon_->setPixmap(saveCheckPixmap);
-    autoSaveToastText_ = new QLabel(autoSaveToast_);
-    autoSaveToastText_->setObjectName(QStringLiteral("autoSaveToastText"));
-    autoSaveToastText_->setMaximumWidth(360);
-    auto* toastLayout = new QHBoxLayout(autoSaveToast_);
+    saveToastIcon_->setPixmap(saveCheckPixmap);
+    saveToastText_ = new QLabel(saveToast_);
+    saveToastText_->setObjectName(QStringLiteral("saveToastText"));
+    saveToastText_->setMaximumWidth(360);
+    auto* toastLayout = new QHBoxLayout(saveToast_);
     toastLayout->setContentsMargins(10, 6, 12, 6);
     toastLayout->setSpacing(7);
-    toastLayout->addWidget(autoSaveToastIcon_);
-    toastLayout->addWidget(autoSaveToastText_);
-    autoSaveToast_->hide();
-    autoSaveToastTimer_ = new QTimer(this);
-    autoSaveToastTimer_->setSingleShot(true);
-    connect(autoSaveToastTimer_, &QTimer::timeout, autoSaveToast_, &QWidget::hide);
+    toastLayout->addWidget(saveToastIcon_);
+    toastLayout->addWidget(saveToastText_);
+    saveToast_->hide();
+    saveToastTimer_ = new QTimer(this);
+    saveToastTimer_->setSingleShot(true);
+    connect(saveToastTimer_, &QTimer::timeout, saveToast_, &QWidget::hide);
 
     createActions();
     createMenus();
@@ -1056,7 +1056,7 @@ void MainWindow::autoSave()
     noteRecentProject(currentPath_);
     capturePreview();
     if (autoSaveNotificationEnabled_)
-        showAutoSaveToast(QFileInfo(currentPath_).fileName());
+        showSaveToast(tr("Auto-saved %1").arg(QFileInfo(currentPath_).fileName()));
 }
 
 void MainWindow::keepPreviousVersion(const QString& path)
@@ -1377,8 +1377,8 @@ void MainWindow::editPreferences()
     autoSaveNotificationEnabled_ = chosen.autoSaveNotification;
     applyAutoSaveInterval();
     if (!autoSaveNotificationEnabled_) {
-        autoSaveToastTimer_->stop();
-        autoSaveToast_->hide();
+        saveToastTimer_->stop();
+        saveToast_->hide();
     }
     applyToolShortcuts(chosen.shortcuts);
 
@@ -1416,7 +1416,7 @@ void MainWindow::showEvent(QShowEvent* event)
     QTimer::singleShot(0, this, [this] {
         layoutToolPalette();
         layoutSidePanels();
-        layoutAutoSaveToast();
+        layoutSaveToast();
     });
 
     // The canvas starts with the keyboard. The tool keys and the measurements
@@ -1697,32 +1697,32 @@ bool MainWindow::eventFilter(QObject* watched, QEvent* event)
     if (watched == viewport_ && event->type() == QEvent::Resize) {
         layoutToolPalette();
         layoutSidePanels();
-        layoutAutoSaveToast();
+        layoutSaveToast();
     }
     return QMainWindow::eventFilter(watched, event);
 }
 
-void MainWindow::showAutoSaveToast(const QString& fileName)
+void MainWindow::showSaveToast(const QString& message)
 {
-    if (!autoSaveToast_ || !autoSaveToastText_) return;
-    autoSaveToastText_->setText(tr("Auto-saved %1").arg(fileName));
-    autoSaveToast_->adjustSize();
-    layoutAutoSaveToast();
-    autoSaveToast_->show();
-    autoSaveToast_->raise();
-    autoSaveToastTimer_->start(5000);
+    if (!saveToast_ || !saveToastText_) return;
+    saveToastText_->setText(message);
+    saveToast_->adjustSize();
+    layoutSaveToast();
+    saveToast_->show();
+    saveToast_->raise();
+    saveToastTimer_->start(5000);
 }
 
-void MainWindow::layoutAutoSaveToast()
+void MainWindow::layoutSaveToast()
 {
-    if (!viewport_ || !autoSaveToast_ || viewport_->width() <= 0) return;
-    autoSaveToast_->setMinimumWidth(0);
-    autoSaveToast_->setMaximumWidth(380);
-    autoSaveToast_->adjustSize();
+    if (!viewport_ || !saveToast_ || viewport_->width() <= 0) return;
+    saveToast_->setMinimumWidth(0);
+    saveToast_->setMaximumWidth(380);
+    saveToast_->adjustSize();
     const int margin = 16;
     const int maxWidth = std::max(0, viewport_->width() - margin * 2);
-    if (autoSaveToast_->width() > maxWidth) autoSaveToast_->setFixedWidth(maxWidth);
-    autoSaveToast_->move(std::max(margin, viewport_->width() - autoSaveToast_->width() - margin),
+    if (saveToast_->width() > maxWidth) saveToast_->setFixedWidth(maxWidth);
+    saveToast_->move(std::max(margin, viewport_->width() - saveToast_->width() - margin),
                          margin);
 }
 
@@ -2379,7 +2379,7 @@ bool MainWindow::saveDocument()
     updateWindowTitle();
     noteRecentProject(currentPath_);
     capturePreview();
-    showStatusMessage(tr("Saved %1").arg(QFileInfo(currentPath_).fileName()), 3000);
+    showSaveToast(tr("Saved %1").arg(QFileInfo(currentPath_).fileName()));
     return true;
 }
 
@@ -2406,7 +2406,7 @@ bool MainWindow::saveDocumentAs()
     updateWindowTitle();
     noteRecentProject(currentPath_);
     capturePreview();
-    showStatusMessage(tr("Saved %1").arg(QFileInfo(path).fileName()), 3000);
+    showSaveToast(tr("Saved %1").arg(QFileInfo(path).fileName()));
     return true;
 }
 
