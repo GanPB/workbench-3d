@@ -37,6 +37,9 @@ the line; plus a manual save showing the `Saved <file>` toast. 11/11 ctest check
 **Where.** `src/ui/MainWindow.{h,cpp}`, `src/render/Viewport.{h,cpp}`, `tests/ui_test.cpp`,
 `docs/{USER_GUIDE,STATUS}.md`.
 
+**Follow-up.** `docs/images/02.png` (and its `site/` copies) was re-shot with the level value, so
+the README measurement shot no longer shows the old vertical label.
+
 ## Session 316 — fresh README screenshots from a lamp model
 
 **Asked.** Delete the old screenshots in the repo, take new ones for the README, and build a lamp
