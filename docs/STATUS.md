@@ -2,6 +2,28 @@
 
 Living handoff file. **Update this at the end of every work session.**
 
+## Session 328 — fast box selection on the detailed house
+
+**Reported.** Select still felt laggy in `projects/house_detailed.wb` on the Release build.
+
+**Measured.** Hovering was fine (about 1.0 ms per move: `infer` 0.94 ms, `SelectTool::hover`
+0.08 ms), but `SelectTool::boxSelect` took about 3.25 s per drag step on the 5,434-face model.
+`perf` showed 93% in `Mesh::faceIndexById`, called from `Document::groupFacesForFace` once per
+hit face while expanding group members, each call rescanning the whole mesh. The edge expansion
+and additive selection merges also used linear `std::find` loops over large vectors.
+
+**What changed.** `SelectTool::boxSelect` now builds a face-id lookup and each face's group or
+component membership once, uses flag arrays instead of linear duplicate searches, expands group
+edges in one pass over the half-edges, and projects the vertices once for both the face and edge
+passes. `polygonMeetsBox` rejects faces by screen bounds and takes faces with a corner inside the
+box before any clipping.
+
+**Verified (Release).** On `house_detailed.wb`, box selection over a quarter of the screen went
+from about 3,250 ms to about 6.2 ms per drag step; hover stayed at about 1.0 ms. `tools_test`
+passes; `tools_test` and the new `workbench` Release binary built clean; `git diff --check` clean.
+
+**Where.** `src/tools/tools.cpp`, `docs/STATUS.md`.
+
 ## Session 327 — Tool Guide search and icon grid
 
 **Asked.** Add a search bar to the Tool Guide and replace the scrolling list with a minimal grid of
