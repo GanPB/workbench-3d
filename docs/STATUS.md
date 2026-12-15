@@ -2,6 +2,51 @@
 
 Living handoff file. **Update this at the end of every work session.**
 
+## Session 334 — three new houses with front yards
+
+**Asked.** Model more complex things to test the app further: three houses with their respective
+front yards, now that the renderer runs smoothly.
+
+**What was made.** Three new `.wb` projects under `projects/`, each a complete lot from street and
+sidewalk through a detailed front yard to a house, built with a throwaway Python generator that
+wrote the format-14 text directly; the generator and a temporary C++ validator were removed
+afterwards. Every solid is convex, faces are outward-wound, and each solid has its own vertices so
+touching parts do not weld.
+
+- `projects/house_modern.wb` — 2,090 faces, 2,334 vertices, 20 groups, 1 component. A two-storey
+  white block with a timber-slat screen, strip windows and a rooftop railing, next to a
+  single-storey brick wing and concrete carport; front yard has floating concrete path slabs,
+  concrete planters with shrubs, a rectangular pool, horizontal slat fences, three trees, a
+  mailbox, a jointed driveway, and a blue car as a `Car` component.
+- `projects/house_craftsman.wb` — 3,001 faces, 3,090 vertices, 18 groups, 1 component. Cream
+  single-storey house with two-slope gable roofs (main, attached garage and gabled porch),
+  shuttered windows, an attic window, panelled front door, brick chimney and wood garage door;
+  yard has a white picket fence with gate posts, brick walkway, flower beds with dozens of
+  blooms, a big shade tree, a second smaller tree, shrubs, lamp post, mailbox, concrete driveway
+  and a red `Car` component.
+- `projects/house_mediterranean.wb` — 2,750 faces, 2,973 vertices, 21 groups. Cream stucco villa
+  with a terracotta hip roof and ridge tiles, a taller front corner tower with pyramid roof,
+  balcony and iron rail, shuttered windows, an arched fanlight and stone arch ring over a
+  panelled double door, stucco chimney; courtyard has a checker-tile walkway, an octagonal
+  fountain with pedestal and bowl, a stucco boundary wall with pillars, iron gate leaves and
+  lanterns, four cypresses, two olive trees, terracotta pots, lavender rows, and a timber pergola
+  over a concrete patio with table and two chairs.
+
+Each file also carries three dimensions (lot frontage, house width, house height), two text
+labels (house name and `Front Yard`), street/sidewalk, and at least one extra annotation
+(`house_modern` has a point marker, `house_craftsman` a dotted gate guide).
+
+**Verified.** All three load through `loadDocumentFile` and pass `Mesh::validate` (checked with
+a throwaway validator linked against the release objects: 20/18/21 groups, 1/1/0 components,
+2 texts, 3 dimensions). Opened each in the Release `workbench` on the live X display and inspected
+screenshots; renderer showed roofs, finishes, windows, yards and labels as intended. The first
+Craftsman pass showed the gable roof's closed end cap hiding the cream gable wall and attic
+window, so the roof was rebuilt as two slope slabs and re-verified. No application source changed;
+working tree has the three new project files and this entry only.
+
+**Where.** `projects/house_modern.wb`, `projects/house_craftsman.wb`,
+`projects/house_mediterranean.wb`, `docs/STATUS.md`.
+
 ## Session 333 — early depth rejection restored for finished faces
 
 **Asked.** Deep-check whether the app's rendering performance can realistically be improved
