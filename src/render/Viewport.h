@@ -97,9 +97,10 @@ public:
     void cancelTool();
 
     /// Camera tools from the View menu. Position Camera arms one click that
-    /// stands the eye on the picked point and keeps the orbit target; Look
-    /// Around arms one drag that turns the view with the eye fixed. Both are
-    /// one-shot and end on release, so the drawing tool is ready again.
+    /// stands the eye on the picked point and keeps the orbit target; it is
+    /// one-shot and ends on that click. Look Around turns the view with the eye
+    /// fixed and stays armed between drags, like Orbit below, until Escape, the
+    /// right button, another view mode or a tool change.
     void beginPositionCamera();
     void beginLookAround();
     /// Orbit: a persistent view mode for a mouse or trackpad with no usable
@@ -455,9 +456,9 @@ private:
     wb::Vec3 scaleHandlePosition_{0.0};
 
     /// View-menu camera modes. A placement is waiting for its click; a look
-    /// around is waiting for its drag, and `turningCamera_` says the button is
-    /// down. All three are one-shot and cleared by Escape, a tool change or a
-    /// drawing press.
+    /// around stays armed between drags, and `turningCamera_` says the left
+    /// button is down. Position Camera is one-shot; all are cleared by Escape,
+    /// a tool change or a drawing press.
     bool positioningCamera_ = false;
     bool lookingAround_ = false;
     bool turningCamera_ = false;

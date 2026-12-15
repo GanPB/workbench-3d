@@ -122,10 +122,10 @@ int main(int argc, char** argv)
             if (action->icon().isNull()) everyCommandHasAnIcon = false;
         }
         // Save, Save As, Undo, Redo, Zoom Extents, Position Camera, Look Around,
-        // Orbit and Walk are commands; Joint and Paint share the bar as tools;
-        // the other sixteen tools float over the canvas.
-        check(commands == 9 + 2, "the bar holds its commands, Joint and Paint");
-        check(tools == 6, "the camera modes and Joint/Paint are the checkable entries");
+        // Orbit and Walk are commands; View, Joint and Paint share the bar as
+        // tools; the other sixteen tools float over the canvas.
+        check(commands == 9 + 3, "the bar holds its commands, View, Joint and Paint");
+        check(tools == 7, "the camera modes and View/Joint/Paint are the checkable entries");
         check(everyCommandHasAnIcon, "every entry on the bar has an icon");
     }
     QWidget* palette = window.findChild<QWidget*>(QStringLiteral("toolPalette"));
@@ -157,6 +157,38 @@ int main(int argc, char** argv)
         check(!morePalette->isHidden(), "the down arrow opens the neighboring tool list");
         moreTools->click();
         check(morePalette->isHidden(), "the down arrow closes the neighboring tool list");
+    }
+
+    // The window opens in View mode: no tool is running and the command bar says
+    // so. Choosing Select leaves it, and choosing View goes back to the no-tool
+    // state where the pointer does not pick or hover geometry.
+    {
+        QAction* viewAction = nullptr;
+        QAction* selectAction = nullptr;
+        if (bar) {
+            for (QAction* action : bar->actions())
+                if (action->text() == QStringLiteral("View")) viewAction = action;
+        }
+        for (QToolButton* button : palette ? palette->findChildren<QToolButton*>()
+                                           : QList<QToolButton*>{}) {
+            QAction* action = button->defaultAction();
+            if (action && action->text() == QStringLiteral("Select")) selectAction = action;
+        }
+        check(viewAction != nullptr && bar && bar->actions().contains(viewAction),
+              "the command bar offers View");
+        check(selectAction != nullptr, "the palette offers Select");
+        check(window.viewport()->tool() == ToolKind::None && viewAction &&
+                  viewAction->isChecked() && !selectAction->isChecked(),
+              "the window opens in View mode with View checked");
+        if (viewAction && selectAction) {
+            selectAction->trigger();
+            check(window.viewport()->tool() == ToolKind::Select && selectAction->isChecked(),
+                  "choosing Select leaves View mode");
+            viewAction->trigger();
+            check(window.viewport()->tool() == ToolKind::None && viewAction->isChecked() &&
+                      !selectAction->isChecked(),
+                  "choosing View returns to the no-tool mode");
+        }
     }
 
     // Opening a document is the path the crash was first reported against.
@@ -1551,12 +1583,13 @@ int main(int argc, char** argv)
     }
 
     // The command bar's camera tools are view modes. Position Camera waits for
-    // one click and ends there; Look Around turns with the eye fixed for one
-    // drag and ends on release; Orbit keeps orbiting between drags until it is
-    // left. Escape must leave any of them without touching the camera, and
-    // none may leave a half-finished action in the drawing tool.
+    // one click and ends there; Look Around turns with the eye fixed and stays
+    // armed between drags; Orbit keeps orbiting between drags; Walk stays armed
+    // between drags. Escape must leave any of them without touching the camera,
+    // and none may leave a half-finished action in the drawing tool.
     {
         Viewport* canvas = window.viewport();
+        canvas->setTool(ToolKind::None);
         canvas->camera().setViewport(800, 600);
         canvas->camera().reset();
         canvas->camera().setTarget(glm::dvec3(0.0));
@@ -1668,8 +1701,16 @@ int main(int argc, char** argv)
             QMouseEvent release(QEvent::MouseButtonRelease, to, to, Qt::LeftButton,
                                 Qt::NoButton, Qt::NoModifier);
             QCoreApplication::sendEvent(canvas, &release);
-            check(!canvas->lookingAround(), "releasing the drag ends Look Around");
+            check(canvas->lookingAround(), "releasing leaves Look Around armed for the next drag");
+            check(look->isChecked(), "the Look Around button stays pressed between drags");
+
+            const glm::dvec3 after = canvas->camera().eye();
+            QKeyEvent escape(QEvent::KeyPress, Qt::Key_Escape, Qt::NoModifier);
+            QCoreApplication::sendEvent(canvas, &escape);
+            check(!canvas->lookingAround(), "Escape leaves Look Around");
             check(!look->isChecked(), "the Look Around button comes back up");
+            check(glm::distance(canvas->camera().eye(), after) < 1e-12,
+                  "leaving Look Around does not move the camera");
         }
 
         if (orbit) {

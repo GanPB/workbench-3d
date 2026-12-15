@@ -136,6 +136,10 @@ private:
     glm::dvec3 forward() const;
     glm::dvec3 right() const;
     glm::dvec3 up() const;
+    /// Recomputes the orbit basis once per yaw/pitch change. Picking projects
+    /// every vertex and edge, so recomputing sin/cos per point dominated a
+    /// hover on a large model.
+    void updateBasis() const;
     /// Intersection of the cursor ray with the plane through the target,
     /// perpendicular to the view direction.
     glm::dvec3 viewPlanePoint(const glm::dvec2& cursorPixels) const;
@@ -160,4 +164,9 @@ private:
     bool invertOrbit_ = false;
     bool invertPan_ = false;
     bool invertZoom_ = false;
+
+    mutable bool basisValid_ = false;
+    mutable glm::dvec3 basisOffset_{0.0};
+    mutable glm::dvec3 basisRight_{1.0, 0.0, 0.0};
+    mutable glm::dvec3 basisUp_{0.0, 0.0, 1.0};
 };

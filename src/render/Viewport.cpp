@@ -2529,8 +2529,8 @@ void Viewport::emitToolStatus()
     }
 
     if (tool_ == ToolKind::None) {
-        emit toolStatusChanged(tr("Middle-drag to orbit  ·  Shift+middle-drag to pan  ·  "
-                                  "Wheel to zoom"),
+        emit toolStatusChanged(tr("View mode: middle-drag to orbit  ·  Shift+middle-drag to pan  ·  "
+                                  "Wheel to zoom  ·  pick a tool to edit"),
                                false);
         return;
     }
@@ -2565,7 +2565,7 @@ void Viewport::emitToolStatus()
                      ? tr("Position Camera: pick a point away from the view centre")
                      : tr("Position Camera: click where the camera should stand  ·  Esc cancels");
     } else if (lookingAround_ || turningCamera_) {
-        status = tr("Look Around: drag to turn the view  ·  Esc cancels");
+        status = tr("Look Around: drag to turn the view  ·  Esc ends");
     } else if (orbitTool_ || orbitDrag_) {
         status = tr("Orbit: drag to turn the view around its centre  ·  Esc ends");
     } else if (walking_ || walkingDrag_) {
@@ -3056,8 +3056,8 @@ void Viewport::mousePressEvent(QMouseEvent* event)
     }
 
     // The command bar's camera modes take the left button before any drawing
-    // tool. Position Camera is one click; Look Around starts a turn that lasts
-    // until the button comes back up.
+    // tool. Position Camera is one click; Look Around starts a turn and stays
+    // armed between drags.
     if (positioningCamera_) {
         if (event->button() == Qt::LeftButton) {
             wb::InferQuery query = inferQueryAt(event->position());
@@ -3465,17 +3465,14 @@ void Viewport::mouseReleaseEvent(QMouseEvent* event)
     }
 
     if (event->button() == Qt::LeftButton && turningCamera_) {
-        // Look Around is one drag: releasing ends the mode and hands the
-        // keyboard and the cursor back to whatever tool was running.
+        // The drag is over but Look Around stays armed for the next one, like
+        // Orbit and Walk.
         turningCamera_ = false;
-        lookingAround_ = false;
-        hoverSnap_ = wb::SnapHit{};
         applyToolCursor();
         refreshHoverAtCursor();
         updateOverlay();
         emit viewChanged();
         emitToolStatus();
-        emit cameraModeChanged();
         update();
         event->accept();
         return;
@@ -4383,6 +4380,14 @@ void Viewport::keyPressEvent(QKeyEvent* event)
     }
 
     if (event->key() == Qt::Key_Escape) {
+        // A camera mode takes the canvas before any drawing tool, including in
+        // View mode where no tool is running; Escape leaves it first.
+        if (positioningCamera_ || lookingAround_ || turningCamera_ || orbitTool_ ||
+            orbitDrag_ || walking_ || walkingDrag_) {
+            cancelCameraTool();
+            event->accept();
+            return;
+        }
         // Escape unwinds one layer at a time: the half-finished action first,
         // then the open component, then the selection. A line in progress inside
         // a component is abandoned on its own; leaving the component takes

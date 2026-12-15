@@ -75,6 +75,11 @@ struct ToolEntry {
 };
 
 const ToolEntry kTools[] = {
+    // View mode: the state the program opens in. It runs no tool, so the pointer
+    // never picks or hovers geometry; a click does nothing and the camera stays
+    // available. Selecting any other tool leaves it, and V or the command-bar
+    // button comes back.
+    {"View", "", true, ToolKind::None, "V"},
     {"Select", "", true, ToolKind::Select, "Space"},
     {"Eraser", "", true, ToolKind::Eraser, "E"},
     {"Line", "", true, ToolKind::Line, "L"},
@@ -167,8 +172,8 @@ QIcon toolIcon(ToolKind kind)
     bool paintBucket = false;
     switch (kind) {
         case ToolKind::Select:
-        case ToolKind::None:
             break;
+        case ToolKind::None: glyph = wb::LucideGlyph::Hand; break;
         case ToolKind::Eraser: glyph = wb::LucideGlyph::Eraser; break;
         case ToolKind::Paint: paintBucket = true; break;
         case ToolKind::Line: glyph = wb::LucideGlyph::Slash; break;
@@ -705,11 +710,11 @@ void MainWindow::createActions()
     resetViewAct_->setShortcut(QKeySequence(tr("Ctrl+0")));
     connect(resetViewAct_, &QAction::triggered, this, &MainWindow::resetView);
 
-    // The two navigation tools are view modes, not drawing tools: each is a
-    // one-shot gesture from the command bar and leaves the active tool in place.
-    // Each is a mode toggle: the button stays pressed while the mode is armed,
-    // and pressing it again puts the mode away. The viewport unchecks them when
-    // a click, a release, Escape or a tool change ends the mode.
+    // Navigation modes are not drawing tools: each leaves the active tool in
+    // place and is a toggle whose button stays pressed while the mode is armed.
+    // Position Camera is one shot; Look Around, Orbit and Walk stay armed
+    // between drags. Pressing the button again, Escape, a right-click or a tool
+    // change ends the mode and the viewport unchecks the button.
     positionCameraAct_ = new QAction(tr("Position Camera"), this);
     positionCameraAct_->setObjectName(QStringLiteral("positionCameraAction"));
     positionCameraAct_->setCheckable(true);
@@ -1461,12 +1466,13 @@ void MainWindow::createMainToolBar()
 
 void MainWindow::createToolActions()
 {
-    // Joint and Paint stay beside the document commands; the everyday tools
-    // remain on the floating palette over the canvas.
+    // View sits with the camera modes on the command bar; Joint and Paint stay
+    // beside the document commands; the everyday tools remain on the floating
+    // palette over the canvas.
     QToolBar* bar = mainToolBar_;
     if (!bar) return;
 
-    bar->addSeparator();
+    QAction* toolSeparator = bar->addSeparator();
     auto* toolGroup = new QActionGroup(this);
     toolGroup->setExclusive(true);
 
@@ -1503,8 +1509,11 @@ void MainWindow::createToolActions()
                                    .arg(QCoreApplication::translate("MainWindow", entry.name),
                                         QCoreApplication::translate("MainWindow", entry.milestone)));
         }
-        if (kind == ToolKind::Joint || kind == ToolKind::Paint) {
-            bar->addAction(action);
+        if (kind == ToolKind::None || kind == ToolKind::Joint || kind == ToolKind::Paint) {
+            if (kind == ToolKind::None)
+                bar->insertAction(toolSeparator, action);
+            else
+                bar->addAction(action);
             if (auto* button = qobject_cast<QToolButton*>(bar->widgetForAction(action))) {
                 button->setFocusPolicy(Qt::NoFocus);
                 button->setCursor(Qt::PointingHandCursor);
@@ -1563,9 +1572,10 @@ void MainWindow::createToolActions()
     });
     paletteLayout_->addWidget(moreToolsButton_, paletteToolIndex + 1, 0, Qt::AlignCenter);
     moreToolsLayout_->addStretch(1);
-    if (QAction* select = toolActions_.value(QStringLiteral("Select"), nullptr))
-        select->setChecked(true);
-    updateActivePaletteTool(ToolKind::Select);
+    // The window opens in View mode, not with Select checked over a viewport
+    // that has no tool running; the command bar and the viewport must agree.
+    syncToolPaletteWithCameraMode();
+    updateActivePaletteTool(ToolKind::None);
     layoutToolPalette();
 }
 

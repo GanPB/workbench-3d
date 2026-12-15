@@ -55,10 +55,10 @@ window and opens that project directly.
 | Pan | Shift + middle-drag |
 | Zoom | Mouse wheel; zooms toward the face or ground under the cursor |
 | Fine zoom | Shift + wheel (quarter steps, for millimetre work) |
-| Frame a face | Double-click it (Select tool or no tool) |
+| Frame a face | Double-click it (View or Select tool) |
 | Perspective/parallel | View menu |
 | Position Camera | Command bar's camera button (Ctrl+Shift+C), then click a point |
-| Look Around | Command bar's eye button (Ctrl+Shift+L), then drag |
+| Look Around | Command bar's eye button (Ctrl+Shift+L), then drag; stays armed between drags until Esc, right-click or another tool |
 | Orbit tool | Command bar's orbit button (Ctrl+Shift+O), then left-drag; stays armed until Esc, right-click or another tool (for mice without a usable middle button) |
 | Walk | Command bar's walking button (Ctrl+Shift+W), then drag; Ctrl runs, Shift changes height, Alt ignores collision |
 | Frame model | View -> Zoom Extents |
@@ -86,9 +86,9 @@ mode is armed; pressing the same button again puts the mode away. While a camera
 tool palette shows no drawing tool selected and the permanent status readout names the mode, so it
 is clear that the next drag walks or turns rather than drawing. Leaving the mode restores the tool
 that was selected. The tools themselves are untouched: the active drawing tool is still the one
-that resumes when the mode ends. **Position Camera** and **Look
-Around** are one-shot: they last for the click or the drag they were chosen for, then the drawing
-tool is ready again. **Walk** stays armed between drags so it can be used for a whole tour. None of
+that resumes when the mode ends. **Position Camera** is one-shot: it lasts for the click it was
+chosen for, then the drawing tool is ready again. **Look Around**, **Orbit** and **Walk** stay
+armed between drags so they can be used for a whole tour or series of turns. None of
 them changes the document, the selection or the active tool, and none is an undo step, because a
 camera move never is. Escape or a right-click leaves any of them without moving the camera.
 
@@ -102,8 +102,9 @@ the point; the status line asks for another point instead.
 **Look Around** (the eye button, Ctrl+Shift+L) turns the view from where the eye already is: the eye
 stays fixed and the direction swings, while the distance to the orbit centre — and with it the view
 height — is unchanged. The drag uses the same rate as orbit and follows the **Camera -> Direction**
-inversion setting. Releasing the button ends the mode. This is the tool for looking around from a
-placed camera; it does not move the camera through the model.
+inversion setting. Releasing the button leaves the mode armed for the next drag; press the button
+again, press Escape or right-click to leave it. This is the tool for looking around from a placed
+camera; it does not move the camera through the model.
 
 **Walk** (the walking button, Ctrl+Shift+W) moves the eye through the model at the height it starts
 with above the surface under it. Drag up to walk forward, down to walk back, and left or right to
@@ -191,8 +192,8 @@ with the system while it is open.
 ## The command bar
 
 Directly under the menu bar sits a row of icons for the commands used most often: Save and Save
-As, then Undo and Redo, then Zoom Extents, then Position Camera, Look Around and Walk, and finally
-Joint and Paint. New and Open are left to the File menu. The icons are from
+As, then Undo and Redo, then Zoom Extents, then Position Camera, Look Around, Orbit, Walk and
+View, and finally Joint and Paint. New and Open are left to the File menu. The icons are from
 [Lucide](https://lucide.dev) and are drawn by the program itself, so there are no image files to go
 missing. Commands that also have a menu entry carry the same action, shortcut, tooltip and enabled
 state there; the camera and Joint/Paint entries live only on the bar. Undo and Redo are greyed out
@@ -229,6 +230,12 @@ tool to see its shortcut. The following shortcuts also select tools:
 | Text | X | Place a screen-facing text label |
 | Paint | B | Fill faces with the material chosen in the Materials panel |
 
+**View** (V) is on the command bar beside the camera modes and has a hand icon. It is the view-only
+mode the program opens in: clicking, hovering and dragging a box do not select, draw or pick
+geometry, while orbit, pan, zoom and the view commands keep working. Choose any other tool to start
+editing, and press the View button or V to return to it. The cursor is the ordinary arrow in View
+and Select.
+
 Right-clicking an empty part of the canvas opens a row of the main tools as icons — Select, Line,
 Rectangle, Circle, Push/Pull, Move, Tape Measure and Eraser — plus Paste when the clipboard holds a
 copy. The row sits above the commands the menu has always offered there: **Zoom Extents**, **Reset
@@ -243,7 +250,7 @@ letters typed into the Measurements box do not change tools.
 Drawing tools use a small crosshair cursor with an open centre: the arms stop short of the hotspot
 so the snap or anchor marker under the cursor stays visible while you aim. The Eraser and Push/Pull
 tools carry a small badge in the cursor's lower-right corner so they are recognisable at a glance;
-Select and no-tool mode keep the ordinary arrow. **Preferences -> Display** can add a tiny dot at
+**Preferences -> Display** can add a tiny dot at
 the hotspot for very precise aiming — it is smaller than a snap marker, so the marker still shows.
 
 A point where a line ends, or where a click lands part-way along an edge, stays in the model as a

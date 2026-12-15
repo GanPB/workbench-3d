@@ -25,9 +25,10 @@ const Entry kSpanish[] = {
      "Los shaders de la vista no se pudieron compilar.", nullptr},
     {"Editing component “%1”", "Editando el componente “%1”", nullptr},
     {"Esc returns to the whole model", "Esc vuelve al modelo completo", nullptr},
-    {"Middle-drag to orbit  ·  Shift+middle-drag to pan  ·  Wheel to zoom",
-     "Botón central para orbitar  ·  Mayús + botón central para desplazar  ·  Rueda para "
-     "hacer zoom",
+    {"View mode: middle-drag to orbit  ·  Shift+middle-drag to pan  ·  Wheel to zoom  ·  "
+     "pick a tool to edit",
+     "Modo vista: botón central para orbitar  ·  Mayús + botón central para desplazar  ·  "
+     "Rueda para hacer zoom  ·  elige una herramienta para editar",
      nullptr},
     {"  ·  %1", "  ·  %1", nullptr},
     {" (inferred)", " (inferido)", nullptr},
@@ -569,6 +570,7 @@ const Entry kSpanish[] = {
     {"Could not delete “%1”.", "No se pudo eliminar «%1».", nullptr},
 
     // --- Tool names, also the palette's labels ---------------------------------
+    {"View", "Vista", nullptr},
     {"Select", "Seleccionar", nullptr},
     {"Eraser", "Borrador", nullptr},
     {"Paint", "Pintar", nullptr},
@@ -768,8 +770,8 @@ const Entry kSpanish[] = {
      "Posicionar cámara: haz clic donde debe situarse la cámara  ·  Esc cancela", nullptr},
     {"Position Camera: pick a point away from the view centre",
      "Posicionar cámara: elige un punto lejos del centro de la vista", nullptr},
-    {"Look Around: drag to turn the view  ·  Esc cancels",
-     "Mirar alrededor: arrastra para girar la vista  ·  Esc cancela", nullptr},
+    {"Look Around: drag to turn the view  ·  Esc ends",
+     "Mirar alrededor: arrastra para girar la vista  ·  Esc termina", nullptr},
     {"Orbit: drag to turn the view around its centre  ·  Esc ends",
      "Órbita: arrastra para girar la vista alrededor de su centro  ·  Esc termina", nullptr},
     {"Walk: drag to walk, Ctrl runs, Shift moves up/down, Alt ignores collision  ·  Esc ends",

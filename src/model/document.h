@@ -453,6 +453,12 @@ public:
     bool redo();
     void clearHistory();
 
+    /// Suspends undo recording while a file is rebuilt or a bulk import runs.
+    /// Capturing is skipped entirely, so a large document does not copy its
+    /// growing mesh once per face; the caller clears the history afterwards.
+    void setHistorySuspended(bool suspended) { historySuspended_ = suspended; }
+    bool historySuspended() const { return historySuspended_; }
+
 private:
     /// The whole model. Snapshots are cheap enough at sketch scale, and they are
     /// the one representation that cannot drift out of sync with the mesh.
@@ -503,6 +509,9 @@ private:
                         groups_,                   components_,     selection_,
                         nextGroupId_,              nextComponentId_};
     }
+    /// The state to record before an edit, or an empty state while history is
+    /// suspended (the loader rebuilds a whole file without per-face undo steps).
+    Snapshot capture() const { return historySuspended_ ? Snapshot{} : snapshot(); }
     /// Softens the mesh edges that run between consecutive points of a just
     /// drawn curve. Matching by position is what lets a shape that was welded
     /// onto existing geometry take the edges it actually got, wherever its
@@ -615,6 +624,7 @@ private:
     std::uint64_t revision_ = 1;
     std::vector<Snapshot> undo_;
     std::vector<Snapshot> redo_;
+    bool historySuspended_ = false;
 };
 
 }  // namespace wb

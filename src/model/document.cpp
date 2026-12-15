@@ -657,7 +657,7 @@ int Document::createGroup(const std::vector<int>& faces, const std::string& name
     }
     if (ids.empty()) return -1;
 
-    const Snapshot before = snapshot();
+    const Snapshot before = capture();
 
     // A face belongs to one group at a time: grouping it again moves it out of
     // the old group rather than leaving it in two.
@@ -705,7 +705,7 @@ bool Document::renameGroup(int id, const std::string& name)
     const std::string unique = uniqueCollectionName(cleaned, id, -1);
     if (it->name == unique) return false;
 
-    const Snapshot before = snapshot();
+    const Snapshot before = capture();
     it->name = unique;
     record(before);
     touch();
@@ -718,7 +718,7 @@ bool Document::removeGroup(int id)
                                  [id](const Group& group) { return group.id == id; });
     if (it == groups_.end()) return false;
 
-    const Snapshot before = snapshot();
+    const Snapshot before = capture();
     groups_.erase(it);
     record(before);
     touch();
@@ -769,7 +769,7 @@ int Document::createComponent(const std::vector<int>& faces, const std::string& 
     }
     if (ids.empty()) return -1;
 
-    const Snapshot before = snapshot();
+    const Snapshot before = capture();
     const auto claimed = [&ids](int id) {
         return std::find(ids.begin(), ids.end(), id) != ids.end();
     };
@@ -815,7 +815,7 @@ bool Document::renameComponent(int id, const std::string& name)
     const std::string cleaned = name.empty() ? "Component " + std::to_string(id) : name;
     const std::string unique = uniqueCollectionName(cleaned, -1, id);
     if (it->name == unique) return false;
-    const Snapshot before = snapshot();
+    const Snapshot before = capture();
     it->name = unique;
     record(before);
     touch();
@@ -829,7 +829,7 @@ bool Document::removeComponent(int id)
                                      return component.id == id;
                                  });
     if (it == components_.end()) return false;
-    const Snapshot before = snapshot();
+    const Snapshot before = capture();
     components_.erase(it);
     record(before);
     touch();
@@ -938,7 +938,7 @@ bool Document::setCollectionGrain(std::vector<Group>& collections, int id,
                            [id](const Group& collection) { return collection.id == id; });
     if (it == collections.end() || it->grain == wanted) return false;
 
-    const Snapshot before = snapshot();
+    const Snapshot before = capture();
     it->grain = wanted;
     record(before);
     touch();
@@ -1172,7 +1172,7 @@ void Document::softenCurveEdges(const std::vector<Vec3>& points, bool closed)
 
 bool Document::addFace(const std::vector<Vec3>& polygon, bool softenLoop)
 {
-    const Snapshot before = snapshot();
+    const Snapshot before = capture();
     const SelectionIds selected = selectionIds();
     const std::size_t facesBefore = static_cast<std::size_t>(mesh_.faceCount());
     const std::size_t verticesBefore = static_cast<std::size_t>(mesh_.vertexCount());
@@ -1199,7 +1199,7 @@ bool Document::addFaceAndExtrude(const std::vector<Vec3>& polygon, double height
     if (refusal) *refusal = PushPullRefusal::None;
     if (polygon.size() < 3) return false;
 
-    const Snapshot before = snapshot();
+    const Snapshot before = capture();
     const SelectionIds selected = selectionIds();
     const int facesBefore = mesh_.faceCount();
     if (!addFaceInternal(polygon)) return false;
@@ -1232,7 +1232,7 @@ bool Document::addFaceAndExtrude(const std::vector<Vec3>& polygon, double height
 
 bool Document::fillRim(const std::vector<int>& rim)
 {
-    const Snapshot before = snapshot();
+    const Snapshot before = capture();
     const SelectionIds selected = selectionIds();
     if (mesh_.fillRim(rim) < 0) return false;
     consumeLooseEdgesUnderFaces();
@@ -1247,7 +1247,7 @@ bool Document::addFaceWithHoles(const std::vector<Vec3>& polygon,
 {
     if (polygon.size() < 3) return false;
 
-    const Snapshot before = snapshot();
+    const Snapshot before = capture();
     const SelectionIds selected = selectionIds();
     if (mesh_.addFaceWelded(polygon, holes) < 0) return false;
     consumeLooseEdgesUnderFaces();
@@ -1269,7 +1269,7 @@ bool Document::addFaceFromVertices(const std::vector<int>& loop,
 {
     if (loop.size() < 3) return false;
 
-    const Snapshot before = snapshot();
+    const Snapshot before = capture();
     const SelectionIds selected = selectionIds();
     if (mesh_.addFace(loop, holes) < 0) return false;
     consumeLooseEdgesUnderFaces();
@@ -1281,7 +1281,7 @@ bool Document::addFaceFromVertices(const std::vector<int>& loop,
 
 int Document::extrudeFace(int face, double distance, bool asNew, PushPullRefusal* refusal)
 {
-    const Snapshot before = snapshot();
+    const Snapshot before = capture();
     const SelectionIds selected = selectionIds();
     const int top = mesh_.extrudeFace(face, distance, asNew, refusal);
     if (top < 0) return -1;
@@ -1394,7 +1394,7 @@ int Document::cutJoint(int face, const std::vector<Vec3>& footprint, double dept
     // Drawing the footprint and pushing it are one edit: the history must not
     // hold a face with no cut in it. The mesh is edited directly, not through
     // addFace, so nothing is recorded until both steps have worked.
-    const Snapshot before = snapshot();
+    const Snapshot before = capture();
     const SelectionIds selected = selectionIds();
     const auto rollback = [&]() {
         mesh_ = before.mesh;
@@ -1481,7 +1481,7 @@ int Document::cutJoint(int face, const std::vector<Vec3>& footprint, double dept
 
 int Document::offsetFace(int face, double distance)
 {
-    const Snapshot before = snapshot();
+    const Snapshot before = capture();
     const SelectionIds selected = selectionIds();
     const int inner = mesh_.offsetFace(face, distance);
     if (inner < 0) return -1;
@@ -1494,7 +1494,7 @@ int Document::offsetFace(int face, double distance)
 
 int Document::filletEdge(int halfEdge, double radius, int segments, FilletRefusal* refusal)
 {
-    const Snapshot before = snapshot();
+    const Snapshot before = capture();
     const SelectionIds selected = selectionIds();
     const int firstFace = mesh_.filletEdge(halfEdge, radius, segments, refusal);
     if (firstFace < 0) return -1;
@@ -1507,7 +1507,7 @@ int Document::filletEdge(int halfEdge, double radius, int segments, FilletRefusa
 
 bool Document::moveFaces(const std::vector<int>& faces, const Vec3& delta)
 {
-    const Snapshot before = snapshot();
+    const Snapshot before = capture();
     if (!mesh_.moveFaces(faces, delta)) return false;
 
     record(before);
@@ -1520,7 +1520,7 @@ bool Document::moveVertices(const std::vector<int>& vertices, const Vec3& delta,
 {
     if (glm::length(delta) <= kGeometryEpsilon) return false;
 
-    const Snapshot before = snapshot();
+    const Snapshot before = capture();
     if (!vertices.empty() && !mesh_.moveVertices(vertices, delta)) return false;
 
     bool changed = !vertices.empty();
@@ -1628,7 +1628,7 @@ bool Document::rotateVertices(const std::vector<int>& vertices, const Vec3& pivo
         glm::length(axis) <= kGeometryEpsilon)
         return false;
 
-    const Snapshot before = snapshot();
+    const Snapshot before = capture();
     if (!vertices.empty() && !mesh_.rotateVertices(vertices, pivot, axis, angle)) return false;
 
     const Vec3 normal = glm::normalize(axis);
@@ -1671,7 +1671,7 @@ bool Document::scaleVertices(const std::vector<int>& vertices, const Vec3& pivot
             return false;
     }
 
-    const Snapshot before = snapshot();
+    const Snapshot before = capture();
     const SelectionIds selected = selectionIds();
     if (!vertices.empty() && !mesh_.scaleVertices(vertices, pivot, factors)) return false;
     // A mirrored scale rebuilds the winding, so half-edge indices can move;
@@ -1701,7 +1701,7 @@ bool Document::addGuide(const Vec3& a, const Vec3& b, bool dotted)
 {
     if (glm::distance(a, b) <= kWeldTolerance) return false;
 
-    const Snapshot before = snapshot();
+    const Snapshot before = capture();
     Segment guide{a, b};
     guide.dotted = dotted;
     guides_.push_back(guide);
@@ -1714,7 +1714,7 @@ bool Document::eraseGuide(int index)
 {
     if (index < 0 || index >= static_cast<int>(guides_.size())) return false;
 
-    const Snapshot before = snapshot();
+    const Snapshot before = capture();
     guides_.erase(guides_.begin() + index);
     record(before);
     touch();
@@ -1729,7 +1729,7 @@ bool Document::addDimension(const Vec3& a, const Vec3& b, const Vec3& offset)
     };
     if (!finite(a) || !finite(b) || !finite(offset)) return false;
 
-    const Snapshot before = snapshot();
+    const Snapshot before = capture();
     dimensions_.push_back(Dimension{a, b, offset});
     record(before);
     touch();
@@ -1740,7 +1740,7 @@ bool Document::eraseDimension(int index)
 {
     if (index < 0 || index >= static_cast<int>(dimensions_.size())) return false;
 
-    const Snapshot before = snapshot();
+    const Snapshot before = capture();
     dimensions_.erase(dimensions_.begin() + index);
     record(before);
     touch();
@@ -1762,7 +1762,7 @@ bool Document::setDimension(int index, const Dimension& dimension)
         glm::distance(current.offset, dimension.offset) <= kGeometryEpsilon)
         return false;
 
-    const Snapshot before = snapshot();
+    const Snapshot before = capture();
     dimensions_[index] = dimension;
     record(before);
     touch();
@@ -1779,7 +1779,7 @@ int Document::addPoint(const Vec3& position)
             return -1;
     }
 
-    const Snapshot before = snapshot();
+    const Snapshot before = capture();
     points_.push_back(PointMarker{position});
     record(before);
     touch();
@@ -1797,7 +1797,7 @@ bool Document::movePoints(const std::vector<int>& points, const Vec3& delta)
     }
     if (valid.empty()) return false;
 
-    const Snapshot before = snapshot();
+    const Snapshot before = capture();
     for (int index : valid) points_[index].position += delta;
     record(before);
     touch();
@@ -1808,7 +1808,7 @@ bool Document::erasePoint(int index)
 {
     if (index < 0 || index >= static_cast<int>(points_.size())) return false;
 
-    const Snapshot before = snapshot();
+    const Snapshot before = capture();
     points_.erase(points_.begin() + index);
     // The points after the one erased move down by one, so a selection that
     // referred to them has to follow.
@@ -1827,7 +1827,7 @@ bool Document::addText(const Vec3& position, const std::string& text)
 {
     if (text.empty()) return false;
 
-    const Snapshot before = snapshot();
+    const Snapshot before = capture();
     texts_.push_back(TextLabel{position, text});
     record(before);
     touch();
@@ -1838,7 +1838,7 @@ bool Document::addText(const Vec3& anchor, const Vec3& position, const std::stri
 {
     if (text.empty()) return false;
 
-    const Snapshot before = snapshot();
+    const Snapshot before = capture();
     TextLabel label;
     label.position = position;
     label.text = text;
@@ -1858,7 +1858,7 @@ bool Document::eraseText(int index)
 {
     if (index < 0 || index >= static_cast<int>(texts_.size())) return false;
 
-    const Snapshot before = snapshot();
+    const Snapshot before = capture();
     texts_.erase(texts_.begin() + index);
     record(before);
     touch();
@@ -1870,7 +1870,7 @@ bool Document::setText(int index, const std::string& text)
     if (index < 0 || index >= static_cast<int>(texts_.size()) || text.empty()) return false;
     if (texts_[index].text == text) return false;
 
-    const Snapshot before = snapshot();
+    const Snapshot before = capture();
     texts_[index].text = text;
     record(before);
     touch();
@@ -1882,7 +1882,7 @@ bool Document::moveText(int index, const Vec3& position)
     if (index < 0 || index >= static_cast<int>(texts_.size())) return false;
     if (glm::distance(texts_[index].position, position) <= kWeldTolerance) return false;
 
-    const Snapshot before = snapshot();
+    const Snapshot before = capture();
     texts_[index].position = position;
     record(before);
     touch();
@@ -1947,7 +1947,7 @@ bool Document::deleteEntities(const SelectionIds& ids, bool keepBorders)
     const std::vector<int> dimensionOrdinals = ids.dimensions;
     if (ids.empty()) return false;
 
-    const Snapshot before = snapshot();
+    const Snapshot before = capture();
     bool changed = false;
 
     // An endpoint of a drawn line is a vertex with a face on both sides of an
@@ -2149,7 +2149,7 @@ bool Document::copyFaces(const std::vector<int>& faces, const Vec3& delta)
 {
     if (faces.empty() || glm::length(delta) <= kWeldTolerance) return false;
 
-    const Snapshot before = snapshot();
+    const Snapshot before = capture();
     Mesh copied = mesh_;
     std::vector<int> vertexMap(static_cast<std::size_t>(mesh_.vertexCount()), -1);
     std::vector<int> newFaces;
@@ -2251,7 +2251,7 @@ bool Document::pasteClipboard(const Vec3& delta)
 {
     if (clipboard_.empty() || glm::length(delta) <= kWeldTolerance) return false;
 
-    const Snapshot before = snapshot();
+    const Snapshot before = capture();
     Mesh pasted = mesh_;
     struct Placed {
         Vec3 position;
@@ -2396,7 +2396,7 @@ void Document::consumeLooseEdgesUnderFaces()
 
 bool Document::eraseFace(int face)
 {
-    const Snapshot before = snapshot();
+    const Snapshot before = capture();
     const SelectionIds selected = selectionIds();
     const std::vector<Segment> border = faceBorderSegments(face);
     if (!mesh_.removeFace(face)) return false;
@@ -2410,7 +2410,7 @@ bool Document::eraseFace(int face)
 
 bool Document::eraseEdge(int halfEdge)
 {
-    const Snapshot before = snapshot();
+    const Snapshot before = capture();
     const SelectionIds selected = selectionIds();
     if (!mesh_.eraseEdge(halfEdge)) return false;
 
@@ -2424,7 +2424,7 @@ bool Document::eraseLooseEdge(int index)
 {
     if (index < 0 || index >= static_cast<int>(looseEdges_.size())) return false;
 
-    const Snapshot before = snapshot();
+    const Snapshot before = capture();
     looseEdges_.erase(looseEdges_.begin() + index);
     record(before);
     touch();
@@ -2433,7 +2433,7 @@ bool Document::eraseLooseEdge(int index)
 
 bool Document::addEdge(const Vec3& a, const Vec3& b)
 {
-    const Snapshot before = snapshot();
+    const Snapshot before = capture();
     const SelectionIds selected = selectionIds();
     if (!addEdgeInternal(a, b)) return false;
 
@@ -2725,7 +2725,7 @@ bool Document::addPolyline(const std::vector<Vec3>& points, bool softenSegments)
 {
     if (points.size() < 2) return false;
 
-    const Snapshot before = snapshot();
+    const Snapshot before = capture();
     const SelectionIds selected = selectionIds();
     bool changed = false;
     for (std::size_t i = 0; i + 1 < points.size(); ++i) {
@@ -2750,7 +2750,7 @@ bool Document::setFaceFinishes(const std::vector<int>& faces, FaceFinish finish)
     }
     if (ids.empty()) return false;
 
-    const Snapshot before = snapshot();
+    const Snapshot before = capture();
     bool changed = false;
     for (int id : ids) {
         const int face = mesh_.faceIndexById(id);
@@ -2774,7 +2774,7 @@ bool Document::setFaceColors(const std::vector<int>& faces, const Vec3& color)
     }
     if (ids.empty()) return false;
 
-    const Snapshot before = snapshot();
+    const Snapshot before = capture();
     bool changed = false;
     for (int id : ids) {
         const int face = mesh_.faceIndexById(id);
@@ -2799,7 +2799,7 @@ bool Document::setEdgeSmoothing(const std::vector<int>& edges, bool smooth)
     }
     if (ids.empty()) return false;
 
-    const Snapshot before = snapshot();
+    const Snapshot before = capture();
     bool changed = false;
     for (int id : ids) {
         const int halfEdge = mesh_.halfEdgeByEdgeId(id);
@@ -2823,7 +2823,7 @@ bool Document::clearFaceColors(const std::vector<int>& faces)
     }
     if (ids.empty()) return false;
 
-    const Snapshot before = snapshot();
+    const Snapshot before = capture();
     bool changed = false;
     for (int id : ids) {
         const int face = mesh_.faceIndexById(id);
@@ -2847,7 +2847,7 @@ bool Document::applyMaterial(const std::vector<int>& faces, const Material& mate
     }
     if (ids.empty()) return false;
 
-    const Snapshot before = snapshot();
+    const Snapshot before = capture();
     bool changed = false;
     for (int id : ids) {
         const int face = mesh_.faceIndexById(id);
@@ -3211,7 +3211,7 @@ int Document::fillLoosePaths()
 
 void Document::clear()
 {
-    const Snapshot before = snapshot();
+    const Snapshot before = capture();
     mesh_.clear();
     looseEdges_.clear();
     guides_.clear();
@@ -3275,6 +3275,10 @@ std::size_t Document::snapshotBytes(const Snapshot& state)
 
 void Document::record(const Snapshot& before)
 {
+    // Rebuilding a file or a bulk import runs with history suspended: stepping
+    // back per face would copy the growing mesh thousands of times.
+    if (historySuspended_) return;
+
     // New geometry drawn while a component is open joins that component, so
     // leaving the edit leaves the component whole.
     captureIntoActiveComponent(before);

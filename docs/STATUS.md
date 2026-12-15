@@ -2,6 +2,157 @@
 
 Living handoff file. **Update this at the end of every work session.**
 
+## Session 322 — View on the command bar, Look Around stays armed
+
+**Asked.** Move View from the floating palette to the command bar, give it an icon distinct from
+Look Around, and make Look Around stay armed between drags like Orbit and Walk.
+
+**What changed.** `ToolKind::None` is routed to the command bar in `createToolActions` and inserted
+before the tool separator, so it sits with the camera modes and before Joint/Paint. Its icon is a
+new Lucide `Hand` glyph (added to `LucideIcons.{h,cpp}`) instead of the eye shared with Look
+Around. The palette is back to sixteen tools (eight visible, eight in More) and `ui_test` checks the
+bar counts and View placement accordingly. Look Around no longer clears `lookingAround_` on left
+release: releasing ends only the drag (`turningCamera_`), the hand cursor and pressed button stay
+until Escape, right-click, the button again or a tool change. Status line now says “Esc ends” for
+Look Around; Spanish table updated. Escape now leaves a camera mode before anything else, including
+in View mode where no drawing tool is active (previously it only worked because a drawing tool was
+selected and `cancelTool` reset the camera modes).
+
+**Where.** `src/ui/MainWindow.cpp`, `src/ui/LucideIcons.{h,cpp}`, `src/render/Viewport.{h,cpp}`,
+`src/ui/SpanishText.cpp`, `tests/ui_test.cpp`, `docs/USER_GUIDE.md`, `docs/STATUS.md`.
+
+**Verified.** Build clean; `ui_test` (updated bar counts, View placement, Look Around persistence
+and Escape) and `language_test` pass; `git diff --check` clean. `screenshot_check`/
+`screenshot_check_2x` joint-label golden drift is the same pre-existing failure noted in Session
+320.
+
+## Session 321 — View mode as an explicit tool
+
+**Asked.** The program opens in a non-laggy state where nothing is selected and the pointer does
+not pick geometry, but the palette shows Select checked and there was no way back to that state
+once a tool had been chosen.
+
+**What changed.** `ToolKind::None` is now a first-class "View" tool entry in `kTools`, with shortcut
+V, an eye icon, and Spanish text ("Vista"). The palette's startup check is synced from the
+viewport's real tool (`None`) instead of being forced onto Select, so View is checked on launch.
+Selecting any other tool leaves View; selecting View (button, V, or shortcut list) returns to the
+no-tool state, where `hoverTool` returns immediately, clicks do not pick or draw, and the camera and
+view commands still work. The status line names the mode: "View mode: middle-drag to orbit  ·  ...
+·  pick a tool to edit".
+
+**Where.** `src/ui/MainWindow.cpp` (`kTools`, `toolIcon`, `createToolActions`),
+`src/render/Viewport.cpp` (no-tool status), `src/ui/SpanishText.cpp`, `tests/ui_test.cpp`,
+`docs/USER_GUIDE.md`, `docs/STATUS.md`.
+
+**Verified.** Build clean; `ui_test` (including new startup/toggle checks) and `language_test` pass;
+`git diff --check` clean. `screenshot_check`/`screenshot_check_2x` joint-label golden drift is the
+same pre-existing failure noted in Session 320.
+
+## Session 320 — large-model load and hover stalls fixed
+
+**Reported.** Opening `house_detailed.wb` took about a minute, the program felt very laggy while
+inside it, and there was no way to see inside solids (a plain cube had the same problem).
+
+**Load.** The file loader used the normal undo-recording mutators once per vertex/face/colour/
+finish, and every call copied the whole growing mesh into a snapshot. `Document` now has
+`setHistorySuspended(bool)` and a `capture()` helper that returns an empty snapshot while it is
+set; `loadDocument` suspends history for the rebuild and clears it afterwards. Measured on
+`projects/house_detailed.wb` (5,440 faces loaded, Debug build): 64,604 ms before, 565 ms after.
+
+**Hover and walking.** A Debug-build benchmark inside the house showed 62 ms for `infer`, 28 ms
+for `pickEdge`, 9 ms for `pickVertex` and 3 ms for `pickFace`, because `Camera::project`
+recomputed sin/cos and the basis for every point and every edge endpoint was projected twice per
+pass. The camera now caches its orbit basis while yaw/pitch are unchanged; inference and the pick
+functions project every vertex once into a temporary screen-space table; the face-snap loop no
+longer allocates a loop per face; and `Mesh::pointWithinFace` walks the half-edge rings in place.
+After: `infer` 26.5 ms, `pickEdge` 6.3 ms, `pickVertex` 3.9 ms, `pickFace` 3.0 ms; walk probes
+`supportBelow` 2.6 ms and `firstFaceAlongSegment` 1.5 ms per call in Debug.
+
+**Viewing inside solids.** No code change: the existing **View → Section Plane → From X/Y/Z**
+(axis cut with the slider in the bottom bar) and **View → X-Ray** (`Ctrl+Shift+X`) already cut or
+see through closed solids; **Position Camera** (`Ctrl+Shift+C`) and **Walk** (`Ctrl+Shift+W`) let
+the viewpoint go indoors. The model is a set of closed opaque solids, so nothing inside is drawn
+from outside until a plane or X-ray opens it.
+
+**Verified.** Full build clean. `camera_test`, `kernel_test`, `tools_test`, `io_test`,
+`language_test`, `units_test`, `perf_test`, `render_smoke` and `ui_test` pass. `screenshot_check`
+and `screenshot_check_2x` fail only the joint-label golden (`mean difference 1.98, 2.30% of
+pixels moved`) identically with the camera change reverted, so that drift predates this session.
+Temporary benchmark target and file removed; `CMakeLists.txt` restored; `git diff --check` clean.
+The benchmark ran headless, not with a window open.
+
+**Where.** `src/model/document.{h,cpp}`, `src/io/document_io.cpp`, `src/render/Camera.{h,cpp}`,
+`src/infer/infer.cpp`, `src/kernel/mesh.cpp`, `docs/STATUS.md`.
+
+## Session 318 — a basic house model in `projects/house.wb`
+
+**Asked.** Model an entire house with the program, starting with a basic one.
+
+**What was made.** Built a 10 x 7 m single-storey house with the `Document` API and saved it as
+`projects/house.wb` (209 faces, 278 vertices, format 14). Each solid is its own closed box or prism
+with its own vertices, so coincident walls do not weld into each other. The model has: a 120 mm
+concrete floor slab with a 100 mm overhang; 250 mm brick walls 2.7 m high with real openings (a
+1.0 x 2.1 m front door, two front windows and two back windows 1.2 x 1.1 m, one window in each
+gable side wall); a recessed walnut door panel; thin light-blue window panes; a solid gable roof
+with a 350 mm overhang and a ridge 1.8 m above the wall plate (overall 10.7 x 8.55 x 5.1 m
+including the dimension line); a brick chimney; and a concrete front step. Seven groups name the
+parts (Floor slab, Walls, Roof, Chimney, Front step, Door, Windows), and one dimension marks the
+10 m front width.
+
+**How.** A throwaway C++ generator under `build/` linked against the kernel, `Document` and
+`document_io.cpp`, using `addVertex`/`addFaceFromVertices`, `applyMaterial`, `createGroup` and
+`addDimension`. It was removed together with its temporary CMake target after saving; the model
+reloads through `loadDocumentFile` and both the original and reloaded meshes pass
+`Mesh::validate`.
+
+**Roof fix.** The first save had only the two gable-end triangles: both were wound inward, so the
+kernel refused the bottom and the two slopes that shared their edges. The prism was re-wound
+outward and rebuilt; the roof group now has all 5 faces, each with an outward normal, and every
+solid's signed volume is positive.
+
+**Verified.** The generator checks every part was accepted, validates the mesh before saving and
+after reloading, and `CMakeLists.txt` is restored with no changes. Nothing was rendered or opened
+in a window.
+
+**Where.** `projects/house.wb`, `docs/STATUS.md`.
+
+## Session 319 — a detailed, furnished house in `projects/house_detailed.wb`
+
+**Asked.** Model a more advanced house with interior decoration and much more detail.
+
+**What was made.** Saved `projects/house_detailed.wb` (5,445 faces, 7,686 vertices, format 14,
+16 groups, 6 room labels, 3 dimensions). A 14 x 9 m single-storey house with 250 mm brick
+exterior walls, 120 mm interior partitions with four door openings and a wide archway, real
+window/door openings, framed and mullioned glazing, open walnut interior door leaves, a closed
+panelled front door, a gable roof with overhang, a capped brick chimney, a columned porch with
+steps, lanterns, planters, shrubs and path stones, and a white interior ceiling.
+
+Rooms and decoration: **Living room** (L-sofa with cushions, armchair, coffee table with books
+and vase, rug, wall-mounted TV and console, bookshelf with books and ornaments, painting, floor
+lamp, plant, curtains, ceiling lamp); **Kitchen & dining** (checker tile floor, sage cabinets,
+stone counter with sink and faucet, cooktop with burners and hood, upper cabinets, fridge,
+island with stools, fruit bowl, cutting board, two pendants, dining table with plates and
+centerpiece, four chairs, rug, sideboard, dining pendant); **Bedroom 1** (oak floor, double bed
+with pillows and blanket, nightstands and lamps, wardrobe, dresser, pouf, rug, curtains, ceiling
+lamp); **Bedroom 2** (pine floor, single bed, desk with drawers and lamp, chair, bookshelf with
+books, rug, curtains, ceiling lamp); **Bathroom** (checker floor, bathtub with rim, water and
+faucet, toilet, vanity with vessel sink and faucet, framed mirror, towel rack and towels, bath
+mat, ceiling lamp); **Office** (herringbone floor, teal accent wall, bookshelf, desk with
+drawers, monitor, keyboard, mouse, lamp, five-star office chair, reading armchair, side table,
+rug, ceiling lamp). The house also has 3 exterior dimensions and floating room-name labels.
+
+**How.** Throwaway C++ generator under `build/` linked against the kernel and `Document` API,
+using its own `addVertex`/`addFaceFromVertices`, `applyMaterial`, `createGroup`, `addDimension`
+and `addText`. Every solid is a separate closed prism so overlapping or touching parts never weld.
+The temporary CMake target and generator file were removed and `CMakeLists.txt` restored.
+
+**Verified.** The generator checks every primitive and group was accepted before saving; the
+mesh validates both before saving and after reloading; every group's signed volume is positive
+and the roof has all 5 outward faces. `cmake --build build --target workbench` links the current
+binary. Nothing was rendered or opened in a window.
+
+**Where.** `projects/house_detailed.wb`, `docs/STATUS.md`.
+
 ## Session 317 — a save confirmation, level dimension values, and a dimension that lights up
 
 **Asked.** Notify the user when a project is saved; make dimension labels readable; and fix a
