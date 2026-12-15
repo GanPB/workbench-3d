@@ -21,11 +21,15 @@ Draw → Split → Push/Pull → Assemble
 ## Screenshots
 
 <p align="center">
-  <img src="docs/images/01.png" alt="Workbench 3D modeling a wooden table lamp" width="720">
+  <img src="docs/images/bed-frame.png" alt="Workbench 3D modelling a wooden bed frame with pillows and duvet" width="720">
 </p>
 
 <p align="center">
-  <img src="docs/images/02.png" alt="Workbench 3D showing a measurement and object properties" width="720">
+  <img src="docs/images/chair.png" alt="Workbench 3D modelling a wooden dining chair" width="720">
+</p>
+
+<p align="center">
+  <img src="docs/images/dinner-table.png" alt="Workbench 3D modelling a wooden dining table with a table runner and candlesticks" width="720">
 </p>
 
 ## Download

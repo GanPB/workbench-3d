@@ -35,7 +35,7 @@ user-site repository. No build step, no external fonts, no JavaScript beyond the
 
 - The download button points at the app's `releases/latest`; release notes should use the same
   words as the page: *3D sketching*, *push/pull*, *SketchUp-style*, *Windows*, *Linux*.
-- `images/01.png` and `images/02.png` are copies of `docs/images/` in the app repository; recopy
-  them when the screenshots are retaken.
+- `images/bed-frame.png`, `images/chair.png` and `images/dinner-table.png` are copies of
+  `docs/images/` in the app repository; recopy them when the screenshots are retaken.
 - The comparison table is deliberately modest. It exists to answer "is this a SketchUp
   alternative?" honestly, not to claim feature parity.

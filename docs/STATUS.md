@@ -2,6 +2,28 @@
 
 Living handoff file. **Update this at the end of every work session.**
 
+## Session 325 — README screenshots of the furniture models
+
+**Asked.** Update the README with screenshots of the models saved at the end of the last session
+(`bed_frame.wb`, `chair.wb`, `dinner_table.wb`) to show what the software can do.
+
+**What changed.** The Screenshots section of `README.md` now shows three renders of those models:
+`docs/images/bed-frame.png`, `docs/images/chair.png` and `docs/images/dinner-table.png`, all
+1280 x 800 at the default view. They were captured with the existing throwaway
+`build/capture_furniture` tool against the current release binary; the dinner table was the only
+one missing and the bed and chair captures were already current. The same three images were
+copied into `site/images/` and `site/workbench/images/` and replace the lamp shots in the landing
+page's Screenshots grid (now three columns), Open Graph image and JSON-LD screenshot; the site
+notes were updated to name them. The old lamp screenshots (`docs/images/01.png`, `02.png` and
+their `site/` copies) were left in place, unreferenced by the README and landing page.
+
+**Verified.** All three images were inspected: the models load, frame fully on the grid, and show
+their materials and edge lines with the command bar and panels intact. Every README and landing
+page image reference resolves to a file; `git diff --check` clean. No code changed.
+
+**Where.** `README.md`, `docs/images/{bed-frame,chair,dinner-table}.png`,
+`site/workbench/index.html`, `site/README.md`, `site/{,workbench/}images/*.png`, `docs/STATUS.md`.
+
 ## Session 324 — Groups & Components follows editor selection
 
 **Reported.** Selecting a group in the Groups & Components panel showed it in the editor, but
