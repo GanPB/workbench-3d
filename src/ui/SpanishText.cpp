@@ -227,9 +227,12 @@ const Entry kSpanish[] = {
     {"&Help", "A&yuda", nullptr},
     {"Tool &Guide…", "&Guía de herramientas…", nullptr},
     {"Tool Guide", "Guía de herramientas", nullptr},
-    {"Each card shows a tool's gesture and how to use it. Shortcuts come from Settings → Preferences → Key bindings.",
-     "Cada tarjeta muestra el gesto de una herramienta y cómo usarla. Los atajos vienen de "
+    {"Pick a tool icon to see its gesture and how to use it. Shortcuts come from Settings → Preferences → Key bindings.",
+     "Elige el icono de una herramienta para ver su gesto y cómo usarla. Los atajos vienen de "
      "Ajustes → Preferencias → Atajos.", nullptr},
+    {"Search tools…", "Buscar herramientas…", nullptr},
+    {"Search tools", "Buscar herramientas", nullptr},
+    {"No tools match your search.", "Ninguna herramienta coincide con tu búsqueda.", nullptr},
     {"%1 demonstration", "Demostración de %1", nullptr},
     {"Show a card for each tool with an animated example and how to use it.",
      "Mostrar una tarjeta por herramienta con un ejemplo animado y cómo usarla.", nullptr},

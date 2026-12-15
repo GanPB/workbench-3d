@@ -2,6 +2,27 @@
 
 Living handoff file. **Update this at the end of every work session.**
 
+## Session 327 — Tool Guide search and icon grid
+
+**Asked.** Add a search bar to the Tool Guide and replace the scrolling list with a minimal grid of
+tool icons that displays the chosen tool's card when clicked. The previous list version may be
+asked for again if the new layout is not liked.
+
+**What changed.** `ToolGuideDialog` now shows a search field above a grid of 23 icon-only tool
+buttons (same Lucide glyphs and palette/command-bar mapping, accent when selected). The cards sit
+in a `QStackedWidget`: clicking an icon selects it and shows its single card (GIF, title, current
+shortcut, description); only the chosen card's GIF plays. Typing in the search field filters the
+icons by English or translated tool name case-insensitively, selects the first match, and shows a
+"No tools match your search." label when nothing matches. The dialog opens on View's card. The card's media box is 360 x 225 (the 240 x 150 GIFs scaled 1.5x) so the demo uses more of the window, and the default dialog size is 900 x 720. Intro,
+placeholder and empty text added to the Spanish table; `docs/USER_GUIDE.md` updated.
+
+**Verified.** Built `workbench`, `ui_test`, `language_test` and `screenshot_check`; `ui_test`
+(including new icon-grid, search, click-to-show and no-match checks) and `language_test` pass;
+`git diff --check` clean.
+
+**Where.** `src/ui/ToolGuideDialog.{h,cpp}`, `src/ui/SpanishText.cpp`, `tests/ui_test.cpp`,
+`docs/USER_GUIDE.md`, `docs/STATUS.md`.
+
 ## Session 326 — Tool Guide cards in Help
 
 **Asked.** Add cards explaining each tool's usage: a Help menu option opening a window with a card

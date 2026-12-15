@@ -28,6 +28,7 @@
 #include <QPainter>
 #include <QPalette>
 #include <QSettings>
+#include <QStackedWidget>
 #include <QStatusBar>
 #include <QStyleOptionViewItem>
 #include <QTemporaryDir>
@@ -2106,6 +2107,64 @@ int main(int argc, char** argv)
             check(sawSelect && sawTape && sawPaint && sawWalk,
                   "the guide covers the core tools and camera modes");
             check(lineShortcutShown, "a guide card shows the tool's current shortcut");
+
+            // The icon grid and the search field: one button per tool, the
+            // search narrows the icons, and clicking an icon shows its card.
+            const QList<QToolButton*> iconButtons =
+                guide->findChildren<QToolButton*>(QStringLiteral("guideToolButton"));
+            check(iconButtons.size() == 23,
+                  "the guide shows an icon button for every tool and camera mode");
+            auto* guideSearch = guide->findChild<QLineEdit*>(QStringLiteral("guideSearch"));
+            auto* guideStack = guide->findChild<QStackedWidget*>(QStringLiteral("guideStack"));
+            check(guideSearch != nullptr && guideStack != nullptr,
+                  "the guide has a search field and a card stack");
+            if (guideSearch && guideStack) {
+                auto visibleIcons = [&iconButtons]() {
+                    int count = 0;
+                    for (QToolButton* button : iconButtons) {
+                        if (!button->isHidden()) ++count;
+                    }
+                    return count;
+                };
+                check(visibleIcons() == 23, "the guide starts with every tool icon shown");
+                QFrame* firstCard = qobject_cast<QFrame*>(guideStack->currentWidget());
+                check(guideStack->isHidden() == false && firstCard &&
+                          firstCard->property("toolName").toString() == QStringLiteral("View"),
+                      "the guide opens on the first tool's card");
+                guideSearch->setText(QStringLiteral("line"));
+                check(visibleIcons() == 1, "searching narrows the icon grid to matching tools");
+                QFrame* matchCard = qobject_cast<QFrame*>(guideStack->currentWidget());
+                check(matchCard &&
+                          matchCard->property("toolName").toString() == QStringLiteral("Line"),
+                      "a search shows the matching tool's card");
+                guideSearch->setText(QStringLiteral("tape"));
+                QFrame* tapeCard = qobject_cast<QFrame*>(guideStack->currentWidget());
+                check(visibleIcons() == 1 && tapeCard &&
+                          tapeCard->property("toolName").toString() ==
+                              QStringLiteral("Tape Measure"),
+                      "searching by name selects the tool card");
+                guideSearch->clear();
+                check(visibleIcons() == 23, "clearing the search shows every tool icon again");
+                QToolButton* selectButton = nullptr;
+                for (QToolButton* button : iconButtons) {
+                    if (button->property("toolName").toString() == QStringLiteral("Select"))
+                        selectButton = button;
+                }
+                check(selectButton != nullptr && !selectButton->icon().isNull(),
+                      "a tool icon is drawn on its button");
+                if (selectButton) {
+                    selectButton->click();
+                    QFrame* selectCard = qobject_cast<QFrame*>(guideStack->currentWidget());
+                    check(selectButton->isChecked() && selectCard &&
+                              selectCard->property("toolName").toString() ==
+                                  QStringLiteral("Select"),
+                          "clicking a tool icon displays its card");
+                }
+                guideSearch->setText(QStringLiteral("no such tool"));
+                check(visibleIcons() == 0 && guideStack->isHidden(),
+                      "a search with no matches hides the card stack");
+                guideSearch->clear();
+            }
             delete guide;
         }
     }
