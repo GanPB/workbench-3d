@@ -44,8 +44,17 @@ Craftsman pass showed the gable roof's closed end cap hiding the cream gable wal
 window, so the roof was rebuilt as two slope slabs and re-verified. No application source changed;
 working tree has the three new project files and this entry only.
 
+**Neighborhood (after the commit).** Merged the three projects into `projects/neighborhood.wb` with
+the lots abutting along one street: modern lot `x 0..19`, craftsman `19..36`, Mediterranean
+`36..54.5`; their three street and sidewalk slabs were replaced by one continuous `Street` and
+`Sidewalk`. All group and component names are prefixed with the lot name (`Modern House walls`,
+`Craftsman Fence`, `Mediterranean Fountain`, `Modern Car` and `Craftsman Car` components), and
+the three `Front Yard` labels are prefixed accordingly while house labels keep their names.
+Result: 7,817 faces, 8,365 vertices, 55 groups, 2 components, 6 labels, 9 dimensions, 1 guide,
+1 point. Validated through `loadDocumentFile`/`Mesh::validate` and opened in Release `workbench`.
+
 **Where.** `projects/house_modern.wb`, `projects/house_craftsman.wb`,
-`projects/house_mediterranean.wb`, `docs/STATUS.md`.
+`projects/house_mediterranean.wb`, `projects/neighborhood.wb`, `docs/STATUS.md`.
 
 ## Session 333 — early depth rejection restored for finished faces
 
