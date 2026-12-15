@@ -2,6 +2,32 @@
 
 Living handoff file. **Update this at the end of every work session.**
 
+## Session 330 — steadier FPS readout and lighter finish shader
+
+**Reported.** The FPS readout jumped between very low values (3.9) and 60–120, and Select on the
+roof-less detailed house from above averaged 20–30 FPS on the Release build.
+
+**FPS readout.** The old half-second window counted a pause between mouse moves as a long frame.
+`Viewport::paintGL` now accumulates only frame intervals of 250 ms or less, resets the window after
+an idle gap, and reports the average over one second of active redraws, so brief pauses no longer
+produce a low spike.
+
+**Rendering.** An offscreen benchmark at 1920×1080 with `house_detailed.wb` measured the actual
+frame cost as dominated by the procedural finish shader: 17.5 ms/frame from above (roof or section
+interior) and 28.3 ms close inside, while hover and box select were ~1–6 ms. Replaced the heavy
+five-octave noise calls and several secondary `fbm3` calls in the wood, brick, concrete, checker,
+stripe and herringbone materials with `valueNoise` or a new two-octave `fbm2`. After: 11.6 ms from
+above and 19.1 ms close inside (about a third faster), default outside 2.3 ms. Hover and selection
+paths were not changed.
+
+**Verified.** Release `workbench` rebuilt. `render_smoke` passes including every finish pixel
+check, `ui_test`, `language_test` and `tools_test` pass; `git diff --check` clean. The live window
+was exercised on Xwayland at 761×1046 with the Select tool and the new readout showed 66–69 FPS
+for the default and tilted views; the 1920×1080 numbers come from the offscreen benchmark.
+
+**Where.** `src/render/Viewport.{h,cpp}`, `src/render/MeshRenderer.cpp`, `docs/USER_GUIDE.md`,
+`docs/STATUS.md`.
+
 ## Session 329 — FPS indicator in the bottom bar
 
 **Asked.** Add an FPS indicator to compare tools and views while orbiting the detailed house.

@@ -414,10 +414,13 @@ private:
     std::vector<int> dangerFaces_;
     QTimer snapLabelTimer_;
     bool snapLabelVisible_ = false;
-    /// Frame-rate window for the FPS indicator. An idle gap starts a fresh
-    /// window instead of reporting the idle pause as a low frame rate.
-    std::chrono::steady_clock::time_point fpsWindowStart_{};
-    int fpsFrameCount_ = 0;
+    /// Frame-rate window for the FPS indicator. Only frames that follow the
+    /// previous one closely are counted, so a pause between mouse moves is
+    /// not reported as a slow frame, and the readout averages one second of
+    /// active redraws to avoid flickering between values.
+    std::chrono::steady_clock::time_point fpsLastFrame_{};
+    double fpsActiveSeconds_ = 0.0;
+    int fpsActiveFrames_ = 0;
 
     bool ready_ = false;
     /// The document revision the vertex buffers were built from. A tool can move

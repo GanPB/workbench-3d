@@ -373,18 +373,24 @@ void Viewport::paintGL()
     if (!ready_) return;
 
     const auto now = std::chrono::steady_clock::now();
-    if (fpsFrameCount_ == 0 || now - fpsWindowStart_ > std::chrono::milliseconds(1000)) {
-        fpsWindowStart_ = now;
-        fpsFrameCount_ = 1;
-    } else {
-        ++fpsFrameCount_;
-        const double seconds = std::chrono::duration<double>(now - fpsWindowStart_).count();
-        if (seconds >= 0.5) {
-            emit frameRateChanged((fpsFrameCount_ - 1) / seconds);
-            fpsWindowStart_ = now;
-            fpsFrameCount_ = 1;
+    if (fpsLastFrame_ != std::chrono::steady_clock::time_point{}) {
+        const double gap = std::chrono::duration<double>(now - fpsLastFrame_).count();
+        if (gap > 0.0 && gap <= 0.25) {
+            fpsActiveSeconds_ += gap;
+            ++fpsActiveFrames_;
+            if (fpsActiveSeconds_ >= 1.0) {
+                emit frameRateChanged(fpsActiveFrames_ / fpsActiveSeconds_);
+                fpsActiveSeconds_ = 0.0;
+                fpsActiveFrames_ = 0;
+            }
+        } else {
+            // An idle gap between bursts of redraws starts a fresh window
+            // instead of reporting the pause as a low frame rate.
+            fpsActiveSeconds_ = 0.0;
+            fpsActiveFrames_ = 0;
         }
     }
+    fpsLastFrame_ = now;
 
     const int pixelWidth = static_cast<int>(width() * devicePixelRatioF());
     const int pixelHeight = static_cast<int>(height() * devicePixelRatioF());
