@@ -2248,7 +2248,7 @@ void MainWindow::refreshProperties()
 {
     if (propertiesPanel_ && viewport_)
         propertiesPanel_->setDocument(viewport_->document(), viewport_->unit());
-    if (collectionsPanel_ && collectionsPanel_->isVisible()) collectionsPanel_->refresh();
+    if (collectionsPanel_ && !collectionsPanel_->isHidden()) collectionsPanel_->refresh();
     if (finishPanel_) finishPanel_->setDocument(viewport_->document());
     updateEditActions();
 }

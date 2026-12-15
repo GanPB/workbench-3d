@@ -526,7 +526,9 @@ neighbouring faces across a group boundary. Membership is tracked by stable face
 undo, erasing one member, and saving/opening the document.
 
 The Groups & Components panel lists every group and component with its face count, and lets you
-select its faces, rename it, or remove it. Open it from the icon rail on the right, from
+select its faces, rename it, or remove it. Selecting a whole group or component in the viewport
+highlights its row in the panel, and clearing the selection clears the highlight. Open it from the
+icon rail on the right, from
 View -> Groups & Components, or from Edit -> Groups & Components; it stays open beside the
 Properties panel and each can be minimized back to its icon. Renaming and membership changes are
 undoable. A component is currently a named selection/transform unit stored in the document;

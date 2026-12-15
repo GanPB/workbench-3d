@@ -2,6 +2,28 @@
 
 Living handoff file. **Update this at the end of every work session.**
 
+## Session 324 — Groups & Components follows editor selection
+
+**Reported.** Selecting a group in the Groups & Components panel showed it in the editor, but
+selecting the group's geometry directly in the editor did not highlight its row in the panel.
+Also confirmed `house_detailed.wb` uses 14 groups and no components.
+
+**What changed.** `CollectionsPanel::refresh()` now derives the current row from
+`Document::selection().faces`: when the selected faces match one group or component's full face
+set, that row becomes current and is scrolled into view; an empty, ungrouped, or mixed selection
+clears the highlight. The previous "keep the row the user was on" fallback was removed.
+`MainWindow::refreshProperties()` now checks `!collectionsPanel_->isHidden()` so selection sync
+also runs when the window is not shown (as in `ui_test`). `ui_test` adds groups and a component,
+opens the card, and checks editor selection highlights the right row and clearing/mixing the
+selection removes it.
+
+**Where.** `src/ui/CollectionsPanel.cpp`, `src/ui/MainWindow.cpp`, `tests/ui_test.cpp`,
+`docs/USER_GUIDE.md`, `docs/STATUS.md`.
+
+**Verified.** Release build clean; `ui_test` passes with the new selection-sync checks. Full
+`ctest` still passes 9/11 with only the known pre-existing `joint-labels` screenshot golden drift
+failing in `screenshot_check` and `screenshot_check_2x`.
+
 ## Session 323 — inside-the-house frame and hover cost trimmed
 
 **Reported.** After the Release build the app was much more responsive, but it still felt laggy

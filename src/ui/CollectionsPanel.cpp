@@ -13,6 +13,7 @@
 
 #include <algorithm>
 #include <string>
+#include <unordered_set>
 
 #include "kernel/mesh.h"
 #include "model/document.h"
@@ -137,8 +138,6 @@ void CollectionsPanel::refresh()
 {
     if (!list_) return;
 
-    const int previousId =
-        list_->currentItem() ? list_->currentItem()->data(kIdRole).toInt() : -1;
     list_->clear();
     if (!document_) return;
 
@@ -192,12 +191,63 @@ void CollectionsPanel::refresh()
 
     if (list_->count() == 0) return;
 
-    // Keep the row the user was on when the list is merely being refreshed.
-    for (int row = 0; row < list_->count(); ++row) {
-        if (list_->item(row)->data(kIdRole).toInt() == previousId) {
-            list_->setCurrentRow(row);
-            return;
+    // Mirror the editor selection: a click on a grouped face selects the whole
+    // group, so exactly one collection's face set matches. Anything else
+    // (nothing selected, ungrouped faces, or a mixed selection) leaves the list
+    // without a current row rather than keeping a stale highlight.
+    const std::vector<int>& selectedFaces = document_->selection().faces;
+    std::unordered_set<int> selectedIds;
+    selectedIds.reserve(selectedFaces.size());
+    for (int face : selectedFaces) {
+        if (face < 0 || face >= document_->mesh().faceCount()) continue;
+        const int id = document_->mesh().faceId(face);
+        if (id >= 0) selectedIds.insert(id);
+    }
+
+    const auto matches = [&selectedIds](const wb::Group& collection) {
+        if (collection.faceIds.size() != selectedIds.size()) return false;
+        for (int id : collection.faceIds)
+            if (selectedIds.find(id) == selectedIds.end()) return false;
+        return true;
+    };
+
+    int selectedId = -1;
+    bool selectedComponent = false;
+    if (!selectedIds.empty()) {
+        for (const wb::Group& group : document_->groups()) {
+            if (matches(group)) {
+                selectedId = group.id;
+                selectedComponent = false;
+                break;
+            }
+        }
+        if (selectedId < 0) {
+            for (const wb::Component& component : document_->components()) {
+                if (matches(component)) {
+                    selectedId = component.id;
+                    selectedComponent = true;
+                    break;
+                }
+            }
         }
     }
-    list_->setCurrentRow(0);
+
+    int selectedRow = -1;
+    if (selectedId >= 0) {
+        for (int row = 0; row < list_->count(); ++row) {
+            const QListWidgetItem* item = list_->item(row);
+            if (item->data(kIdRole).toInt() == selectedId &&
+                item->data(kComponentRole).toBool() == selectedComponent) {
+                selectedRow = row;
+                break;
+            }
+        }
+    }
+    if (selectedRow >= 0) {
+        list_->setCurrentRow(selectedRow);
+        list_->scrollToItem(list_->item(selectedRow));
+    } else {
+        list_->clearSelection();
+        list_->setCurrentRow(-1);
+    }
 }

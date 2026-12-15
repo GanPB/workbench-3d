@@ -1975,6 +1975,75 @@ int main(int argc, char** argv)
         check(blank, "no readouts are drawn when there is no gap");
     }
 
+    // --- Groups & Components follows the editor selection ----------------
+    // Selecting a group's face in the viewport highlights that group's row in
+    // the side card, and clearing or mixing the selection removes the highlight.
+    {
+        Viewport* canvas = window.viewport();
+        wb::Document& model = canvas->document();
+        QAction* collectionsAction = nullptr;
+        for (QAction* action : window.findChildren<QAction*>()) {
+            if (action->text() == QStringLiteral("G&roups & Components"))
+                collectionsAction = action;
+        }
+        auto* panel = window.findChild<CollectionsPanel*>();
+        auto* list = panel ? panel->findChild<QListWidget*>() : nullptr;
+        check(collectionsAction != nullptr && panel != nullptr && list != nullptr,
+              "the Groups & Components card is available for selection sync");
+        if (collectionsAction && panel && list) {
+            const auto addQuad = [&model](double x) {
+                const int before = model.mesh().faceCount();
+                model.addFace({wb::Vec3(x, 200.0, 0.0), wb::Vec3(x + 1.0, 200.0, 0.0),
+                               wb::Vec3(x + 1.0, 201.0, 0.0), wb::Vec3(x, 201.0, 0.0)});
+                return model.mesh().faceCount() > before ? before : -1;
+            };
+            const int faceA = addQuad(200.0);
+            const int faceB = addQuad(203.0);
+            const int faceC = addQuad(206.0);
+            check(faceA >= 0 && faceB >= 0 && faceC >= 0,
+                  "three faces are drawn for collection selection sync");
+            if (faceA >= 0 && faceB >= 0 && faceC >= 0) {
+                canvas->selectFaces({});
+                model.createGroup({faceA}, "Sync A");
+                model.createGroup({faceB}, "Sync B");
+                model.createComponent({faceC}, "Sync C");
+                collectionsAction->setChecked(true);
+                panel->refresh();
+
+                const auto rowOf = [list](const QString& name) {
+                    for (int row = 0; row < list->count(); ++row) {
+                        QWidget* widget = list->itemWidget(list->item(row));
+                        QLabel* label = widget ? widget->findChild<QLabel*>() : nullptr;
+                        if (label && label->text().contains(name)) return row;
+                    }
+                    return -1;
+                };
+                const int rowA = rowOf(QStringLiteral("Sync A"));
+                const int rowB = rowOf(QStringLiteral("Sync B"));
+                const int rowC = rowOf(QStringLiteral("Sync C"));
+                check(rowA >= 0 && rowB >= 0 && rowC >= 0,
+                      "the new groups and component appear in the card");
+
+                canvas->selectFaces({faceB});
+                check(list->currentRow() == rowB,
+                      "selecting a group in the editor highlights its row");
+                canvas->selectFaces({faceA});
+                check(list->currentRow() == rowA,
+                      "selecting another group moves the highlight");
+                canvas->selectFaces({faceC});
+                check(list->currentRow() == rowC,
+                      "selecting a component in the editor highlights its row");
+                canvas->selectFaces({faceA, faceB});
+                check(list->currentRow() == -1,
+                      "a mixed selection clears the collection highlight");
+                canvas->selectFaces({});
+                check(list->currentRow() == -1,
+                      "an empty selection leaves no collection highlighted");
+                collectionsAction->setChecked(false);
+            }
+        }
+    }
+
     if (failures == 0) std::printf("ui_test: all checks passed\n");
     return failures == 0 ? 0 : 1;
 }
