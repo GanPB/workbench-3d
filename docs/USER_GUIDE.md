@@ -794,6 +794,12 @@ registers the extension with its own icon.
 
 ## Help and about
 
+**Help -> Tool Guide…** (F1) opens a scrollable window with a card for every tool: a short
+animated demonstration of the tool's gesture on the left, and how to use it on the right. The card
+shows the tool's current shortcut, so a key changed in **Preferences -> Key bindings** appears in
+the guide too. The four camera modes — Position Camera, Look Around, Orbit and Walk — have cards
+beside the drawing and editing tools.
+
 **Help -> About Workbench 3D** shows the mark, the version and a one-line description, and the
 project's repository address, <https://github.com/GanPB/workbench-3d>, which opens in the browser.
 

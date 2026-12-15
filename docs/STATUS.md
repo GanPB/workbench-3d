@@ -2,6 +2,32 @@
 
 Living handoff file. **Update this at the end of every work session.**
 
+## Session 326 — Tool Guide cards in Help
+
+**Asked.** Add cards explaining each tool's usage: a Help menu option opening a window with a card
+for every major tool, a GIF on the left and usage text on the right.
+
+**What changed.** Added `ToolGuideDialog`, reachable from **Help -> Tool Guide…** (F1). It is a
+scrollable window with 23 cards — the 19 palette tools in palette order, then Position Camera,
+Look Around, Orbit and Walk. Each card has a 240 x 150 animated GIF on the left, the tool's name
+and current shortcut (read from `MainWindow::currentToolShortcuts()`, so rebinding a tool in
+Preferences updates the guide) on the right above a short usage text, in both themes via the usual
+`themedStyleSheet` tokens. The GIFs are generated offline with a throwaway Qt tool and ffmpeg and
+committed under `resources/guide/` (23 files, 392 KB), then bundled as the `workbench_guide` Qt
+resource for the app and the shell checks. `docs/USER_GUIDE.md` describes the guide, and the new
+strings are in the Spanish table.
+
+**Verified.** Clean build of the affected targets (`workbench`, `ui_test`, `screenshot_check`).
+`ui_test` checks the Help entry and F1 shortcut, the 23 cards, playable movies, complete text and
+the Line shortcut on its card; `language_test` passes. `screenshot_check` writes
+`tool-guide.png`; the only failure in the full suite is the pre-existing `joint-labels` golden
+drift (`mean difference 1.98, 2.30%`). The rendered guide window was inspected: cards, GIF first
+frames, text, shortcut pills and the Close button lay out cleanly.
+
+**Where.** `src/ui/ToolGuideDialog.{h,cpp}`, `src/ui/MainWindow.{h,cpp}`,
+`src/ui/SpanishText.cpp`, `resources/guide/*.gif`, `CMakeLists.txt`, `tests/ui_test.cpp`,
+`tests/screenshot_check.cpp`, `docs/USER_GUIDE.md`, `docs/STATUS.md`.
+
 ## Session 325 — README screenshots of the furniture models
 
 **Asked.** Update the README with screenshots of the models saved at the end of the last session

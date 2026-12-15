@@ -59,6 +59,7 @@
 #include "ui/PreferencesDialog.h"
 #include "ui/ProjectLibrary.h"
 #include "ui/PropertiesPanel.h"
+#include "ui/ToolGuideDialog.h"
 #include "units/units.h"
 
 namespace {
@@ -856,6 +857,13 @@ void MainWindow::createActions()
     });
     viewport_->addAction(pasteAct_);
 
+    toolGuideAct_ = new QAction(tr("Tool &Guide…"), this);
+    toolGuideAct_->setObjectName(QStringLiteral("toolGuideAction"));
+    toolGuideAct_->setShortcut(QKeySequence::HelpContents);
+    toolGuideAct_->setStatusTip(
+        tr("Show a card for each tool with an animated example and how to use it."));
+    connect(toolGuideAct_, &QAction::triggered, this, &MainWindow::toolGuide);
+
     aboutAct_ = new QAction(tr("&About Workbench 3D"), this);
     connect(aboutAct_, &QAction::triggered, this, &MainWindow::about);
 }
@@ -1030,6 +1038,8 @@ void MainWindow::createMenus()
     connect(preferencesAct_, &QAction::triggered, this, &MainWindow::editPreferences);
 
     QMenu* helpMenu = menuBar()->addMenu(tr("&Help"));
+    helpMenu->addAction(toolGuideAct_);
+    helpMenu->addSeparator();
     helpMenu->addAction(aboutAct_);
 }
 
@@ -2769,6 +2779,18 @@ QDialog* MainWindow::createAboutDialog()
     layout->addWidget(buttons);
 
     return dialog;
+}
+
+QDialog* MainWindow::createToolGuideDialog()
+{
+    return new ToolGuideDialog(currentToolShortcuts(), this);
+}
+
+void MainWindow::toolGuide()
+{
+    QDialog* dialog = createToolGuideDialog();
+    dialog->exec();
+    delete dialog;
 }
 
 void MainWindow::about()

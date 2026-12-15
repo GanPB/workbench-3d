@@ -225,6 +225,118 @@ const Entry kSpanish[] = {
      "Velocidad de cámara y opciones de visualización, guardadas para la próxima sesión.",
      nullptr},
     {"&Help", "A&yuda", nullptr},
+    {"Tool &Guide…", "&Guía de herramientas…", nullptr},
+    {"Tool Guide", "Guía de herramientas", nullptr},
+    {"Each card shows a tool's gesture and how to use it. Shortcuts come from Settings → Preferences → Key bindings.",
+     "Cada tarjeta muestra el gesto de una herramienta y cómo usarla. Los atajos vienen de "
+     "Ajustes → Preferencias → Atajos.", nullptr},
+    {"%1 demonstration", "Demostración de %1", nullptr},
+    {"Show a card for each tool with an animated example and how to use it.",
+     "Mostrar una tarjeta por herramienta con un ejemplo animado y cómo usarla.", nullptr},
+    {"View is the camera-only mode the window opens in. Clicks and hovering leave geometry "
+     "untouched, while orbit, pan and zoom keep working. Press V or choose another tool to start "
+     "editing.",
+     "Vista es el modo solo de cámara con el que se abre la ventana. Los clics y el puntero no "
+     "tocan la geometría, mientras orbitar, desplazar y hacer zoom siguen funcionando. Pulsa V o "
+     "elige otra herramienta para empezar a editar.", nullptr},
+    {"Click a face, edge, vertex, point, guide or label to select it. Shift-click adds or removes "
+     "items, dragging selects a box of faces, and M moves the selection.",
+     "Haz clic en una cara, arista, vértice, punto, guía o etiqueta para seleccionarla. "
+     "Mayús+clic añade o quita elementos, arrastrar selecciona un recuadro de caras y M mueve la "
+     "selección.", nullptr},
+    {"Click a face, edge, label or guide to remove it, or drag across geometry to mark everything "
+     "the stroke crosses and delete it in one undo step. Erasing a shared edge heals coplanar "
+     "faces.",
+     "Haz clic en una cara, arista, etiqueta o guía para quitarla, o arrastra sobre la geometría "
+     "para marcar todo lo que cruce el trazo y eliminarlo en un solo paso de deshacer. Borrar una "
+     "arista compartida une las caras coplanares.", nullptr},
+    {"Click the start point, then the end point. Keep clicking to chain segments; closing a loop "
+     "makes a face. Type a length while drawing for an exact segment.",
+     "Haz clic en el punto de inicio y luego en el punto final. Sigue haciendo clic para encadenar "
+     "segmentos; cerrar un bucle crea una cara. Escribe una longitud mientras dibujas para un "
+     "segmento exacto.", nullptr},
+    {"Click one corner, then the opposite corner. Point at a face, wall or opening to draw in its "
+     "plane. Type width,depth, or width,depth,height to make a box.",
+     "Haz clic en una esquina y luego en la opuesta. Apunta a una cara, pared o hueco para dibujar "
+     "en su plano. Escribe ancho,profundidad, o ancho,profundidad,altura para crear una caja.",
+     nullptr},
+    {"Click the centre, then a point on the rim. Type a side count first, such as 12s, to change "
+     "the segments; type a radius for an exact size.",
+     "Haz clic en el centro y luego en un punto del borde. Escribe primero un número de lados, como "
+     "12s, para cambiar los segmentos; escribe un radio para un tamaño exacto.", nullptr},
+    {"Click the start, click the end, then move the bulge and click. Type a bulge distance for "
+     "exact curvature.",
+     "Haz clic en el inicio, haz clic en el final y luego mueve la curvatura y haz clic. Escribe "
+     "una distancia de curvatura para una curvatura exacta.", nullptr},
+    {"Click the centre, then a point on the rim to draw a six-sided polygon. Like Circle, it "
+     "accepts a side count and a typed radius.",
+     "Haz clic en el centro y luego en un punto del borde para dibujar un polígono de seis lados. "
+     "Como en Círculo, acepta un número de lados y un radio escrito.", nullptr},
+    {"Click a face and drag to extrude or recess it. Type a distance for an exact move, or hold "
+     "Ctrl to stand a new separate volume on the face. Parallel faces snap into alignment.",
+     "Haz clic en una cara y arrastra para extruirla o hundirla. Escribe una distancia para un "
+     "movimiento exacto o mantén Ctrl para levantar un volumen nuevo sobre la cara. Las caras "
+     "paralelas se alinean solas.", nullptr},
+    {"Click a face, edge, vertex, point or drawn line, then pick a base point and a destination. "
+     "Type a distance, or hold Alt to copy instead of move.",
+     "Haz clic en una cara, arista, vértice, punto o línea dibujada, luego elige un punto base y un "
+     "destino. Escribe una distancia o mantén Alt para copiar en vez de mover.", nullptr},
+    {"Click the pivot, then a reference point, and drag to turn the selection. Type an angle in "
+     "degrees for an exact turn around the vertical axis.",
+     "Haz clic en el pivote, luego en un punto de referencia y arrastra para girar la selección. "
+     "Escribe un ángulo en grados para un giro exacto alrededor del eje vertical.", nullptr},
+    {"Click the pivot, then a reference point, and drag to scale the selection. Type a factor, or "
+     "x,y,z for per-axis scaling.",
+     "Haz clic en el pivote, luego en un punto de referencia y arrastra para escalar la selección. "
+     "Escribe un factor, o x,y,z para escalar por ejes.", nullptr},
+    {"Click two points to measure between them. The reading stays as a guide line; hold Ctrl on "
+     "the second click to keep it as a dimension that follows the project unit.",
+     "Haz clic en dos puntos para medir entre ellos. La lectura queda como línea de guía; mantén "
+     "Ctrl en el segundo clic para conservarla como cota que sigue la unidad del proyecto.",
+     nullptr},
+    {"Click the corner, then a point along the first edge. Move to preview the angle, then click a "
+     "point along the second edge to leave the reading and a guide line.",
+     "Haz clic en la esquina y luego en un punto de la primera arista. Mueve para previsualizar el "
+     "ángulo y haz clic en un punto de la segunda arista para dejar la lectura y una línea de "
+     "guía.", nullptr},
+    {"Hover a face to preview a joint cut at the nearest edge. Click to cut, [ or ] cycles presets, "
+     "and the Joints card sets width and depth; Shift+wheel changes width and Ctrl+wheel depth.",
+     "Pasa el puntero por una cara para previsualizar un corte de unión en la arista más cercana. "
+     "Haz clic para cortar, [ o ] cambian el preajuste y la tarjeta Uniones fija ancho y "
+     "profundidad; Mayús+rueda cambia el ancho y Ctrl+rueda la profundidad.", nullptr},
+    {"Click a face, then click again or type a distance. Positive grows the boundary, negative "
+     "shrinks it, and every opening on the face offsets with it.",
+     "Haz clic en una cara y luego otra vez o escribe una distancia. Positiva agranda el borde, "
+     "negativa lo encoge, y todos los huecos de la cara se desplazan con él.", nullptr},
+    {"Click an edge to round it between its two faces. Type a radius to adjust the preview, then "
+     "click to commit; the rounded edge can be selected again later.",
+     "Haz clic en una arista para redondearla entre sus dos caras. Escribe un radio para ajustar la "
+     "vista previa y haz clic para aplicarlo; la arista redondeada se puede volver a seleccionar "
+     "después.", nullptr},
+    {"Click the point to label, then click where the label should sit; a leader line joins them. "
+     "Type the text and press Enter. Double-click a label to edit it.",
+     "Haz clic en el punto a etiquetar y luego donde debe ir la etiqueta; una línea guía los une. "
+     "Escribe el texto y pulsa Intro. Haz doble clic en una etiqueta para editarla.", nullptr},
+    {"Pick a colour or finish in the Materials panel, then choose Paint and click faces to fill "
+     "them. The panel's swatch is the material Paint applies.",
+     "Elige un color o acabado en el panel Materiales, luego Pintar y haz clic en las caras para "
+     "rellenarlas. La muestra del panel es el material que aplica Pintar.", nullptr},
+    {"Click a point to stand the camera there while the orbit centre stays put. Escape cancels the "
+     "click; the mode ends after one placement.",
+     "Haz clic en un punto para situar allí la cámara manteniendo el centro de órbita. Escape "
+     "cancela el clic; el modo termina tras una colocación.", nullptr},
+    {"Drag to turn the view from where the camera already stands. The eye stays fixed and the mode "
+     "stays armed between drags until Escape or another tool.",
+     "Arrastra para girar la vista desde donde está la cámara. El ojo queda fijo y el modo sigue "
+     "armado entre arrastres hasta Escape u otra herramienta.", nullptr},
+    {"Drag to turn the view around its centre. The mode stays armed between drags until Escape or "
+     "another tool, and works like middle-drag.",
+     "Arrastra para girar la vista alrededor de su centro. El modo sigue armado entre arrastres "
+     "hasta Escape u otra herramienta, y funciona como arrastrar con el botón central.", nullptr},
+    {"Drag to walk through the model at the height above the floor under you. Ctrl runs, Shift "
+     "changes height and Alt ignores collision; Escape ends the mode.",
+     "Arrastra para caminar por el modelo a la altura del suelo que tengas debajo. Ctrl corre, "
+     "Mayús cambia la altura y Alt ignora las colisiones; Escape termina el modo.", nullptr},
     {"Preferences saved.", "Preferencias guardadas.", nullptr},
     {"%1 — planned for %2", "%1 — previsto para %2", nullptr},
     {"Units:", "Unidades:", nullptr},

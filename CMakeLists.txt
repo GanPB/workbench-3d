@@ -78,6 +78,8 @@ set(WORKBENCH_SOURCES
     src/ui/ProjectLibrary.cpp
     src/ui/PropertiesPanel.h
     src/ui/PropertiesPanel.cpp
+    src/ui/ToolGuideDialog.h
+    src/ui/ToolGuideDialog.cpp
     src/ui/CollectionsPanel.h
     src/ui/CollectionsPanel.cpp
     src/ui/FinishPanel.h
@@ -116,6 +118,38 @@ set(WORKBENCH_IMAGE_RESOURCES docs/images/logo-mark.png)
 qt_add_resources(workbench "workbench_logo"
     PREFIX "/"
     FILES ${WORKBENCH_IMAGE_RESOURCES}
+)
+
+# The Tool Guide's animated tool demos. Bundled like the logo so an installed
+# program carries everything it shows.
+set(WORKBENCH_GUIDE_RESOURCES
+    resources/guide/arc.gif
+    resources/guide/circle.gif
+    resources/guide/eraser.gif
+    resources/guide/fillet.gif
+    resources/guide/joint.gif
+    resources/guide/line.gif
+    resources/guide/look_around.gif
+    resources/guide/move.gif
+    resources/guide/offset.gif
+    resources/guide/orbit.gif
+    resources/guide/paint.gif
+    resources/guide/polygon.gif
+    resources/guide/position_camera.gif
+    resources/guide/protractor.gif
+    resources/guide/pushpull.gif
+    resources/guide/rectangle.gif
+    resources/guide/rotate.gif
+    resources/guide/scale.gif
+    resources/guide/select.gif
+    resources/guide/tape.gif
+    resources/guide/text.gif
+    resources/guide/view.gif
+    resources/guide/walk.gif
+)
+qt_add_resources(workbench "workbench_guide"
+    PREFIX "/"
+    FILES ${WORKBENCH_GUIDE_RESOURCES}
 )
 workbench_warnings(workbench)
 
@@ -442,6 +476,10 @@ if (BUILD_TESTING)
         PREFIX "/"
         FILES ${WORKBENCH_IMAGE_RESOURCES}
     )
+    qt_add_resources(ui_test "workbench_guide"
+        PREFIX "/"
+        FILES ${WORKBENCH_GUIDE_RESOURCES}
+    )
     target_include_directories(ui_test PRIVATE src)
     target_compile_definitions(ui_test PRIVATE WORKBENCH_VERSION="${PROJECT_VERSION}")
     target_link_libraries(ui_test PRIVATE
@@ -470,6 +508,10 @@ if (BUILD_TESTING)
     qt_add_resources(screenshot_check "workbench_logo"
         PREFIX "/"
         FILES ${WORKBENCH_IMAGE_RESOURCES}
+    )
+    qt_add_resources(screenshot_check "workbench_guide"
+        PREFIX "/"
+        FILES ${WORKBENCH_GUIDE_RESOURCES}
     )
     target_include_directories(screenshot_check PRIVATE src)
     target_compile_definitions(screenshot_check PRIVATE

@@ -66,6 +66,10 @@ public:
     /// check renders it without entering a modal event loop.
     QDialog* createAboutDialog();
 
+    /// The Tool Guide window with a card for each tool, built but not shown so
+    /// the checks can inspect it without entering a modal event loop.
+    QDialog* createToolGuideDialog();
+
     /// The row of main tool icons an empty right-click opens, built but not
     /// shown, so a check can inspect and drive it without a popup.
     QMenu* createQuickToolsMenu();
@@ -114,6 +118,7 @@ private slots:
     /// Writes a modified document to its own file on the auto-save timer. Silent
     /// on failure: a background save must not put a dialog over the canvas.
     void autoSave();
+    void toolGuide();
     void about();
 
 private:
@@ -289,6 +294,7 @@ private:
     QAction* referenceLinesAct_ = nullptr;
     QAction* cursorDotAct_ = nullptr;
     QAction* preferencesAct_ = nullptr;
+    QAction* toolGuideAct_ = nullptr;
     QAction* aboutAct_ = nullptr;
 
     /// The interface language as stored in the settings ("en", "es"). It is read

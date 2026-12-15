@@ -12,6 +12,7 @@
 #include <QFile>
 #include <QFileInfo>
 #include <QFont>
+#include <QFrame>
 #include <QFontMetrics>
 #include <QImage>
 #include <QKeyEvent>
@@ -19,6 +20,7 @@
 #include <QLineEdit>
 #include <QListWidget>
 #include <QMenu>
+#include <QMovie>
 #include <QPixmap>
 #include <QPushButton>
 #include <QMetaObject>
@@ -2041,6 +2043,70 @@ int main(int argc, char** argv)
                       "an empty selection leaves no collection highlighted");
                 collectionsAction->setChecked(false);
             }
+        }
+    }
+
+    // --- Help -> Tool Guide cards -----------------------------------------
+    // The guide is reached from the Help menu, carries a card for every tool
+    // and camera mode, and each card pairs a playable animated demo with a
+    // description and the tool's current shortcut.
+    {
+        QAction* guideAction = nullptr;
+        for (QAction* action : window.findChildren<QAction*>()) {
+            if (action->text() == QStringLiteral("Tool &Guide…")) guideAction = action;
+        }
+        check(guideAction != nullptr &&
+                  guideAction->shortcut() == QKeySequence(QKeySequence::HelpContents),
+              "the Help menu offers the Tool Guide with F1");
+        QMenu* helpMenu = nullptr;
+        for (QMenu* menu : window.findChildren<QMenu*>()) {
+            if (menu->title() == QStringLiteral("&Help")) helpMenu = menu;
+        }
+        check(helpMenu != nullptr && guideAction != nullptr &&
+                  helpMenu->actions().contains(guideAction),
+              "the Tool Guide entry sits in the Help menu");
+
+        QDialog* guide = window.createToolGuideDialog();
+        check(guide != nullptr && guide->objectName() == QStringLiteral("toolGuideDialog"),
+              "the Tool Guide window is built");
+        if (guide) {
+            const QList<QFrame*> cards =
+                guide->findChildren<QFrame*>(QStringLiteral("guideCard"));
+            check(cards.size() == 23, "the guide has a card for every tool and camera mode");
+            bool everyCardComplete = true;
+            bool everyDemoPlayable = true;
+            bool lineShortcutShown = false;
+            bool sawSelect = false;
+            bool sawTape = false;
+            bool sawPaint = false;
+            bool sawWalk = false;
+            for (QFrame* card : cards) {
+                const QString name = card->property("toolName").toString();
+                if (name == QStringLiteral("Select")) sawSelect = true;
+                if (name == QStringLiteral("Tape Measure")) sawTape = true;
+                if (name == QStringLiteral("Paint")) sawPaint = true;
+                if (name == QStringLiteral("Walk")) sawWalk = true;
+                QLabel* media = card->findChild<QLabel*>(QStringLiteral("guideMedia"));
+                QLabel* title = card->findChild<QLabel*>(QStringLiteral("guideCardTitle"));
+                QLabel* description =
+                    card->findChild<QLabel*>(QStringLiteral("guideDescription"));
+                if (!media || !title || title->text().isEmpty() || !description ||
+                    description->text().isEmpty())
+                    everyCardComplete = false;
+                if (!media || !media->movie() || !media->movie()->isValid() ||
+                    media->movie()->currentFrameNumber() < 0)
+                    everyDemoPlayable = false;
+                QLabel* shortcut = card->findChild<QLabel*>(QStringLiteral("guideShortcut"));
+                if (name == QStringLiteral("Line") && shortcut &&
+                    shortcut->property("toolShortcut").toString() == QStringLiteral("L"))
+                    lineShortcutShown = true;
+            }
+            check(everyCardComplete, "every guide card has a title, a description and a demo");
+            check(everyDemoPlayable, "every guide card carries a playable animated demo");
+            check(sawSelect && sawTape && sawPaint && sawWalk,
+                  "the guide covers the core tools and camera modes");
+            check(lineShortcutShown, "a guide card shows the tool's current shortcut");
+            delete guide;
         }
     }
 
