@@ -2481,7 +2481,11 @@ void Viewport::updateOverlay()
         appendLine(overlay, renderReference_, p01, p00, ink);
     }
 
-    const bool borrowed = QOpenGLContext::currentContext() != context();
+    // With nothing to draw the two calls only reset their vertex counts; do
+    // not borrow the context for an empty overlay, which happens on every
+    // camera drag step in View mode.
+    const bool hasOverlay = !overlay.empty() || !overlayFill.empty();
+    const bool borrowed = hasOverlay && QOpenGLContext::currentContext() != context();
     if (borrowed) makeCurrent();
     meshRenderer_.setOverlayFill(this, overlayFill);
     meshRenderer_.setOverlay(this, overlay);
@@ -3311,8 +3315,19 @@ void Viewport::mouseMoveEvent(QMouseEvent* event)
 
         // Snap markers are sized in world units for a constant screen size and
         // circles face the camera, so a camera move invalidates the overlay.
-        // The inference result is stale too: re-run it under the cursor.
-        refreshHoverAtCursor();
+        // Re-running full hover inference on every drag step made Select much
+        // slower than View near the model; while a camera drag is in progress,
+        // hide its hover cue and restore it under the cursor on release.
+        if (tool_ == ToolKind::Select) {
+            hoverSnap_ = wb::SnapHit{};
+            hoveredDimension_ = -1;
+            selectTool_.activate();
+            updateHighlight();
+            emitToolStatus();
+            updateOverlay();
+        } else {
+            refreshHoverAtCursor();
+        }
         emit viewChanged();
         update();
         event->accept();
@@ -3627,6 +3642,8 @@ void Viewport::mouseReleaseEvent(QMouseEvent* event)
     if (event->button() == Qt::MiddleButton && (orbiting_ || panning_)) {
         orbiting_ = false;
         panning_ = false;
+        refreshHoverAtCursor();
+        update();
         event->accept();
         return;
     }

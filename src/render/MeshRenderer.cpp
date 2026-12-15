@@ -806,10 +806,13 @@ void MeshRenderer::setFaceMarks(QOpenGLFunctions_3_3_Core* gl,
             marks[static_cast<std::size_t>(i)] = static_cast<float>(faceMark[face]);
     }
 
+    // Orphan the buffer before writing: the previous frame may still be drawing
+    // from the old storage, and replacing it in place stalls the CPU waiting
+    // for that frame. Fresh storage lets this upload proceed immediately.
     gl->glBindBuffer(GL_ARRAY_BUFFER, markVbo_);
-    gl->glBufferData(GL_ARRAY_BUFFER,
-                     static_cast<GLsizeiptr>(marks.size() * sizeof(float)), marks.data(),
-                     GL_DYNAMIC_DRAW);
+    const GLsizeiptr markBytes = static_cast<GLsizeiptr>(marks.size() * sizeof(float));
+    gl->glBufferData(GL_ARRAY_BUFFER, markBytes, nullptr, GL_STREAM_DRAW);
+    gl->glBufferSubData(GL_ARRAY_BUFFER, 0, markBytes, marks.data());
     gl->glBindBuffer(GL_ARRAY_BUFFER, 0);
 }
 
@@ -950,10 +953,11 @@ void MeshRenderer::draw(QOpenGLFunctions_3_3_Core* gl, const glm::mat4& viewProj
 void MeshRenderer::setOverlay(QOpenGLFunctions_3_3_Core* gl, const std::vector<float>& interleaved)
 {
     overlayVertexCount_ = static_cast<int>(interleaved.size() / 7);
+    if (overlayVertexCount_ == 0) return;
     gl->glBindBuffer(GL_ARRAY_BUFFER, overlayVbo_);
-    gl->glBufferData(GL_ARRAY_BUFFER,
-                     static_cast<GLsizeiptr>(interleaved.size() * sizeof(float)),
-                     interleaved.empty() ? nullptr : interleaved.data(), GL_DYNAMIC_DRAW);
+    const GLsizeiptr bytes = static_cast<GLsizeiptr>(interleaved.size() * sizeof(float));
+    gl->glBufferData(GL_ARRAY_BUFFER, bytes, nullptr, GL_STREAM_DRAW);
+    gl->glBufferSubData(GL_ARRAY_BUFFER, 0, bytes, interleaved.data());
     gl->glBindBuffer(GL_ARRAY_BUFFER, 0);
 }
 
@@ -961,10 +965,11 @@ void MeshRenderer::setOverlayFill(QOpenGLFunctions_3_3_Core* gl,
                                   const std::vector<float>& interleaved)
 {
     overlayFillVertexCount_ = static_cast<int>(interleaved.size() / 7);
+    if (overlayFillVertexCount_ == 0) return;
     gl->glBindBuffer(GL_ARRAY_BUFFER, overlayFillVbo_);
-    gl->glBufferData(GL_ARRAY_BUFFER,
-                     static_cast<GLsizeiptr>(interleaved.size() * sizeof(float)),
-                     interleaved.empty() ? nullptr : interleaved.data(), GL_DYNAMIC_DRAW);
+    const GLsizeiptr bytes = static_cast<GLsizeiptr>(interleaved.size() * sizeof(float));
+    gl->glBufferData(GL_ARRAY_BUFFER, bytes, nullptr, GL_STREAM_DRAW);
+    gl->glBufferSubData(GL_ARRAY_BUFFER, 0, bytes, interleaved.data());
     gl->glBindBuffer(GL_ARRAY_BUFFER, 0);
 }
 

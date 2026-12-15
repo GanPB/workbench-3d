@@ -2,6 +2,33 @@
 
 Living handoff file. **Update this at the end of every work session.**
 
+## Session 332 — Select hover skipped during camera drags
+
+**Asked.** Whether Select was tested close to the house — right at the roof and inside it.
+
+**Measured on the live Release window (761×1046, `house_detailed.wb`).** Identical camera paths
+for the two tools, with the synthetic pointer paced at 100 events/s (so 99–100 FPS is the input
+ceiling, meaning every event was painted):
+
+- Near the house, right at the wall/roof edge (distance 3066 mm): Select hover 99 FPS, Select
+  orbit 100 FPS, View orbit 99 FPS.
+- Inside, at the living-room window/wall (distance 848 mm): Select hover 99 FPS, Select orbit
+  100 FPS, View orbit 99 FPS.
+
+The earlier 62-vs-149 comparison was not valid: the View capture had orbited to face a blank grey
+wall. The earlier 50-FPS results were limited by the 50-per-second synthetic pointer pace.
+
+**What changed.** During a middle-drag orbit/pan in Select, the viewport no longer re-runs full
+hover inference on every drag step; it hides the hover cue while the camera moves and restores it
+under the cursor when the button is released. `MeshRenderer` orphans the face-mark and overlay
+buffers before writing and skips empty overlay uploads, so hover updates do not stall waiting for
+the previous frame.
+
+**Verified.** `render_smoke`, `screenshot_check`, `screenshot_check_2x`, `tools_test`, `ui_test`
+and `language_test` pass; Release `workbench` rebuilt.
+
+**Where.** `src/render/Viewport.cpp`, `src/render/MeshRenderer.cpp`, `docs/STATUS.md`.
+
 ## Session 331 — FPS readout clears when idle
 
 **Reported.** After switching from Select to View the FPS readout stopped updating, and the user
