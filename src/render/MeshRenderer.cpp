@@ -22,6 +22,8 @@ layout(location = 4) in float aFinish;
 layout(location = 5) in vec3 aFinishPoint;
 layout(location = 6) in vec4 aFinishParams;
 uniform mat4 uViewProj;
+uniform vec4 uClipPlane;
+uniform float uClipOn;
 out vec3 vNormal;
 out float vMark;
 out vec4 vColor;
@@ -40,6 +42,7 @@ void main()
     vFinish = aFinish;
     vFinishParams = aFinishParams;
     gl_Position = uViewProj * vec4(aPos, 1.0);
+    gl_ClipDistance[0] = uClipOn > 0.5 ? (uClipPlane.w - dot(uClipPlane.xyz, vPos)) : 1.0;
 }
 )";
 
@@ -479,8 +482,6 @@ vec3 herringboneColor(vec3 p, vec3 normal, float crossScale)
 
 void main()
 {
-    if (uClipOn > 0.5 && dot(uClipPlane.xyz, vPos) - uClipPlane.w > 0.0) discard;
-
     vec3 normal = normalize(vNormal);
     if (!gl_FrontFacing) normal = -normal;
 
@@ -583,22 +584,22 @@ void main()
 const char* kDepthVertexShader = R"(#version 330 core
 layout(location = 0) in vec3 aPos;
 uniform mat4 uViewProj;
+uniform vec4 uClipPlane;
+uniform float uClipOn;
 out vec3 vPos;
 void main()
 {
     vPos = aPos;
     gl_Position = uViewProj * vec4(aPos, 1.0);
+    gl_ClipDistance[0] = uClipOn > 0.5 ? (uClipPlane.w - dot(uClipPlane.xyz, vPos)) : 1.0;
 }
 )";
 
 const char* kDepthFragmentShader = R"(#version 330 core
 in vec3 vPos;
 out vec4 FragColor;
-uniform vec4 uClipPlane;
-uniform float uClipOn;
 void main()
 {
-    if (uClipOn > 0.5 && dot(uClipPlane.xyz, vPos) - uClipPlane.w > 0.0) discard;
     FragColor = vec4(0.0);
 }
 )";
@@ -859,6 +860,7 @@ void MeshRenderer::draw(QOpenGLFunctions_3_3_Core* gl, const glm::mat4& viewProj
         // excluded because its faces deliberately leave the depth buffer empty.
         if (!xray_) {
             gl->glColorMask(GL_FALSE, GL_FALSE, GL_FALSE, GL_FALSE);
+            if (sectionOn_) gl->glEnable(GL_CLIP_DISTANCE0);
             depthProgram_.bind();
             gl->glUniformMatrix4fv(depthProgram_.uniformLocation("uViewProj"), 1, GL_FALSE,
                                    glm::value_ptr(viewProjection));
@@ -868,12 +870,14 @@ void MeshRenderer::draw(QOpenGLFunctions_3_3_Core* gl, const glm::mat4& viewProj
             gl->glDrawArrays(GL_TRIANGLES, 0, solidVertexCount_);
             gl->glBindVertexArray(0);
             depthProgram_.release();
+            if (sectionOn_) gl->glDisable(GL_CLIP_DISTANCE0);
             gl->glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
             // Equal depths are the surfaces this prepass just found; let them
             // through the shaded pass while everything behind them fails.
             gl->glDepthFunc(GL_LEQUAL);
         }
 
+        if (sectionOn_) gl->glEnable(GL_CLIP_DISTANCE0);
         solidProgram_.bind();
         gl->glUniformMatrix4fv(solidProgram_.uniformLocation("uViewProj"), 1, GL_FALSE,
                                glm::value_ptr(viewProjection));
@@ -900,6 +904,7 @@ void MeshRenderer::draw(QOpenGLFunctions_3_3_Core* gl, const glm::mat4& viewProj
         gl->glDrawArrays(GL_TRIANGLES, 0, solidVertexCount_);
         gl->glBindVertexArray(0);
         solidProgram_.release();
+        if (sectionOn_) gl->glDisable(GL_CLIP_DISTANCE0);
 
         if (!xray_) gl->glDepthFunc(GL_LESS);
         gl->glDisable(GL_POLYGON_OFFSET_FILL);

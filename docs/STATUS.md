@@ -2,6 +2,45 @@
 
 Living handoff file. **Update this at the end of every work session.**
 
+## Session 333 — early depth rejection restored for finished faces
+
+**Asked.** Deep-check whether the app's rendering performance can realistically be improved
+further, without changing how it looks.
+
+**Found by profiling an offscreen 1920×1080 harness of the house (`build/bench_frame`).**
+Frame cost was dominated by the procedural finish shader (wood alone ~11 ms of a 19.5 ms inside
+frame; all finishes ~7.5 ms of a 10.4 ms frame from above). It was running on every *covered*
+fragment, not just visible ones: the depth prepass was filling the depth buffer, but the solid
+fragment shader's section-plane `discard` disabled early-Z on Mesa, so hidden fragments behind
+nearer faces still paid the full material cost (several times over inside the house).
+
+**Fix.** Section clipping moved from a per-fragment `discard` into hardware clip distance
+(`gl_ClipDistance[0]` in the solid and depth vertex shaders, `glEnable(GL_CLIP_DISTANCE0)` while
+the section is on); the solid and depth fragment shaders no longer contain any `discard`. The
+depth prepass then rejects hidden fragments before the material shader runs. `GL_CLIP_DISTANCE0`
+and `gl_ClipDistance` are core GL 3.3 / GLSL 330, so this does not rely on
+`early_fragment_tests` (GLSL 4.20, absent on macOS). `render_smoke`'s section checks pass and
+rendered frames are pixel-identical to the old discard path.
+
+**Measured (offscreen, same shaders as the app, AMD Radeon Vega):**
+
+| view | before | after |
+|---|---|---|
+| 1920×1080 from above, section cut | 10.4 ms (96 FPS) | 3.2 ms (316 FPS) |
+| 1920×1080 inside, 3.3 m | 19.5 ms (51 FPS) | 3.7 ms (271 FPS) |
+| 1920×1080 outside | 9.9 ms (101 FPS) | 2.5 ms (396 FPS) |
+| 761×1046 from above | 5.7 ms (177 FPS) | 1.8 ms (566 FPS) |
+| 761×1046 inside | 10.8 ms (93 FPS) | 2.7 ms (378 FPS) |
+
+Skipping the depth prepass was also tried: it made inside views 3× slower (no prepass, no
+early-Z guarantee), so the prepass stays. Shader LOD guards and fewer noise octaves were tried
+too: only ~7–11% extra and they slightly change the finish pixels, so they were not kept.
+
+**Verified.** `render_smoke`, `screenshot_check`, `screenshot_check_2x`, `tools_test`,
+`perf_test`, `ui_test`, `language_test` pass; Release `workbench` rebuilt.
+
+**Where.** `src/render/MeshRenderer.cpp`, `docs/STATUS.md`. Changes are not committed yet.
+
 ## Session 332 — Select hover skipped during camera drags
 
 **Asked.** Whether Select was tested close to the house — right at the roof and inside it.
