@@ -372,6 +372,20 @@ void Viewport::paintGL()
 {
     if (!ready_) return;
 
+    const auto now = std::chrono::steady_clock::now();
+    if (fpsFrameCount_ == 0 || now - fpsWindowStart_ > std::chrono::milliseconds(1000)) {
+        fpsWindowStart_ = now;
+        fpsFrameCount_ = 1;
+    } else {
+        ++fpsFrameCount_;
+        const double seconds = std::chrono::duration<double>(now - fpsWindowStart_).count();
+        if (seconds >= 0.5) {
+            emit frameRateChanged((fpsFrameCount_ - 1) / seconds);
+            fpsWindowStart_ = now;
+            fpsFrameCount_ = 1;
+        }
+    }
+
     const int pixelWidth = static_cast<int>(width() * devicePixelRatioF());
     const int pixelHeight = static_cast<int>(height() * devicePixelRatioF());
     glViewport(0, 0, std::max(1, pixelWidth), std::max(1, pixelHeight));

@@ -2,6 +2,22 @@
 
 Living handoff file. **Update this at the end of every work session.**
 
+## Session 329 — FPS indicator in the bottom bar
+
+**Asked.** Add an FPS indicator to compare tools and views while orbiting the detailed house.
+
+**What changed.** `Viewport::paintGL` now measures the redraw rate in half-second windows and
+emits `frameRateChanged(double)`; an idle gap starts a fresh window instead of reporting the
+pause as a low rate. `MainWindow` shows the value as `N FPS` at the right of the bottom bar,
+starting at `— FPS`, with a tooltip and Spanish strings. The User Guide notes the readout.
+
+**Verified.** Release `workbench`, `ui_test`, `language_test` and `screenshot_check` build clean;
+`ui_test` and `language_test` pass; `git diff --check` clean. The FPS label was not inspected on a
+live window; the visible readout was not checked by hand.
+
+**Where.** `src/render/Viewport.{h,cpp}`, `src/ui/MainWindow.{h,cpp}`, `src/ui/SpanishText.cpp`,
+`docs/USER_GUIDE.md`, `docs/STATUS.md`.
+
 ## Session 328 — fast box selection on the detailed house
 
 **Reported.** Select still felt laggy in `projects/house_detailed.wb` on the Release build.

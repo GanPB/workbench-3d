@@ -6,6 +6,7 @@
 #include <QString>
 #include <QTimer>
 
+#include <chrono>
 #include <vector>
 
 class QContextMenuEvent;
@@ -253,6 +254,10 @@ signals:
     /// Emitted whenever the current face, edge, or vertex selection changes.
     void selectionChanged();
 
+    /// Measured redraw rate, reported about twice a second while the view is
+    /// actively repainting. The shell shows it as the FPS indicator.
+    void frameRateChanged(double framesPerSecond);
+
     /// Requests that the shell show the properties panel, typically from a
     /// context-menu action.
     void propertiesRequested();
@@ -409,6 +414,10 @@ private:
     std::vector<int> dangerFaces_;
     QTimer snapLabelTimer_;
     bool snapLabelVisible_ = false;
+    /// Frame-rate window for the FPS indicator. An idle gap starts a fresh
+    /// window instead of reporting the idle pause as a low frame rate.
+    std::chrono::steady_clock::time_point fpsWindowStart_{};
+    int fpsFrameCount_ = 0;
 
     bool ready_ = false;
     /// The document revision the vertex buffers were built from. A tool can move

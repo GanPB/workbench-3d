@@ -794,6 +794,9 @@ registers the extension with its own icon.
 
 ## Help and about
 
+The bottom bar's right edge shows the redraw rate in **FPS** while the view is repainting, so you
+can compare how smoothly different tools and views draw.
+
 **Help -> Tool Guide…** (F1) opens a window with a search field and a grid of tool icons. Type
 a tool's name to narrow the icons, then click one to see its card: a short animated demonstration
 of the tool's gesture on the left, and how to use it on the right. The card shows the tool's

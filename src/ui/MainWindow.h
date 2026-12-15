@@ -247,6 +247,8 @@ private:
     double sectionLow_ = 0.0;
     double sectionHigh_ = 1.0;
     QLabel* modeLabel_ = nullptr;
+    /// The bottom bar's live redraw-rate readout.
+    QLabel* fpsLabel_ = nullptr;
     /// The label a refusal is written into, at the left of the status bar where
     /// messages go.
     QLabel* alertLabel_ = nullptr;

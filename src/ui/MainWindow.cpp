@@ -600,6 +600,9 @@ MainWindow::MainWindow(QWidget* parent)
     refreshStatus();
 
     connect(viewport_, &Viewport::viewChanged, this, &MainWindow::refreshStatus);
+    connect(viewport_, &Viewport::frameRateChanged, this, [this](double fps) {
+        if (fpsLabel_) fpsLabel_->setText(tr("%1 FPS").arg(qRound(fps)));
+    });
     connect(viewport_, &Viewport::documentChanged, this, &MainWindow::refreshStatus);
     connect(viewport_, &Viewport::documentChanged, this, &MainWindow::updateWindowTitle);
     connect(viewport_, &Viewport::documentChanged, this, &MainWindow::refreshProperties);
@@ -1875,6 +1878,13 @@ void MainWindow::createBottomBar()
     layout->addWidget(units_);
     layout->addWidget(label);
     layout->addWidget(measurements_);
+
+    fpsLabel_ = new QLabel(tr("— FPS"), bar);
+    fpsLabel_->setObjectName(QStringLiteral("fpsLabel"));
+    fpsLabel_->setMinimumWidth(64);
+    fpsLabel_->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
+    fpsLabel_->setToolTip(tr("Frames drawn per second."));
+    layout->addWidget(fpsLabel_);
 
     // A bottom dock area would eat vertical space reserved for the canvas, so
     // the measurements box lives in its own strip under the viewport.
