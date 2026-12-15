@@ -397,6 +397,11 @@ private:
     wb::Unit unit_ = wb::Unit::Millimeter;
     ToolKind tool_ = ToolKind::None;
     wb::SnapHit hoverSnap_;
+    /// One cursor query's projections and face pick, shared by inference and
+    /// the active tool so hovering does not scan and project the model twice.
+    wb::PickCache pickCache_;
+    /// Last measurement-box placeholder, so hover moves do not reset it.
+    QString lastMeasurementHint_;
     /// Faces drawn as held, and faces drawn as hovered. Kept apart because the
     /// two states have to read differently on screen.
     std::vector<int> highlightedFaces_;

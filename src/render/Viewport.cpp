@@ -1981,7 +1981,9 @@ void Viewport::hoverTool(const QPointF& position)
 {
     if (tool_ == ToolKind::None) return;
 
-    const wb::InferQuery query = inferQueryAt(position);
+    pickCache_.clear();
+    wb::InferQuery query = inferQueryAt(position);
+    query.cache = &pickCache_;
     if (tool_ == ToolKind::Select) {
         // Selection shows the marker for what it would pick; an axis guide
         // would advertise a snap the tool cannot use.
@@ -2509,23 +2511,25 @@ QString promptText(const wb::Prompt& prompt)
 
 void Viewport::emitToolStatus()
 {
+    const auto emitHint = [this](const QString& hint) {
+        if (hint == lastMeasurementHint_) return;
+        lastMeasurementHint_ = hint;
+        emit measurementHintChanged(hint);
+    };
     if (tool_ == ToolKind::Rectangle && rectangleTool_.hasCorner()) {
-        emit measurementHintChanged(
-            QStringLiteral("%1 × %2")
-                .arg(QString::fromStdString(wb::formatLength(rectangleTool_.width(), unit_)),
-                     QString::fromStdString(wb::formatLength(rectangleTool_.depth(), unit_))));
+        emitHint(QStringLiteral("%1 × %2")
+                     .arg(QString::fromStdString(wb::formatLength(rectangleTool_.width(), unit_)),
+                          QString::fromStdString(wb::formatLength(rectangleTool_.depth(), unit_))));
     } else if (tool_ == ToolKind::Joint) {
         const double width = jointTool_.width();
         if (width > 0.0)
-            emit measurementHintChanged(
-                QStringLiteral("%1 × %2")
-                    .arg(QString::fromStdString(wb::formatLength(width, unit_)),
-                         QString::fromStdString(wb::formatLength(jointTool_.depth(), unit_))));
+            emitHint(QStringLiteral("%1 × %2")
+                         .arg(QString::fromStdString(wb::formatLength(width, unit_)),
+                              QString::fromStdString(wb::formatLength(jointTool_.depth(), unit_))));
         else
-            emit measurementHintChanged(
-                QString::fromStdString(wb::formatLength(jointTool_.depth(), unit_)));
+            emitHint(QString::fromStdString(wb::formatLength(jointTool_.depth(), unit_)));
     } else {
-        emit measurementHintChanged(tr("type 20,20"));
+        emitHint(tr("type 20,20"));
     }
 
     if (tool_ == ToolKind::None) {

@@ -306,6 +306,7 @@ enum class CommandIcon {
     Undo,
     Redo,
     ZoomExtents,
+    Xray,
     PositionCamera,
     LookAround,
     Orbit,
@@ -364,6 +365,9 @@ QIcon commandIcon(CommandIcon which)
             break;
         case CommandIcon::ZoomExtents:
             painter.drawPath(wb::lucidePath(wb::LucideGlyph::Scan));
+            break;
+        case CommandIcon::Xray:
+            painter.drawPath(wb::lucidePath(wb::LucideGlyph::Glasses));
             break;
         case CommandIcon::PositionCamera:
             painter.drawPath(wb::lucidePath(wb::LucideGlyph::Camera));
@@ -978,15 +982,19 @@ void MainWindow::createMenus()
     addSectionAction(tr("From &Y"), 1);
     addSectionAction(tr("From &Z"), 2);
 
-    // The three display toggles are settings, so they live on the Preferences
-    // Display page and are not menu items as well: one place to change them, not
-    // two that can drift apart. Their actions stay alive because the window owns
-    // the state (the dialog reads and writes it through these) and because X-ray
-    // has a shortcut that has to keep working.
+    // The display toggles live on the Preferences Display page. X-ray is also
+    // a command-bar button because it is a viewing mode people switch on and
+    // off while working; it is the same action, so the toolbar, shortcut and
+    // Preferences checkbox can never drift apart. Reference Lines and Cursor
+    // Dot stay preferences-only. All three actions stay alive because the
+    // window owns the state and the Preferences dialog reads and writes it.
     QMenu* settingsMenu = menuBar()->addMenu(tr("&Settings"));
     xrayAct_ = new QAction(tr("&X-Ray"), this);
+    xrayAct_->setObjectName(QStringLiteral("xrayAction"));
     xrayAct_->setCheckable(true);
     xrayAct_->setShortcut(QKeySequence(tr("Ctrl+Shift+X")));
+    xrayAct_->setIcon(commandIcon(CommandIcon::Xray));
+    xrayAct_->setToolTip(tr("X-ray: draw faces as glass (Ctrl+Shift+X)"));
     xrayAct_->setStatusTip(
         tr("Draw faces as glass so every edge and corner of the model is visible."));
     addAction(xrayAct_);
@@ -1314,6 +1322,7 @@ void MainWindow::refreshIcons()
     if (undoAct_) undoAct_->setIcon(commandIcon(CommandIcon::Undo));
     if (redoAct_) redoAct_->setIcon(commandIcon(CommandIcon::Redo));
     if (zoomExtentsAct_) zoomExtentsAct_->setIcon(commandIcon(CommandIcon::ZoomExtents));
+    if (xrayAct_) xrayAct_->setIcon(commandIcon(CommandIcon::Xray));
     if (positionCameraAct_) positionCameraAct_->setIcon(commandIcon(CommandIcon::PositionCamera));
     if (lookAroundAct_) lookAroundAct_->setIcon(commandIcon(CommandIcon::LookAround));
     if (orbitAct_) orbitAct_->setIcon(commandIcon(CommandIcon::Orbit));
@@ -1457,6 +1466,7 @@ void MainWindow::createMainToolBar()
     bar->addAction(redoAct_);
     bar->addSeparator();
     bar->addAction(zoomExtentsAct_);
+    bar->addAction(xrayAct_);
     bar->addSeparator();
     bar->addAction(positionCameraAct_);
     bar->addAction(lookAroundAct_);
@@ -2637,7 +2647,12 @@ void MainWindow::onMeasurementsEntered()
 void MainWindow::showStatusMessage(const QString& text, int milliseconds, bool alert)
 {
     if (!alert) {
-        alertLabel_->hide();
+        if (!alertLabel_->isHidden()) alertLabel_->hide();
+        // Hovering emits the same prompt on every mouse move. Qt repaints the
+        // status bar for each showMessage call, so leave it alone while the
+        // text is already there; a temporary message clears it and the next
+        // hover puts the prompt back.
+        if (milliseconds == 0 && statusBar()->currentMessage() == text) return;
         statusBar()->showMessage(text, milliseconds);
         return;
     }
@@ -2669,13 +2684,26 @@ void MainWindow::refreshStatus()
                                     ? tr("Editing %1").arg(viewport_->editingComponentName())
                                     : camera.orthographic() ? tr("Parallel") : tr("Perspective");
     const int faces = viewport_->document().mesh().faceCount();
-    modeLabel_->setText(tr("%1  ·  distance %2  ·  %n face(s)", nullptr, faces)
-                            .arg(mode)
-                            .arg(QString::fromStdString(
-                                wb::formatLength(camera.distance(), viewport_->unit()))));
+    const QString status = tr("%1  ·  distance %2  ·  %n face(s)", nullptr, faces)
+                               .arg(mode)
+                               .arg(QString::fromStdString(
+                                   wb::formatLength(camera.distance(), viewport_->unit())));
+    // viewChanged fires for every orbit, pan and walk frame; most of those
+    // do not change the status line, and resetting the label each frame makes
+    // the status bar relayout and repaint while the user is moving the camera.
+    if (status != lastStatusLabel_) {
+        lastStatusLabel_ = status;
+        modeLabel_->setText(status);
+    }
 
-    if (undoAct_) undoAct_->setEnabled(viewport_->document().canUndo());
-    if (redoAct_) redoAct_->setEnabled(viewport_->document().canRedo());
+    if (undoAct_) {
+        const bool canUndo = viewport_->document().canUndo();
+        if (undoAct_->isEnabled() != canUndo) undoAct_->setEnabled(canUndo);
+    }
+    if (redoAct_) {
+        const bool canRedo = viewport_->document().canRedo();
+        if (redoAct_->isEnabled() != canRedo) redoAct_->setEnabled(canRedo);
+    }
 }
 
 QDialog* MainWindow::createAboutDialog()

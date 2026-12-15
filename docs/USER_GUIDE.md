@@ -62,7 +62,7 @@ window and opens that project directly.
 | Orbit tool | Command bar's orbit button (Ctrl+Shift+O), then left-drag; stays armed until Esc, right-click or another tool (for mice without a usable middle button) |
 | Walk | Command bar's walking button (Ctrl+Shift+W), then drag; Ctrl runs, Shift changes height, Alt ignores collision |
 | Frame model | View -> Zoom Extents |
-| X-ray on/off | Preferences -> Display, or Ctrl+Shift+X |
+| X-ray on/off | Command bar's glasses button, Preferences -> Display, or Ctrl+Shift+X |
 | Show or hide the side panels | Ctrl+Shift+P; pressing it again reopens the card that was open |
 | Preferences (camera speed, display) | Settings -> Preferences..., or Ctrl+, |
 | Context menu | Right-click an object or empty ground |
@@ -192,8 +192,8 @@ with the system while it is open.
 ## The command bar
 
 Directly under the menu bar sits a row of icons for the commands used most often: Save and Save
-As, then Undo and Redo, then Zoom Extents, then Position Camera, Look Around, Orbit, Walk and
-View, and finally Joint and Paint. New and Open are left to the File menu. The icons are from
+As, then Undo and Redo, then Zoom Extents and X-ray, then Position Camera, Look Around, Orbit,
+Walk and View, and finally Joint and Paint. New and Open are left to the File menu. The icons are from
 [Lucide](https://lucide.dev) and are drawn by the program itself, so there are no image files to go
 missing. Commands that also have a menu entry carry the same action, shortcut, tooltip and enabled
 state there; the camera and Joint/Paint entries live only on the bar. Undo and Redo are greyed out

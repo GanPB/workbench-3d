@@ -54,6 +54,34 @@ const char* snapLabel(SnapKind kind);
 /// length. Used to colour inference and reference lines by the axis they hold.
 int worldAxisOfDirection(const Vec3& direction);
 
+/// Scratch shared by one cursor query: the camera projection of every mesh
+/// vertex and the face under the cursor. `infer` and the tools it feeds use the
+/// same cache, so a single hover projects the mesh once instead of three times
+/// and casts the face-selecting ray once instead of twice. Call `clear()` when
+/// the camera, mesh or cursor moves; the cache only skips work within one query.
+struct PickCache {
+    const Mesh* mesh = nullptr;
+    const Camera* camera = nullptr;
+    std::vector<glm::dvec2> screen;
+    std::vector<unsigned char> visible;
+
+    const Mesh* faceMesh = nullptr;
+    const Camera* faceCamera = nullptr;
+    glm::dvec2 faceScreen{0.0};
+    int face = -1;
+    bool hasFace = false;
+
+    void clear()
+    {
+        mesh = nullptr;
+        camera = nullptr;
+        faceMesh = nullptr;
+        faceCamera = nullptr;
+        hasFace = false;
+        face = -1;
+    }
+};
+
 struct InferQuery {
     const Mesh* mesh = nullptr;
     /// Edges drawn outside any face. Without these, closing a triangle would not
@@ -66,6 +94,8 @@ struct InferQuery {
     /// a line can be drawn exactly to one.
     const std::vector<PointMarker>* points = nullptr;
     const Camera* camera = nullptr;
+    /// Optional scratch shared across one tool query; null builds locally.
+    PickCache* cache = nullptr;
     glm::dvec2 screen{0.0};  // cursor, pixels from the top-left corner
     const Vec3* anchor = nullptr;
     double tolerancePixels = 10.0;
@@ -98,17 +128,18 @@ SnapHit infer(const InferQuery& query);
 
 /// Nearest face under the cursor, or -1. Used by selection and push/pull: the
 /// face you see is the one whose plane the ray meets first inside its boundary.
-int pickFace(const Mesh& mesh, const Camera& camera, const glm::dvec2& screen);
+int pickFace(const Mesh& mesh, const Camera& camera, const glm::dvec2& screen,
+             PickCache* cache = nullptr);
 
 /// Picks the nearest visible vertex within `tolerancePixels`, or -1. The
 /// returned index is the mesh vertex index.
 int pickVertex(const Mesh& mesh, const Camera& camera, const glm::dvec2& screen,
-               double tolerancePixels = 10.0);
+               double tolerancePixels = 10.0, PickCache* cache = nullptr);
 
 /// Picks the nearest visible undirected mesh edge within `tolerancePixels`, or
 /// -1. The returned index is one representative half-edge for that edge.
 int pickEdge(const Mesh& mesh, const Camera& camera, const glm::dvec2& screen,
-             double tolerancePixels = 10.0);
+             double tolerancePixels = 10.0, PickCache* cache = nullptr);
 
 /// Picks the nearest line drawn outside any face (`Document::looseEdges()`) within
 /// `tolerancePixels`, or -1. Those lines are real geometry the user drew, so

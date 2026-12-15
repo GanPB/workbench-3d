@@ -98,6 +98,7 @@ public:
 
 private:
     QOpenGLShaderProgram solidProgram_;
+    QOpenGLShaderProgram depthProgram_;
     QOpenGLShaderProgram edgeProgram_;
 
     unsigned int solidVao_ = 0;

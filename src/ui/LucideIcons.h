@@ -20,6 +20,7 @@ enum class LucideGlyph {
     Scan,
     Camera,
     Eye,
+    Glasses,
     Hand,
     Orbit,
     PersonStanding,

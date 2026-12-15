@@ -226,6 +226,8 @@ private:
     QScrollArea* moreToolsScroll_ = nullptr;
     QToolBar* mainToolBar_ = nullptr;
     QString currentPath_;
+    /// Last text put in the status bar's mode label, to skip redundant relayouts.
+    QString lastStatusLabel_;
     QLineEdit* measurements_ = nullptr;
     QComboBox* units_ = nullptr;
     /// The section-plane strip in the bottom bar, shown only while a plane is

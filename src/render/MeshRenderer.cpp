@@ -579,6 +579,29 @@ void main()
 }
 )";
 
+const char* kDepthVertexShader = R"(#version 330 core
+layout(location = 0) in vec3 aPos;
+uniform mat4 uViewProj;
+out vec3 vPos;
+void main()
+{
+    vPos = aPos;
+    gl_Position = uViewProj * vec4(aPos, 1.0);
+}
+)";
+
+const char* kDepthFragmentShader = R"(#version 330 core
+in vec3 vPos;
+out vec4 FragColor;
+uniform vec4 uClipPlane;
+uniform float uClipOn;
+void main()
+{
+    if (uClipOn > 0.5 && dot(uClipPlane.xyz, vPos) - uClipPlane.w > 0.0) discard;
+    FragColor = vec4(0.0);
+}
+)";
+
 bool buildProgram(QOpenGLShaderProgram& program, const char* vertex, const char* fragment,
                   const char* name)
 {
@@ -606,6 +629,8 @@ bool MeshRenderer::initialize(QOpenGLFunctions_3_3_Core* gl)
     if (!buildProgram(edgeProgram_, kEdgeVertexShader, kEdgeFragmentShader, "Mesh edge"))
         return false;
     if (!buildProgram(overlayProgram_, kOverlayVertexShader, kOverlayFragmentShader, "Overlay"))
+        return false;
+    if (!buildProgram(depthProgram_, kDepthVertexShader, kDepthFragmentShader, "Mesh depth"))
         return false;
 
     gl->glGenVertexArrays(1, &solidVao_);
@@ -814,6 +839,37 @@ void MeshRenderer::draw(QOpenGLFunctions_3_3_Core* gl, const glm::mat4& viewProj
         gl->glEnable(GL_POLYGON_OFFSET_FILL);
         gl->glPolygonOffset(1.0f, 1.0f);
 
+        // The plane is stored in world space; the buffers are reference-relative,
+        // so the offset is shifted to match them.
+        const glm::dvec3 sectionN = glm::normalize(sectionNormal_);
+        const QVector4D clipPlane(
+            static_cast<float>(sectionN.x), static_cast<float>(sectionN.y),
+            static_cast<float>(sectionN.z),
+            static_cast<float>(glm::dot(sectionN, sectionPosition_ - reference_)));
+
+        // Lay down the nearest depth first, with no colour and no material
+        // work. The shaded pass then runs only on the visible surface instead
+        // of every back face and every overlapping solid the camera can see
+        // through; the textured finishes are expensive enough per pixel that
+        // cutting that overdraw matters on integrated graphics. X-ray is
+        // excluded because its faces deliberately leave the depth buffer empty.
+        if (!xray_) {
+            gl->glColorMask(GL_FALSE, GL_FALSE, GL_FALSE, GL_FALSE);
+            depthProgram_.bind();
+            gl->glUniformMatrix4fv(depthProgram_.uniformLocation("uViewProj"), 1, GL_FALSE,
+                                   glm::value_ptr(viewProjection));
+            depthProgram_.setUniformValue("uClipPlane", clipPlane);
+            depthProgram_.setUniformValue("uClipOn", sectionOn_ ? 1.0f : 0.0f);
+            gl->glBindVertexArray(solidVao_);
+            gl->glDrawArrays(GL_TRIANGLES, 0, solidVertexCount_);
+            gl->glBindVertexArray(0);
+            depthProgram_.release();
+            gl->glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
+            // Equal depths are the surfaces this prepass just found; let them
+            // through the shaded pass while everything behind them fails.
+            gl->glDepthFunc(GL_LEQUAL);
+        }
+
         solidProgram_.bind();
         gl->glUniformMatrix4fv(solidProgram_.uniformLocation("uViewProj"), 1, GL_FALSE,
                                glm::value_ptr(viewProjection));
@@ -822,14 +878,7 @@ void MeshRenderer::draw(QOpenGLFunctions_3_3_Core* gl, const glm::mat4& viewProj
         solidProgram_.setUniformValue("uAlpha", xray_ ? 0.25f : 1.0f);
         solidProgram_.setUniformValue("uDotScale", pixelScale_);
 
-        // The plane is stored in world space; the buffers are reference-relative,
-        // so the offset is shifted to match them.
-        const glm::dvec3 sectionN = glm::normalize(sectionNormal_);
-        solidProgram_.setUniformValue(
-            "uClipPlane",
-            QVector4D(static_cast<float>(sectionN.x), static_cast<float>(sectionN.y),
-                      static_cast<float>(sectionN.z),
-                      static_cast<float>(glm::dot(sectionN, sectionPosition_ - reference_))));
+        solidProgram_.setUniformValue("uClipPlane", clipPlane);
         solidProgram_.setUniformValue("uClipOn", sectionOn_ ? 1.0f : 0.0f);
 
         // The palette's two cue colours. The alternative pair swaps which one
@@ -848,6 +897,7 @@ void MeshRenderer::draw(QOpenGLFunctions_3_3_Core* gl, const glm::mat4& viewProj
         gl->glBindVertexArray(0);
         solidProgram_.release();
 
+        if (!xray_) gl->glDepthFunc(GL_LESS);
         gl->glDisable(GL_POLYGON_OFFSET_FILL);
     }
 

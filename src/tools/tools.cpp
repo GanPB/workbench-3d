@@ -277,7 +277,7 @@ int drawingFaceAt(const InferQuery& query, const SnapHit& hit)
     if (!query.mesh || !query.camera) return -1;
     const Mesh& mesh = *query.mesh;
 
-    const int picked = pickFace(mesh, *query.camera, query.screen);
+    const int picked = pickFace(mesh, *query.camera, query.screen, query.cache);
     if (pointInFacePlane(mesh, picked, hit.point)) return picked;
     if (pointInFacePlane(mesh, hit.face, hit.point)) return hit.face;
 
@@ -886,7 +886,7 @@ bool LineTool::click(const InferQuery& query)
     anchorReferences_ = referencesFor(snap_);
     const bool changed = document_.addEdge(anchor_, target);
     anchor_ = target;
-    if (query.mesh && query.camera && pickFace(*query.mesh, *query.camera, query.screen) >= 0)
+    if (query.mesh && query.camera && pickFace(*query.mesh, *query.camera, query.screen, query.cache) >= 0)
         placementPlane_ = planeAt(query, snap_);
     hasAnchor_ = true;
     pendingPoint_ = false;
@@ -1358,7 +1358,7 @@ void RectangleTool::alignToHoveredGeometry(const InferQuery& query)
     Vec3 direction = hasAxisDirection_ ? axisDirection_ : Vec3(0.0);
     if (glm::length(direction) <= kGeometryEpsilon) {
         // Nothing latched: the face under the cursor supplies the directions.
-        const int face = pickFace(mesh, *query.camera, query.screen);
+        const int face = pickFace(mesh, *query.camera, query.screen, query.cache);
         if (face >= 0 && face < mesh.faceCount()) {
             const std::vector<int> loop = mesh.faceLoop(face);
             if (loop.size() >= 2) {
@@ -2006,21 +2006,21 @@ void SelectTool::hover(const InferQuery& query)
     // small face, so its own corners and edges used to take every click meant
     // for it. The reach also shrinks with the face, because on a thin strip a
     // fixed one covers the whole surface and the middle is still an edge.
-    const int faceUnder = pickFace(*query.mesh, *query.camera, query.screen);
+    const int faceUnder = pickFace(*query.mesh, *query.camera, query.screen, query.cache);
     const double thinTolerance =
         faceUnder >= 0 ? inFaceReach(*query.mesh, faceUnder, *query.camera, query.screen)
                        : query.tolerancePixels;
 
     // Entities outside the component being edited are not hover targets: the
     // rest of the model is still drawn, but the pointer passes through it.
-    const int vertex = pickVertex(*query.mesh, *query.camera, query.screen, thinTolerance);
+    const int vertex = pickVertex(*query.mesh, *query.camera, query.screen, thinTolerance, query.cache);
     if (vertex >= 0 && vertexInScope(vertex) &&
         !hidden(query.mesh->vertices()[vertex].position)) {
         setHovered(SelectionKind::Vertex, vertex);
         return;
     }
 
-    const int edge = pickEdge(*query.mesh, *query.camera, query.screen, thinTolerance);
+    const int edge = pickEdge(*query.mesh, *query.camera, query.screen, thinTolerance, query.cache);
     if (edge >= 0 && edgeInScope(edge) &&
         !hidden(closestPointOnHalfEdge(*query.mesh, *query.camera, edge, query.screen))) {
         setHovered(SelectionKind::Edge, edge);
@@ -2625,15 +2625,15 @@ void MoveTool::hover(const InferQuery& query)
         // A point marker is picked before the face or edge behind it, the same
         // way the selection tool takes it.
         hoveredPoint_ = pickPointMarker(document_, query, query.tolerancePixels);
-        hoveredFace_ = pickFace(*query.mesh, *query.camera, query.screen);
+        hoveredFace_ = pickFace(*query.mesh, *query.camera, query.screen, query.cache);
         hoveredVertex_ = pickVertex(*query.mesh, *query.camera, query.screen,
-                                    query.tolerancePixels);
+                                    query.tolerancePixels, query.cache);
         if (hoveredVertex_ >= 0 &&
             hidden(query.mesh->vertices()[hoveredVertex_].position))
             hoveredVertex_ = -1;
         hoveredEdge_ = hoveredVertex_ < 0
                            ? pickEdge(*query.mesh, *query.camera, query.screen,
-                                      query.tolerancePixels)
+                                      query.tolerancePixels, query.cache)
                            : -1;
         if (hoveredEdge_ >= 0 &&
             hidden(closestPointOnHalfEdge(*query.mesh, *query.camera, hoveredEdge_,
@@ -2951,7 +2951,7 @@ void EraserTool::findTarget(const InferQuery& query)
     // Edges are picked before the faces they bound. Without that, the only way
     // to remove the line that split a face would be to erase the whole face, so
     // the two halves could never heal back into one.
-    hoveredMeshEdge_ = pickEdge(*query.mesh, *query.camera, query.screen, 6.0);
+    hoveredMeshEdge_ = pickEdge(*query.mesh, *query.camera, query.screen, 6.0, query.cache);
     // What a face hides cannot be erased either; x-ray shows it on purpose.
     if (hoveredMeshEdge_ >= 0 && !query.seeThrough &&
         hiddenBehindFaces(*query.mesh, *query.camera,
@@ -3039,7 +3039,7 @@ void EraserTool::findTarget(const InferQuery& query)
     }
     if (hoveredLooseEdge_ >= 0) return;
 
-    hoveredFace_ = pickFace(*query.mesh, *query.camera, query.screen);
+    hoveredFace_ = pickFace(*query.mesh, *query.camera, query.screen, query.cache);
 }
 
 void EraserTool::markCurrent()
@@ -3201,7 +3201,7 @@ void PaintTool::findFace(const InferQuery& query)
 {
     hoveredFace_ = -1;
     if (!query.camera || !query.mesh) return;
-    hoveredFace_ = pickFace(*query.mesh, *query.camera, query.screen);
+    hoveredFace_ = pickFace(*query.mesh, *query.camera, query.screen, query.cache);
 }
 
 void PaintTool::hover(const InferQuery& query) { findFace(query); }
@@ -3687,7 +3687,7 @@ void PushPullTool::hover(const InferQuery& query)
     if (!query.camera || !query.mesh) return;
 
     if (activeFace_ < 0) {
-        hoveredFace_ = pickFace(*query.mesh, *query.camera, query.screen);
+        hoveredFace_ = pickFace(*query.mesh, *query.camera, query.screen, query.cache);
         preview_.clear();
         return;
     }
@@ -3769,7 +3769,7 @@ void PushPullTool::snapToParallelPlane(const InferQuery& query)
 
 bool PushPullTool::measureToFace(const InferQuery& query, double* distance)
 {
-    targetFace_ = pickFace(*query.mesh, *query.camera, query.screen);
+    targetFace_ = pickFace(*query.mesh, *query.camera, query.screen, query.cache);
     if (targetFace_ < 0 || targetFace_ == activeFace_) return false;
 
     const Vec3 targetNormal = query.mesh->faceNormal(targetFace_);
@@ -4057,7 +4057,7 @@ void OffsetTool::hover(const InferQuery& query)
     if (!query.camera || !query.mesh) return;
 
     if (activeFace_ < 0) {
-        hoveredFace_ = pickFace(*query.mesh, *query.camera, query.screen);
+        hoveredFace_ = pickFace(*query.mesh, *query.camera, query.screen, query.cache);
         preview_.clear();
         return;
     }
@@ -4262,7 +4262,7 @@ void FilletTool::activate()
 void FilletTool::selectEdge(const InferQuery& query)
 {
     if (!query.camera || !query.mesh) return;
-    const int picked = pickEdge(*query.mesh, *query.camera, query.screen, 8.0);
+    const int picked = pickEdge(*query.mesh, *query.camera, query.screen, 8.0, query.cache);
     if (picked < 0) return;
 
     const HalfEdge& edge = query.mesh->halfEdges()[picked];
@@ -4300,7 +4300,7 @@ void FilletTool::hover(const InferQuery& query)
     preview_.clear();
     if (!query.camera || !query.mesh) return;
 
-    hoveredEdge_ = pickEdge(*query.mesh, *query.camera, query.screen, 8.0);
+    hoveredEdge_ = pickEdge(*query.mesh, *query.camera, query.screen, 8.0, query.cache);
     if (hoveredEdge_ < 0) return;
 
     const HalfEdge& edge = query.mesh->halfEdges()[hoveredEdge_];
@@ -4544,10 +4544,10 @@ void RotateTool::hover(const InferQuery& query)
 
     if (!hasPivot_) {
         hoveredVertex_ = pickVertex(*query.mesh, *query.camera, query.screen,
-                                    query.tolerancePixels);
+                                    query.tolerancePixels, query.cache);
         hoveredEdge_ = hoveredVertex_ < 0
                            ? pickEdge(*query.mesh, *query.camera, query.screen,
-                                      query.tolerancePixels)
+                                      query.tolerancePixels, query.cache)
                            : -1;
         hoveredSegment_ = hoveredEdge_ < 0 && query.segments
                               ? pickSegment(*query.segments, *query.camera, query.screen,
@@ -4558,7 +4558,7 @@ void RotateTool::hover(const InferQuery& query)
                               closestPointOnSegment((*query.segments)[hoveredSegment_],
                                                     *query.camera, query.screen)))
             hoveredSegment_ = -1;
-        hoveredFace_ = pickFace(*query.mesh, *query.camera, query.screen);
+        hoveredFace_ = pickFace(*query.mesh, *query.camera, query.screen, query.cache);
         hoveredKind_ = hoveredVertex_ >= 0      ? SelectionKind::Vertex
                        : hoveredEdge_ >= 0      ? SelectionKind::Edge
                        : hoveredSegment_ >= 0   ? SelectionKind::Segment
@@ -4788,10 +4788,10 @@ void ScaleTool::hover(const InferQuery& query)
 
     if (!hasPivot_) {
         hoveredVertex_ = pickVertex(*query.mesh, *query.camera, query.screen,
-                                    query.tolerancePixels);
+                                    query.tolerancePixels, query.cache);
         hoveredEdge_ = hoveredVertex_ < 0
                            ? pickEdge(*query.mesh, *query.camera, query.screen,
-                                      query.tolerancePixels)
+                                      query.tolerancePixels, query.cache)
                            : -1;
         hoveredSegment_ = hoveredEdge_ < 0 && query.segments
                               ? pickSegment(*query.segments, *query.camera, query.screen,
@@ -4802,7 +4802,7 @@ void ScaleTool::hover(const InferQuery& query)
                               closestPointOnSegment((*query.segments)[hoveredSegment_],
                                                     *query.camera, query.screen)))
             hoveredSegment_ = -1;
-        hoveredFace_ = pickFace(*query.mesh, *query.camera, query.screen);
+        hoveredFace_ = pickFace(*query.mesh, *query.camera, query.screen, query.cache);
         hoveredKind_ = hoveredVertex_ >= 0      ? SelectionKind::Vertex
                        : hoveredEdge_ >= 0      ? SelectionKind::Edge
                        : hoveredSegment_ >= 0   ? SelectionKind::Segment
@@ -5635,7 +5635,7 @@ void JointTool::hover(const InferQuery& query)
     }
 
     snap_ = infer(query);
-    int face = pickFace(*query.mesh, *query.camera, query.screen);
+    int face = pickFace(*query.mesh, *query.camera, query.screen, query.cache);
     if (face < 0) face = snap_.face;
     face_ = face;
     // A turned joint keeps its reference edge while the cursor stays on the

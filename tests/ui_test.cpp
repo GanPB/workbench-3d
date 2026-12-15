@@ -121,12 +121,27 @@ int main(int argc, char** argv)
             if (action->isCheckable()) ++tools;
             if (action->icon().isNull()) everyCommandHasAnIcon = false;
         }
-        // Save, Save As, Undo, Redo, Zoom Extents, Position Camera, Look Around,
-        // Orbit and Walk are commands; View, Joint and Paint share the bar as
-        // tools; the other sixteen tools float over the canvas.
-        check(commands == 9 + 3, "the bar holds its commands, View, Joint and Paint");
-        check(tools == 7, "the camera modes and View/Joint/Paint are the checkable entries");
+        // Save, Save As, Undo, Redo, Zoom Extents, X-ray, Position Camera, Look
+        // Around, Orbit and Walk are commands; View, Joint and Paint share the
+        // bar as tools; the other sixteen tools float over the canvas.
+        check(commands == 10 + 3, "the bar holds its commands, View, Joint and Paint");
+        check(tools == 8, "the display toggle, camera modes and View/Joint/Paint are checkable");
         check(everyCommandHasAnIcon, "every entry on the bar has an icon");
+        auto* xray = window.findChild<QAction*>(QStringLiteral("xrayAction"));
+        check(xray != nullptr && bar->actions().contains(xray),
+              "X-ray is on the command bar");
+        check(xray != nullptr && xray->isCheckable() &&
+                  xray->shortcut() == QKeySequence(QStringLiteral("Ctrl+Shift+X")),
+              "X-ray is a checkable command with its shortcut");
+        if (xray) {
+            const bool wasOn = xray->isChecked();
+            xray->trigger();
+            check(window.viewport()->xray() == !wasOn,
+                  "the command-bar X-ray button switches the viewport");
+            xray->trigger();
+            check(window.viewport()->xray() == wasOn,
+                  "the command-bar X-ray button toggles back");
+        }
     }
     QWidget* palette = window.findChild<QWidget*>(QStringLiteral("toolPalette"));
     check(palette != nullptr, "the floating tool palette is present");

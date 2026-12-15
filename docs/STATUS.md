@@ -2,6 +2,54 @@
 
 Living handoff file. **Update this at the end of every work session.**
 
+## Session 323 — inside-the-house frame and hover cost trimmed
+
+**Reported.** After the Release build the app was much more responsive, but it still felt laggy
+inside `projects/house_detailed.wb`.
+
+**Measured first.** On this machine's real GL context (Mesa Intel HD Graphics 620, 1366×768), the
+house's mesh draw took 14.2 ms/frame from outside and 8.0 ms/frame from inside, while the same mesh
+with finishes cleared took 2.8 ms and 2.4 ms. The ~850 faces with procedural brick/wood/tile/
+concrete finishes (mostly walls, floors and furniture filling the view) were dominating frame time.
+A separate hover benchmark measured 2.40 ms per Select mouse move: 1.17 ms in `infer` and 1.24 ms
+in `SelectTool::hover`, with the mesh projected three times and faces scanned twice per move.
+
+**Changes.**
+
+- `MeshRenderer` now does a depth-only prepass before the shaded solid pass when X-ray is off. The
+  prepass writes the nearest face depth with no material work; the shaded pass uses `GL_LEQUAL` and
+  only runs on the visible surface instead of back faces and overlapping solids. Section clipping
+  is included in the prepass, and X-ray keeps its previous no-depth-write path.
+- Added `wb::PickCache` (`src/infer/infer.h`), shared through `InferQuery::cache` for one hover query.
+  `infer`, `pickFace`, `pickVertex` and `pickEdge` reuse the same projected-vertex table and face
+  hit; `Viewport::hoverTool` clears and attaches the cache, and tool callers pass `query.cache`.
+- `MainWindow::showStatusMessage` skips redundant status-bar updates when a persistent prompt is
+  already shown; `refreshStatus` only resets the mode label or undo/redo enabled state when they
+  change; `Viewport::emitToolStatus` only emits a measurement-box placeholder when it changes.
+
+**Results.**
+
+- Offscreen house draw, Release: outside static 14.20 → 6.92 ms/frame; inside static 7.97 → 6.85
+  ms/frame; inside moving 8.37 → 6.62 ms/frame. The finish-heavy outside view dropped about 2×;
+  plain meshes pay ~0.5 ms for the extra prepass.
+- Select hover on `house_detailed.wb`: 2.40 → ~1.63 ms/call (`infer` ~1.38, `select hover` ~0.25).
+
+Also added an X-ray toggle to the command bar beside Zoom Extents, using a new Lucide `Glasses`
+glyph in `LucideIcons.{h,cpp}`. It is the same `xrayAct_` action as the shortcut and Preferences
+checkbox, so state stays in sync; the button is checkable and carries the existing X-ray tooltip.
+`ui_test` now expects ten commands and eight checkable bar entries and verifies the button switches
+the viewport and toggles back.
+
+**Where.** `src/render/MeshRenderer.{h,cpp}`, `src/infer/infer.{h,cpp}`, `src/tools/tools.cpp`,
+`src/render/Viewport.{h,cpp}`, `src/ui/MainWindow.{h,cpp}`, `src/ui/LucideIcons.{h,cpp}`,
+`tests/ui_test.cpp`, `docs/USER_GUIDE.md`, `docs/STATUS.md`.
+
+**Verified.** Clean Release build. `ctest` passes 9/11: every test except the two screenshot checks,
+which still fail only on the pre-existing `joint-labels` golden drift (`mean difference 1.98,
+2.30%` and `1.95, 2.31%`). `perf_test` passes. Measured numbers come from throwaway offscreen
+benchmarks, which were removed afterward. The depth prepass did not change any other screenshot or
+render-smoke output; the running app was not interacted with by hand.
+
 ## Session 322 — View on the command bar, Look Around stays armed
 
 **Asked.** Move View from the floating palette to the command bar, give it an icon distinct from
