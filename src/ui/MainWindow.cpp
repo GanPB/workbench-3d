@@ -59,6 +59,7 @@
 #include "ui/PreferencesDialog.h"
 #include "ui/ProjectLibrary.h"
 #include "ui/PropertiesPanel.h"
+#include "ui/ToolGuideDialog.h"
 #include "units/units.h"
 
 namespace {
@@ -75,6 +76,11 @@ struct ToolEntry {
 };
 
 const ToolEntry kTools[] = {
+    // View mode: the state the program opens in. It runs no tool, so the pointer
+    // never picks or hovers geometry; a click does nothing and the camera stays
+    // available. Selecting any other tool leaves it, and V or the command-bar
+    // button comes back.
+    {"View", "", true, ToolKind::None, "V"},
     {"Select", "", true, ToolKind::Select, "Space"},
     {"Eraser", "", true, ToolKind::Eraser, "E"},
     {"Line", "", true, ToolKind::Line, "L"},
@@ -167,8 +173,8 @@ QIcon toolIcon(ToolKind kind)
     bool paintBucket = false;
     switch (kind) {
         case ToolKind::Select:
-        case ToolKind::None:
             break;
+        case ToolKind::None: glyph = wb::LucideGlyph::Hand; break;
         case ToolKind::Eraser: glyph = wb::LucideGlyph::Eraser; break;
         case ToolKind::Paint: paintBucket = true; break;
         case ToolKind::Line: glyph = wb::LucideGlyph::Slash; break;
@@ -301,8 +307,10 @@ enum class CommandIcon {
     Undo,
     Redo,
     ZoomExtents,
+    Xray,
     PositionCamera,
     LookAround,
+    Orbit,
     Walk
 };
 
@@ -359,11 +367,17 @@ QIcon commandIcon(CommandIcon which)
         case CommandIcon::ZoomExtents:
             painter.drawPath(wb::lucidePath(wb::LucideGlyph::Scan));
             break;
+        case CommandIcon::Xray:
+            painter.drawPath(wb::lucidePath(wb::LucideGlyph::Glasses));
+            break;
         case CommandIcon::PositionCamera:
             painter.drawPath(wb::lucidePath(wb::LucideGlyph::Camera));
             break;
         case CommandIcon::LookAround:
             painter.drawPath(wb::lucidePath(wb::LucideGlyph::Eye));
+            break;
+        case CommandIcon::Orbit:
+            painter.drawPath(wb::lucidePath(wb::LucideGlyph::Orbit));
             break;
         case CommandIcon::Walk:
             painter.drawPath(wb::lucidePath(wb::LucideGlyph::PersonStanding));
@@ -526,16 +540,16 @@ MainWindow::MainWindow(QWidget* parent)
     statusBar()->addWidget(alertLabel_, 0);
 
     viewport_ = new Viewport;
-    autoSaveToast_ = new QFrame(viewport_);
-    autoSaveToast_->setObjectName(QStringLiteral("autoSaveToast"));
-    autoSaveToast_->setAttribute(Qt::WA_StyledBackground, true);
-    autoSaveToast_->setAttribute(Qt::WA_TransparentForMouseEvents, true);
-    autoSaveToast_->setStyleSheet(QStringLiteral(
-        "QFrame#autoSaveToast { background: #eaf6ee; border: 1px solid #9bc9a7;"
+    saveToast_ = new QFrame(viewport_);
+    saveToast_->setObjectName(QStringLiteral("saveToast"));
+    saveToast_->setAttribute(Qt::WA_StyledBackground, true);
+    saveToast_->setAttribute(Qt::WA_TransparentForMouseEvents, true);
+    saveToast_->setStyleSheet(QStringLiteral(
+        "QFrame#saveToast { background: #eaf6ee; border: 1px solid #9bc9a7;"
         " border-radius: 8px; }"
         "QLabel { color: #267344; font-weight: 600; background: transparent; border: none; }"));
-    autoSaveToastIcon_ = new QLabel(autoSaveToast_);
-    autoSaveToastIcon_->setFixedSize(20, 20);
+    saveToastIcon_ = new QLabel(saveToast_);
+    saveToastIcon_->setFixedSize(20, 20);
     QPixmap saveCheckPixmap(40, 40);
     saveCheckPixmap.setDevicePixelRatio(2.0);
     saveCheckPixmap.fill(Qt::transparent);
@@ -547,19 +561,19 @@ MainWindow::MainWindow(QWidget* parent)
         painter.setBrush(Qt::NoBrush);
         painter.drawPath(wb::lucidePath(wb::LucideGlyph::SaveCheck));
     }
-    autoSaveToastIcon_->setPixmap(saveCheckPixmap);
-    autoSaveToastText_ = new QLabel(autoSaveToast_);
-    autoSaveToastText_->setObjectName(QStringLiteral("autoSaveToastText"));
-    autoSaveToastText_->setMaximumWidth(360);
-    auto* toastLayout = new QHBoxLayout(autoSaveToast_);
+    saveToastIcon_->setPixmap(saveCheckPixmap);
+    saveToastText_ = new QLabel(saveToast_);
+    saveToastText_->setObjectName(QStringLiteral("saveToastText"));
+    saveToastText_->setMaximumWidth(360);
+    auto* toastLayout = new QHBoxLayout(saveToast_);
     toastLayout->setContentsMargins(10, 6, 12, 6);
     toastLayout->setSpacing(7);
-    toastLayout->addWidget(autoSaveToastIcon_);
-    toastLayout->addWidget(autoSaveToastText_);
-    autoSaveToast_->hide();
-    autoSaveToastTimer_ = new QTimer(this);
-    autoSaveToastTimer_->setSingleShot(true);
-    connect(autoSaveToastTimer_, &QTimer::timeout, autoSaveToast_, &QWidget::hide);
+    toastLayout->addWidget(saveToastIcon_);
+    toastLayout->addWidget(saveToastText_);
+    saveToast_->hide();
+    saveToastTimer_ = new QTimer(this);
+    saveToastTimer_->setSingleShot(true);
+    connect(saveToastTimer_, &QTimer::timeout, saveToast_, &QWidget::hide);
 
     createActions();
     createMenus();
@@ -586,6 +600,11 @@ MainWindow::MainWindow(QWidget* parent)
     refreshStatus();
 
     connect(viewport_, &Viewport::viewChanged, this, &MainWindow::refreshStatus);
+    connect(viewport_, &Viewport::frameRateChanged, this, [this](double fps) {
+        if (!fpsLabel_) return;
+        fpsLabel_->setText(tr("%1 FPS").arg(qRound(fps)));
+        if (fpsIdleTimer_) fpsIdleTimer_->start(1500);
+    });
     connect(viewport_, &Viewport::documentChanged, this, &MainWindow::refreshStatus);
     connect(viewport_, &Viewport::documentChanged, this, &MainWindow::updateWindowTitle);
     connect(viewport_, &Viewport::documentChanged, this, &MainWindow::refreshProperties);
@@ -701,11 +720,11 @@ void MainWindow::createActions()
     resetViewAct_->setShortcut(QKeySequence(tr("Ctrl+0")));
     connect(resetViewAct_, &QAction::triggered, this, &MainWindow::resetView);
 
-    // The two navigation tools are view modes, not drawing tools: each is a
-    // one-shot gesture from the command bar and leaves the active tool in place.
-    // Each is a mode toggle: the button stays pressed while the mode is armed,
-    // and pressing it again puts the mode away. The viewport unchecks them when
-    // a click, a release, Escape or a tool change ends the mode.
+    // Navigation modes are not drawing tools: each leaves the active tool in
+    // place and is a toggle whose button stays pressed while the mode is armed.
+    // Position Camera is one shot; Look Around, Orbit and Walk stay armed
+    // between drags. Pressing the button again, Escape, a right-click or a tool
+    // change ends the mode and the viewport unchecks the button.
     positionCameraAct_ = new QAction(tr("Position Camera"), this);
     positionCameraAct_->setObjectName(QStringLiteral("positionCameraAction"));
     positionCameraAct_->setCheckable(true);
@@ -737,6 +756,21 @@ void MainWindow::createActions()
             viewport_->beginLookAround();
     });
 
+    orbitAct_ = new QAction(tr("Orbit"), this);
+    orbitAct_->setObjectName(QStringLiteral("orbitAction"));
+    orbitAct_->setCheckable(true);
+    orbitAct_->setShortcut(QKeySequence(tr("Ctrl+Shift+O")));
+    orbitAct_->setToolTip(
+        tr("%1 (%2)").arg(tr("Orbit"), orbitAct_->shortcut().toString()));
+    orbitAct_->setIcon(commandIcon(CommandIcon::Orbit));
+    orbitAct_->setStatusTip(tr("Drag to turn the view around its centre."));
+    connect(orbitAct_, &QAction::triggered, this, [this] {
+        if (viewport_->orbitingTool())
+            viewport_->cancelCameraTool();
+        else
+            viewport_->beginOrbit();
+    });
+
     walkAct_ = new QAction(tr("Walk"), this);
     walkAct_->setObjectName(QStringLiteral("walkAction"));
     walkAct_->setCheckable(true);
@@ -755,6 +789,7 @@ void MainWindow::createActions()
     connect(viewport_, &Viewport::cameraModeChanged, this, [this] {
         if (positionCameraAct_) positionCameraAct_->setChecked(viewport_->positioningCamera());
         if (lookAroundAct_) lookAroundAct_->setChecked(viewport_->lookingAround());
+        if (orbitAct_) orbitAct_->setChecked(viewport_->orbitingTool());
         if (walkAct_) walkAct_->setChecked(viewport_->walking());
         // A camera mode suspends the drawing tool. Leaving the palette's last
         // tool checked says the tool is still running, so stand it down until
@@ -826,6 +861,13 @@ void MainWindow::createActions()
         updateEditActions();
     });
     viewport_->addAction(pasteAct_);
+
+    toolGuideAct_ = new QAction(tr("Tool &Guide…"), this);
+    toolGuideAct_->setObjectName(QStringLiteral("toolGuideAction"));
+    toolGuideAct_->setShortcut(QKeySequence::HelpContents);
+    toolGuideAct_->setStatusTip(
+        tr("Show a card for each tool with an animated example and how to use it."));
+    connect(toolGuideAct_, &QAction::triggered, this, &MainWindow::toolGuide);
 
     aboutAct_ = new QAction(tr("&About Workbench 3D"), this);
     connect(aboutAct_, &QAction::triggered, this, &MainWindow::about);
@@ -953,15 +995,19 @@ void MainWindow::createMenus()
     addSectionAction(tr("From &Y"), 1);
     addSectionAction(tr("From &Z"), 2);
 
-    // The three display toggles are settings, so they live on the Preferences
-    // Display page and are not menu items as well: one place to change them, not
-    // two that can drift apart. Their actions stay alive because the window owns
-    // the state (the dialog reads and writes it through these) and because X-ray
-    // has a shortcut that has to keep working.
+    // The display toggles live on the Preferences Display page. X-ray is also
+    // a command-bar button because it is a viewing mode people switch on and
+    // off while working; it is the same action, so the toolbar, shortcut and
+    // Preferences checkbox can never drift apart. Reference Lines and Cursor
+    // Dot stay preferences-only. All three actions stay alive because the
+    // window owns the state and the Preferences dialog reads and writes it.
     QMenu* settingsMenu = menuBar()->addMenu(tr("&Settings"));
     xrayAct_ = new QAction(tr("&X-Ray"), this);
+    xrayAct_->setObjectName(QStringLiteral("xrayAction"));
     xrayAct_->setCheckable(true);
     xrayAct_->setShortcut(QKeySequence(tr("Ctrl+Shift+X")));
+    xrayAct_->setIcon(commandIcon(CommandIcon::Xray));
+    xrayAct_->setToolTip(tr("X-ray: draw faces as glass (Ctrl+Shift+X)"));
     xrayAct_->setStatusTip(
         tr("Draw faces as glass so every edge and corner of the model is visible."));
     addAction(xrayAct_);
@@ -997,6 +1043,8 @@ void MainWindow::createMenus()
     connect(preferencesAct_, &QAction::triggered, this, &MainWindow::editPreferences);
 
     QMenu* helpMenu = menuBar()->addMenu(tr("&Help"));
+    helpMenu->addAction(toolGuideAct_);
+    helpMenu->addSeparator();
     helpMenu->addAction(aboutAct_);
 }
 
@@ -1036,7 +1084,7 @@ void MainWindow::autoSave()
     noteRecentProject(currentPath_);
     capturePreview();
     if (autoSaveNotificationEnabled_)
-        showAutoSaveToast(QFileInfo(currentPath_).fileName());
+        showSaveToast(tr("Auto-saved %1").arg(QFileInfo(currentPath_).fileName()));
 }
 
 void MainWindow::keepPreviousVersion(const QString& path)
@@ -1289,8 +1337,10 @@ void MainWindow::refreshIcons()
     if (undoAct_) undoAct_->setIcon(commandIcon(CommandIcon::Undo));
     if (redoAct_) redoAct_->setIcon(commandIcon(CommandIcon::Redo));
     if (zoomExtentsAct_) zoomExtentsAct_->setIcon(commandIcon(CommandIcon::ZoomExtents));
+    if (xrayAct_) xrayAct_->setIcon(commandIcon(CommandIcon::Xray));
     if (positionCameraAct_) positionCameraAct_->setIcon(commandIcon(CommandIcon::PositionCamera));
     if (lookAroundAct_) lookAroundAct_->setIcon(commandIcon(CommandIcon::LookAround));
+    if (orbitAct_) orbitAct_->setIcon(commandIcon(CommandIcon::Orbit));
     if (walkAct_) walkAct_->setIcon(commandIcon(CommandIcon::Walk));
     if (propertiesAct_) propertiesAct_->setIcon(panelIcon(PanelIcon::Properties));
     if (collectionsAct_) collectionsAct_->setIcon(panelIcon(PanelIcon::Collections));
@@ -1356,8 +1406,8 @@ void MainWindow::editPreferences()
     autoSaveNotificationEnabled_ = chosen.autoSaveNotification;
     applyAutoSaveInterval();
     if (!autoSaveNotificationEnabled_) {
-        autoSaveToastTimer_->stop();
-        autoSaveToast_->hide();
+        saveToastTimer_->stop();
+        saveToast_->hide();
     }
     applyToolShortcuts(chosen.shortcuts);
 
@@ -1395,7 +1445,7 @@ void MainWindow::showEvent(QShowEvent* event)
     QTimer::singleShot(0, this, [this] {
         layoutToolPalette();
         layoutSidePanels();
-        layoutAutoSaveToast();
+        layoutSaveToast();
     });
 
     // The canvas starts with the keyboard. The tool keys and the measurements
@@ -1431,20 +1481,23 @@ void MainWindow::createMainToolBar()
     bar->addAction(redoAct_);
     bar->addSeparator();
     bar->addAction(zoomExtentsAct_);
+    bar->addAction(xrayAct_);
     bar->addSeparator();
     bar->addAction(positionCameraAct_);
     bar->addAction(lookAroundAct_);
+    bar->addAction(orbitAct_);
     bar->addAction(walkAct_);
 }
 
 void MainWindow::createToolActions()
 {
-    // Joint and Paint stay beside the document commands; the everyday tools
-    // remain on the floating palette over the canvas.
+    // View sits with the camera modes on the command bar; Joint and Paint stay
+    // beside the document commands; the everyday tools remain on the floating
+    // palette over the canvas.
     QToolBar* bar = mainToolBar_;
     if (!bar) return;
 
-    bar->addSeparator();
+    QAction* toolSeparator = bar->addSeparator();
     auto* toolGroup = new QActionGroup(this);
     toolGroup->setExclusive(true);
 
@@ -1481,8 +1534,11 @@ void MainWindow::createToolActions()
                                    .arg(QCoreApplication::translate("MainWindow", entry.name),
                                         QCoreApplication::translate("MainWindow", entry.milestone)));
         }
-        if (kind == ToolKind::Joint || kind == ToolKind::Paint) {
-            bar->addAction(action);
+        if (kind == ToolKind::None || kind == ToolKind::Joint || kind == ToolKind::Paint) {
+            if (kind == ToolKind::None)
+                bar->insertAction(toolSeparator, action);
+            else
+                bar->addAction(action);
             if (auto* button = qobject_cast<QToolButton*>(bar->widgetForAction(action))) {
                 button->setFocusPolicy(Qt::NoFocus);
                 button->setCursor(Qt::PointingHandCursor);
@@ -1541,9 +1597,10 @@ void MainWindow::createToolActions()
     });
     paletteLayout_->addWidget(moreToolsButton_, paletteToolIndex + 1, 0, Qt::AlignCenter);
     moreToolsLayout_->addStretch(1);
-    if (QAction* select = toolActions_.value(QStringLiteral("Select"), nullptr))
-        select->setChecked(true);
-    updateActivePaletteTool(ToolKind::Select);
+    // The window opens in View mode, not with Select checked over a viewport
+    // that has no tool running; the command bar and the viewport must agree.
+    syncToolPaletteWithCameraMode();
+    updateActivePaletteTool(ToolKind::None);
     layoutToolPalette();
 }
 
@@ -1646,7 +1703,7 @@ void MainWindow::layoutToolPalette()
 void MainWindow::syncToolPaletteWithCameraMode()
 {
     const bool cameraMode = viewport_->positioningCamera() || viewport_->lookingAround() ||
-                            viewport_->walking();
+                            viewport_->orbitingTool() || viewport_->walking();
     for (const ToolEntry& entry : kTools) {
         QAction* action = toolActions_.value(QString::fromUtf8(entry.name), nullptr);
         if (!action) continue;
@@ -1675,32 +1732,32 @@ bool MainWindow::eventFilter(QObject* watched, QEvent* event)
     if (watched == viewport_ && event->type() == QEvent::Resize) {
         layoutToolPalette();
         layoutSidePanels();
-        layoutAutoSaveToast();
+        layoutSaveToast();
     }
     return QMainWindow::eventFilter(watched, event);
 }
 
-void MainWindow::showAutoSaveToast(const QString& fileName)
+void MainWindow::showSaveToast(const QString& message)
 {
-    if (!autoSaveToast_ || !autoSaveToastText_) return;
-    autoSaveToastText_->setText(tr("Auto-saved %1").arg(fileName));
-    autoSaveToast_->adjustSize();
-    layoutAutoSaveToast();
-    autoSaveToast_->show();
-    autoSaveToast_->raise();
-    autoSaveToastTimer_->start(5000);
+    if (!saveToast_ || !saveToastText_) return;
+    saveToastText_->setText(message);
+    saveToast_->adjustSize();
+    layoutSaveToast();
+    saveToast_->show();
+    saveToast_->raise();
+    saveToastTimer_->start(5000);
 }
 
-void MainWindow::layoutAutoSaveToast()
+void MainWindow::layoutSaveToast()
 {
-    if (!viewport_ || !autoSaveToast_ || viewport_->width() <= 0) return;
-    autoSaveToast_->setMinimumWidth(0);
-    autoSaveToast_->setMaximumWidth(380);
-    autoSaveToast_->adjustSize();
+    if (!viewport_ || !saveToast_ || viewport_->width() <= 0) return;
+    saveToast_->setMinimumWidth(0);
+    saveToast_->setMaximumWidth(380);
+    saveToast_->adjustSize();
     const int margin = 16;
     const int maxWidth = std::max(0, viewport_->width() - margin * 2);
-    if (autoSaveToast_->width() > maxWidth) autoSaveToast_->setFixedWidth(maxWidth);
-    autoSaveToast_->move(std::max(margin, viewport_->width() - autoSaveToast_->width() - margin),
+    if (saveToast_->width() > maxWidth) saveToast_->setFixedWidth(maxWidth);
+    saveToast_->move(std::max(margin, viewport_->width() - saveToast_->width() - margin),
                          margin);
 }
 
@@ -1823,6 +1880,18 @@ void MainWindow::createBottomBar()
     layout->addWidget(units_);
     layout->addWidget(label);
     layout->addWidget(measurements_);
+
+    fpsLabel_ = new QLabel(tr("— FPS"), bar);
+    fpsLabel_->setObjectName(QStringLiteral("fpsLabel"));
+    fpsLabel_->setMinimumWidth(64);
+    fpsLabel_->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
+    fpsLabel_->setToolTip(tr("Frames drawn per second."));
+    layout->addWidget(fpsLabel_);
+    fpsIdleTimer_ = new QTimer(this);
+    fpsIdleTimer_->setSingleShot(true);
+    connect(fpsIdleTimer_, &QTimer::timeout, this, [this] {
+        if (fpsLabel_) fpsLabel_->setText(tr("— FPS"));
+    });
 
     // A bottom dock area would eat vertical space reserved for the canvas, so
     // the measurements box lives in its own strip under the viewport.
@@ -2206,7 +2275,7 @@ void MainWindow::refreshProperties()
 {
     if (propertiesPanel_ && viewport_)
         propertiesPanel_->setDocument(viewport_->document(), viewport_->unit());
-    if (collectionsPanel_ && collectionsPanel_->isVisible()) collectionsPanel_->refresh();
+    if (collectionsPanel_ && !collectionsPanel_->isHidden()) collectionsPanel_->refresh();
     if (finishPanel_) finishPanel_->setDocument(viewport_->document());
     updateEditActions();
 }
@@ -2357,7 +2426,7 @@ bool MainWindow::saveDocument()
     updateWindowTitle();
     noteRecentProject(currentPath_);
     capturePreview();
-    showStatusMessage(tr("Saved %1").arg(QFileInfo(currentPath_).fileName()), 3000);
+    showSaveToast(tr("Saved %1").arg(QFileInfo(currentPath_).fileName()));
     return true;
 }
 
@@ -2384,7 +2453,7 @@ bool MainWindow::saveDocumentAs()
     updateWindowTitle();
     noteRecentProject(currentPath_);
     capturePreview();
-    showStatusMessage(tr("Saved %1").arg(QFileInfo(path).fileName()), 3000);
+    showSaveToast(tr("Saved %1").arg(QFileInfo(path).fileName()));
     return true;
 }
 
@@ -2605,7 +2674,12 @@ void MainWindow::onMeasurementsEntered()
 void MainWindow::showStatusMessage(const QString& text, int milliseconds, bool alert)
 {
     if (!alert) {
-        alertLabel_->hide();
+        if (!alertLabel_->isHidden()) alertLabel_->hide();
+        // Hovering emits the same prompt on every mouse move. Qt repaints the
+        // status bar for each showMessage call, so leave it alone while the
+        // text is already there; a temporary message clears it and the next
+        // hover puts the prompt back.
+        if (milliseconds == 0 && statusBar()->currentMessage() == text) return;
         statusBar()->showMessage(text, milliseconds);
         return;
     }
@@ -2627,21 +2701,36 @@ void MainWindow::refreshStatus()
     const QString mode =
         viewport_->walking()
             ? tr("Walking")
-            : viewport_->lookingAround()
-                  ? tr("Look Around")
-                  : viewport_->positioningCamera()
-                        ? tr("Position Camera")
-                        : viewport_->editingComponent() >= 0
-                              ? tr("Editing %1").arg(viewport_->editingComponentName())
-                              : camera.orthographic() ? tr("Parallel") : tr("Perspective");
+            : viewport_->orbitingTool()
+                  ? tr("Orbit")
+                  : viewport_->lookingAround()
+                        ? tr("Look Around")
+                        : viewport_->positioningCamera()
+                              ? tr("Position Camera")
+                              : viewport_->editingComponent() >= 0
+                                    ? tr("Editing %1").arg(viewport_->editingComponentName())
+                                    : camera.orthographic() ? tr("Parallel") : tr("Perspective");
     const int faces = viewport_->document().mesh().faceCount();
-    modeLabel_->setText(tr("%1  ·  distance %2  ·  %n face(s)", nullptr, faces)
-                            .arg(mode)
-                            .arg(QString::fromStdString(
-                                wb::formatLength(camera.distance(), viewport_->unit()))));
+    const QString status = tr("%1  ·  distance %2  ·  %n face(s)", nullptr, faces)
+                               .arg(mode)
+                               .arg(QString::fromStdString(
+                                   wb::formatLength(camera.distance(), viewport_->unit())));
+    // viewChanged fires for every orbit, pan and walk frame; most of those
+    // do not change the status line, and resetting the label each frame makes
+    // the status bar relayout and repaint while the user is moving the camera.
+    if (status != lastStatusLabel_) {
+        lastStatusLabel_ = status;
+        modeLabel_->setText(status);
+    }
 
-    if (undoAct_) undoAct_->setEnabled(viewport_->document().canUndo());
-    if (redoAct_) redoAct_->setEnabled(viewport_->document().canRedo());
+    if (undoAct_) {
+        const bool canUndo = viewport_->document().canUndo();
+        if (undoAct_->isEnabled() != canUndo) undoAct_->setEnabled(canUndo);
+    }
+    if (redoAct_) {
+        const bool canRedo = viewport_->document().canRedo();
+        if (redoAct_->isEnabled() != canRedo) redoAct_->setEnabled(canRedo);
+    }
 }
 
 QDialog* MainWindow::createAboutDialog()
@@ -2707,6 +2796,18 @@ QDialog* MainWindow::createAboutDialog()
     layout->addWidget(buttons);
 
     return dialog;
+}
+
+QDialog* MainWindow::createToolGuideDialog()
+{
+    return new ToolGuideDialog(currentToolShortcuts(), this);
+}
+
+void MainWindow::toolGuide()
+{
+    QDialog* dialog = createToolGuideDialog();
+    dialog->exec();
+    delete dialog;
 }
 
 void MainWindow::about()

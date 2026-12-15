@@ -277,7 +277,7 @@ int drawingFaceAt(const InferQuery& query, const SnapHit& hit)
     if (!query.mesh || !query.camera) return -1;
     const Mesh& mesh = *query.mesh;
 
-    const int picked = pickFace(mesh, *query.camera, query.screen);
+    const int picked = pickFace(mesh, *query.camera, query.screen, query.cache);
     if (pointInFacePlane(mesh, picked, hit.point)) return picked;
     if (pointInFacePlane(mesh, hit.face, hit.point)) return hit.face;
 
@@ -886,7 +886,7 @@ bool LineTool::click(const InferQuery& query)
     anchorReferences_ = referencesFor(snap_);
     const bool changed = document_.addEdge(anchor_, target);
     anchor_ = target;
-    if (query.mesh && query.camera && pickFace(*query.mesh, *query.camera, query.screen) >= 0)
+    if (query.mesh && query.camera && pickFace(*query.mesh, *query.camera, query.screen, query.cache) >= 0)
         placementPlane_ = planeAt(query, snap_);
     hasAnchor_ = true;
     pendingPoint_ = false;
@@ -1358,7 +1358,7 @@ void RectangleTool::alignToHoveredGeometry(const InferQuery& query)
     Vec3 direction = hasAxisDirection_ ? axisDirection_ : Vec3(0.0);
     if (glm::length(direction) <= kGeometryEpsilon) {
         // Nothing latched: the face under the cursor supplies the directions.
-        const int face = pickFace(mesh, *query.camera, query.screen);
+        const int face = pickFace(mesh, *query.camera, query.screen, query.cache);
         if (face >= 0 && face < mesh.faceCount()) {
             const std::vector<int> loop = mesh.faceLoop(face);
             if (loop.size() >= 2) {
@@ -1818,6 +1818,23 @@ bool polygonMeetsBox(const std::vector<glm::dvec2>& polygon, const glm::dvec2& l
 {
     if (polygon.size() < 3) return false;
 
+    // Most faces in a drag are nowhere near the box: reject them on their
+    // screen bounds before clipping, and take a face with a corner already
+    // inside the box without clipping at all.
+    double minX = polygon.front().x;
+    double maxX = minX;
+    double minY = polygon.front().y;
+    double maxY = minY;
+    for (const glm::dvec2& point : polygon) {
+        minX = std::min(minX, point.x);
+        maxX = std::max(maxX, point.x);
+        minY = std::min(minY, point.y);
+        maxY = std::max(maxY, point.y);
+        if (point.x >= low.x && point.x <= high.x && point.y >= low.y && point.y <= high.y)
+            return true;
+    }
+    if (maxX < low.x || minX > high.x || maxY < low.y || minY > high.y) return false;
+
     std::vector<glm::dvec2> clipped = polygon;
     const auto clip = [&clipped](int axis, double limit, bool keepAbove) {
         const auto along = [axis](const glm::dvec2& point) {
@@ -2006,21 +2023,21 @@ void SelectTool::hover(const InferQuery& query)
     // small face, so its own corners and edges used to take every click meant
     // for it. The reach also shrinks with the face, because on a thin strip a
     // fixed one covers the whole surface and the middle is still an edge.
-    const int faceUnder = pickFace(*query.mesh, *query.camera, query.screen);
+    const int faceUnder = pickFace(*query.mesh, *query.camera, query.screen, query.cache);
     const double thinTolerance =
         faceUnder >= 0 ? inFaceReach(*query.mesh, faceUnder, *query.camera, query.screen)
                        : query.tolerancePixels;
 
     // Entities outside the component being edited are not hover targets: the
     // rest of the model is still drawn, but the pointer passes through it.
-    const int vertex = pickVertex(*query.mesh, *query.camera, query.screen, thinTolerance);
+    const int vertex = pickVertex(*query.mesh, *query.camera, query.screen, thinTolerance, query.cache);
     if (vertex >= 0 && vertexInScope(vertex) &&
         !hidden(query.mesh->vertices()[vertex].position)) {
         setHovered(SelectionKind::Vertex, vertex);
         return;
     }
 
-    const int edge = pickEdge(*query.mesh, *query.camera, query.screen, thinTolerance);
+    const int edge = pickEdge(*query.mesh, *query.camera, query.screen, thinTolerance, query.cache);
     if (edge >= 0 && edgeInScope(edge) &&
         !hidden(closestPointOnHalfEdge(*query.mesh, *query.camera, edge, query.screen))) {
         setHovered(SelectionKind::Edge, edge);
@@ -2224,31 +2241,83 @@ bool SelectTool::boxSelect(const InferQuery& query, const glm::dvec2& other, boo
     const glm::dvec2 low(std::min(query.screen.x, other.x), std::min(query.screen.y, other.y));
     const glm::dvec2 high(std::max(query.screen.x, other.x), std::max(query.screen.y, other.y));
 
+    // Resolve each face to the group or component it belongs to once, through a
+    // face-id map: asking the document per hit face used to rescan every group
+    // and the whole mesh for each box-selected face.
+    const int faceCount = query.mesh->faceCount();
+    std::unordered_map<int, int> faceById;
+    faceById.reserve(static_cast<std::size_t>(faceCount) * 2 + 1);
+    for (int face = 0; face < faceCount; ++face)
+        faceById.emplace(query.mesh->faceId(face), face);
+    std::vector<std::vector<int>> collections;
+    std::vector<int> collectionOfFace(static_cast<std::size_t>(faceCount), -1);
+    const auto collect = [&](const std::vector<Group>& members) {
+        for (const Group& group : members) {
+            std::vector<int> indices;
+            indices.reserve(group.faceIds.size());
+            for (int id : group.faceIds) {
+                const auto found = faceById.find(id);
+                if (found != faceById.end()) indices.push_back(found->second);
+            }
+            if (indices.empty()) continue;
+            const int slot = static_cast<int>(collections.size());
+            collections.push_back(std::move(indices));
+            for (int face : collections.back()) {
+                if (collectionOfFace[face] < 0) collectionOfFace[face] = slot;
+            }
+        }
+    };
+    if (!scoped()) {
+        collect(document_.groups());
+        collect(document_.components());
+    }
+
     std::vector<int> hits;
-    const auto addHit = [this, &hits](int face) {
-        if (std::find(hits.begin(), hits.end(), face) != hits.end()) return;
+    std::vector<char> faceHit(static_cast<std::size_t>(faceCount), 0);
+    const auto addHit = [&](int face) {
+        if (face < 0 || face >= faceCount || faceHit[face]) return;
+        faceHit[face] = 1;
         hits.push_back(face);
         if (scoped()) return;
         // A box that catches one face of a group takes the whole group.
-        for (int member : document_.groupFacesForFace(face)) {
-            if (std::find(hits.begin(), hits.end(), member) == hits.end()) hits.push_back(member);
+        const int slot = collectionOfFace[face];
+        if (slot < 0) return;
+        for (int member : collections[slot]) {
+            if (faceHit[member]) continue;
+            faceHit[member] = 1;
+            hits.push_back(member);
         }
     };
 
-    for (int face = 0; face < query.mesh->faceCount(); ++face) {
+    const int vertexCount = query.mesh->vertexCount();
+    const int halfEdgeCount = query.mesh->halfEdgeCount();
+    std::vector<glm::dvec2> projected(static_cast<std::size_t>(vertexCount));
+    std::vector<char> projectedOk(static_cast<std::size_t>(vertexCount), 0);
+    for (int vertex = 0; vertex < vertexCount; ++vertex)
+        projectedOk[vertex] = query.camera->project(
+            query.mesh->vertices()[vertex].position, projected[vertex]);
+
+    std::vector<glm::dvec2> loop;
+    for (int face = 0; face < faceCount; ++face) {
         if (!inScope(face)) continue;
 
         // Any part of the face inside the box takes it, not just its centre.
-        std::vector<glm::dvec2> loop;
+        loop.clear();
         bool whole = true;
-        for (int vertex : query.mesh->faceLoop(face)) {
-            glm::dvec2 point{0.0};
-            if (!query.camera->project(query.mesh->vertices()[vertex].position, point)) {
+        const int start = query.mesh->faces()[face].halfEdge;
+        int halfEdge = start;
+        while (start >= 0 && halfEdge >= 0 &&
+               loop.size() <= static_cast<std::size_t>(halfEdgeCount)) {
+            const int vertex = query.mesh->halfEdges()[halfEdge].origin;
+            if (vertex < 0 || vertex >= vertexCount || !projectedOk[vertex]) {
                 whole = false;
                 break;
             }
-            loop.push_back(point);
+            loop.push_back(projected[vertex]);
+            halfEdge = query.mesh->halfEdges()[halfEdge].next;
+            if (halfEdge == start) break;
         }
+        if (start < 0 || halfEdge != start) whole = false;
 
         bool hit = false;
         if (whole && loop.size() >= 3) {
@@ -2267,9 +2336,11 @@ bool SelectTool::boxSelect(const InferQuery& query, const glm::dvec2& other, boo
     // Edges inside or crossing the box are selected alongside faces so
     // deleting a box-selected object removes its border as well.
     std::vector<int> edgeHits;
-    const auto addEdgeHit = [&edgeHits](int halfEdge) {
-        if (std::find(edgeHits.begin(), edgeHits.end(), halfEdge) == edgeHits.end())
-            edgeHits.push_back(halfEdge);
+    std::vector<char> edgeHit(static_cast<std::size_t>(halfEdgeCount), 0);
+    const auto addEdgeHit = [&](int halfEdge) {
+        if (halfEdge < 0 || halfEdge >= halfEdgeCount || edgeHit[halfEdge]) return;
+        edgeHit[halfEdge] = 1;
+        edgeHits.push_back(halfEdge);
     };
     for (int h = 0; h < query.mesh->halfEdgeCount(); ++h) {
         const HalfEdge& edge = query.mesh->halfEdges()[h];
@@ -2279,14 +2350,13 @@ bool SelectTool::boxSelect(const InferQuery& query, const glm::dvec2& other, boo
         const int destination = query.mesh->halfEdges()[edge.next].origin;
         if (destination < 0) continue;
 
-        const Vec3& first = query.mesh->vertices()[edge.origin].position;
-        const Vec3& second = query.mesh->vertices()[destination].position;
-        glm::dvec2 a{0.0};
-        glm::dvec2 b{0.0};
-        const bool whole = query.camera->project(first, a) && query.camera->project(second, b);
+        const bool whole = projectedOk[edge.origin] && projectedOk[destination];
         if (whole) {
-            if (!segmentMeetsBox(a, b, low, high)) continue;
+            if (!segmentMeetsBox(projected[edge.origin], projected[destination], low, high))
+                continue;
         } else {
+            const Vec3& first = query.mesh->vertices()[edge.origin].position;
+            const Vec3& second = query.mesh->vertices()[destination].position;
             glm::dvec2 centre;
             if (!query.camera->project(0.5 * (first + second), centre)) continue;
             if (centre.x < low.x || centre.x > high.x) continue;
@@ -2295,14 +2365,13 @@ bool SelectTool::boxSelect(const InferQuery& query, const glm::dvec2& other, boo
         addEdgeHit(h);
     }
     if (!scoped()) {
-        for (int face : hits) {
-            if (document_.groupFacesForFace(face).empty()) continue;
-            for (int h = 0; h < query.mesh->halfEdgeCount(); ++h) {
-                const HalfEdge& edge = query.mesh->halfEdges()[h];
-                if (edge.face != face) continue;
-                const int canonical = (edge.twin >= 0 && edge.twin < h) ? edge.twin : h;
-                addEdgeHit(canonical);
-            }
+        for (int h = 0; h < halfEdgeCount; ++h) {
+            const HalfEdge& edge = query.mesh->halfEdges()[h];
+            const int face = edge.face;
+            if (face < 0 || face >= faceCount || !faceHit[face] || collectionOfFace[face] < 0)
+                continue;
+            const int canonical = (edge.twin >= 0 && edge.twin < h) ? edge.twin : h;
+            addEdgeHit(canonical);
         }
     }
 
@@ -2310,10 +2379,10 @@ bool SelectTool::boxSelect(const InferQuery& query, const glm::dvec2& other, boo
     std::vector<int> pointHits;
     if (!scoped()) {
         for (std::size_t i = 0; i < document_.points().size(); ++i) {
-            glm::dvec2 projected;
-            if (!query.camera->project(document_.points()[i].position, projected)) continue;
-            if (projected.x < low.x || projected.x > high.x) continue;
-            if (projected.y < low.y || projected.y > high.y) continue;
+            glm::dvec2 projectedPoint;
+            if (!query.camera->project(document_.points()[i].position, projectedPoint)) continue;
+            if (projectedPoint.x < low.x || projectedPoint.x > high.x) continue;
+            if (projectedPoint.y < low.y || projectedPoint.y > high.y) continue;
             pointHits.push_back(static_cast<int>(i));
         }
     }
@@ -2343,25 +2412,42 @@ bool SelectTool::boxSelect(const InferQuery& query, const glm::dvec2& other, boo
     Selection& current = document_.selection();
     if (additive) {
         std::vector<int> merged = current.faces;
+        std::vector<char> inFaces(static_cast<std::size_t>(faceCount), 0);
+        for (int face : merged)
+            if (face >= 0 && face < faceCount) inFaces[face] = 1;
         for (int face : hits) {
-            if (std::find(merged.begin(), merged.end(), face) == merged.end())
-                merged.push_back(face);
+            if (face < 0 || face >= faceCount || inFaces[face]) continue;
+            inFaces[face] = 1;
+            merged.push_back(face);
         }
         std::vector<int> mergedEdges = current.edges;
+        std::vector<char> inEdges(static_cast<std::size_t>(halfEdgeCount), 0);
+        for (int edge : mergedEdges)
+            if (edge >= 0 && edge < halfEdgeCount) inEdges[edge] = 1;
         for (int edge : edgeHits) {
-            if (std::find(mergedEdges.begin(), mergedEdges.end(), edge) == mergedEdges.end())
-                mergedEdges.push_back(edge);
+            if (edge < 0 || edge >= halfEdgeCount || inEdges[edge]) continue;
+            inEdges[edge] = 1;
+            mergedEdges.push_back(edge);
         }
+        const int pointCount = static_cast<int>(document_.points().size());
         std::vector<int> mergedPoints = current.points;
+        std::vector<char> inPoints(static_cast<std::size_t>(pointCount), 0);
+        for (int point : mergedPoints)
+            if (point >= 0 && point < pointCount) inPoints[point] = 1;
         for (int point : pointHits) {
-            if (std::find(mergedPoints.begin(), mergedPoints.end(), point) == mergedPoints.end())
-                mergedPoints.push_back(point);
+            if (point < 0 || point >= pointCount || inPoints[point]) continue;
+            inPoints[point] = 1;
+            mergedPoints.push_back(point);
         }
+        const int segmentCount = query.segments ? static_cast<int>(query.segments->size()) : 0;
         std::vector<int> mergedSegments = current.segments;
+        std::vector<char> inSegments(static_cast<std::size_t>(segmentCount), 0);
+        for (int segment : mergedSegments)
+            if (segment >= 0 && segment < segmentCount) inSegments[segment] = 1;
         for (int segment : segmentHits) {
-            if (std::find(mergedSegments.begin(), mergedSegments.end(), segment) ==
-                mergedSegments.end())
-                mergedSegments.push_back(segment);
+            if (segment < 0 || segment >= segmentCount || inSegments[segment]) continue;
+            inSegments[segment] = 1;
+            mergedSegments.push_back(segment);
         }
         if (sameSelection(merged, mergedEdges, current.vertices, mergedPoints, mergedSegments))
             return false;
@@ -2625,15 +2711,15 @@ void MoveTool::hover(const InferQuery& query)
         // A point marker is picked before the face or edge behind it, the same
         // way the selection tool takes it.
         hoveredPoint_ = pickPointMarker(document_, query, query.tolerancePixels);
-        hoveredFace_ = pickFace(*query.mesh, *query.camera, query.screen);
+        hoveredFace_ = pickFace(*query.mesh, *query.camera, query.screen, query.cache);
         hoveredVertex_ = pickVertex(*query.mesh, *query.camera, query.screen,
-                                    query.tolerancePixels);
+                                    query.tolerancePixels, query.cache);
         if (hoveredVertex_ >= 0 &&
             hidden(query.mesh->vertices()[hoveredVertex_].position))
             hoveredVertex_ = -1;
         hoveredEdge_ = hoveredVertex_ < 0
                            ? pickEdge(*query.mesh, *query.camera, query.screen,
-                                      query.tolerancePixels)
+                                      query.tolerancePixels, query.cache)
                            : -1;
         if (hoveredEdge_ >= 0 &&
             hidden(closestPointOnHalfEdge(*query.mesh, *query.camera, hoveredEdge_,
@@ -2951,7 +3037,7 @@ void EraserTool::findTarget(const InferQuery& query)
     // Edges are picked before the faces they bound. Without that, the only way
     // to remove the line that split a face would be to erase the whole face, so
     // the two halves could never heal back into one.
-    hoveredMeshEdge_ = pickEdge(*query.mesh, *query.camera, query.screen, 6.0);
+    hoveredMeshEdge_ = pickEdge(*query.mesh, *query.camera, query.screen, 6.0, query.cache);
     // What a face hides cannot be erased either; x-ray shows it on purpose.
     if (hoveredMeshEdge_ >= 0 && !query.seeThrough &&
         hiddenBehindFaces(*query.mesh, *query.camera,
@@ -3039,7 +3125,7 @@ void EraserTool::findTarget(const InferQuery& query)
     }
     if (hoveredLooseEdge_ >= 0) return;
 
-    hoveredFace_ = pickFace(*query.mesh, *query.camera, query.screen);
+    hoveredFace_ = pickFace(*query.mesh, *query.camera, query.screen, query.cache);
 }
 
 void EraserTool::markCurrent()
@@ -3201,7 +3287,7 @@ void PaintTool::findFace(const InferQuery& query)
 {
     hoveredFace_ = -1;
     if (!query.camera || !query.mesh) return;
-    hoveredFace_ = pickFace(*query.mesh, *query.camera, query.screen);
+    hoveredFace_ = pickFace(*query.mesh, *query.camera, query.screen, query.cache);
 }
 
 void PaintTool::hover(const InferQuery& query) { findFace(query); }
@@ -3687,7 +3773,7 @@ void PushPullTool::hover(const InferQuery& query)
     if (!query.camera || !query.mesh) return;
 
     if (activeFace_ < 0) {
-        hoveredFace_ = pickFace(*query.mesh, *query.camera, query.screen);
+        hoveredFace_ = pickFace(*query.mesh, *query.camera, query.screen, query.cache);
         preview_.clear();
         return;
     }
@@ -3769,7 +3855,7 @@ void PushPullTool::snapToParallelPlane(const InferQuery& query)
 
 bool PushPullTool::measureToFace(const InferQuery& query, double* distance)
 {
-    targetFace_ = pickFace(*query.mesh, *query.camera, query.screen);
+    targetFace_ = pickFace(*query.mesh, *query.camera, query.screen, query.cache);
     if (targetFace_ < 0 || targetFace_ == activeFace_) return false;
 
     const Vec3 targetNormal = query.mesh->faceNormal(targetFace_);
@@ -4057,7 +4143,7 @@ void OffsetTool::hover(const InferQuery& query)
     if (!query.camera || !query.mesh) return;
 
     if (activeFace_ < 0) {
-        hoveredFace_ = pickFace(*query.mesh, *query.camera, query.screen);
+        hoveredFace_ = pickFace(*query.mesh, *query.camera, query.screen, query.cache);
         preview_.clear();
         return;
     }
@@ -4262,7 +4348,7 @@ void FilletTool::activate()
 void FilletTool::selectEdge(const InferQuery& query)
 {
     if (!query.camera || !query.mesh) return;
-    const int picked = pickEdge(*query.mesh, *query.camera, query.screen, 8.0);
+    const int picked = pickEdge(*query.mesh, *query.camera, query.screen, 8.0, query.cache);
     if (picked < 0) return;
 
     const HalfEdge& edge = query.mesh->halfEdges()[picked];
@@ -4300,7 +4386,7 @@ void FilletTool::hover(const InferQuery& query)
     preview_.clear();
     if (!query.camera || !query.mesh) return;
 
-    hoveredEdge_ = pickEdge(*query.mesh, *query.camera, query.screen, 8.0);
+    hoveredEdge_ = pickEdge(*query.mesh, *query.camera, query.screen, 8.0, query.cache);
     if (hoveredEdge_ < 0) return;
 
     const HalfEdge& edge = query.mesh->halfEdges()[hoveredEdge_];
@@ -4544,10 +4630,10 @@ void RotateTool::hover(const InferQuery& query)
 
     if (!hasPivot_) {
         hoveredVertex_ = pickVertex(*query.mesh, *query.camera, query.screen,
-                                    query.tolerancePixels);
+                                    query.tolerancePixels, query.cache);
         hoveredEdge_ = hoveredVertex_ < 0
                            ? pickEdge(*query.mesh, *query.camera, query.screen,
-                                      query.tolerancePixels)
+                                      query.tolerancePixels, query.cache)
                            : -1;
         hoveredSegment_ = hoveredEdge_ < 0 && query.segments
                               ? pickSegment(*query.segments, *query.camera, query.screen,
@@ -4558,7 +4644,7 @@ void RotateTool::hover(const InferQuery& query)
                               closestPointOnSegment((*query.segments)[hoveredSegment_],
                                                     *query.camera, query.screen)))
             hoveredSegment_ = -1;
-        hoveredFace_ = pickFace(*query.mesh, *query.camera, query.screen);
+        hoveredFace_ = pickFace(*query.mesh, *query.camera, query.screen, query.cache);
         hoveredKind_ = hoveredVertex_ >= 0      ? SelectionKind::Vertex
                        : hoveredEdge_ >= 0      ? SelectionKind::Edge
                        : hoveredSegment_ >= 0   ? SelectionKind::Segment
@@ -4788,10 +4874,10 @@ void ScaleTool::hover(const InferQuery& query)
 
     if (!hasPivot_) {
         hoveredVertex_ = pickVertex(*query.mesh, *query.camera, query.screen,
-                                    query.tolerancePixels);
+                                    query.tolerancePixels, query.cache);
         hoveredEdge_ = hoveredVertex_ < 0
                            ? pickEdge(*query.mesh, *query.camera, query.screen,
-                                      query.tolerancePixels)
+                                      query.tolerancePixels, query.cache)
                            : -1;
         hoveredSegment_ = hoveredEdge_ < 0 && query.segments
                               ? pickSegment(*query.segments, *query.camera, query.screen,
@@ -4802,7 +4888,7 @@ void ScaleTool::hover(const InferQuery& query)
                               closestPointOnSegment((*query.segments)[hoveredSegment_],
                                                     *query.camera, query.screen)))
             hoveredSegment_ = -1;
-        hoveredFace_ = pickFace(*query.mesh, *query.camera, query.screen);
+        hoveredFace_ = pickFace(*query.mesh, *query.camera, query.screen, query.cache);
         hoveredKind_ = hoveredVertex_ >= 0      ? SelectionKind::Vertex
                        : hoveredEdge_ >= 0      ? SelectionKind::Edge
                        : hoveredSegment_ >= 0   ? SelectionKind::Segment
@@ -5635,7 +5721,7 @@ void JointTool::hover(const InferQuery& query)
     }
 
     snap_ = infer(query);
-    int face = pickFace(*query.mesh, *query.camera, query.screen);
+    int face = pickFace(*query.mesh, *query.camera, query.screen, query.cache);
     if (face < 0) face = snap_.face;
     face_ = face;
     // A turned joint keeps its reference edge while the cursor stays on the

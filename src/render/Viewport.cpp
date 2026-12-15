@@ -12,6 +12,7 @@
 #include <QPainter>
 #include <QPainterPath>
 #include <QPixmap>
+#include <QPolygonF>
 #include <QWheelEvent>
 
 #include <algorithm>
@@ -246,6 +247,38 @@ bool parsePlainNumber(const QString& text, double* value)
 
 constexpr double kDegreesToRadians = 0.01745329251994329577;
 
+/// How far a dimension's value may turn with its line before it is drawn
+/// level. A steep value rotated to follow the line reads bottom-to-top, which
+/// is slow to read on screen; keeping it level makes a vertical dimension as
+/// easy to read as a horizontal one.
+constexpr double kDimensionLabelMaxRotationDegrees = 55.0;
+
+double dimensionLabelAngle(const QPointF& a, const QPointF& b)
+{
+    double angle = std::atan2(b.y() - a.y(), b.x() - a.x()) * 180.0 / 3.14159265358979323846;
+    if (angle > 90.0 || angle < -90.0) angle += 180.0;
+    if (std::abs(angle) > kDimensionLabelMaxRotationDegrees) return 0.0;
+    return angle;
+}
+
+/// The four corners of the value's box in widget pixels: `box` centred on
+/// `midpoint` and turned by `angleDegrees`. The pick uses the same box the
+/// painter draws, so clicking the value hits the dimension it belongs to.
+QPolygonF dimensionLabelQuad(const QPointF& midpoint, double angleDegrees, const QRectF& box)
+{
+    const double radians = angleDegrees * 3.14159265358979323846 / 180.0;
+    const double c = std::cos(radians);
+    const double s = std::sin(radians);
+    const QPointF corners[4] = {box.topLeft(), box.topRight(), box.bottomRight(),
+                                box.bottomLeft()};
+    QPolygonF quad;
+    for (const QPointF& corner : corners) {
+        quad << midpoint +
+                    QPointF(corner.x() * c - corner.y() * s, corner.x() * s + corner.y() * c);
+    }
+    return quad;
+}
+
 }  // namespace
 
 Viewport::Viewport(QWidget* parent)
@@ -338,6 +371,26 @@ void Viewport::resizeGL(int w, int h)
 void Viewport::paintGL()
 {
     if (!ready_) return;
+
+    const auto now = std::chrono::steady_clock::now();
+    if (fpsLastFrame_ != std::chrono::steady_clock::time_point{}) {
+        const double gap = std::chrono::duration<double>(now - fpsLastFrame_).count();
+        if (gap > 0.0 && gap <= 0.25) {
+            fpsActiveSeconds_ += gap;
+            ++fpsActiveFrames_;
+            if (fpsActiveSeconds_ >= 1.0) {
+                emit frameRateChanged(fpsActiveFrames_ / fpsActiveSeconds_);
+                fpsActiveSeconds_ = 0.0;
+                fpsActiveFrames_ = 0;
+            }
+        } else {
+            // An idle gap between bursts of redraws starts a fresh window
+            // instead of reporting the pause as a low frame rate.
+            fpsActiveSeconds_ = 0.0;
+            fpsActiveFrames_ = 0;
+        }
+    }
+    fpsLastFrame_ = now;
 
     const int pixelWidth = static_cast<int>(width() * devicePixelRatioF());
     const int pixelHeight = static_cast<int>(height() * devicePixelRatioF());
@@ -531,8 +584,7 @@ void Viewport::paintGL()
         const double screenLength = std::hypot(b.x() - a.x(), b.y() - a.y());
         if (screenLength < 14.0) return;
 
-        double angle = std::atan2(b.y() - a.y(), b.x() - a.x()) * 180.0 / 3.14159265358979323846;
-        if (angle > 90.0 || angle < -90.0) angle += 180.0;
+        const double angle = dimensionLabelAngle(a, b);
 
         const QString label = QString::fromStdString(wb::formatLength(distance, unit_));
         const QFontMetrics metrics(painter.font());
@@ -604,6 +656,8 @@ void Viewport::paintGL()
             const bool selected =
                 std::find(selectedDimensions.begin(), selectedDimensions.end(), index) !=
                 selectedDimensions.end();
+            const bool hovered =
+                tool_ == ToolKind::Select && index == hoveredDimension_ && !selected;
 
             QColor lineColour(76, 94, 118, 220);
             QColor borderColour(67, 91, 126, 210);
@@ -616,9 +670,14 @@ void Viewport::paintGL()
                 lineColour = QColor(37, 99, 235);
                 borderColour = QColor(37, 99, 235);
                 textColour = QColor(23, 63, 153);
+            } else if (hovered) {
+                lineColour = QColor(96, 143, 214);
+                borderColour = QColor(96, 143, 214);
+                textColour = QColor(39, 52, 73);
             }
 
-            painter.setPen(QPen(lineColour, selected || eraseMarked ? 1.9 : 1.1));
+            painter.setPen(
+                QPen(lineColour, selected || eraseMarked ? 1.9 : (hovered ? 1.5 : 1.1)));
             painter.setBrush(Qt::NoBrush);
             painter.drawLine(a, liftedA);
             painter.drawLine(b, liftedB);
@@ -1080,7 +1139,8 @@ void Viewport::reloadDocument()
 const wb::SnapHit& Viewport::activeSnap() const
 {
     static const wb::SnapHit kNone;
-    if (lookingAround_ || turningCamera_ || walking_ || walkingDrag_) return kNone;
+    if (lookingAround_ || turningCamera_ || orbitTool_ || orbitDrag_ || walking_ || walkingDrag_)
+        return kNone;
     if (positioningCamera_) return hoverSnap_;
     if (tool_ == ToolKind::Select) return hoverSnap_;
     if (tool_ == ToolKind::Move) return moveTool_.snap();
@@ -1120,7 +1180,7 @@ const std::vector<wb::Vec3>& Viewport::activePreview() const
 void Viewport::resetToolActions()
 {
     const bool hadCameraMode = positioningCamera_ || lookingAround_ || turningCamera_ ||
-                               walking_ || walkingDrag_;
+                               orbitTool_ || orbitDrag_ || walking_ || walkingDrag_;
     emit measurementReset();
     rectangleMeasurementPreview_ = false;
     // A scale handle drag is part of a tool action; abandoning the action must
@@ -1143,6 +1203,8 @@ void Viewport::resetToolActions()
     positioningCamera_ = false;
     lookingAround_ = false;
     turningCamera_ = false;
+    orbitTool_ = false;
+    orbitDrag_ = false;
     walking_ = false;
     walkingDrag_ = false;
     cameraPlacementRefused_ = false;
@@ -1469,7 +1531,8 @@ bool Viewport::selectTargetOutsideComponent(const QPointF& position) const
 
 bool Viewport::toolHasPendingAction() const
 {
-    if (positioningCamera_ || lookingAround_ || turningCamera_ || walking_ || walkingDrag_)
+    if (positioningCamera_ || lookingAround_ || turningCamera_ || orbitTool_ || orbitDrag_ ||
+        walking_ || walkingDrag_)
         return true;
     switch (tool_) {
         case ToolKind::Line: return lineTool_.hasAnchor();
@@ -1543,11 +1606,11 @@ void Viewport::applyToolCursor()
         setCursor(makeCrosshairCursor(devicePixelRatioF(), cursorDot_, CursorBadge::None));
         return;
     }
-    if (turningCamera_ || walkingDrag_) {
+    if (turningCamera_ || orbitDrag_ || walkingDrag_) {
         setCursor(Qt::ClosedHandCursor);
         return;
     }
-    if (lookingAround_ || walking_) {
+    if (lookingAround_ || orbitTool_ || walking_) {
         setCursor(Qt::OpenHandCursor);
         return;
     }
@@ -1573,6 +1636,8 @@ void Viewport::beginPositionCamera()
     positioningCamera_ = true;
     lookingAround_ = false;
     turningCamera_ = false;
+    orbitTool_ = false;
+    orbitDrag_ = false;
     cameraPlacementRefused_ = false;
     hoverSnap_ = wb::SnapHit{};
     setFocus();
@@ -1589,6 +1654,26 @@ void Viewport::beginLookAround()
     positioningCamera_ = false;
     lookingAround_ = true;
     turningCamera_ = false;
+    orbitTool_ = false;
+    orbitDrag_ = false;
+    cameraPlacementRefused_ = false;
+    hoverSnap_ = wb::SnapHit{};
+    setFocus();
+    applyToolCursor();
+    updateOverlay();
+    emitToolStatus();
+    emit cameraModeChanged();
+    update();
+}
+
+void Viewport::beginOrbit()
+{
+    resetToolActions();
+    positioningCamera_ = false;
+    lookingAround_ = false;
+    turningCamera_ = false;
+    orbitTool_ = true;
+    orbitDrag_ = false;
     cameraPlacementRefused_ = false;
     hoverSnap_ = wb::SnapHit{};
     setFocus();
@@ -1605,6 +1690,8 @@ void Viewport::beginWalk()
     positioningCamera_ = false;
     lookingAround_ = false;
     turningCamera_ = false;
+    orbitTool_ = false;
+    orbitDrag_ = false;
     walking_ = true;
     walkingDrag_ = false;
     cameraPlacementRefused_ = false;
@@ -1745,12 +1832,14 @@ bool Viewport::walkBy(double dxPixels, double dyPixels, bool run, bool vertical,
 
 void Viewport::cancelCameraTool()
 {
-    if (!positioningCamera_ && !lookingAround_ && !turningCamera_ && !walking_ &&
-        !walkingDrag_)
+    if (!positioningCamera_ && !lookingAround_ && !turningCamera_ && !orbitTool_ &&
+        !orbitDrag_ && !walking_ && !walkingDrag_)
         return;
     positioningCamera_ = false;
     lookingAround_ = false;
     turningCamera_ = false;
+    orbitTool_ = false;
+    orbitDrag_ = false;
     walking_ = false;
     walkingDrag_ = false;
     cameraPlacementRefused_ = false;
@@ -1912,13 +2001,20 @@ void Viewport::hoverTool(const QPointF& position)
 {
     if (tool_ == ToolKind::None) return;
 
-    const wb::InferQuery query = inferQueryAt(position);
+    pickCache_.clear();
+    wb::InferQuery query = inferQueryAt(position);
+    query.cache = &pickCache_;
     if (tool_ == ToolKind::Select) {
         // Selection shows the marker for what it would pick; an axis guide
         // would advertise a snap the tool cannot use.
         wb::InferQuery local = query;
         local.allowAxis = false;
         hoverSnap_ = wb::infer(local);
+        // The drawn dimension lights up under the pointer, so an annotation
+        // reads as a pickable target the way a face or a guide does.
+        hoveredDimension_ = dimensionAt(position);
+    } else {
+        hoveredDimension_ = -1;
     }
     switch (tool_) {
         case ToolKind::Select: selectTool_.hover(query); break;
@@ -2385,7 +2481,11 @@ void Viewport::updateOverlay()
         appendLine(overlay, renderReference_, p01, p00, ink);
     }
 
-    const bool borrowed = QOpenGLContext::currentContext() != context();
+    // With nothing to draw the two calls only reset their vertex counts; do
+    // not borrow the context for an empty overlay, which happens on every
+    // camera drag step in View mode.
+    const bool hasOverlay = !overlay.empty() || !overlayFill.empty();
+    const bool borrowed = hasOverlay && QOpenGLContext::currentContext() != context();
     if (borrowed) makeCurrent();
     meshRenderer_.setOverlayFill(this, overlayFill);
     meshRenderer_.setOverlay(this, overlay);
@@ -2435,28 +2535,30 @@ QString promptText(const wb::Prompt& prompt)
 
 void Viewport::emitToolStatus()
 {
+    const auto emitHint = [this](const QString& hint) {
+        if (hint == lastMeasurementHint_) return;
+        lastMeasurementHint_ = hint;
+        emit measurementHintChanged(hint);
+    };
     if (tool_ == ToolKind::Rectangle && rectangleTool_.hasCorner()) {
-        emit measurementHintChanged(
-            QStringLiteral("%1 × %2")
-                .arg(QString::fromStdString(wb::formatLength(rectangleTool_.width(), unit_)),
-                     QString::fromStdString(wb::formatLength(rectangleTool_.depth(), unit_))));
+        emitHint(QStringLiteral("%1 × %2")
+                     .arg(QString::fromStdString(wb::formatLength(rectangleTool_.width(), unit_)),
+                          QString::fromStdString(wb::formatLength(rectangleTool_.depth(), unit_))));
     } else if (tool_ == ToolKind::Joint) {
         const double width = jointTool_.width();
         if (width > 0.0)
-            emit measurementHintChanged(
-                QStringLiteral("%1 × %2")
-                    .arg(QString::fromStdString(wb::formatLength(width, unit_)),
-                         QString::fromStdString(wb::formatLength(jointTool_.depth(), unit_))));
+            emitHint(QStringLiteral("%1 × %2")
+                         .arg(QString::fromStdString(wb::formatLength(width, unit_)),
+                              QString::fromStdString(wb::formatLength(jointTool_.depth(), unit_))));
         else
-            emit measurementHintChanged(
-                QString::fromStdString(wb::formatLength(jointTool_.depth(), unit_)));
+            emitHint(QString::fromStdString(wb::formatLength(jointTool_.depth(), unit_)));
     } else {
-        emit measurementHintChanged(tr("type 20,20"));
+        emitHint(tr("type 20,20"));
     }
 
     if (tool_ == ToolKind::None) {
-        emit toolStatusChanged(tr("Middle-drag to orbit  ·  Shift+middle-drag to pan  ·  "
-                                  "Wheel to zoom"),
+        emit toolStatusChanged(tr("View mode: middle-drag to orbit  ·  Shift+middle-drag to pan  ·  "
+                                  "Wheel to zoom  ·  pick a tool to edit"),
                                false);
         return;
     }
@@ -2491,7 +2593,9 @@ void Viewport::emitToolStatus()
                      ? tr("Position Camera: pick a point away from the view centre")
                      : tr("Position Camera: click where the camera should stand  ·  Esc cancels");
     } else if (lookingAround_ || turningCamera_) {
-        status = tr("Look Around: drag to turn the view  ·  Esc cancels");
+        status = tr("Look Around: drag to turn the view  ·  Esc ends");
+    } else if (orbitTool_ || orbitDrag_) {
+        status = tr("Orbit: drag to turn the view around its centre  ·  Esc ends");
     } else if (walking_ || walkingDrag_) {
         status = tr("Walk: drag to walk, Ctrl runs, Shift moves up/down, Alt ignores "
                      "collision  ·  Esc ends");
@@ -2980,8 +3084,8 @@ void Viewport::mousePressEvent(QMouseEvent* event)
     }
 
     // The command bar's camera modes take the left button before any drawing
-    // tool. Position Camera is one click; Look Around starts a turn that lasts
-    // until the button comes back up.
+    // tool. Position Camera is one click; Look Around starts a turn and stays
+    // armed between drags.
     if (positioningCamera_) {
         if (event->button() == Qt::LeftButton) {
             wb::InferQuery query = inferQueryAt(event->position());
@@ -3016,6 +3120,26 @@ void Viewport::mousePressEvent(QMouseEvent* event)
     if (lookingAround_) {
         if (event->button() == Qt::LeftButton) {
             turningCamera_ = true;
+            lastMouse_ = event->position().toPoint();
+            setCursor(Qt::ClosedHandCursor);
+            updateOverlay();
+            event->accept();
+            return;
+        }
+        if (event->button() == Qt::RightButton) {
+            cancelCameraTool();
+            suppressContextMenu_ = true;
+            event->accept();
+            return;
+        }
+    }
+
+    // Orbit stays armed between drags, so each press starts another orbit and
+    // the release leaves the mode running until Escape, the right button or
+    // another tool.
+    if (orbitTool_) {
+        if (event->button() == Qt::LeftButton) {
+            orbitDrag_ = true;
             lastMouse_ = event->position().toPoint();
             setCursor(Qt::ClosedHandCursor);
             updateOverlay();
@@ -3170,7 +3294,7 @@ void Viewport::mouseMoveEvent(QMouseEvent* event)
     cursorPosition_ = event->position();
     hasCursor_ = true;
 
-    if (orbiting_ || panning_) {
+    if (orbiting_ || panning_ || orbitDrag_) {
         const QPoint now = event->position().toPoint();
         const double dx = now.x() - lastMouse_.x();
         const double dy = now.y() - lastMouse_.y();
@@ -3191,8 +3315,19 @@ void Viewport::mouseMoveEvent(QMouseEvent* event)
 
         // Snap markers are sized in world units for a constant screen size and
         // circles face the camera, so a camera move invalidates the overlay.
-        // The inference result is stale too: re-run it under the cursor.
-        refreshHoverAtCursor();
+        // Re-running full hover inference on every drag step made Select much
+        // slower than View near the model; while a camera drag is in progress,
+        // hide its hover cue and restore it under the cursor on release.
+        if (tool_ == ToolKind::Select) {
+            hoverSnap_ = wb::SnapHit{};
+            hoveredDimension_ = -1;
+            selectTool_.activate();
+            updateHighlight();
+            emitToolStatus();
+            updateOverlay();
+        } else {
+            refreshHoverAtCursor();
+        }
         emit viewChanged();
         update();
         event->accept();
@@ -3355,18 +3490,28 @@ void Viewport::mouseReleaseEvent(QMouseEvent* event)
         return;
     }
 
-    if (event->button() == Qt::LeftButton && turningCamera_) {
-        // Look Around is one drag: releasing ends the mode and hands the
-        // keyboard and the cursor back to whatever tool was running.
-        turningCamera_ = false;
-        lookingAround_ = false;
-        hoverSnap_ = wb::SnapHit{};
+    if (event->button() == Qt::LeftButton && orbitDrag_) {
+        // The drag is over but Orbit stays armed for the next one.
+        orbitDrag_ = false;
         applyToolCursor();
         refreshHoverAtCursor();
         updateOverlay();
         emit viewChanged();
         emitToolStatus();
-        emit cameraModeChanged();
+        update();
+        event->accept();
+        return;
+    }
+
+    if (event->button() == Qt::LeftButton && turningCamera_) {
+        // The drag is over but Look Around stays armed for the next one, like
+        // Orbit and Walk.
+        turningCamera_ = false;
+        applyToolCursor();
+        refreshHoverAtCursor();
+        updateOverlay();
+        emit viewChanged();
+        emitToolStatus();
         update();
         event->accept();
         return;
@@ -3497,6 +3642,8 @@ void Viewport::mouseReleaseEvent(QMouseEvent* event)
     if (event->button() == Qt::MiddleButton && (orbiting_ || panning_)) {
         orbiting_ = false;
         panning_ = false;
+        refreshHoverAtCursor();
+        update();
         event->accept();
         return;
     }
@@ -3510,8 +3657,31 @@ int Viewport::dimensionAt(const QPointF& position) const
     if (viewport.x <= 0.0 || viewport.y <= 0.0) return -1;
     const double scaleX = width() / viewport.x;
     const double scaleY = height() / viewport.y;
+
+    // The value is part of the annotation: clicking the number picks the
+    // dimension even where its box stands off the line, so the text the user
+    // reads is the target they would aim at.
+    const QFontMetrics metrics{font()};
+    for (int index = 0; index < static_cast<int>(document_.dimensions().size()); ++index) {
+        const wb::Dimension& dimension = document_.dimensions()[index];
+        glm::dvec2 first;
+        glm::dvec2 second;
+        if (!camera_.project(dimension.a + dimension.offset, first) ||
+            !camera_.project(dimension.b + dimension.offset, second))
+            continue;
+        const QPointF a(first.x * scaleX, first.y * scaleY);
+        const QPointF b(second.x * scaleX, second.y * scaleY);
+        if (std::hypot(b.x() - a.x(), b.y() - a.y()) < 14.0) continue;
+        const QString label =
+            QString::fromStdString(wb::formatLength(dimension.length(), unit_));
+        const QRectF box = metrics.boundingRect(label).adjusted(-5.0, -3.0, 5.0, 3.0);
+        const QPolygonF value =
+            dimensionLabelQuad((a + b) * 0.5, dimensionLabelAngle(a, b), box);
+        if (value.containsPoint(position, Qt::OddEvenFill)) return index;
+    }
+
     return wb::pickDimension(document_.dimensions(), camera_,
-                             glm::dvec2(position.x() / scaleX, position.y() / scaleY), 10.0);
+                             glm::dvec2(position.x() / scaleX, position.y() / scaleY), 12.0);
 }
 
 Viewport::DimensionGrip Viewport::dimensionGripAt(const QPointF& position) const
@@ -3988,7 +4158,7 @@ void Viewport::mouseDoubleClickEvent(QMouseEvent* event)
     // Zoom to the face under the cursor without changing the view direction.
     // Drawing tools keep their own double-click behaviour, and the pointer
     // tools use it as a shortcut for "frame this face".
-    if (event->button() == Qt::LeftButton &&
+    if (event->button() == Qt::LeftButton && !orbitTool_ && !lookingAround_ && !walking_ &&
         (tool_ == ToolKind::None || tool_ == ToolKind::Select)) {
         // A label sits on top of the face it annotates, so edit it first: the
         // same field the label was typed into opens over it, carrying the text.
@@ -4251,6 +4421,14 @@ void Viewport::keyPressEvent(QKeyEvent* event)
     }
 
     if (event->key() == Qt::Key_Escape) {
+        // A camera mode takes the canvas before any drawing tool, including in
+        // View mode where no tool is running; Escape leaves it first.
+        if (positioningCamera_ || lookingAround_ || turningCamera_ || orbitTool_ ||
+            orbitDrag_ || walking_ || walkingDrag_) {
+            cancelCameraTool();
+            event->accept();
+            return;
+        }
         // Escape unwinds one layer at a time: the half-finished action first,
         // then the open component, then the selection. A line in progress inside
         // a component is abandoned on its own; leaving the component takes

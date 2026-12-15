@@ -2842,11 +2842,13 @@ bool Mesh::pointIsInsideFace(int face, const Vec3& point) const
 bool Mesh::pointWithinFace(int face, const Vec3& point) const
 {
     if (face < 0 || face >= faceCount()) return false;
-    const std::vector<int> loop = faceLoop(face);
-    if (loop.size() < 3) return false;
+    const int start = faces_[face].halfEdge;
+    if (start < 0 || start >= halfEdgeCount()) return false;
+    const int originVertex = halfEdges_[start].origin;
+    if (originVertex < 0) return false;
 
     const Vec3 normal = faces_[face].normal;
-    const Vec3 origin = vertices_[loop.front()].position;
+    const Vec3 origin = vertices_[originVertex].position;
     if (std::abs(glm::dot(point - origin, normal)) > kWeldTolerance) return false;
 
     const Vec3 helper = std::abs(normal.x) < 0.9 ? Vec3(1.0, 0.0, 0.0) : Vec3(0.0, 1.0, 0.0);
@@ -2854,64 +2856,58 @@ bool Mesh::pointWithinFace(int face, const Vec3& point) const
     const Vec3 v = glm::cross(normal, u);
     const glm::dvec2 query(glm::dot(point - origin, u), glm::dot(point - origin, v));
 
-    // Returns true when `point` is inside the cycle or on one of its edges.
-    const auto withinCycle = [&](const std::vector<int>& cycle) {
-        if (cycle.size() < 3) return false;
+    // Walk a half-edge ring in place. This runs once per face on every ray and
+    // support query (picking, walk collision), and building loop vectors there
+    // dominated those scans on a large model.
+    const auto ringInside = [&](int ringStart, bool* onBoundary, int* edgeCount) {
+        *onBoundary = false;
+        *edgeCount = 0;
+        if (ringStart < 0 || ringStart >= halfEdgeCount()) return false;
         bool inside = false;
-        for (std::size_t i = 0; i < cycle.size(); ++i) {
-            const Vec3& a3 = vertices_[cycle[i]].position;
-            const Vec3& b3 = vertices_[cycle[(i + 1) % cycle.size()]].position;
-            const Vec3 aRelative = a3 - origin;
-            const Vec3 bRelative = b3 - origin;
-            const glm::dvec2 a(glm::dot(aRelative, u), glm::dot(aRelative, v));
-            const glm::dvec2 b(glm::dot(bRelative, u), glm::dot(bRelative, v));
-            const glm::dvec2 edge = b - a;
-            const glm::dvec2 toQuery = query - a;
-            const double edgeLengthSquared = glm::dot(edge, edge);
+        int halfEdge = ringStart;
+        for (std::size_t guard = 0; guard <= halfEdges_.size(); ++guard) {
+            const HalfEdge& edge = halfEdges_[halfEdge];
+            if (edge.origin < 0 || edge.next < 0) return false;
+            const int nextOrigin = halfEdges_[edge.next].origin;
+            if (nextOrigin < 0) return false;
+
+            const Vec3& a3 = vertices_[edge.origin].position;
+            const Vec3& b3 = vertices_[nextOrigin].position;
+            const glm::dvec2 a(glm::dot(a3 - origin, u), glm::dot(a3 - origin, v));
+            const glm::dvec2 b(glm::dot(b3 - origin, u), glm::dot(b3 - origin, v));
+            const glm::dvec2 edge2 = b - a;
+            const double edgeLengthSquared = glm::dot(edge2, edge2);
             if (edgeLengthSquared > kGeometryEpsilon) {
-                const double along = glm::dot(toQuery, edge) / edgeLengthSquared;
+                const double along = glm::dot(query - a, edge2) / edgeLengthSquared;
                 if (along >= 0.0 && along <= 1.0) {
-                    const glm::dvec2 closest = a + edge * along;
-                    if (glm::distance(closest, query) <= kWeldTolerance) return true;  // on the edge
+                    const glm::dvec2 closest = a + edge2 * along;
+                    if (glm::distance(closest, query) <= kWeldTolerance) *onBoundary = true;
                 }
             }
             if ((a.y > query.y) != (b.y > query.y)) {
                 const double crossing = (b.x - a.x) * (query.y - a.y) / (b.y - a.y) + a.x;
                 if (query.x < crossing) inside = !inside;
             }
+            ++*edgeCount;
+            halfEdge = edge.next;
+            if (halfEdge == ringStart) break;
         }
         return inside;
     };
 
-    if (!withinCycle(loop)) return false;
-    // The outer cycle is the first one; anything after it is an opening.
-    const std::vector<std::vector<int>> cycles = faceLoops(face);
-    for (std::size_t i = 1; i < cycles.size(); ++i) {
-        const std::vector<int> hole = cycles[i];
-        if (hole.size() < 3) continue;
-        // Strictly inside an opening, away from its own boundary.
-        bool inside = false;
-        bool onBoundary = false;
-        for (std::size_t k = 0; k < hole.size(); ++k) {
-            const Vec3& a3 = vertices_[hole[k]].position;
-            const Vec3& b3 = vertices_[hole[(k + 1) % hole.size()]].position;
-            const glm::dvec2 a(glm::dot(a3 - origin, u), glm::dot(a3 - origin, v));
-            const glm::dvec2 b(glm::dot(b3 - origin, u), glm::dot(b3 - origin, v));
-            const glm::dvec2 edge = b - a;
-            const double edgeLengthSquared = glm::dot(edge, edge);
-            if (edgeLengthSquared > kGeometryEpsilon) {
-                const double along = glm::dot(query - a, edge) / edgeLengthSquared;
-                if (along >= 0.0 && along <= 1.0) {
-                    const glm::dvec2 closest = a + edge * along;
-                    if (glm::distance(closest, query) <= kWeldTolerance) onBoundary = true;
-                }
-            }
-            if ((a.y > query.y) != (b.y > query.y)) {
-                const double crossing = (b.x - a.x) * (query.y - a.y) / (b.y - a.y) + a.x;
-                if (query.x < crossing) inside = !inside;
-            }
-        }
-        if (inside && !onBoundary) return false;
+    bool onBoundary = false;
+    int edgeCount = 0;
+    const bool outerInside = ringInside(start, &onBoundary, &edgeCount);
+    if (edgeCount < 3) return false;
+    if (!outerInside && !onBoundary) return false;
+    // Anything after the outer cycle is an opening; strictly inside one is not
+    // part of the face, while a point on its boundary is.
+    for (int holeStart : faces_[face].holes) {
+        bool holeOnBoundary = false;
+        int holeCount = 0;
+        const bool holeInside = ringInside(holeStart, &holeOnBoundary, &holeCount);
+        if (holeCount < 3) continue;
+        if (holeInside && !holeOnBoundary) return false;
     }
     return true;
 }

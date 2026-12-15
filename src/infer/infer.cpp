@@ -95,6 +95,26 @@ bool insidePolygon(const Mesh& mesh, int face, const Vec3& normal, const Vec3& p
     return true;
 }
 
+/// Camera projection of every mesh vertex, computed once per query. Hovering
+/// used to project both ends of every edge independently, and inference plus
+/// the tool each built their own table; one cache is shared across the query so
+/// the mesh is projected once.
+void ensureProjection(PickCache& cache, const Mesh& mesh, const Camera& camera)
+{
+    if (cache.mesh == &mesh && cache.camera == &camera && !cache.screen.empty())
+        return;
+    cache.mesh = &mesh;
+    cache.camera = &camera;
+    const int count = mesh.vertexCount();
+    cache.screen.resize(static_cast<std::size_t>(count));
+    cache.visible.assign(static_cast<std::size_t>(count), 0);
+    for (int vertex = 0; vertex < count; ++vertex) {
+        if (camera.project(mesh.vertices()[vertex].position,
+                           cache.screen[static_cast<std::size_t>(vertex)]))
+            cache.visible[static_cast<std::size_t>(vertex)] = 1;
+    }
+}
+
 double distanceToSegment(const Vec3& a, const Vec3& b, const Vec3& point)
 {
     const Vec3 ab = b - a;
@@ -536,12 +556,15 @@ SnapHit infer(const InferQuery& query)
     }
 
     const Mesh* mesh = query.mesh;
+    PickCache localCache;
+    PickCache& projected = query.cache ? *query.cache : localCache;
+    if (mesh) ensureProjection(projected, *mesh, camera);
 
     // The face under the cursor, picked once and reused: crossing inference
     // works in its plane, and direction inference keeps a line on it.
     int cursorFace = -1;
     if (mesh && query.anchor && (query.allowIntersections || query.allowDirections))
-        cursorFace = pickFace(*mesh, camera, query.screen);
+        cursorFace = pickFace(*mesh, camera, query.screen, query.cache);
 
     // While a line is drawn, an edge hit is refined to the exact crossing of
     // the line with that edge. The direction is the cursor's, except when the
@@ -640,9 +663,9 @@ SnapHit infer(const InferQuery& query)
         // Endpoints are the strongest snap: they are what "sticky geometry"
         // means to the user.
         for (int vertex = 0; vertex < mesh->vertexCount(); ++vertex) {
-            glm::dvec2 screen;
-            if (!camera.project(mesh->vertices()[vertex].position, screen)) continue;
-            const double distance = glm::distance(screen, query.screen);
+            if (!projected.visible[static_cast<std::size_t>(vertex)]) continue;
+            const double distance =
+                glm::distance(projected.screen[static_cast<std::size_t>(vertex)], query.screen);
             if (distance > tolerance) continue;
 
             SnapHit hit;
@@ -659,11 +682,16 @@ SnapHit infer(const InferQuery& query)
             const int next = edges[h].next;
             if (next < 0) continue;
 
-            const Vec3 a = mesh->vertices()[edges[h].origin].position;
-            const Vec3 b = mesh->vertices()[edges[next].origin].position;
-            glm::dvec2 screenA;
-            glm::dvec2 screenB;
-            if (!camera.project(a, screenA) || !camera.project(b, screenB)) continue;
+            const int originIndex = edges[h].origin;
+            const int destinationIndex = edges[next].origin;
+            if (originIndex < 0 || destinationIndex < 0 ||
+                !projected.visible[static_cast<std::size_t>(originIndex)] ||
+                !projected.visible[static_cast<std::size_t>(destinationIndex)])
+                continue;
+            const Vec3 a = mesh->vertices()[originIndex].position;
+            const Vec3 b = mesh->vertices()[destinationIndex].position;
+            const glm::dvec2 screenA = projected.screen[static_cast<std::size_t>(originIndex)];
+            const glm::dvec2 screenB = projected.screen[static_cast<std::size_t>(destinationIndex)];
 
             const glm::dvec2 ab = screenB - screenA;
             const double lengthSquared = glm::dot(ab, ab);
@@ -1016,38 +1044,30 @@ SnapHit infer(const InferQuery& query)
     // overlapping parallel faces otherwise tie on pixel distance and the
     // result depends on how they happen to be stored.
     if (mesh) {
-        const Ray ray = camera.rayThrough(query.screen);
-        int bestFace = -1;
-        double bestDepth = std::numeric_limits<double>::max();
-        SnapHit bestHit;
-        for (int face = 0; face < mesh->faceCount(); ++face) {
-            const Vec3 normal = mesh->faceNormal(face);
-            const std::vector<int> loop = mesh->faceLoop(face);
-            if (loop.size() < 3) continue;
-
-            const double denom = glm::dot(ray.dir, normal);
-            if (std::abs(denom) < 1e-12) continue;
-
-            const Vec3 origin = mesh->vertices()[loop.front()].position;
-            const double t = glm::dot(origin - ray.origin, normal) / denom;
-            if (!(t > 0.0) || t >= bestDepth) continue;
-
-            const Vec3 point = ray.origin + ray.dir * t;
-            if (!insidePolygon(*mesh, face, normal, point)) continue;
-
-            bestDepth = t;
-            bestFace = face;
-            bestHit.kind = SnapKind::OnFace;
-            bestHit.point = point;
-            bestHit.face = face;
-        }
-
+        const int bestFace = pickFace(*mesh, camera, query.screen, query.cache);
         if (bestFace >= 0) {
-            glm::dvec2 screen;
-            if (camera.project(bestHit.point, screen)) {
-                const double distance = glm::distance(screen, query.screen);
-                visibleFaceUnderCursor = distance <= tolerance;
-                consider(bestHit, kRankOnFace, distance, tolerance);
+            const Vec3 normal = mesh->faceNormal(bestFace);
+            const int start = mesh->faces()[bestFace].halfEdge;
+            const int originVertex = start >= 0 ? mesh->halfEdges()[start].origin : -1;
+            if (originVertex >= 0) {
+                const Ray ray = camera.rayThrough(query.screen);
+                const Vec3 origin = mesh->vertices()[originVertex].position;
+                const double denom = glm::dot(ray.dir, normal);
+                if (std::abs(denom) > 1e-12) {
+                    const double t = glm::dot(origin - ray.origin, normal) / denom;
+                    if (t > 0.0) {
+                        SnapHit bestHit;
+                        bestHit.kind = SnapKind::OnFace;
+                        bestHit.point = ray.origin + ray.dir * t;
+                        bestHit.face = bestFace;
+                        glm::dvec2 screen;
+                        if (camera.project(bestHit.point, screen)) {
+                            const double distance = glm::distance(screen, query.screen);
+                            visibleFaceUnderCursor = distance <= tolerance;
+                            consider(bestHit, kRankOnFace, distance, tolerance);
+                        }
+                    }
+                }
             }
         }
     }
@@ -1206,8 +1226,13 @@ SnapHit infer(const InferQuery& query)
     return result;
 }
 
-int pickFace(const Mesh& mesh, const Camera& camera, const glm::dvec2& screen)
+int pickFace(const Mesh& mesh, const Camera& camera, const glm::dvec2& screen,
+             PickCache* cache)
 {
+    if (cache && cache->hasFace && cache->faceMesh == &mesh && cache->faceCamera == &camera &&
+        cache->faceScreen.x == screen.x && cache->faceScreen.y == screen.y)
+        return cache->face;
+
     const Ray ray = camera.rayThrough(screen);
     int picked = -1;
     double closest = std::numeric_limits<double>::max();
@@ -1233,22 +1258,32 @@ int pickFace(const Mesh& mesh, const Camera& camera, const glm::dvec2& screen)
         closest = t;
     }
 
+    if (cache) {
+        cache->faceMesh = &mesh;
+        cache->faceCamera = &camera;
+        cache->faceScreen = screen;
+        cache->face = picked;
+        cache->hasFace = true;
+    }
     return picked;
 }
 
 int pickVertex(const Mesh& mesh, const Camera& camera, const glm::dvec2& screen,
-               double tolerancePixels)
+               double tolerancePixels, PickCache* cache)
 {
     const Ray ray = camera.rayThrough(screen);
     int picked = -1;
     double bestDistance = tolerancePixels;
     double bestDepth = std::numeric_limits<double>::max();
 
+    PickCache localCache;
+    PickCache& projected = cache ? *cache : localCache;
+    ensureProjection(projected, mesh, camera);
     for (int vertex = 0; vertex < mesh.vertexCount(); ++vertex) {
-        glm::dvec2 projected;
-        if (!camera.project(mesh.vertices()[vertex].position, projected)) continue;
+        if (!projected.visible[static_cast<std::size_t>(vertex)]) continue;
 
-        const double distance = glm::distance(projected, screen);
+        const double distance =
+            glm::distance(projected.screen[static_cast<std::size_t>(vertex)], screen);
         if (distance > tolerancePixels) continue;
 
         const double depth = glm::dot(mesh.vertices()[vertex].position - ray.origin, ray.dir);
@@ -1328,26 +1363,31 @@ Vec3 closestPointOnHalfEdge(const Mesh& mesh, const Camera& camera, int halfEdge
 }
 
 int pickEdge(const Mesh& mesh, const Camera& camera, const glm::dvec2& screen,
-             double tolerancePixels)
+             double tolerancePixels, PickCache* cache)
 {
     const Ray ray = camera.rayThrough(screen);
     int picked = -1;
     double bestDistance = tolerancePixels;
     double bestDepth = std::numeric_limits<double>::max();
 
+    PickCache localCache;
+    PickCache& projected = cache ? *cache : localCache;
+    ensureProjection(projected, mesh, camera);
     for (int h = 0; h < mesh.halfEdgeCount(); ++h) {
         const HalfEdge& edge = mesh.halfEdges()[h];
         if (edge.twin >= 0 && edge.twin < h) continue;
         if (edge.origin < 0 || edge.next < 0) continue;
 
-        const Vec3& a = mesh.vertices()[edge.origin].position;
         const int destination = mesh.halfEdges()[edge.next].origin;
-        if (destination < 0) continue;
+        if (destination < 0 ||
+            !projected.visible[static_cast<std::size_t>(edge.origin)] ||
+            !projected.visible[static_cast<std::size_t>(destination)])
+            continue;
+        const Vec3& a = mesh.vertices()[edge.origin].position;
         const Vec3& b = mesh.vertices()[destination].position;
 
-        glm::dvec2 screenA;
-        glm::dvec2 screenB;
-        if (!camera.project(a, screenA) || !camera.project(b, screenB)) continue;
+        const glm::dvec2 screenA = projected.screen[static_cast<std::size_t>(edge.origin)];
+        const glm::dvec2 screenB = projected.screen[static_cast<std::size_t>(destination)];
 
         const glm::dvec2 ab = screenB - screenA;
         const double lengthSquared = glm::dot(ab, ab);

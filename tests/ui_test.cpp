@@ -12,12 +12,15 @@
 #include <QFile>
 #include <QFileInfo>
 #include <QFont>
+#include <QFrame>
+#include <QFontMetrics>
 #include <QImage>
 #include <QKeyEvent>
 #include <QLabel>
 #include <QLineEdit>
 #include <QListWidget>
 #include <QMenu>
+#include <QMovie>
 #include <QPixmap>
 #include <QPushButton>
 #include <QMetaObject>
@@ -25,6 +28,7 @@
 #include <QPainter>
 #include <QPalette>
 #include <QSettings>
+#include <QStackedWidget>
 #include <QStatusBar>
 #include <QStyleOptionViewItem>
 #include <QTemporaryDir>
@@ -120,12 +124,27 @@ int main(int argc, char** argv)
             if (action->isCheckable()) ++tools;
             if (action->icon().isNull()) everyCommandHasAnIcon = false;
         }
-        // Save, Save As, Undo, Redo, Zoom Extents, Position Camera, Look Around
-        // and Walk are commands; Joint and Paint share the bar as tools; the
-        // other sixteen tools float over the canvas.
-        check(commands == 8 + 2, "the bar holds its commands, Joint and Paint");
-        check(tools == 5, "the camera modes and Joint/Paint are the checkable entries");
+        // Save, Save As, Undo, Redo, Zoom Extents, X-ray, Position Camera, Look
+        // Around, Orbit and Walk are commands; View, Joint and Paint share the
+        // bar as tools; the other sixteen tools float over the canvas.
+        check(commands == 10 + 3, "the bar holds its commands, View, Joint and Paint");
+        check(tools == 8, "the display toggle, camera modes and View/Joint/Paint are checkable");
         check(everyCommandHasAnIcon, "every entry on the bar has an icon");
+        auto* xray = window.findChild<QAction*>(QStringLiteral("xrayAction"));
+        check(xray != nullptr && bar->actions().contains(xray),
+              "X-ray is on the command bar");
+        check(xray != nullptr && xray->isCheckable() &&
+                  xray->shortcut() == QKeySequence(QStringLiteral("Ctrl+Shift+X")),
+              "X-ray is a checkable command with its shortcut");
+        if (xray) {
+            const bool wasOn = xray->isChecked();
+            xray->trigger();
+            check(window.viewport()->xray() == !wasOn,
+                  "the command-bar X-ray button switches the viewport");
+            xray->trigger();
+            check(window.viewport()->xray() == wasOn,
+                  "the command-bar X-ray button toggles back");
+        }
     }
     QWidget* palette = window.findChild<QWidget*>(QStringLiteral("toolPalette"));
     check(palette != nullptr, "the floating tool palette is present");
@@ -156,6 +175,38 @@ int main(int argc, char** argv)
         check(!morePalette->isHidden(), "the down arrow opens the neighboring tool list");
         moreTools->click();
         check(morePalette->isHidden(), "the down arrow closes the neighboring tool list");
+    }
+
+    // The window opens in View mode: no tool is running and the command bar says
+    // so. Choosing Select leaves it, and choosing View goes back to the no-tool
+    // state where the pointer does not pick or hover geometry.
+    {
+        QAction* viewAction = nullptr;
+        QAction* selectAction = nullptr;
+        if (bar) {
+            for (QAction* action : bar->actions())
+                if (action->text() == QStringLiteral("View")) viewAction = action;
+        }
+        for (QToolButton* button : palette ? palette->findChildren<QToolButton*>()
+                                           : QList<QToolButton*>{}) {
+            QAction* action = button->defaultAction();
+            if (action && action->text() == QStringLiteral("Select")) selectAction = action;
+        }
+        check(viewAction != nullptr && bar && bar->actions().contains(viewAction),
+              "the command bar offers View");
+        check(selectAction != nullptr, "the palette offers Select");
+        check(window.viewport()->tool() == ToolKind::None && viewAction &&
+                  viewAction->isChecked() && !selectAction->isChecked(),
+              "the window opens in View mode with View checked");
+        if (viewAction && selectAction) {
+            selectAction->trigger();
+            check(window.viewport()->tool() == ToolKind::Select && selectAction->isChecked(),
+                  "choosing Select leaves View mode");
+            viewAction->trigger();
+            check(window.viewport()->tool() == ToolKind::None && viewAction->isChecked() &&
+                      !selectAction->isChecked(),
+                  "choosing View returns to the no-tool mode");
+        }
     }
 
     // Opening a document is the path the crash was first reported against.
@@ -392,6 +443,85 @@ int main(int argc, char** argv)
         check(editor->isHidden(), "and the field closes");
     }
 
+    // A dimension made with the Tape Measure (Ctrl) is a hit target under the
+    // Select tool, so it can be picked and deleted like a label. The click goes
+    // through the viewport, where the pick happens — tools_test only calls
+    // SelectTool::selectDimension directly.
+    {
+        wb::Document& doc = viewport->document();
+        Camera& camera = viewport->camera();
+        camera.setViewport(800, 600);
+        camera.setTarget(wb::Vec3(0.5, 0.5, 0.0));
+        camera.setDistance(3.0);
+
+        glm::dvec2 startAt{0.0};
+        glm::dvec2 endAt{0.0};
+        glm::dvec2 liftAt{0.0};
+        check(camera.project(wb::Vec3(0.0, 0.0, 0.0), startAt) &&
+                  camera.project(wb::Vec3(1.0, 0.0, 0.0), endAt) &&
+                  camera.project(wb::Vec3(0.5, 1.0, 0.0), liftAt),
+              "the tape points project");
+
+        const auto tapeClick = [viewport](const QPointF& at, Qt::KeyboardModifiers modifiers) {
+            QMouseEvent press(QEvent::MouseButtonPress, at, at, Qt::LeftButton, Qt::LeftButton,
+                              modifiers);
+            QCoreApplication::sendEvent(viewport, &press);
+            QMouseEvent release(QEvent::MouseButtonRelease, at, at, Qt::LeftButton,
+                                Qt::NoButton, modifiers);
+            QCoreApplication::sendEvent(viewport, &release);
+        };
+
+        viewport->setTool(ToolKind::TapeMeasure);
+        tapeClick(QPointF(startAt.x, startAt.y), Qt::NoModifier);
+        tapeClick(QPointF(endAt.x, endAt.y), Qt::ControlModifier);
+        QMouseEvent hoverLift(QEvent::MouseMove, QPointF(liftAt.x, liftAt.y),
+                              QPointF(liftAt.x, liftAt.y), Qt::NoButton, Qt::NoButton,
+                              Qt::NoModifier);
+        QCoreApplication::sendEvent(viewport, &hoverLift);
+        tapeClick(QPointF(liftAt.x, liftAt.y), Qt::NoModifier);
+        check(doc.dimensions().size() == 1, "the Ctrl tape click places a dimension");
+
+        if (!doc.dimensions().empty()) {
+            const int index = static_cast<int>(doc.dimensions().size()) - 1;
+            const wb::Dimension placed = doc.dimensions().back();
+            glm::dvec2 onLine{0.0};
+            check(camera.project(placed.a + placed.offset + (placed.b - placed.a) * 0.5, onLine),
+                  "the middle of the dimension line projects");
+
+            viewport->setTool(ToolKind::Select);
+            clickAt(QPointF(onLine.x, onLine.y));
+            check(doc.selection().dimensions.size() == 1 &&
+                      doc.selection().dimensions.front() == index,
+                  "clicking the dimension selects it");
+            check(viewport->deleteSelection(), "Delete removes the selected dimension");
+            check(doc.dimensions().empty(), "the dimension is gone");
+            check(viewport->undo(), "the delete is one undo step");
+            check(doc.dimensions().size() == 1, "undo brings the dimension back");
+
+            // The value drawn beside the line is a target as well: a click on
+            // the box the number sits in picks the dimension, not the face
+            // underneath, which is where a user aims when they want to delete it.
+            // A vertical dimension's value is drawn level, so its box reaches
+            // sideways past the line's own pick reach; the click lands there.
+            clickAt(QPointF(4.0, 4.0));
+            check(doc.addDimension(wb::Vec3(0.5, 0.5, 0.0), wb::Vec3(0.5, 0.5, 0.5),
+                                   wb::Vec3(0.25, 0.0, 0.0)),
+                  "the value test has a vertical dimension");
+            const int vertical = static_cast<int>(doc.dimensions().size()) - 1;
+            const wb::Dimension& tall = doc.dimensions().back();
+            const wb::Vec3 tallMiddle = tall.a + tall.offset + (tall.b - tall.a) * 0.5;
+            glm::dvec2 tallAt{0.0};
+            check(camera.project(tallMiddle, tallAt), "the vertical value's midpoint projects");
+            const QFontMetrics valueMetrics(viewport->font());
+            const int valueText = valueMetrics.boundingRect(
+                QString::fromStdString(wb::formatLength(tall.length(), viewport->unit()))).width();
+            clickAt(QPointF(tallAt.x + valueText * 0.5 - 2.0, tallAt.y));
+            check(doc.selection().dimensions.size() == 1 &&
+                      doc.selection().dimensions.front() == vertical,
+                  "clicking the value beside a vertical dimension selects it");
+        }
+    }
+
     // A rectangle is usually drawn with a press, a drag and a release, the same
     // gesture the circle and polygon take. Only the second press used to commit,
     // so dragging left the preview on screen and no face at all.
@@ -455,6 +585,21 @@ int main(int argc, char** argv)
     check(wb::loadDocumentFile(previous, backup.toStdString(), &reloadError),
           "the copy beside the document can be read back");
     check(previous.texts().empty(), "the copy is the document as it was before the write");
+
+    // A manual save confirms itself over the canvas: the same toast as the
+    // background write, reading "Saved <file>" rather than "Auto-saved".
+    {
+        check(QMetaObject::invokeMethod(&window, "saveDocument"), "the manual save runs");
+        auto* toast = window.findChild<QFrame*>(QStringLiteral("saveToast"));
+        auto* toastText = window.findChild<QLabel*>(QStringLiteral("saveToastText"));
+        check(toast != nullptr && toastText != nullptr, "the window has its save toast");
+        if (toast && toastText) {
+            check(!toast->isHidden(), "saving shows the confirmation toast");
+            check(toastText->text() ==
+                      QStringLiteral("Saved %1").arg(QFileInfo(path).fileName()),
+                  "the toast names the file that was saved");
+        }
+    }
 
     // Auto-save can be switched off, and an off switch must not leave an interval
     // to choose on the page: the row goes with it.
@@ -1455,12 +1600,14 @@ int main(int argc, char** argv)
         canvas->setTool(ToolKind::Select);
     }
 
-    // The command bar's camera tools are one-shot view modes. Position Camera
-    // waits for one click and ends there; Look Around turns with the eye fixed
-    // for one drag. Escape must leave either mode without touching the camera,
-    // and neither may leave a half-finished action in the drawing tool.
+    // The command bar's camera tools are view modes. Position Camera waits for
+    // one click and ends there; Look Around turns with the eye fixed and stays
+    // armed between drags; Orbit keeps orbiting between drags; Walk stays armed
+    // between drags. Escape must leave any of them without touching the camera,
+    // and none may leave a half-finished action in the drawing tool.
     {
         Viewport* canvas = window.viewport();
+        canvas->setTool(ToolKind::None);
         canvas->camera().setViewport(800, 600);
         canvas->camera().reset();
         canvas->camera().setTarget(glm::dvec3(0.0));
@@ -1469,23 +1616,29 @@ int main(int argc, char** argv)
 
         auto* position = window.findChild<QAction*>(QStringLiteral("positionCameraAction"));
         auto* look = window.findChild<QAction*>(QStringLiteral("lookAroundAction"));
+        auto* orbit = window.findChild<QAction*>(QStringLiteral("orbitAction"));
         auto* walk = window.findChild<QAction*>(QStringLiteral("walkAction"));
         QToolBar* commandBar = window.findChild<QToolBar*>(QStringLiteral("mainToolBar"));
-        check(position != nullptr && look != nullptr && walk != nullptr,
-              "the window offers Position Camera, Look Around and Walk");
+        check(position != nullptr && look != nullptr && orbit != nullptr && walk != nullptr,
+              "the window offers Position Camera, Look Around, Orbit and Walk");
         check(commandBar != nullptr && commandBar->actions().contains(position) &&
-                  commandBar->actions().contains(look) && commandBar->actions().contains(walk),
-              "the three camera commands sit on the command bar");
+                  commandBar->actions().contains(look) && commandBar->actions().contains(orbit) &&
+                  commandBar->actions().contains(walk),
+              "the camera commands sit on the command bar");
         check(position && position->shortcut() == QKeySequence(QStringLiteral("Ctrl+Shift+C")),
               "Position Camera has a shortcut");
         check(look && look->shortcut() == QKeySequence(QStringLiteral("Ctrl+Shift+L")),
               "Look Around has a shortcut");
+        check(orbit && orbit->shortcut() == QKeySequence(QStringLiteral("Ctrl+Shift+O")),
+              "Orbit has a shortcut");
         check(walk && walk->shortcut() == QKeySequence(QStringLiteral("Ctrl+Shift+W")),
               "Walk has a shortcut");
         check(position && position->toolTip().contains(QStringLiteral("Ctrl+Shift+C")),
               "the Position Camera tooltip names its shortcut");
         check(look && look->toolTip().contains(QStringLiteral("Ctrl+Shift+L")),
               "the Look Around tooltip names its shortcut");
+        check(orbit && orbit->toolTip().contains(QStringLiteral("Ctrl+Shift+O")),
+              "the Orbit tooltip names its shortcut");
         check(walk && walk->toolTip().contains(QStringLiteral("Ctrl+Shift+W")),
               "the Walk tooltip names its shortcut");
 
@@ -1497,7 +1650,7 @@ int main(int argc, char** argv)
         if (viewMenu) {
             const QList<QAction*> entries = viewMenu->actions();
             check(!entries.contains(position) && !entries.contains(look) &&
-                      !entries.contains(walk),
+                      !entries.contains(orbit) && !entries.contains(walk),
                   "the camera commands are not duplicated in View");
             QAction* materials = nullptr;
             QAction* joints = nullptr;
@@ -1566,8 +1719,59 @@ int main(int argc, char** argv)
             QMouseEvent release(QEvent::MouseButtonRelease, to, to, Qt::LeftButton,
                                 Qt::NoButton, Qt::NoModifier);
             QCoreApplication::sendEvent(canvas, &release);
-            check(!canvas->lookingAround(), "releasing the drag ends Look Around");
+            check(canvas->lookingAround(), "releasing leaves Look Around armed for the next drag");
+            check(look->isChecked(), "the Look Around button stays pressed between drags");
+
+            const glm::dvec3 after = canvas->camera().eye();
+            QKeyEvent escape(QEvent::KeyPress, Qt::Key_Escape, Qt::NoModifier);
+            QCoreApplication::sendEvent(canvas, &escape);
+            check(!canvas->lookingAround(), "Escape leaves Look Around");
             check(!look->isChecked(), "the Look Around button comes back up");
+            check(glm::distance(canvas->camera().eye(), after) < 1e-12,
+                  "leaving Look Around does not move the camera");
+        }
+
+        if (orbit) {
+            orbit->trigger();
+            check(canvas->orbitingTool(), "Orbit arms a drag-to-orbit mode");
+            check(orbit->isChecked(), "the Orbit button reads as pressed");
+
+            const glm::dvec3 eye = canvas->camera().eye();
+            const glm::dvec3 target = canvas->camera().target();
+            const double distance = glm::distance(eye, target);
+            const glm::dvec3 forward = glm::normalize(target - eye);
+            const QPointF from(400.0, 300.0);
+            const QPointF to(520.0, 300.0);
+            QMouseEvent press(QEvent::MouseButtonPress, from, from, Qt::LeftButton,
+                              Qt::LeftButton, Qt::NoModifier);
+            QCoreApplication::sendEvent(canvas, &press);
+            QMouseEvent move(QEvent::MouseMove, to, to, Qt::NoButton, Qt::LeftButton,
+                             Qt::NoModifier);
+            QCoreApplication::sendEvent(canvas, &move);
+            QMouseEvent release(QEvent::MouseButtonRelease, to, to, Qt::LeftButton,
+                                Qt::NoButton, Qt::NoModifier);
+            QCoreApplication::sendEvent(canvas, &release);
+
+            const glm::dvec3 turned =
+                glm::normalize(canvas->camera().target() - canvas->camera().eye());
+            check(glm::length(glm::cross(forward, turned)) > 1e-6,
+                  "left-dragging in Orbit turns the view");
+            check(glm::distance(canvas->camera().eye(), canvas->camera().target()) > distance - 1e-6 &&
+                      glm::distance(canvas->camera().eye(), canvas->camera().target()) <
+                          distance + 1e-6,
+                  "Orbit turns about the target and keeps the distance");
+            check(glm::distance(canvas->camera().target(), target) < 1e-9,
+                  "Orbit leaves the target where it was");
+            check(canvas->orbitingTool(), "releasing leaves Orbit armed for the next drag");
+            check(orbit->isChecked(), "the Orbit button stays pressed between drags");
+
+            const glm::dvec3 after = canvas->camera().eye();
+            QKeyEvent escape(QEvent::KeyPress, Qt::Key_Escape, Qt::NoModifier);
+            QCoreApplication::sendEvent(canvas, &escape);
+            check(!canvas->orbitingTool(), "Escape leaves Orbit");
+            check(!orbit->isChecked(), "the Orbit button comes back up");
+            check(glm::distance(canvas->camera().eye(), after) < 1e-12,
+                  "leaving Orbit does not move the camera");
         }
 
         if (walk) {
@@ -1772,6 +1976,197 @@ int main(int argc, char** argv)
             for (int x = 0; x < width && blank; ++x)
                 if (qGray(empty.pixel(x, y)) <= 200) blank = false;
         check(blank, "no readouts are drawn when there is no gap");
+    }
+
+    // --- Groups & Components follows the editor selection ----------------
+    // Selecting a group's face in the viewport highlights that group's row in
+    // the side card, and clearing or mixing the selection removes the highlight.
+    {
+        Viewport* canvas = window.viewport();
+        wb::Document& model = canvas->document();
+        QAction* collectionsAction = nullptr;
+        for (QAction* action : window.findChildren<QAction*>()) {
+            if (action->text() == QStringLiteral("G&roups & Components"))
+                collectionsAction = action;
+        }
+        auto* panel = window.findChild<CollectionsPanel*>();
+        auto* list = panel ? panel->findChild<QListWidget*>() : nullptr;
+        check(collectionsAction != nullptr && panel != nullptr && list != nullptr,
+              "the Groups & Components card is available for selection sync");
+        if (collectionsAction && panel && list) {
+            const auto addQuad = [&model](double x) {
+                const int before = model.mesh().faceCount();
+                model.addFace({wb::Vec3(x, 200.0, 0.0), wb::Vec3(x + 1.0, 200.0, 0.0),
+                               wb::Vec3(x + 1.0, 201.0, 0.0), wb::Vec3(x, 201.0, 0.0)});
+                return model.mesh().faceCount() > before ? before : -1;
+            };
+            const int faceA = addQuad(200.0);
+            const int faceB = addQuad(203.0);
+            const int faceC = addQuad(206.0);
+            check(faceA >= 0 && faceB >= 0 && faceC >= 0,
+                  "three faces are drawn for collection selection sync");
+            if (faceA >= 0 && faceB >= 0 && faceC >= 0) {
+                canvas->selectFaces({});
+                model.createGroup({faceA}, "Sync A");
+                model.createGroup({faceB}, "Sync B");
+                model.createComponent({faceC}, "Sync C");
+                collectionsAction->setChecked(true);
+                panel->refresh();
+
+                const auto rowOf = [list](const QString& name) {
+                    for (int row = 0; row < list->count(); ++row) {
+                        QWidget* widget = list->itemWidget(list->item(row));
+                        QLabel* label = widget ? widget->findChild<QLabel*>() : nullptr;
+                        if (label && label->text().contains(name)) return row;
+                    }
+                    return -1;
+                };
+                const int rowA = rowOf(QStringLiteral("Sync A"));
+                const int rowB = rowOf(QStringLiteral("Sync B"));
+                const int rowC = rowOf(QStringLiteral("Sync C"));
+                check(rowA >= 0 && rowB >= 0 && rowC >= 0,
+                      "the new groups and component appear in the card");
+
+                canvas->selectFaces({faceB});
+                check(list->currentRow() == rowB,
+                      "selecting a group in the editor highlights its row");
+                canvas->selectFaces({faceA});
+                check(list->currentRow() == rowA,
+                      "selecting another group moves the highlight");
+                canvas->selectFaces({faceC});
+                check(list->currentRow() == rowC,
+                      "selecting a component in the editor highlights its row");
+                canvas->selectFaces({faceA, faceB});
+                check(list->currentRow() == -1,
+                      "a mixed selection clears the collection highlight");
+                canvas->selectFaces({});
+                check(list->currentRow() == -1,
+                      "an empty selection leaves no collection highlighted");
+                collectionsAction->setChecked(false);
+            }
+        }
+    }
+
+    // --- Help -> Tool Guide cards -----------------------------------------
+    // The guide is reached from the Help menu, carries a card for every tool
+    // and camera mode, and each card pairs a playable animated demo with a
+    // description and the tool's current shortcut.
+    {
+        QAction* guideAction = nullptr;
+        for (QAction* action : window.findChildren<QAction*>()) {
+            if (action->text() == QStringLiteral("Tool &Guide…")) guideAction = action;
+        }
+        check(guideAction != nullptr &&
+                  guideAction->shortcut() == QKeySequence(QKeySequence::HelpContents),
+              "the Help menu offers the Tool Guide with F1");
+        QMenu* helpMenu = nullptr;
+        for (QMenu* menu : window.findChildren<QMenu*>()) {
+            if (menu->title() == QStringLiteral("&Help")) helpMenu = menu;
+        }
+        check(helpMenu != nullptr && guideAction != nullptr &&
+                  helpMenu->actions().contains(guideAction),
+              "the Tool Guide entry sits in the Help menu");
+
+        QDialog* guide = window.createToolGuideDialog();
+        check(guide != nullptr && guide->objectName() == QStringLiteral("toolGuideDialog"),
+              "the Tool Guide window is built");
+        if (guide) {
+            const QList<QFrame*> cards =
+                guide->findChildren<QFrame*>(QStringLiteral("guideCard"));
+            check(cards.size() == 23, "the guide has a card for every tool and camera mode");
+            bool everyCardComplete = true;
+            bool everyDemoPlayable = true;
+            bool lineShortcutShown = false;
+            bool sawSelect = false;
+            bool sawTape = false;
+            bool sawPaint = false;
+            bool sawWalk = false;
+            for (QFrame* card : cards) {
+                const QString name = card->property("toolName").toString();
+                if (name == QStringLiteral("Select")) sawSelect = true;
+                if (name == QStringLiteral("Tape Measure")) sawTape = true;
+                if (name == QStringLiteral("Paint")) sawPaint = true;
+                if (name == QStringLiteral("Walk")) sawWalk = true;
+                QLabel* media = card->findChild<QLabel*>(QStringLiteral("guideMedia"));
+                QLabel* title = card->findChild<QLabel*>(QStringLiteral("guideCardTitle"));
+                QLabel* description =
+                    card->findChild<QLabel*>(QStringLiteral("guideDescription"));
+                if (!media || !title || title->text().isEmpty() || !description ||
+                    description->text().isEmpty())
+                    everyCardComplete = false;
+                if (!media || !media->movie() || !media->movie()->isValid() ||
+                    media->movie()->currentFrameNumber() < 0)
+                    everyDemoPlayable = false;
+                QLabel* shortcut = card->findChild<QLabel*>(QStringLiteral("guideShortcut"));
+                if (name == QStringLiteral("Line") && shortcut &&
+                    shortcut->property("toolShortcut").toString() == QStringLiteral("L"))
+                    lineShortcutShown = true;
+            }
+            check(everyCardComplete, "every guide card has a title, a description and a demo");
+            check(everyDemoPlayable, "every guide card carries a playable animated demo");
+            check(sawSelect && sawTape && sawPaint && sawWalk,
+                  "the guide covers the core tools and camera modes");
+            check(lineShortcutShown, "a guide card shows the tool's current shortcut");
+
+            // The icon grid and the search field: one button per tool, the
+            // search narrows the icons, and clicking an icon shows its card.
+            const QList<QToolButton*> iconButtons =
+                guide->findChildren<QToolButton*>(QStringLiteral("guideToolButton"));
+            check(iconButtons.size() == 23,
+                  "the guide shows an icon button for every tool and camera mode");
+            auto* guideSearch = guide->findChild<QLineEdit*>(QStringLiteral("guideSearch"));
+            auto* guideStack = guide->findChild<QStackedWidget*>(QStringLiteral("guideStack"));
+            check(guideSearch != nullptr && guideStack != nullptr,
+                  "the guide has a search field and a card stack");
+            if (guideSearch && guideStack) {
+                auto visibleIcons = [&iconButtons]() {
+                    int count = 0;
+                    for (QToolButton* button : iconButtons) {
+                        if (!button->isHidden()) ++count;
+                    }
+                    return count;
+                };
+                check(visibleIcons() == 23, "the guide starts with every tool icon shown");
+                QFrame* firstCard = qobject_cast<QFrame*>(guideStack->currentWidget());
+                check(guideStack->isHidden() == false && firstCard &&
+                          firstCard->property("toolName").toString() == QStringLiteral("View"),
+                      "the guide opens on the first tool's card");
+                guideSearch->setText(QStringLiteral("line"));
+                check(visibleIcons() == 1, "searching narrows the icon grid to matching tools");
+                QFrame* matchCard = qobject_cast<QFrame*>(guideStack->currentWidget());
+                check(matchCard &&
+                          matchCard->property("toolName").toString() == QStringLiteral("Line"),
+                      "a search shows the matching tool's card");
+                guideSearch->setText(QStringLiteral("tape"));
+                QFrame* tapeCard = qobject_cast<QFrame*>(guideStack->currentWidget());
+                check(visibleIcons() == 1 && tapeCard &&
+                          tapeCard->property("toolName").toString() ==
+                              QStringLiteral("Tape Measure"),
+                      "searching by name selects the tool card");
+                guideSearch->clear();
+                check(visibleIcons() == 23, "clearing the search shows every tool icon again");
+                QToolButton* selectButton = nullptr;
+                for (QToolButton* button : iconButtons) {
+                    if (button->property("toolName").toString() == QStringLiteral("Select"))
+                        selectButton = button;
+                }
+                check(selectButton != nullptr && !selectButton->icon().isNull(),
+                      "a tool icon is drawn on its button");
+                if (selectButton) {
+                    selectButton->click();
+                    QFrame* selectCard = qobject_cast<QFrame*>(guideStack->currentWidget());
+                    check(selectButton->isChecked() && selectCard &&
+                              selectCard->property("toolName").toString() ==
+                                  QStringLiteral("Select"),
+                          "clicking a tool icon displays its card");
+                }
+                guideSearch->setText(QStringLiteral("no such tool"));
+                check(visibleIcons() == 0 && guideStack->isHidden(),
+                      "a search with no matches hides the card stack");
+                guideSearch->clear();
+            }
+            delete guide;
+        }
     }
 
     if (failures == 0) std::printf("ui_test: all checks passed\n");

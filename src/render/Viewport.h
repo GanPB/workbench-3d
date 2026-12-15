@@ -6,6 +6,7 @@
 #include <QString>
 #include <QTimer>
 
+#include <chrono>
 #include <vector>
 
 class QContextMenuEvent;
@@ -97,11 +98,17 @@ public:
     void cancelTool();
 
     /// Camera tools from the View menu. Position Camera arms one click that
-    /// stands the eye on the picked point and keeps the orbit target; Look
-    /// Around arms one drag that turns the view with the eye fixed. Both are
-    /// one-shot and end on release, so the drawing tool is ready again.
+    /// stands the eye on the picked point and keeps the orbit target; it is
+    /// one-shot and ends on that click. Look Around turns the view with the eye
+    /// fixed and stays armed between drags, like Orbit below, until Escape, the
+    /// right button, another view mode or a tool change.
     void beginPositionCamera();
     void beginLookAround();
+    /// Orbit: a persistent view mode for a mouse or trackpad with no usable
+    /// middle button. Left-dragging orbits about the target at the same rate
+    /// and inversion as middle-drag; the mode stays armed between drags until
+    /// Escape, the right button, another view mode or a tool change.
+    void beginOrbit();
     /// Walk: a persistent first-person mode. Dragging walks along the ground
     /// with collision against the model; Ctrl runs, Shift moves up and down,
     /// and Alt ignores collision. Escape or another tool leaves it.
@@ -110,6 +117,7 @@ public:
     void cancelCameraTool();
     bool positioningCamera() const { return positioningCamera_; }
     bool lookingAround() const { return lookingAround_; }
+    bool orbitingTool() const { return orbitTool_; }
     bool walking() const { return walking_; }
 
     /// Replaces the selection with these faces, as the group inspector does.
@@ -246,6 +254,10 @@ signals:
     /// Emitted whenever the current face, edge, or vertex selection changes.
     void selectionChanged();
 
+    /// Measured redraw rate, reported about twice a second while the view is
+    /// actively repainting. The shell shows it as the FPS indicator.
+    void frameRateChanged(double framesPerSecond);
+
     /// Requests that the shell show the properties panel, typically from a
     /// context-menu action.
     void propertiesRequested();
@@ -293,6 +305,10 @@ private:
     /// Cursor position in the camera's pixel space (equals widget pixels unless
     /// the display is scaled).
     wb::InferQuery inferQueryAt(const QPointF& position) const;
+
+    /// The dimension under the pointer while Select is armed, or -1. Drawn with
+    /// the hover cue so an annotation reads as a pickable target.
+    int hoveredDimension_ = -1;
 
     void hoverTool(const QPointF& position);
     /// Re-runs inference at the cursor after the camera changed, so the stored
@@ -386,6 +402,11 @@ private:
     wb::Unit unit_ = wb::Unit::Millimeter;
     ToolKind tool_ = ToolKind::None;
     wb::SnapHit hoverSnap_;
+    /// One cursor query's projections and face pick, shared by inference and
+    /// the active tool so hovering does not scan and project the model twice.
+    wb::PickCache pickCache_;
+    /// Last measurement-box placeholder, so hover moves do not reset it.
+    QString lastMeasurementHint_;
     /// Faces drawn as held, and faces drawn as hovered. Kept apart because the
     /// two states have to read differently on screen.
     std::vector<int> highlightedFaces_;
@@ -393,6 +414,13 @@ private:
     std::vector<int> dangerFaces_;
     QTimer snapLabelTimer_;
     bool snapLabelVisible_ = false;
+    /// Frame-rate window for the FPS indicator. Only frames that follow the
+    /// previous one closely are counted, so a pause between mouse moves is
+    /// not reported as a slow frame, and the readout averages one second of
+    /// active redraws to avoid flickering between values.
+    std::chrono::steady_clock::time_point fpsLastFrame_{};
+    double fpsActiveSeconds_ = 0.0;
+    int fpsActiveFrames_ = 0;
 
     bool ready_ = false;
     /// The document revision the vertex buffers were built from. A tool can move
@@ -445,15 +473,20 @@ private:
     wb::Vec3 scaleHandlePosition_{0.0};
 
     /// View-menu camera modes. A placement is waiting for its click; a look
-    /// around is waiting for its drag, and `turningCamera_` says the button is
-    /// down. All three are one-shot and cleared by Escape, a tool change or a
-    /// drawing press.
+    /// around stays armed between drags, and `turningCamera_` says the left
+    /// button is down. Position Camera is one-shot; all are cleared by Escape,
+    /// a tool change or a drawing press.
     bool positioningCamera_ = false;
     bool lookingAround_ = false;
     bool turningCamera_ = false;
     /// The last placement was refused (too close to the target, or almost
     /// straight above or below it), so the prompt asks for another point.
     bool cameraPlacementRefused_ = false;
+
+    /// Orbit is a persistent mode like Walk: `orbitTool_` stays true between
+    /// drags and `orbitDrag_` says the left button is down.
+    bool orbitTool_ = false;
+    bool orbitDrag_ = false;
 
     /// Walk is a persistent mode rather than a one-shot gesture: `walking_`
     /// stays true between drags and `walkingDrag_` says a button is down.

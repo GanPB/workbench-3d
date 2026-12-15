@@ -292,6 +292,7 @@ bool loadDocument(Document& document, std::istream& in, std::string* error)
     // Parse into a scratch document: a malformed file must not damage what the
     // user already has open.
     Document loaded;
+    loaded.setHistorySuspended(true);
 
     struct PendingCollection {
         bool component = false;
@@ -555,6 +556,7 @@ bool loadDocument(Document& document, std::istream& in, std::string* error)
         }
     }
 
+    loaded.setHistorySuspended(false);
     loaded.clearHistory();
     document = std::move(loaded);
     return true;

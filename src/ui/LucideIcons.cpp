@@ -342,6 +342,22 @@ const char* const kEyeData[] = {
     // `circle cx="12" cy="12" r="3"` from the same icon, written as two arcs.
     "M12 9a3 3 0 1 0 0 6 3 3 0 1 0 0-6",
 };
+const char* const kGlassesData[] = {
+    // `circle cx="6" cy="15" r="4"` and `circle cx="18" cy="15" r="4"`,
+    // each written as two arcs like the other circles.
+    "M6 11a4 4 0 1 0 0 8 4 4 0 1 0 0-8",
+    "M18 11a4 4 0 1 0 0 8 4 4 0 1 0 0-8",
+    "M14 15a2 2 0 0 0-2-2 2 2 0 0 0-2 2",
+    "M2.5 13 5 7c.7-1.3 1.4-2 3-2",
+    "M21.5 13 19 7c-.7-1.3-1.5-2-3-2",
+};
+const char* const kHandData[] = {
+    "M18 11V6a2 2 0 0 0-4 0v5",
+    "M14 10V4a2 2 0 0 0-4 0v2",
+    "M10 10.5V6a2 2 0 0 0-4 0v8",
+    "M18 8a2 2 0 1 1 4 0v6a8 8 0 0 1-8 8h-2c-2.8 0-4.5-.86-5.99-2.34l-3.6-3.6a2 2 0 0 1 "
+    "2.83-2.82L7 15",
+};
 const char* const kPersonStandingData[] = {
     // `circle cx="12" cy="5" r="1"` from the same icon, written as two arcs.
     "M12 4a1 1 0 1 0 0 2 1 1 0 1 0 0-2",
@@ -389,6 +405,13 @@ const char* const kMoveData[] = {
     "M2 12h20",
     "m5 9-3 3 3 3",
     "m9 5 3-3 3 3",
+};
+const char* const kOrbitData[] = {
+    "M12 9a3 3 0 1 0 0 6 3 3 0 1 0 0-6",
+    "M19 3a2 2 0 1 0 0 4 2 2 0 1 0 0-4",
+    "M5 17a2 2 0 1 0 0 4 2 2 0 1 0 0-4",
+    "M10.4 21.9a10 10 0 0 0 9.941-15.416",
+    "M13.5 2.1a10 10 0 0 0-9.841 15.416",
 };
 const char* const kRotateCwData[] = {
     "M21 12a9 9 0 1 1-9-9c2.52 0 4.93 1 6.74 2.74L21 8",
@@ -471,6 +494,14 @@ QPainterPath lucidePath(LucideGlyph glyph)
             data = kEyeData;
             count = static_cast<int>(sizeof(kEyeData) / sizeof(kEyeData[0]));
             break;
+        case LucideGlyph::Glasses:
+            data = kGlassesData;
+            count = static_cast<int>(sizeof(kGlassesData) / sizeof(kGlassesData[0]));
+            break;
+        case LucideGlyph::Hand:
+            data = kHandData;
+            count = static_cast<int>(sizeof(kHandData) / sizeof(kHandData[0]));
+            break;
         case LucideGlyph::PersonStanding:
             data = kPersonStandingData;
             count = static_cast<int>(sizeof(kPersonStandingData) /
@@ -511,6 +542,10 @@ QPainterPath lucidePath(LucideGlyph glyph)
         case LucideGlyph::Move:
             data = kMoveData;
             count = static_cast<int>(sizeof(kMoveData) / sizeof(kMoveData[0]));
+            break;
+        case LucideGlyph::Orbit:
+            data = kOrbitData;
+            count = static_cast<int>(sizeof(kOrbitData) / sizeof(kOrbitData[0]));
             break;
         case LucideGlyph::RotateCw:
             data = kRotateCwData;

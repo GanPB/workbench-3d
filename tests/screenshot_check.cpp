@@ -228,6 +228,18 @@ int main(int argc, char** argv)
     }
 
     {
+        // The Tool Guide's cards. The GIFs are static at frame 0 in a hidden
+        // window, which is enough to see the card layout and the embedded
+        // media; the handing of frames to QMovie is covered by ui_test.
+        MainWindow window;
+        if (QDialog* guide = window.createToolGuideDialog()) {
+            guide->resize(900, 660);
+            save(QStringLiteral("tool-guide"), guide->grab());
+            delete guide;
+        }
+    }
+
+    {
         PreferencesDialog dialog(PreferencesDialog::Settings{}, nullptr);
         dialog.resize(dialog.sizeHint());
         save(QStringLiteral("preferences"), dialog.grab());

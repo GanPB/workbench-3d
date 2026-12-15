@@ -66,6 +66,10 @@ public:
     /// check renders it without entering a modal event loop.
     QDialog* createAboutDialog();
 
+    /// The Tool Guide window with a card for each tool, built but not shown so
+    /// the checks can inspect it without entering a modal event loop.
+    QDialog* createToolGuideDialog();
+
     /// The row of main tool icons an empty right-click opens, built but not
     /// shown, so a check can inspect and drive it without a popup.
     QMenu* createQuickToolsMenu();
@@ -114,6 +118,7 @@ private slots:
     /// Writes a modified document to its own file on the auto-save timer. Silent
     /// on failure: a background save must not put a dialog over the canvas.
     void autoSave();
+    void toolGuide();
     void about();
 
 private:
@@ -150,8 +155,11 @@ private:
     /// something; both are re-read whenever the selection or the model changes.
     void updateEditActions();
     void updateMeasurementPreview();
-    void showAutoSaveToast(const QString& fileName);
-    void layoutAutoSaveToast();
+    /// Shows the save confirmation over the canvas: the manual save and the
+    /// background auto-save share one toast, so a save is always acknowledged
+    /// the same way.
+    void showSaveToast(const QString& message);
+    void layoutSaveToast();
     /// Camera speed, display toggles and tool keys, saved with QSettings under
     /// the application's own organisation and name.
     void loadPreferences();
@@ -223,6 +231,8 @@ private:
     QScrollArea* moreToolsScroll_ = nullptr;
     QToolBar* mainToolBar_ = nullptr;
     QString currentPath_;
+    /// Last text put in the status bar's mode label, to skip redundant relayouts.
+    QString lastStatusLabel_;
     QLineEdit* measurements_ = nullptr;
     QComboBox* units_ = nullptr;
     /// The section-plane strip in the bottom bar, shown only while a plane is
@@ -237,13 +247,17 @@ private:
     double sectionLow_ = 0.0;
     double sectionHigh_ = 1.0;
     QLabel* modeLabel_ = nullptr;
+    /// The bottom bar's live redraw-rate readout. It returns to `— FPS`
+    /// after a moment without redraws, so it never looks frozen in View mode.
+    QLabel* fpsLabel_ = nullptr;
+    QTimer* fpsIdleTimer_ = nullptr;
     /// The label a refusal is written into, at the left of the status bar where
     /// messages go.
     QLabel* alertLabel_ = nullptr;
-    QFrame* autoSaveToast_ = nullptr;
-    QLabel* autoSaveToastIcon_ = nullptr;
-    QLabel* autoSaveToastText_ = nullptr;
-    QTimer* autoSaveToastTimer_ = nullptr;
+    QFrame* saveToast_ = nullptr;
+    QLabel* saveToastIcon_ = nullptr;
+    QLabel* saveToastText_ = nullptr;
+    QTimer* saveToastTimer_ = nullptr;
     /// Bumped for every refusal shown, so a timer for an older one cannot hide a
     /// newer message.
     int alertGeneration_ = 0;
@@ -273,6 +287,7 @@ private:
     QAction* resetViewAct_ = nullptr;
     QAction* positionCameraAct_ = nullptr;
     QAction* lookAroundAct_ = nullptr;
+    QAction* orbitAct_ = nullptr;
     QAction* walkAct_ = nullptr;
     QAction* sidePanelsAct_ = nullptr;
     QAction* propertiesAct_ = nullptr;
@@ -283,6 +298,7 @@ private:
     QAction* referenceLinesAct_ = nullptr;
     QAction* cursorDotAct_ = nullptr;
     QAction* preferencesAct_ = nullptr;
+    QAction* toolGuideAct_ = nullptr;
     QAction* aboutAct_ = nullptr;
 
     /// The interface language as stored in the settings ("en", "es"). It is read

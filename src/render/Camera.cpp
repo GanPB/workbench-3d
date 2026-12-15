@@ -38,25 +38,45 @@ void Camera::setViewport(int width, int height)
 
 void Camera::setOrthographic(bool on) { ortho_ = on; }
 
+void Camera::updateBasis() const
+{
+    if (basisValid_) return;
+    const double cp = std::cos(pitch_);
+    basisOffset_ = {cp * std::cos(yaw_), cp * std::sin(yaw_), std::sin(pitch_)};
+    const glm::dvec3 forward = -basisOffset_;
+    const glm::dvec3 r = glm::cross(forward, glm::dvec3(0.0, 0.0, 1.0));
+    const double len = glm::length(r);
+    // Degenerate when looking straight down; fall back to world +X.
+    basisRight_ = len > 1e-9 ? r / len : glm::dvec3(1.0, 0.0, 0.0);
+    basisUp_ = glm::cross(basisRight_, forward);
+    basisValid_ = true;
+}
+
 glm::dvec3 Camera::offsetDirection() const
 {
-    const double cp = std::cos(pitch_);
-    return {cp * std::cos(yaw_), cp * std::sin(yaw_), std::sin(pitch_)};
+    updateBasis();
+    return basisOffset_;
 }
 
 glm::dvec3 Camera::eye() const { return target_ + offsetDirection() * distance_; }
 
-glm::dvec3 Camera::forward() const { return -offsetDirection(); }
+glm::dvec3 Camera::forward() const
+{
+    updateBasis();
+    return -basisOffset_;
+}
 
 glm::dvec3 Camera::right() const
 {
-    const glm::dvec3 r = glm::cross(forward(), glm::dvec3(0.0, 0.0, 1.0));
-    const double len = glm::length(r);
-    // Degenerate when looking straight down; fall back to world +X.
-    return len > 1e-9 ? r / len : glm::dvec3(1.0, 0.0, 0.0);
+    updateBasis();
+    return basisRight_;
 }
 
-glm::dvec3 Camera::up() const { return glm::cross(right(), forward()); }
+glm::dvec3 Camera::up() const
+{
+    updateBasis();
+    return basisUp_;
+}
 
 void Camera::setOrbitDegreesPerPixel(double degrees)
 {
@@ -78,6 +98,7 @@ void Camera::orbit(double dxPixels, double dyPixels)
 
     while (yaw_ > kPi) yaw_ -= 2.0 * kPi;
     while (yaw_ < -kPi) yaw_ += 2.0 * kPi;
+    basisValid_ = false;
 }
 
 void Camera::lookAround(double dxPixels, double dyPixels)
@@ -97,6 +118,7 @@ void Camera::lookAround(double dxPixels, double dyPixels)
 
     while (yaw_ > kPi) yaw_ -= 2.0 * kPi;
     while (yaw_ < -kPi) yaw_ += 2.0 * kPi;
+    basisValid_ = false;
 
     target_ = fixedEye - offsetDirection() * distance_;
 }
@@ -122,6 +144,7 @@ bool Camera::standAt(const glm::dvec3& point)
     yaw_ = std::atan2(direction.y, direction.x);
     pitch_ = std::asin(direction.z);
     distance_ = newDistance;
+    basisValid_ = false;
     return true;
 }
 
@@ -223,6 +246,7 @@ void Camera::reset()
     orthoHeight_ = 1.5;
     yaw_ = -0.7853981633974483;
     pitch_ = 0.5235987755982988;
+    basisValid_ = false;
 }
 
 void Camera::frame(const glm::dvec3& center, double radius)
