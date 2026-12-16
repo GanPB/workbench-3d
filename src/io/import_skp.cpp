@@ -330,8 +330,10 @@ bool loadSkpFile(Document& document, const std::string& path, std::string* error
                     // placement: the first instance is the base geometry in the
                     // mesh, so later placements store the transform relative to it.
                     const Transform relative = compose(inverse(seen->second.base), world);
-                    imported.addComponentInstance(seen->second.componentId,
-                                                  toInstanceTransform(relative));
+                    const int placed = imported.addComponentInstance(
+                        seen->second.componentId, toInstanceTransform(relative));
+                    if (placed > 0 && !instance.name.empty())
+                        imported.renameComponentInstance(placed, instance.name);
                     continue;
                 }
             }

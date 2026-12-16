@@ -123,6 +123,9 @@ struct ComponentInstance {
     int id = -1;
     int componentId = -1;
     InstanceTransform transform;
+    /// Optional name for this placement, shown instead of the panel's default
+    /// "Linked copy N" label. The component definition keeps its own name.
+    std::string name;
 };
 
 /// What the paint tool puts on a face: a flat colour, one of the procedural
@@ -482,6 +485,9 @@ public:
     int addComponentInstance(int componentId, const InstanceTransform& transform);
     int addComponentInstance(int componentId, const Vec3& offset);
     bool setComponentInstanceTransform(int instanceId, const InstanceTransform& transform);
+    /// Renames one placement (SketchUp's instance name); the definition keeps
+    /// its own name. An empty name clears it back to the panel's default label.
+    bool renameComponentInstance(int instanceId, const std::string& name);
     /// Applies `worldTransform` in world space to each named placement
     /// (new = worldTransform composed with the placement's transform), as one
     /// undo step. Used by Rotate and Scale to turn or resize linked copies
@@ -489,6 +495,12 @@ public:
     bool transformComponentInstances(const std::vector<int>& instanceIds,
                                      const InstanceTransform& worldTransform);
     bool removeComponentInstance(int instanceId);
+    /// Explodes one placement: materialises the transformed definition faces
+    /// as independent ungrouped geometry in the mesh (keeping holes, colour or
+    /// finish, grain and softened edges) and removes the placement, as one undo
+    /// step. The definition and its other placements stay. Refused while a
+    /// component edit is open, since the new faces would join that component.
+    bool explodeComponentInstance(int instanceId);
     const std::vector<ComponentInstance>& componentInstances() const
     {
         return componentInstances_;

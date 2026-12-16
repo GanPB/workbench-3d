@@ -2,7 +2,9 @@
 
 #include <algorithm>
 #include <cmath>
+#include <map>
 #include <queue>
+#include <set>
 
 namespace wb {
 namespace {
@@ -1029,6 +1031,21 @@ bool Document::setComponentInstanceTransform(int instanceId, const InstanceTrans
     return true;
 }
 
+bool Document::renameComponentInstance(int instanceId, const std::string& name)
+{
+    const auto it = std::find_if(componentInstances_.begin(), componentInstances_.end(),
+                                 [instanceId](const ComponentInstance& instance) {
+                                     return instance.id == instanceId;
+                                 });
+    if (it == componentInstances_.end() || it->name == name) return false;
+
+    ScopedEdit edit(*this, EditComponents);
+    it->name = name;
+    edit.commit();
+    touch();
+    return true;
+}
+
 bool Document::transformComponentInstances(const std::vector<int>& instanceIds,
                                            const InstanceTransform& worldTransform)
 {
@@ -1076,6 +1093,133 @@ bool Document::removeComponentInstance(int instanceId)
 
     ScopedEdit edit(*this, EditComponents);
     componentInstances_.erase(it);
+    edit.commit();
+    touch();
+    return true;
+}
+
+bool Document::explodeComponentInstance(int instanceId)
+{
+    if (activeComponent_ >= 0) return false;
+    const auto instanceIt = std::find_if(componentInstances_.begin(), componentInstances_.end(),
+                                         [instanceId](const ComponentInstance& instance) {
+                                             return instance.id == instanceId;
+                                         });
+    if (instanceIt == componentInstances_.end()) return false;
+    const ComponentInstance instance = *instanceIt;
+    const auto componentIt =
+        std::find_if(components_.begin(), components_.end(),
+                     [&instance](const Component& component) {
+                         return component.id == instance.componentId;
+                     });
+    if (componentIt == components_.end()) return false;
+
+    // Copy everything the new loose geometry needs before touching the mesh, so
+    // appending vertices and faces cannot invalidate a reference or index.
+    struct SourceFace {
+        std::vector<int> outer;
+        std::vector<std::vector<int>> holes;
+        bool hasColor = false;
+        Vec3 color{1.0};
+        FaceFinish finish = FaceFinish::Plain;
+        Vec3 grain{0.0};
+    };
+    std::vector<SourceFace> sources;
+    std::vector<char> componentFace(static_cast<std::size_t>(mesh_.faceCount()), 0);
+    for (int member : componentIt->faceIds) {
+        const int face = mesh_.faceIndexById(member);
+        if (face < 0 || face >= mesh_.faceCount()) continue;
+        const std::vector<std::vector<int>> loops = mesh_.faceLoops(face);
+        if (loops.empty() || loops.front().size() < 3) continue;
+
+        SourceFace source;
+        source.outer = loops.front();
+        source.holes.assign(loops.begin() + 1, loops.end());
+        source.hasColor = mesh_.hasFaceColor(face);
+        if (source.hasColor) source.color = mesh_.faceColor(face);
+        source.finish = mesh_.faceFinish(face);
+        Vec3 grain = faceGrainOverride(face);
+        if (glm::length(grain) <= kGeometryEpsilon) grain = grainForFace(face);
+        if (glm::length(grain) > kGeometryEpsilon) {
+            grain = instance.transform.applyDirection(grain);
+            if (glm::length(grain) > kGeometryEpsilon) grain = glm::normalize(grain);
+        }
+        source.grain = grain;
+        sources.push_back(std::move(source));
+        componentFace[static_cast<std::size_t>(face)] = 1;
+    }
+    if (sources.empty()) return false;
+
+    std::set<std::pair<int, int>> smoothPairs;
+    const std::vector<HalfEdge>& halfEdges = mesh_.halfEdges();
+    for (int h = 0; h < mesh_.halfEdgeCount(); ++h) {
+        const HalfEdge& edge = halfEdges[static_cast<std::size_t>(h)];
+        if (edge.face < 0 || edge.face >= mesh_.faceCount() || edge.next < 0 ||
+            !componentFace[static_cast<std::size_t>(edge.face)] || !mesh_.isEdgeSmooth(h))
+            continue;
+        const int other = halfEdges[static_cast<std::size_t>(edge.next)].origin;
+        if (edge.origin < 0 || other < 0) continue;
+        smoothPairs.insert(std::minmax(edge.origin, other));
+    }
+
+    const auto& matrix = instance.transform.matrix;
+    const double determinant =
+        matrix[0] * (matrix[5] * matrix[10] - matrix[6] * matrix[9]) -
+        matrix[1] * (matrix[4] * matrix[10] - matrix[6] * matrix[8]) +
+        matrix[2] * (matrix[4] * matrix[9] - matrix[5] * matrix[8]);
+    const bool mirrored = determinant < 0.0;
+
+    ScopedEdit edit(*this, EditMesh | EditComponents | EditFaceGrain | EditSelection);
+    std::map<int, int> materialized;
+    const auto mappedVertex = [this, &materialized, &instance](int source) {
+        const auto existing = materialized.find(source);
+        if (existing != materialized.end()) return existing->second;
+        const Vec3 point = instance.transform.applyPoint(mesh_.vertices()[source].position);
+        const int added = mesh_.addVertex(point);
+        materialized.emplace(source, added);
+        return added;
+    };
+    const auto mappedLoop = [&mappedVertex, mirrored](const std::vector<int>& loop) {
+        std::vector<int> result;
+        result.reserve(loop.size());
+        for (int vertex : loop) result.push_back(mappedVertex(vertex));
+        if (mirrored) std::reverse(result.begin(), result.end());
+        return result;
+    };
+
+    std::vector<int> newFaces;
+    for (const SourceFace& source : sources) {
+        const std::vector<int> outer = mappedLoop(source.outer);
+        std::vector<std::vector<int>> holes;
+        holes.reserve(source.holes.size());
+        for (const std::vector<int>& hole : source.holes) holes.push_back(mappedLoop(hole));
+        int face = mesh_.addFace(outer, holes);
+        if (face < 0) face = mesh_.addFaceImpl(outer, holes, true);
+        if (face < 0) continue;
+
+        if (source.hasColor) mesh_.setFaceColor(face, source.color);
+        if (source.finish != FaceFinish::Plain) mesh_.setFaceFinish(face, source.finish);
+        if (glm::length(source.grain) > kGeometryEpsilon) {
+            const int id = mesh_.faceId(face);
+            if (id >= 0) faceGrains_[id] = source.grain;
+        }
+        newFaces.push_back(face);
+    }
+    if (newFaces.empty()) {
+        edit.abort();
+        return false;
+    }
+
+    for (const auto& [a, b] : smoothPairs) {
+        const auto mappedA = materialized.find(a);
+        const auto mappedB = materialized.find(b);
+        if (mappedA == materialized.end() || mappedB == materialized.end()) continue;
+        mesh_.setEdgeSmoothBetween(mappedA->second, mappedB->second, true);
+    }
+
+    componentInstances_.erase(instanceIt);
+    selection_.clear();
+    selection_.faces = newFaces;
     edit.commit();
     touch();
     return true;

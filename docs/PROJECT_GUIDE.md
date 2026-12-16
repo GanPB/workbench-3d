@@ -368,7 +368,7 @@ truth.
 
 ### 7.11 The saved file carries the mesh's vertex table
 
-The `.wb` format (version 16) writes every referenced vertex once and each face lists vertex indices,
+The `.wb` format (version 17) writes every referenced vertex once and each face lists vertex indices,
 instead of writing face corners as bare coordinates. Loading therefore restores the topology the
 model actually has; nothing is welded by position. That matters because coincident-but-separate
 corners are deliberate geometry: a Ctrl push stands a volume on the face it was pulled from, and the
@@ -391,12 +391,13 @@ it belongs to, so the entry means "the object just written" and the name stays f
 14 the measured dimension (`dimension <ax> <ay> <az> <bx> <by> <bz> <ox> <oy> <oz>`: the two anchors
 and the vector that lifts the dimension line clear of them), and version 15 the per-face grain
 override (`facegrain <face> <x> <y> <z>`, written by face ordinal beside `facefinish` and winning
-over the object's stored direction on that face), and version 16 the linked component placements
+over the object's stored direction on that face), version 16 the linked component placements
 (`instance <componentOrdinal> <12 matrix values>`, a row-major 3x4 transform on the line after the
 components; the ordinal names the component in file order because component ids are reassigned on
-load). A file without a line simply has a plain face, a hard edge, a solid guide, a shape-guessed
-grain, no dimension, no face override or no linked placement there, so every older version still
-loads.
+load), and version 17 an optional placement name after those twelve values (ignored by older
+readers as absent; a version 16 instance line has no name and gets the panel's default label). A
+file without a line simply has a plain face, a hard edge, a solid guide, a shape-guessed grain, no
+dimension, no face override or no linked placement there, so every older version still loads.
 
 ## 8. Rendering plan
 
@@ -457,7 +458,8 @@ Identity and grouping:
 - `Group` is a flat named set of face ids. `Component` is the definition: the named face set stays
   in the shared mesh, so sticky geometry still works across a group boundary. Linked placements
   live in `Document::componentInstances_` as `{id, componentId, InstanceTransform}` (row-major 3x4
-  doubles). The definition's own faces are the base placement; extra placements render, export and
+  doubles) with an optional per-placement `name`. The definition's own faces are the base placement;
+  extra placements render, export and
   count in bounds through `src/model/document_render.cpp` (`renderDocument`), which all consumers
   (viewport, thumbnail, STL/OBJ export) call instead of `triangulate` directly. Triangles of a copy
   keep their definition face index, and a parallel `triangleInstances` array lets selection/hover
@@ -472,13 +474,17 @@ Identity and grouping:
   the eraser treats a placement as one object: `Document::deleteEntities` drops marked placement
   ids in the same undo step, leaving the definition and other copies alone, and marks that copy
   crimson through `MeshRenderer::setFaceMarks`'s danger-instance list. The Groups & Components
-  panel shows a component's total placement count, lists each linked placement as an indented row
-  with select/remove actions, mirrors a selected placement to its row, and offers Edit Component
-  through a copy from the viewport context menu. `perf_test` builds 400 linked box placements and
-  guards the build, `renderDocument` expansion, 100 linked-placement picks, a face edit beside the
-  copies, and one placement move/delete plus undo. Still to grow: nested SketchUp definitions.
-  Top-level repeated SketchUp definitions now import as linked placements and `.skp` export writes
-  them back as SketchUp definitions/instances.
+  panel shows a component's total placement count, lists each linked placement as an indented row,
+  mirrors a selected placement to its row, and offers select, rename (`renameComponentInstance`,
+  per-placement name, also written to `.wb` v17 and SketchUp instance names), explode and remove
+  actions, plus Edit Component through a copy from the viewport context menu. Exploding
+  (`explodeComponentInstance`, one undo step, refused during a component edit) copies the
+  transformed definition faces into the mesh as independent loose geometry, keeping holes,
+  colour/finish, grain and softened edges, and removes only that placement. `perf_test` builds
+  400 linked box placements and guards the build, `renderDocument` expansion, 100 linked-placement
+  picks, a face edit beside the copies, and one placement move/delete plus undo. Still to grow:
+  nested SketchUp definitions. Top-level repeated SketchUp definitions import as linked placements
+  and `.skp` export writes them back as SketchUp definitions/instances.
 - Undo as command deltas is **not** what was built: `Document` keeps whole-model snapshots,
   recorded after each successful mutation, bounded by step count (100) and by heap bytes (256 MB).
   Deltas would need an inverse per operation (including splits and merges); snapshots need none,

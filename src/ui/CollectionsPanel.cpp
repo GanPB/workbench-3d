@@ -118,11 +118,30 @@ CollectionsPanel::CollectionsPanel(QWidget* parent)
 
     connect(list_, &QListWidget::itemDoubleClicked, this, [this](QListWidgetItem* item) {
         if (!document_ || !item) return;
-        // A placement is a copy of a definition, not a nameable object of its
-        // own; renaming it changes the definition, which the component row owns.
-        if (item->data(kKindRole).toInt() == kPlacementKind) return;
-
+        const int kind = item->data(kKindRole).toInt();
         const int id = item->data(kIdRole).toInt();
+        if (kind == kPlacementKind) {
+            // A placement's name is its own (SketchUp's instance name); the
+            // definition row owns the component definition's name. Clearing
+            // the field returns the row to its default "Linked copy N" label.
+            const wb::ComponentInstance* instance = document_->componentInstance(id);
+            if (!instance) return;
+            bool accepted = false;
+            const QString oldName =
+                instance->name.empty() ? item->data(kNameRole).toString()
+                                       : QString::fromStdString(instance->name);
+            const QString name = QInputDialog::getText(
+                this, tr("Rename Placement"), tr("Name:"), QLineEdit::Normal, oldName,
+                &accepted);
+            if (!accepted) return;
+            const std::string wanted = name.trimmed().toStdString();
+            if (wanted == instance->name) return;
+            document_->renameComponentInstance(id, wanted);
+            refresh();
+            emit documentEdited();
+            return;
+        }
+
         const bool component = item->data(kComponentRole).toBool();
         const QString oldName = item->data(kNameRole).toString();
 
@@ -162,7 +181,8 @@ void CollectionsPanel::refresh()
         item->setData(kNameRole, name);
         item->setData(kKindRole, kind);
         item->setToolTip(kind == kPlacementKind
-                             ? tr("Click to select this placement; use × to remove it.")
+                             ? tr("Click to select this placement; double-click to rename, "
+                                  "use × to remove it.")
                              : tr("Click to select, double-click to rename."));
 
         auto* row = new QWidget(list_);
@@ -215,7 +235,26 @@ void CollectionsPanel::refresh()
             });
         }
 
+        // Exploding a placement turns that copy into independent geometry at
+        // its place; the shared definition and its other copies stay put.
+        if (kind == kPlacementKind) {
+            auto* explode = new QToolButton(row);
+            explode->setObjectName(QStringLiteral("explodePlacement"));
+            explode->setText(QStringLiteral("✦"));
+            explode->setToolTip(tr("Explode placement"));
+            explode->setAccessibleName(tr("Explode placement"));
+            explode->setCursor(Qt::PointingHandCursor);
+            rowLayout->addWidget(explode);
+            connect(explode, &QToolButton::clicked, this, [this, id] {
+                if (!document_) return;
+                if (!document_->explodeComponentInstance(id)) return;
+                refresh();
+                emit documentEdited();
+            });
+        }
+
         auto* remove = new QToolButton(row);
+        remove->setObjectName(QStringLiteral("removeCollection"));
         remove->setText(QStringLiteral("✕"));
         const QString removeName = kind == kPlacementKind ? text : name;
         remove->setToolTip(tr("Remove %1").arg(removeName));
@@ -259,8 +298,12 @@ void CollectionsPanel::refresh()
         int copyNumber = 1;
         for (const wb::ComponentInstance& instance : document_->componentInstances()) {
             if (instance.componentId != component.id) continue;
-            addRow(tr("Linked copy %1").arg(copyNumber++), name, instance.id,
-                   kPlacementKind);
+            const QString placementName =
+                instance.name.empty()
+                    ? tr("Linked copy %1").arg(copyNumber)
+                    : QString::fromStdString(instance.name);
+            ++copyNumber;
+            addRow(placementName, name, instance.id, kPlacementKind);
         }
     }
 

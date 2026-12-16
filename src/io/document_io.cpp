@@ -31,8 +31,9 @@ namespace {
 // `dimension <a> <b> <offset>` with both anchors and the lift of its line; 15
 // adds a per-face grain override, written as `facegrain <face> <x> <y> <z>`; 16
 // adds linked component placements, written as `instance <componentOrdinal> <12>
-// matrix values` (a row-major 3x4 placement of a component definition).
-constexpr int kFormatVersion = 16;
+// matrix values` (a row-major 3x4 placement of a component definition); 17 adds
+// an optional placement name after those twelve values on the instance line.
+constexpr int kFormatVersion = 17;
 
 /// The path handed in is UTF-8, which is what QString::toStdString() produces.
 /// Building the filesystem path from char8_t keeps that meaning on Windows too,
@@ -295,6 +296,7 @@ bool saveDocument(const Document& document, std::ostream& out, std::string* erro
         if (ordinal < 0) continue;
         out << "instance " << ordinal;
         for (double value : instance.transform.matrix) out << ' ' << value;
+        if (!instance.name.empty()) out << ' ' << cleanText(instance.name);
         out << "\n";
     }
 
@@ -336,6 +338,7 @@ bool loadDocument(Document& document, std::istream& in, std::string* error)
     struct PendingInstance {
         int componentOrdinal = -1;
         InstanceTransform transform;
+        std::string name;
     };
     std::vector<PendingCollection> pendingCollections;
     std::vector<PendingInstance> pendingInstances;
@@ -561,7 +564,13 @@ bool loadDocument(Document& document, std::istream& in, std::string* error)
             for (double& value : pending.transform.matrix) {
                 if (!(stream >> value)) return bad("malformed linked placement.");
             }
-            if (!atEnd(stream)) return bad("malformed linked placement.");
+            if (version >= 17) {
+                std::string name;
+                std::getline(stream, name);
+                pending.name = trimLeft(name);
+            } else if (!atEnd(stream)) {
+                return bad("malformed linked placement.");
+            }
             pendingInstances.push_back(pending);
         } else {
             return bad("unknown entry \"" + kind + "\".");
@@ -627,10 +636,12 @@ bool loadDocument(Document& document, std::istream& in, std::string* error)
         if (pending.componentOrdinal < 0 ||
             pending.componentOrdinal >= static_cast<int>(createdComponents.size()))
             return fail("A linked placement refers to a component that does not exist.");
-        if (loaded.addComponentInstance(createdComponents[static_cast<std::size_t>(
-                                           pending.componentOrdinal)],
-                                       pending.transform) < 0)
-            return fail("A linked placement could not be rebuilt.");
+        const int created =
+            loaded.addComponentInstance(createdComponents[static_cast<std::size_t>(
+                                            pending.componentOrdinal)],
+                                        pending.transform);
+        if (created < 0) return fail("A linked placement could not be rebuilt.");
+        if (!pending.name.empty()) loaded.renameComponentInstance(created, pending.name);
     }
 
     loaded.setHistorySuspended(false);

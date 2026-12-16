@@ -2,6 +2,49 @@
 
 Living handoff file. **Update this at the end of every work session.**
 
+## Session 352 — placement rename and explode controls
+
+**Asked.** Continue roadmap item 12: add the remaining optional placement panel controls
+(rename/explode).
+
+**What changed.**
+
+- **Placement names (`src/model/document.h/.cpp`, `src/io/document_io.cpp`).**
+  `ComponentInstance` gained an optional `name`, with `Document::renameComponentInstance` as one
+  undo step (`EditComponents`); the component definition keeps its own name. `.wb` format moves to
+  v17 and writes the optional name after the twelve transform values on `instance` lines; v16
+  files without a name still load with the default panel label. SketchUp import keeps a repeated
+  instance's name and `.skp` export writes named placements back as SketchUp instance names.
+- **Explode (`src/model/document.h/.cpp`).** New `Document::explodeComponentInstance` materialises
+  one placement's definition faces into the mesh as independent loose faces at the placement's
+  world transform, then removes that placement in one edit/undo step. It preserves holes, face
+  colour or finish, grain (rotated by the placement), softened edges and outward winding under
+  mirroring; the shared definition and other copies stay. It selects the exploded faces and is
+  refused while a component edit is open (new faces would otherwise join that component).
+- **Panel (`src/ui/CollectionsPanel.cpp`, `src/ui/SpanishText.cpp`).** Placement rows now show a
+  custom placement name when set, double-click opens `Rename Placement` (empty clears back to the
+  default `Linked copy N`), and a ✦ `Explode placement` control explodes that copy and refreshes
+  the list. Spanish entries added for the new strings.
+- **Tests.** `tools_test` new `placementsCanBeRenamedAndExploded` covers rename undo/redo and
+  clearing, explode position/selection/colour/grain/definition-untouched, mirrored winding, undo
+  and redo, refusal during a component edit, and holed faces; `io_test` covers v17 named placement
+  round-trip, legacy v16 placement loading, and SketchUp placement-name import/export; `ui_test`
+  checks the panel displays a renamed placement and the explode control removes the row while
+  leaving the definition and adding the loose face.
+- **Docs.** `PROJECT_GUIDE.md` §7.11 and §10, `ROADMAP.md` item 12, `USER_GUIDE.md` panel and file
+  format sections, this handoff.
+
+**Left for item 12 / what is next.**
+
+1. **Nested SketchUp definitions** — only if users need them; current contract is flat linked
+   copies and nested `.skp` definitions still flatten.
+2. **Real SketchUp smoke tests** — open exports from SketchUp 2017–2026 and import real sample
+   models on target platforms.
+3. **Signing (roadmap item 10)** — deferred until there is a user base / Windows feedback.
+
+**Verified.** `cmake --build build` clean; full `ctest --output-on-failure` passes **11/11**;
+`git diff --check` clean.
+
 ## Session 351 — perf coverage for many linked placements
 
 **Asked.** Continue roadmap item 12: extend `perf_test` to many linked copies and bound edit, pick,

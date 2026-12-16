@@ -545,9 +545,12 @@ definition's own faces at the original position remain the base placement.
 
 A component row shows its total placement count when it has linked copies, and each linked copy
 is listed beneath it as its own indented row. Clicking a placement row selects that copy in the
-viewport, and its ✕ button removes that placement alone. Selecting a placement in the viewport
-highlights its row. Right-clicking a linked placement offers Edit Component through the shared
-definition. Groups remain flat named sets of faces and cannot be instanced.
+viewport, double-clicking it renames that placement (clearing the field returns it to its
+Linked copy label), its ✦ button explodes it into independent geometry at its position while the
+definition and other copies stay, and its ✕ button removes that placement alone. Selecting a
+placement in the viewport highlights its row. Right-clicking a linked placement offers Edit
+Component through the shared definition. Exploding and renaming are undoable. Groups remain flat
+named sets of faces and cannot be instanced.
 
 The right-click menu offers Make Group and Make Component… when faces are selected. Making a
 component asks for its name. Right-clicking a face that already belongs to a component offers
@@ -774,7 +777,7 @@ As picks a new path. A project started with New project in the start window alre
 folder chosen. Saving and opening a project add it to the start window's recent list, and the
 preview there is refreshed from the viewport when the project is saved and when the window closes
 without unsaved changes. The file stores faces, loose edges, guide lines, text labels, groups,
-components, and linked component placements (`.wb` format version 16); undo history is not saved.
+components, and linked component placements (`.wb` format version 17); undo history is not saved.
 Opening a malformed file leaves the current document untouched.
 
 **File -> Open also accepts SketchUp `.skp` files.** A SketchUp model opens as an unsaved Workbench

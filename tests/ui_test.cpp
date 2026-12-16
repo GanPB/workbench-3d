@@ -2155,6 +2155,31 @@ int main(int argc, char** argv)
                           "the panel drops the removed placement row");
                 }
             }
+
+            check(placementModel.renameComponentInstance(secondCopy, "Corner post"),
+                  "the remaining placement can be renamed");
+            placementPanel.refresh();
+            const int namedRow = rowContaining(QStringLiteral("Corner post"));
+            check(namedRow >= 0, "a named placement shows its own name in the panel");
+            if (namedRow >= 0) {
+                QWidget* rowWidget = list->itemWidget(list->item(namedRow));
+                QToolButton* explode = rowWidget
+                                           ? rowWidget->findChild<QToolButton*>(
+                                                 QStringLiteral("explodePlacement"))
+                                           : nullptr;
+                check(explode != nullptr, "a linked placement row has an explode control");
+                if (explode) {
+                    explode->click();
+                    check(placementModel.componentInstances().empty(),
+                          "exploding a placement removes only that copy");
+                    check(placementModel.components().size() == 1 &&
+                              placementModel.mesh().faceCount() == 2,
+                          "exploding leaves the definition and adds the loose face");
+                    check(placementModel.selection().faces.size() == 1,
+                          "the exploded geometry is selected");
+                    check(list->count() == 1, "the panel drops the exploded placement row");
+                }
+            }
         }
     }
 

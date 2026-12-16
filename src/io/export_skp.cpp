@@ -166,6 +166,7 @@ bool exportSkpFile(const Document& document, const std::string& path, std::strin
                 if (instance.componentId != definition.componentId) continue;
                 const auto& m = instance.transform.matrix;
                 openskp::InstanceOptions options;
+                if (!instance.name.empty()) options.name = instance.name;
                 options.translation = {m[3] * kMetresToInches, m[7] * kMetresToInches,
                                        m[11] * kMetresToInches};
                 options.matrix3x3 = openskp::Matrix3x3{m[0], m[1], m[2],

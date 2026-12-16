@@ -301,14 +301,20 @@ void componentInstancesRoundTrip()
     placement.matrix = {0.0, -2.0, 0.0, 5.0,
                         2.0, 0.0, 0.0, 7.0,
                         0.0, 0.0, 2.0, 9.0};
-    check(original.addComponentInstance(component, placement) > 0,
-          "the linked placement is added");
+    const int placed = original.addComponentInstance(component, placement);
+    check(placed > 0, "the linked placement is added");
+    check(original.renameComponentInstance(placed, "Left panel"),
+          "the linked placement has its own name");
     original.clearHistory();
 
     std::stringstream stream;
     std::string error;
     check(wb::saveDocument(original, stream, &error),
           "saving linked placements succeeds: " + error);
+    check(stream.str().find("workbench 17") != std::string::npos,
+          "linked placement names are written at format version 17");
+    check(stream.str().find("Left panel") != std::string::npos,
+          "the placement name is written on its instance line");
 
     wb::Document loaded;
     check(wb::loadDocument(loaded, stream, &error),
@@ -320,6 +326,8 @@ void componentInstancesRoundTrip()
               "the placement points at the rebuilt component");
         check(loaded.componentInstances().front().transform == placement,
               "the placement transform survives exactly");
+        check(loaded.componentInstances().front().name == "Left panel",
+              "the placement name survives the round trip");
         check(loaded.componentInstanceCount(loaded.components().front().id) == 2,
               "the loaded component counts its base and its linked copy");
     }
@@ -359,8 +367,8 @@ void faceGrainRoundTrips()
     std::stringstream stream;
     std::string error;
     check(wb::saveDocument(original, stream, &error), "saving face grain succeeds: " + error);
-    check(stream.str().find("workbench 16") != std::string::npos,
-          "the face grain format is written at the current version 16");
+    check(stream.str().find("workbench 17") != std::string::npos,
+          "the face grain format is written at the current version 17");
     check(stream.str().find("facegrain ") != std::string::npos,
           "the face override is written beside the face data");
 
@@ -498,6 +506,21 @@ void olderFilesStillLoad()
     check(loaded.mesh().faceCount() == 2, "both faces come back");
     check(loaded.mesh().vertexCount() == 6, "the shared corners are welded, got " +
                                                 std::to_string(loaded.mesh().vertexCount()));
+
+    // Version 16 placement lines have no name after the matrix and still load.
+    const char* v16 = "workbench 16\n"
+                      "vertex 0 0 0\n"
+                      "vertex 1 0 0\n"
+                      "vertex 1 1 0\n"
+                      "vertex 0 1 0\n"
+                      "face 0 1 2 3\n"
+                      "component 0 Panel\n"
+                      "instance 0 1 0 0 0 0 1 0 0 0 0 1 0\n";
+    std::stringstream legacy(v16);
+    wb::Document old;
+    check(wb::loadDocument(old, legacy, &error), "a version 16 placement loads: " + error);
+    check(old.componentInstances().size() == 1 && old.componentInstances().front().name.empty(),
+          "an older placement comes back with the default label");
 }
 
 }  // namespace
@@ -787,6 +810,7 @@ void sketchUpImport()
         builder->add_instance(post, placement);
         openskp::InstanceOptions secondPlacement;
         secondPlacement.translation = {80, 0, 0};
+        secondPlacement.name = "Far post";
         builder->add_instance(post, secondPlacement);
 
         openskp::FaceOptions faceOptions;
@@ -819,6 +843,8 @@ void sketchUpImport()
         const auto& matrix = loaded.componentInstances().front().transform.matrix;
         check(near(matrix[3], 0.762),
               "the linked placement is relative to the first placement (30 in = 0.762 m)");
+        check(loaded.componentInstances().front().name == "Far post",
+              "the SketchUp instance name becomes the placement name");
     }
 
     bool foundPostCorner = false;
@@ -892,8 +918,10 @@ void sketchUpExportRoundTrips()
     check(original.createGroup({1}, "Walls") > 0, "the wall piece is a group");
     const int panel = original.createComponent({2}, "Panel");
     check(panel > 0, "the panel is a component");
-    check(original.addComponentInstance(panel, wb::Vec3(0.0, 3.0, 0.0)) > 0,
-          "the panel has a linked placement");
+    const int placedPanel = original.addComponentInstance(panel, wb::Vec3(0.0, 3.0, 0.0));
+    check(placedPanel > 0, "the panel has a linked placement");
+    check(original.renameComponentInstance(placedPanel, "Side panel"),
+          "the panel placement is named");
 
     std::string error;
     check(wb::exportSkpFile(original, path.string(), &error),
@@ -914,6 +942,8 @@ void sketchUpExportRoundTrips()
     if (!loaded.componentInstances().empty() && !loaded.components().empty()) {
         check(loaded.componentInstances().front().componentId == loaded.components().front().id,
               "the placement belongs to the rebuilt component");
+        check(loaded.componentInstances().front().name == "Side panel",
+              "the placement name survives the SketchUp round trip");
         check(loaded.componentInstanceCount(loaded.components().front().id) == 2,
               "the component counts its base and its linked placement");
         const auto& matrix = loaded.componentInstances().front().transform.matrix;

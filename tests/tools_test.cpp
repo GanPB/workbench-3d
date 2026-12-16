@@ -4103,6 +4103,125 @@ void linkedPlacementHandlesAndEraser()
     checkValid(document, "after a drag across linked placements");
 }
 
+/// A placement can be renamed on its own (the definition keeps its name) and
+/// exploded into independent geometry at its world transform, leaving the
+/// definition and any other copies alone, all in single undo steps.
+void placementsCanBeRenamedAndExploded()
+{
+    wb::Document document;
+    document.addFace({wb::Vec3(0.0, 0.0, 0.0), wb::Vec3(2.0, 0.0, 0.0),
+                      wb::Vec3(2.0, 1.0, 0.0), wb::Vec3(0.0, 1.0, 0.0)});
+    check(document.setFaceColors({0}, wb::Vec3(1.0, 0.0, 0.0)), "the definition face is red");
+    const int component = document.createComponent({0}, "Panel");
+    check(document.setComponentGrain(component, wb::Vec3(1.0, 0.0, 0.0)),
+          "the definition carries a grain axis");
+    wb::InstanceTransform rotated;
+    rotated.matrix = {0.0, -1.0, 0.0, 3.0,
+                      1.0, 0.0, 0.0, 0.0,
+                      0.0, 0.0, 1.0, 0.0};
+    const int copy = document.addComponentInstance(component, rotated);
+    check(copy > 0, "a rotated linked placement exists");
+
+    check(document.renameComponentInstance(copy, "Right panel"),
+          "a placement can be renamed without renaming the definition");
+    check(document.componentInstance(copy) != nullptr &&
+              document.componentInstance(copy)->name == "Right panel" &&
+              document.components().front().name == "Panel",
+          "the placement name belongs to the copy while the definition keeps its name");
+    check(!document.renameComponentInstance(copy, "Right panel"),
+          "renaming a placement to its current name is not an edit");
+    check(document.undo() && document.componentInstance(copy) != nullptr &&
+              document.componentInstance(copy)->name.empty(),
+          "a placement rename is one undo step");
+    check(document.redo() && document.componentInstance(copy) != nullptr &&
+              document.componentInstance(copy)->name == "Right panel",
+          "redo restores the placement name");
+    check(document.renameComponentInstance(copy, "") &&
+              document.componentInstance(copy)->name.empty(),
+          "an empty name clears the placement's custom label back to the default");
+
+    document.selection().instances = {copy};
+    check(document.explodeComponentInstance(copy), "the linked placement explodes");
+    check(document.componentInstances().empty(), "exploding removes only that placement");
+    check(document.components().size() == 1 && document.componentFaces(component).size() == 1,
+          "the shared definition stays after a placement explodes");
+    check(document.mesh().faceCount() == 2, "the exploded copy is now a loose face");
+    const int loose = document.mesh().faceCount() - 1;
+    check(document.selection().faces.size() == 1 && document.selection().faces.front() == loose &&
+              document.selection().instances.empty(),
+          "the exploded face becomes the selection");
+    double minX = 1e9;
+    double maxX = -1e9;
+    double minY = 1e9;
+    double maxY = -1e9;
+    for (int vertex : document.mesh().faceLoop(loose)) {
+        const wb::Vec3& point = document.mesh().vertices()[vertex].position;
+        minX = std::min(minX, point.x);
+        maxX = std::max(maxX, point.x);
+        minY = std::min(minY, point.y);
+        maxY = std::max(maxY, point.y);
+    }
+    check(near(minX, 2.0) && near(maxX, 3.0) && near(minY, 0.0) && near(maxY, 2.0),
+          "the exploded face sits at the placement's rotated, translated position");
+    check(document.mesh().hasFaceColor(loose) &&
+              near(document.mesh().faceColor(loose).x, 1.0) &&
+              near(document.mesh().faceColor(loose).y, 0.0),
+          "the exploded face keeps the definition colour");
+    const wb::Vec3 explodedGrain = document.faceGrainOverride(loose);
+    check(near(explodedGrain.x, 0.0) && near(explodedGrain.y, 1.0),
+          "the exploded face grain follows the placement rotation");
+    check(document.grainForFace(0).x > 0.99,
+          "the definition grain direction is untouched");
+    check(document.mesh().vertices()[0].position.x == 0.0 &&
+              document.mesh().vertices()[1].position.x == 2.0,
+          "the definition geometry stays where it was");
+    check(document.undo(), "exploding a placement is one undo step");
+    check(document.mesh().faceCount() == 1 && document.componentInstances().size() == 1 &&
+              document.componentInstance(copy) != nullptr,
+          "undo restores the placement and removes the loose face");
+    check(document.selection().instances.size() == 1 &&
+              document.selection().instances.front() == copy,
+          "undo restores the placement selection");
+    check(document.redo() && document.mesh().faceCount() == 2 &&
+              document.componentInstances().empty(),
+          "redo explodes the placement again");
+
+    check(document.undo(), "undo returns to the linked placement for the mirror check");
+    wb::InstanceTransform mirrored;
+    mirrored.matrix = {-1.0, 0.0, 0.0, 5.0,
+                       0.0, 1.0, 0.0, 0.0,
+                       0.0, 0.0, 1.0, 0.0};
+    check(document.setComponentInstanceTransform(copy, mirrored),
+          "the placement is mirrored");
+    check(document.explodeComponentInstance(copy), "a mirrored placement explodes");
+    const int mirroredFace = document.mesh().faceCount() - 1;
+    check(document.mesh().faceNormal(mirroredFace).z > 0.99,
+          "mirrored explosion reverses the loop to keep the face normal outward");
+    checkValid(document, "after exploding a mirrored placement");
+
+    check(document.undo(), "undo restores the mirrored placement");
+    document.setActiveComponent(component);
+    check(!document.explodeComponentInstance(copy),
+          "exploding is refused while a component edit is open");
+    check(document.componentInstances().size() == 1,
+          "the refused explosion leaves the placement alone");
+    document.setActiveComponent(-1);
+
+    // Openings survive the copy into loose geometry.
+    wb::Document holed;
+    holed.addFaceWithHoles({wb::Vec3(0.0, 0.0, 0.0), wb::Vec3(4.0, 0.0, 0.0),
+                            wb::Vec3(4.0, 4.0, 0.0), wb::Vec3(0.0, 4.0, 0.0)},
+                           {{{wb::Vec3(1.0, 1.0, 0.0), wb::Vec3(2.0, 1.0, 0.0),
+                              wb::Vec3(2.0, 2.0, 0.0), wb::Vec3(1.0, 2.0, 0.0)}}});
+    const int frame = holed.createComponent({0}, "Frame");
+    const int placedFrame = holed.addComponentInstance(frame, wb::Vec3(5.0, 0.0, 0.0));
+    check(holed.explodeComponentInstance(placedFrame),
+          "a placement carrying a holed face explodes");
+    check(holed.mesh().faceCount() == 2 && holed.mesh().faceHasHoles(1),
+          "the exploded face keeps its opening");
+    checkValid(holed, "after exploding a holed placement");
+}
+
 /// Geometry drawn while a component is open joins that component, so leaving the
 /// edit leaves the component whole.
 void editingAComponentCapturesNewFaces()
@@ -9870,6 +9989,7 @@ int main()
     componentInstancesShareTheDefinition();
     linkedPlacementsPickAndTransform();
     linkedPlacementHandlesAndEraser();
+    placementsCanBeRenamedAndExploded();
     lineSpansSeamsToTheFarEdge();
     redrawingADeletedEdgeRestoresBothFaces();
     lineAcrossAStackedSeamReachesTheTopEdge();
