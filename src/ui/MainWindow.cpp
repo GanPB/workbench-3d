@@ -51,6 +51,7 @@
 #include <cmath>
 
 #include "io/document_io.h"
+#include "io/import_skp.h"
 #include "render/Viewport.h"
 #include "ui/CollectionsPanel.h"
 #include "ui/JointsPanel.h"
@@ -673,7 +674,7 @@ void MainWindow::createActions()
 
     openAct_ = new QAction(tr("&Open…"), this);
     openAct_->setShortcut(QKeySequence::Open);
-    openAct_->setStatusTip(tr("Open a Workbench 3D document."));
+    openAct_->setStatusTip(tr("Open a Workbench 3D document or a SketchUp model."));
     connect(openAct_, &QAction::triggered, this, &MainWindow::openDocument);
 
     saveAct_ = new QAction(tr("&Save"), this);
@@ -2369,8 +2370,13 @@ bool MainWindow::openProject(const QString& path)
 {
     if (path.isEmpty() || !maybeSave()) return false;
 
+    const QFileInfo info(path);
+    const bool sketchUp = info.suffix().compare(QLatin1String("skp"), Qt::CaseInsensitive) == 0;
     std::string error;
-    if (!wb::loadDocumentFile(viewport_->document(), path.toStdString(), &error)) {
+    const bool loaded = sketchUp ? wb::loadSkpFile(viewport_->document(), path.toStdString(), &error)
+                                 : wb::loadDocumentFile(viewport_->document(),
+                                                        path.toStdString(), &error);
+    if (!loaded) {
         QMessageBox::warning(this, tr("Workbench 3D"),
                              tr("Could not open that document.\n\n%1")
                                  .arg(QString::fromStdString(error)));
@@ -2378,11 +2384,13 @@ bool MainWindow::openProject(const QString& path)
     }
 
     setSectionAxis(-1);
-    currentPath_ = QFileInfo(path).absoluteFilePath();
+    // A SketchUp import has no Workbench path yet: saving asks for a `.wb`
+    // name instead of overwriting the original `.skp` file with text.
+    currentPath_ = sketchUp ? QString() : info.absoluteFilePath();
     savedRevision_ = viewport_->document().revision();
     updateWindowTitle();
     viewport_->reloadDocument();
-    noteRecentProject(currentPath_);
+    if (!currentPath_.isEmpty()) noteRecentProject(currentPath_);
     refreshProperties();
     return true;
 }
@@ -2418,8 +2426,8 @@ void MainWindow::openDocument()
     const QString folder = paths.isEmpty() ? QString()
                                            : QFileInfo(paths.first()).absolutePath();
     const QString path = QFileDialog::getOpenFileName(
-        this, tr("Open Workbench 3D Document"), folder,
-        tr("Workbench 3D documents (*.wb);;All files (*)"));
+        this, tr("Open Workbench 3D or SketchUp Document"), folder,
+        tr("Workbench 3D documents (*.wb);;SketchUp models (*.skp);;All files (*)"));
     if (path.isEmpty()) return;
 
     openProject(path);

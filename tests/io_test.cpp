@@ -12,7 +12,9 @@
 
 #include "io/document_io.h"
 #include "io/export_mesh.h"
+#include "io/import_skp.h"
 #include "kernel/triangulate.h"
+#include <openskp/create.hpp>
 #include "model/document.h"
 
 namespace {
@@ -723,6 +725,97 @@ void softenedEdgeRoundTrips()
 /// A shape drawn across a solid's edge leaves an overhang on a non-manifold
 /// edge. Saving and loading must rebuild that third face instead of refusing
 /// the file, and keep the closed solid part closed.
+/// A SketchUp file opens as a Workbench document: faces, a hole and its flat
+/// material colour come across, a placed component becomes a Workbench
+/// component, and inches become metres. A malformed file leaves the open
+/// document alone.
+void sketchUpImport()
+{
+    const std::filesystem::path path =
+        std::filesystem::temp_directory_path() / "workbench_skp_import_test.skp";
+    const std::filesystem::path badPath =
+        std::filesystem::temp_directory_path() / "workbench_skp_import_bad.skp";
+    std::error_code ignored;
+    std::filesystem::remove(path, ignored);
+    std::filesystem::remove(badPath, ignored);
+
+    try {
+        auto builder = openskp::create();
+        const int red = builder->add_material("Red", openskp::Color3{255, 0, 0});
+        auto& post = builder->add_component_definition("Post");
+        post.add_face({{0, 0, 0}, {10, 0, 0}, {10, 10, 0}, {0, 10, 0}});
+        post.close();
+        openskp::InstanceOptions placement;
+        placement.translation = {50, 0, 0};
+        builder->add_instance(post, placement);
+
+        openskp::FaceOptions faceOptions;
+        faceOptions.material = red;
+        faceOptions.holes.push_back({{50, 50, 0}, {150, 50, 0}, {150, 150, 0}, {50, 150, 0}});
+        builder->add_face({{0, 0, 0}, {200, 0, 0}, {200, 200, 0}, {0, 200, 0}}, faceOptions);
+        builder->save(path);
+    } catch (const std::exception& exception) {
+        check(false, std::string("building a SketchUp fixture failed: ") + exception.what());
+        return;
+    }
+
+    wb::Document loaded;
+    std::string error;
+    check(wb::loadSkpFile(loaded, path.string(), &error), "the SketchUp model loads: " + error);
+    check(loaded.mesh().faceCount() == 2, "the SketchUp model has its wall and post faces, got " +
+                                              std::to_string(loaded.mesh().faceCount()));
+    check(loaded.components().size() == 1, "the placed SketchUp component comes across, got " +
+                                               std::to_string(loaded.components().size()));
+    if (loaded.components().size() == 1) {
+        check(loaded.components().front().name == "Post", "the component keeps its name");
+        check(loaded.componentFaces(loaded.components().front().id).size() == 1,
+              "the component owns its placed face");
+    }
+
+    bool foundPostCorner = false;
+    bool foundWallCorner = false;
+    for (const wb::Vertex& vertex : loaded.mesh().vertices()) {
+        if (near(vertex.position.x, 1.27) && near(vertex.position.y, 0.0) &&
+            near(vertex.position.z, 0.0))
+            foundPostCorner = true;
+        if (near(vertex.position.x, 0.0) && near(vertex.position.y, 0.0) &&
+            near(vertex.position.z, 0.0))
+            foundWallCorner = true;
+    }
+    check(foundWallCorner, "the wall keeps its world position in metres");
+    check(foundPostCorner, "the component placement becomes metres (50 in = 1.27 m)");
+
+    bool colored = false;
+    for (int face = 0; face < loaded.mesh().faceCount(); ++face) {
+        if (!loaded.mesh().hasFaceColor(face)) continue;
+        const wb::Vec3 color = loaded.mesh().faceColor(face);
+        if (near(color.x, 1.0) && near(color.y, 0.0) && near(color.z, 0.0)) colored = true;
+    }
+    check(colored, "the SketchUp material colour comes across as a flat face colour");
+    bool hasHole = false;
+    for (int face = 0; face < loaded.mesh().faceCount(); ++face)
+        if (loaded.mesh().faceHasHoles(face)) hasHole = true;
+    check(hasHole, "the SketchUp wall hole is imported as a Workbench opening");
+
+    {
+        std::FILE* file = std::fopen(badPath.string().c_str(), "wb");
+        if (file) {
+            std::fputs("not a sketchup model", file);
+            std::fclose(file);
+        }
+        wb::Document existing;
+        check(existing.addFace({wb::Vec3(0.0, 0.0, 0.0), wb::Vec3(1.0, 0.0, 0.0),
+                                wb::Vec3(1.0, 1.0, 0.0), wb::Vec3(0.0, 1.0, 0.0)}),
+              "a document exists before the bad import");
+        check(!wb::loadSkpFile(existing, badPath.string(), &error),
+              "a malformed SketchUp file is refused");
+        check(existing.mesh().faceCount() == 1, "a refused SketchUp import leaves the document alone");
+    }
+
+    std::filesystem::remove(path, ignored);
+    std::filesystem::remove(badPath, ignored);
+}
+
 void overhangRoundTrips()
 {
     wb::Document original;
@@ -785,6 +878,7 @@ int main()
     exportRoundTrips();
     softenedEdgeRoundTrips();
     overhangRoundTrips();
+    sketchUpImport();
 
     if (g_failures == 0) {
         std::printf("io_test: all checks passed\n");

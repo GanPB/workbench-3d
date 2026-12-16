@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.21)
-project(Workbench VERSION 0.1.0 LANGUAGES CXX)
+project(Workbench VERSION 0.1.0 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -66,6 +66,75 @@ set(WORKBENCH_MODEL_SOURCES
     src/io/document_io.cpp
     src/io/export_mesh.h
     src/io/export_mesh.cpp
+    src/io/import_skp.h
+    src/io/import_skp.cpp
+)
+
+# OpenSKP is vendored so `.skp` import needs no network at configure or build
+# time and no SketchUp SDK. Its writer/exporters are not needed here, so the
+# glTF and Fragments parts (and their dependencies) are compiled out.
+set(OPENSKP_DIR "${CMAKE_CURRENT_SOURCE_DIR}/src/io/third_party/openskp")
+set(MINIZ_DIR "${CMAKE_CURRENT_SOURCE_DIR}/src/io/third_party/miniz")
+set(OPENSKP_GENERATED_DIR "${CMAKE_CURRENT_BINARY_DIR}/openskp_generated")
+file(MAKE_DIRECTORY "${OPENSKP_GENERATED_DIR}/openskp")
+set(OPENSKP_SOURCES
+    ${OPENSKP_DIR}/src/codegen.cpp
+    ${OPENSKP_DIR}/src/core.cpp
+    ${OPENSKP_DIR}/src/create.cpp
+    ${OPENSKP_DIR}/src/curves.cpp
+    ${OPENSKP_DIR}/src/dae_export.cpp
+    ${OPENSKP_DIR}/src/dxf_export.cpp
+    ${OPENSKP_DIR}/src/earcut.cpp
+    ${OPENSKP_DIR}/src/edit.cpp
+    ${OPENSKP_DIR}/src/errors.cpp
+    ${OPENSKP_DIR}/src/face_groups.cpp
+    ${OPENSKP_DIR}/src/geometry.cpp
+    ${OPENSKP_DIR}/src/glb_textures.cpp
+    ${OPENSKP_DIR}/src/ifc_export.cpp
+    ${OPENSKP_DIR}/src/instanced_scene.cpp
+    ${OPENSKP_DIR}/src/json_export.cpp
+    ${OPENSKP_DIR}/src/kmz_export.cpp
+    ${OPENSKP_DIR}/src/legacy.cpp
+    ${OPENSKP_DIR}/src/model.cpp
+    ${OPENSKP_DIR}/src/obj_export.cpp
+    ${OPENSKP_DIR}/src/observability.cpp
+    ${OPENSKP_DIR}/src/pages_dimensions.cpp
+    ${OPENSKP_DIR}/src/parser.cpp
+    ${OPENSKP_DIR}/src/ply_export.cpp
+    ${OPENSKP_DIR}/src/scene.cpp
+    ${OPENSKP_DIR}/src/stl_export.cpp
+    ${OPENSKP_DIR}/src/tlv.cpp
+    ${OPENSKP_DIR}/src/transforms.cpp
+    ${OPENSKP_DIR}/src/triangulator.cpp
+    ${OPENSKP_DIR}/src/vff.cpp
+    ${MINIZ_DIR}/miniz.c
+    ${MINIZ_DIR}/miniz_tdef.c
+    ${MINIZ_DIR}/miniz_tinfl.c
+    ${MINIZ_DIR}/miniz_zip.c
+)
+add_library(OpenSkp STATIC ${OPENSKP_SOURCES})
+add_library(OpenSkp::OpenSkp ALIAS OpenSkp)
+include(GenerateExportHeader)
+generate_export_header(OpenSkp
+    EXPORT_FILE_NAME "${OPENSKP_GENERATED_DIR}/openskp/export.hpp"
+)
+target_compile_features(OpenSkp PUBLIC cxx_std_17)
+target_compile_definitions(OpenSkp PUBLIC
+    OPENSKP_ENABLE_GLTF=0
+    OPENSKP_ENABLE_FRAGMENTS=0
+    OPENSKP_STATIC_DEFINE
+)
+if (MSVC)
+    target_compile_definitions(OpenSkp PRIVATE _CRT_SECURE_NO_WARNINGS)
+endif()
+target_include_directories(OpenSkp SYSTEM PUBLIC
+    "${OPENSKP_DIR}/include"
+    "${OPENSKP_GENERATED_DIR}"
+)
+target_include_directories(OpenSkp PRIVATE
+    "${OPENSKP_DIR}/src"
+    "${OPENSKP_DIR}/third_party/stb"
+    "${MINIZ_DIR}"
 )
 
 set(WORKBENCH_SOURCES
@@ -178,6 +247,7 @@ target_link_libraries(workbench PRIVATE
     Qt6::OpenGL
     Qt6::OpenGLWidgets
     OpenGL::GL
+    OpenSkp
 )
 
 if (glm_FOUND)
@@ -333,7 +403,7 @@ if (BUILD_TESTING)
         ${WORKBENCH_MODEL_SOURCES}
     )
     target_include_directories(render_smoke PRIVATE src)
-    target_link_libraries(render_smoke PRIVATE Qt6::Gui Qt6::OpenGL OpenGL::GL)
+    target_link_libraries(render_smoke PRIVATE Qt6::Gui Qt6::OpenGL OpenGL::GL OpenSkp)
     workbench_warnings(render_smoke)
 
     if (glm_FOUND)
@@ -390,6 +460,7 @@ if (BUILD_TESTING)
         ${WORKBENCH_MODEL_SOURCES}
     )
     target_include_directories(tools_test PRIVATE src)
+    target_link_libraries(tools_test PRIVATE OpenSkp)
     workbench_warnings(tools_test)
 
     if (glm_FOUND)
@@ -409,6 +480,7 @@ if (BUILD_TESTING)
         ${WORKBENCH_MODEL_SOURCES}
     )
     target_include_directories(io_test PRIVATE src)
+    target_link_libraries(io_test PRIVATE OpenSkp)
     workbench_warnings(io_test)
 
     if (glm_FOUND)
@@ -454,6 +526,7 @@ if (BUILD_TESTING)
         ${WORKBENCH_KERNEL_SOURCES}
     )
     target_include_directories(perf_test PRIVATE src)
+    target_link_libraries(perf_test PRIVATE OpenSkp)
     workbench_warnings(perf_test)
 
     if (glm_FOUND)
@@ -487,6 +560,7 @@ if (BUILD_TESTING)
         Qt6::OpenGL
         Qt6::OpenGLWidgets
         OpenGL::GL
+        OpenSkp
     )
     workbench_warnings(ui_test)
     if (glm_FOUND)
@@ -523,6 +597,7 @@ if (BUILD_TESTING)
         Qt6::OpenGL
         Qt6::OpenGLWidgets
         OpenGL::GL
+        OpenSkp
     )
     workbench_warnings(screenshot_check)
     if (glm_FOUND)

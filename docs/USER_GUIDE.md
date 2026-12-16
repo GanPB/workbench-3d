@@ -762,6 +762,16 @@ without unsaved changes. The file stores faces, loose edges, guide lines, text l
 components; undo history is not saved. Opening a malformed file leaves the current document
 untouched.
 
+**File -> Open also accepts SketchUp `.skp` files.** A SketchUp model opens as an unsaved Workbench
+document, converted from SketchUp's inches to metres; Save then asks for a `.wb` name and the
+original `.skp` is never overwritten. Faces, holes, flat material colours, transforms, and
+top-level groups and components come across (each component placement becomes a Workbench group or
+component containing its geometry; nested instances are flattened into it). Textures, tags,
+layers, scenes, styles, section planes, guides, texts, dimensions, loose edges that bound no face,
+hidden flags, and the linked definition behind repeated components are not imported. An imported
+component is an independent named collection, not a reusable definition yet. A malformed or
+unsupported `.skp` is refused with a message and leaves the open document alone.
+
 The title bar shows the file name and a `*` while the model has unsaved changes. New, Open and
 closing the window ask whether to save, discard, or cancel first.
 
@@ -785,8 +795,9 @@ intact rather than a half-written file.
 **File -> Export…** writes the model out for another program: binary STL (`model.stl`) or Wavefront
 OBJ (`model.obj`), every face as triangles, in metres and Z-up as the model is stored. The name's
 suffix picks the format, and a name without one takes the format selected in the dialog. Export
-carries surfaces only — drawn lines, guides and labels are not part of either format — and there is
-no importer, so the `.wb` project remains the document.
+carries surfaces only — drawn lines, guides and labels are not part of either format — and the
+`.wb` project remains the document. SketchUp `.skp` files can be opened (see Files above), but
+`.skp` export is not available yet.
 
 A `.wb` file opens by double-clicking it where the system is told the type belongs to Workbench 3D:
 the Linux install lays down the desktop entry and MIME definition, and the Windows installer
@@ -1059,11 +1070,13 @@ group-level transform.
   second fillet goes through while its radius fits the first fillet's arc segments; a larger radius
   is refused. When a fillet is refused, the status line says which limit it hit.
 - Export writes triangles only: drawn lines, guides and labels are not part of an STL or OBJ, and
-there is no way to import one back.
+there is no way to import one back. SketchUp `.skp` import is available through File -> Open, with
+the scope and limits described under Files: textures, tags, scenes and linked reusable component
+definitions are not imported, and `.skp` export is not available yet.
 - A shape drawn past the edge of a solid keeps its overhang as an open sheet joined along that
   edge. Pushing a face beside such a non-manifold edge (the patch on the solid or the overhang
   itself) is refused cleanly and leaves the model unchanged.
-- There is no SketchUp file compatibility, parametric history, material library, or web stack.
+- There is no parametric history, material library, or web stack.
 
 For architecture and design constraints, see [PROJECT_GUIDE.md](PROJECT_GUIDE.md). For the current
 implementation handoff, see [STATUS.md](STATUS.md).

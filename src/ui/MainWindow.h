@@ -96,8 +96,8 @@ private slots:
     void openDocument();
     bool saveDocument();
     bool saveDocumentAs();
-    /// Writes the model out as STL or OBJ. Export only: there is no importer,
-    /// so the project stays the document.
+    /// Writes the model out as STL or OBJ. SketchUp `.skp` files open through
+    /// File > Open and become an unsaved Workbench document.
     void exportGeometry();
     void makeGroup();
     void makeComponent();

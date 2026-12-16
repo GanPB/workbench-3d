@@ -14,12 +14,12 @@ before it ships.
 
 | # | Task | Kind | Effort |
 |---|---|---|---|
-| 10 | Sign the Windows builds | distribution | S–M |
-| 12 | Component instancing | product decision | L |
+| 10 | Sign the Windows builds (deferred) | distribution | S–M |
+| 12 | Component instancing (adopted; next milestone) | planned feature | L |
 
 ---
 
-## 10. Sign the Windows builds — P1
+## 10. Sign the Windows builds — deferred until there is a user base
 
 **Why.** Every download shows a SmartScreen warning, which costs more first-time users than any
 feature on this list wins back. `docs/RELEASING.md` already lists this as a known gap.
@@ -49,6 +49,12 @@ individual in Argentina, and SSL.com's OV offering costs more than the certifica
 Choose between Certum and living with the warning on the evidence of whether a release ever needs to
 be signed unattended.
 
+**Decision (December 2026): deferred.** There is no user base yet, and SmartScreen reputation only
+matters once downloads exist. Paying for a certificate and setting up release signing is
+premature; unsigned releases stay as they are and a certificate can be bought later without
+changing the app. Revisit this item when release downloads or Windows user feedback justify the
+cost, or when an unattended signing flow becomes necessary.
+
 **Where.** `.github/workflows/ci.yml` (`installer` job), `docs/RELEASING.md`. The policy statement
 the application asks for is already written: `docs/CODE_SIGNING.md`.
 
@@ -64,55 +70,46 @@ reputation builds slowly.
 
 ---
 
-## 12. Component instancing — decision, not a task
+## 12. Component instancing — adopted, next milestone
 
 **Why.** `Component` is currently an alias for `Group` (`src/model/document.h`), and
-`docs/PROJECT_GUIDE.md` puts reusable instancing out of scope for v1. It is nonetheless the single biggest
+`docs/PROJECT_GUIDE.md` had left reusable instancing out of v1. It is nonetheless the single biggest
 productivity jump available: repeated objects, edited once. The model already keeps component
-membership separate from groups, so the door was left open on purpose.
+membership separate from groups, and `.skp` import now flattens SketchUp definitions into ordinary
+components because linked definitions do not exist yet; preserving them in the importer is the
+obvious payoff.
 
-**Decision needed.** Whether Workbench 3D wants repeated geometry at all, or stays a sketch tool. If it
-does, this is a multi-session kernel and document change (definition, instances, transforms,
-selection through instances, save format) and should be planned as its own milestone rather than
-slipped into a session.
+**Decision (December 2026): adopted.** Workbench 3D will support reusable component instancing.
+The first bounded step is **linked copies of groups**: one shared face set with multiple
+placements/transforms, edited through any copy and updating all of them. That proves the definition,
+instance, transform and edit-through model without committing to nested definitions or component
+browsers in the first pass. Full milestones after that, in order:
 
----
+1. Definition + instances (one face set, several world transforms), selection/picking through an
+   instance, edit-through, undo/redo, and `.wb` save/load of definitions and placements.
+2. Components panel/list showing definition name and instance count; create/rename/explode.
+3. `.skp` importer keeps OpenSKP definitions and instances instead of flattening them; later
+   `.skp` export can reuse the same definitions.
+4. Nested definitions only if users need them; otherwise flat linked copies are the contract.
 
-## 18. SketchUp's navigation and annotation tools — future palette
+**What to expect.** This is a multi-session kernel/document change, not a casual feature: it touches
+mesh ownership, transforms, picking, selection remapping, undo deltas, groups UI and the `.wb`
+format. Until it lands, a Workbench "component" is a named selection of faces, and imported `.skp`
+components are independent copies. New code and tests must keep the definition/instance door open
+(do not bake a second notion of component membership into unrelated tools).
 
-**Why.** The user reviewed SketchUp Web's tool set. These are useful additions to the drawing loop
-and none of them changes the model's geometry, so they are cheaper than they look. They are recorded
-here so the descriptions and the order are not rediscovered later; none is planned for the current
-queue.
-
-| Tool | SketchUp behaviour | Fit in Workbench 3D |
-|---|---|---|
-| **Dimensions** | Select an edge, curve or two points to dimension, or drag one to move | Landed: Ctrl on the tape's second point keeps the span as a `Dimension` with two anchors, a lift and a length that follows the project unit; a selected dimension drags by its line to move it, or by an end to re-anchor it. |
-| **Position Camera** | Select the camera position | Landed: the command bar's Position Camera button arms one click that puts the eye on the picked point and keeps the orbit target. The mode ends on the click and Escape cancels it. |
-| **Look Around** | Drag in a direction to turn the camera | Landed: the command bar's Look Around button arms one drag that turns about the eye, at the orbit rate and with its inversion. Releasing ends the mode. |
-| **Walk** | Click and drag to walk; Ctrl runs, Shift moves vertically/sideways, Alt disables collision | Landed: the command bar's Walk button is a persistent mode. The eye keeps its height above the support under it, Ctrl runs, Shift changes that height, and Alt ignores collision. Walls and rises over the step limit stop the walk, a sweep across the body's width catches thin posts, and a head probe stops it under a low beam. Orbiting or zooming while armed keeps the height the eye has then. The kernel exposes the segment and support probes it uses. |
-
-**Deliberately left out.** SketchUp's **Scenes** are outside v1 by `PROJECT_GUIDE` §2: the project has
-no named views, styles or animation, and adding them would be a document-format feature, not a
-navigation tool.
-
-**Order if taken up.** All four have landed: Dimensions, Position Camera, Look Around and Walk.
-Nothing in this section remains queued. An **Orbit** command-bar mode (Ctrl+Shift+O) was added later
-for machines without a usable middle mouse button: it is persistent like Walk, and left-dragging
-orbits at the middle-drag rate and inversion.
-
-**Verify.** Position Camera and Look Around are covered by `camera_test` (the eye lands on the
-picked point and the target stays fixed; a look-around drag keeps the eye and distance) and by
-`ui_test` (the command-bar entries arm, place or turn, and Escape cancels). `kernel_test` covers the
-segment and support probes, and `ui_test` walks into a wall and checks that the eye stops, that Alt
-passes through, that Shift changes the height and Ctrl increases the distance, that an orbit does
-not reset it, and that a low beam and a thin post beside the path both block the walk.
+**Verify.** `kernel_test`/`tools_test` should cover edit-through updating every instance, picking and
+transforms under rotation/scale, undo/redo of definition edits and placement moves, independent
+placement deletion, and `.wb` round-trip; `io_test` should cover a reuse-count fixture and an
+`.skp` fixture with repeated definitions; `perf_test` should keep edit/pick costs bounded with many
+instances.
 
 ---
 
 ## Not planned
 
 Kept here so the same ground is not re-argued: textures and a material library, sun and shadows,
-follow-me, constraints and parametric history, `.skp` import, a plugin API, multi-document tabs,
+follow-me, constraints and parametric history, SketchUp `.skp` export/write-back (import exists
+and is the active interop path, see `PROJECT_GUIDE.md` §7.10), a plugin API, multi-document tabs,
 cloud storage and collaboration, an organic/NURBS modeller. Each is either a second engine or a
 distraction from the draw → extrude → assemble loop that `docs/PROJECT_GUIDE.md` §1 defines.

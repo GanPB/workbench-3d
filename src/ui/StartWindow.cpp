@@ -769,8 +769,8 @@ void StartWindow::browseForProject()
     const QString folder = paths.isEmpty() ? QString()
                                            : QFileInfo(paths.first()).absolutePath();
     const QString path = QFileDialog::getOpenFileName(
-        this, tr("Open Workbench 3D Document"), folder,
-        tr("Workbench 3D documents (*.wb);;All files (*)"));
+        this, tr("Open Workbench 3D or SketchUp Document"), folder,
+        tr("Workbench 3D documents (*.wb);;SketchUp models (*.skp);;All files (*)"));
     if (path.isEmpty()) return;
 
     selectedProject_ = path;
