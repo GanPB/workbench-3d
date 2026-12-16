@@ -291,16 +291,15 @@ int main(int argc, char** argv)
         // than of the machine's default font. The readouts in the viewport use
         // the application font, and that font's family and size come from the
         // desktop session and the Qt version, so a golden regenerated on one
-        // machine did not match the render another made. DejaVu Sans is in the
-        // font set of an ordinary Linux install, and a pixel size does not
-        // depend on the screen's DPI.
-        // DejaVu Sans first keeps the committed Linux golden byte-for-byte the
-        // same; the other families are what exists on a Windows runner, where
-        // DejaVu Sans is not installed (the offscreen platform there reads fonts
-        // from QT_QPA_FONTDIR only).
+        // machine did not match the render another made. The Linux CI jobs
+        // install fonts-liberation, so pinning Liberation Sans first gives every
+        // Linux run the same metrics as the committed golden; DejaVu Sans is the
+        // next Linux fallback, and the remaining families are what exists on a
+        // Windows runner (the offscreen platform there reads fonts from
+        // QT_QPA_FONTDIR only).
         QFont labelFont;
-        labelFont.setFamilies({QStringLiteral("DejaVu Sans"), QStringLiteral("Segoe UI"),
-                               QStringLiteral("Arial"), QStringLiteral("Liberation Sans")});
+        labelFont.setFamilies({QStringLiteral("Liberation Sans"), QStringLiteral("DejaVu Sans"),
+                               QStringLiteral("Arial"), QStringLiteral("Segoe UI")});
         labelFont.setPixelSize(12);
         painter.setFont(labelFont);
         wb::drawJointPlacementLabels(painter, camera, footprint, gaps, wb::Unit::Millimeter,
