@@ -2,6 +2,161 @@
 
 Living handoff file. **Update this at the end of every work session.**
 
+## Session 340 — per-face grain direction override (roadmap item 20)
+
+**Asked.** Continue with the best contained next task after Session 339, and clarify how far item 5
+(the rectangle/overhang kernel work) actually went.
+
+**What changed.**
+
+- **Document model.** `Document` stores optional grain axes by stable face id
+  (`faceGrains_`). `setFaceGrain` / `setFaceGrains` normalise and store them, clear one with a zero
+  vector, and do nothing when unchanged; `faceGrainOverride` reads a face's own axis while
+  `grainForFace` remains the object's direction for readback. `faceGrainAxes` applies overrides last
+  so they win over group and component axes. The override is part of undo/redo (new
+  `EditFaceGrain` mask bit and map snapshot in `UndoEntry`), cleared with the document, and copied by
+  `copyFaces` and clipboard paste.
+- **Save format version 15.** `facegrain <face-ordinal> <x> <y> <z>` is written beside the face
+  finishes and parsed/validated on load only for version 15 or newer.
+- **Materials card.** The Grain row now has a scope combo (`Object` / `This face`) and reports a
+  separate `faceGrainRequested` signal. MainWindow applies that to the selected faces in one undo
+  step. Refresh keeps the chosen scope while the selection is unchanged and reads the face override
+  back; a changed selection with an override opens on `This face`. Spanish strings added for the
+  new choices and tooltips.
+- **Docs.** User guide grain section and project guide format section updated; roadmap item 20
+  removed.
+
+**New tests.** `faceGrainRoundTrips` in `tests/io_test.cpp` (save/reload one overridden face beside
+its un-overridden neighbour, and undo/redo); `testPerFaceGrainOverride` in `tests/kernel_test.cpp`
+(render table axis on the overridden face vs its neighbour);
+`faceGrainOverrideWinsOverCollectionGrain` in `tests/tools_test.cpp` (group fallback, batch override,
+clear, undo, copyFaces); and the scope/readback path in `tests/ui_test.cpp`.
+
+**Verified.** `kernel_test`, `io_test`, `tools_test`, `language_test` and `ui_test` pass; full
+`ctest --output-on-failure` passes 11/11; `git diff --check` clean.
+
+**Clarification for item 5.** Session 339 only made a torn recess-mouth split refuse cleanly and
+removed stale refusal text; the full overhang / multi-face-edge creation item remains open in the
+kernel.
+
+**Where.** `src/model/document.{h,cpp}`, `src/io/document_io.cpp`, `src/ui/FinishPanel.{h,cpp}`,
+`src/ui/MainWindow.cpp`, `src/ui/SpanishText.cpp`, tests, docs (`USER_GUIDE`, `PROJECT_GUIDE`,
+`ROADMAP`, `STATUS`).
+
+## Session 339 — rectangle edge cases: clean refusals and a torn wall fixed
+
+**Asked.** Work on improving the program, starting with tools edge-case tests around rectangle/face
+boundaries and fixing what they expose.
+
+**Found and fixed.**
+
+- **A rectangle beside a recess mouth tore the box open.** The wall is a ring face; drawing a
+  rectangle that touched the opening's rim reached `splitFaceByPolygon`, which rebuilt the wall
+  from its outer boundary alone, dropping the opening and stacking the new face over the wall.
+  The box returned with four unpaired half-edges and 0.6 m² of double-counted wall. The polygon
+  split now snapshots the mesh and rolls back when validation fails, when an existing face gains an
+  unpaired edge, or when the kept cells overlap each other. `Document::addFace` also refuses a
+  fallback welded face that shares interior area with a coplanar face. The rectangle is now refused
+  with its corner kept, nothing changes, and a clear rectangle on the kept corner still works.
+- **Stale refusal status in `RectangleTool`.** Moving after a refused click now clears the refusal
+  sentence until the next click, and a flat typed rectangle placed on a corner kept after a refused
+  typed box clears the old Push/Pull refusal. `resizeLast` clears it too, and `Document::abortEdit`
+  restores the mesh without bumping the revision, so a refused typed box records nothing.
+
+**New tests.** `rectangleRecoversFromARefusedClick`,
+`typedBoxRefusalClearsWhenAFlatRectangleReplacesIt` and
+`rectangleBesideARecessMouthIsRefusedCleanly` in `tests/tools_test.cpp`;
+`testPolygonTouchingAnOpeningRimIsRefused` in `tests/kernel_test.cpp`.
+
+**Verified.** `tools_test` and `kernel_test` pass; full `ctest --output-on-failure` passes 11/11;
+`git diff --check` clean.
+
+**Where.** `src/kernel/mesh.cpp`, `src/model/document.cpp`, `src/model/document.h`,
+`src/tools/tools.cpp`, `tests/tools_test.cpp`, `tests/kernel_test.cpp`, `docs/STATUS.md`.
+
+## Session 338 — joint-labels golden drift fixed
+
+**Asked.** Start with the suggested fix for the pre-existing `joint-labels` screenshot
+drift.
+
+**Cause.** The golden was rendered with DejaVu Sans, which this machine does not have;
+Qt fell back to Liberation Sans, whose 12 px metrics are narrower, so the four label
+boxes differed even though the layout was unchanged (`mean difference 1.98, 2.30%`).
+
+**What changed.** `tests/screenshot_check.cpp` now pins Liberation Sans first (then
+DejaVu Sans, Arial, Segoe UI), and both Linux CI jobs install `fonts-liberation` so every
+Linux run uses the same font metrics as the golden. `tests/screenshots/joint-labels-linux.png`
+was regenerated with that font. No application source changed.
+
+**Verified.** Full `ctest` passes 11/11, including `screenshot_check` and
+`screenshot_check_2x`; `git diff --check` clean.
+
+**Where.** `.github/workflows/ci.yml`, `tests/screenshot_check.cpp`,
+`tests/screenshots/joint-labels-linux.png`, `docs/STATUS.md`.
+
+## Session 337 — detailed Miku and Bocchi together on a shared stage
+
+**Asked.** Re-draw Miku with far more detail and add Bocchi (Hitori Gotoh) from *Bocchi the
+Rock!* in the same project, both together.
+
+**What was made.** Saved `projects/hatsune_miku_bocchi.wb` (14,048 faces, 13,096 vertices, 16
+groups): two stylised figures side by side on a shared layered rounded stage with two round
+individually coloured plinths and front labels (`HATSUNE MIKU`, `HITORI GOTOH`).
+
+- **Miku** was rebuilt with denser tessellation and extra detail: 40-side double-hem pleated skirt
+  with waistband and teal buckle, 14-point twin tails with lighter highlight strands, eight
+  layered bangs plus hair clips, longer side locks, eyelash lines and dual eye highlights, boot
+  seams/ankle straps/teal soles, sleeve bands, extended hands with thumbs, teal collar edge, tie
+  crease and red `01` arm marks. Groups are prefixed `Miku / ` (Base, Body, Outfit, Boots, Head
+  and face, Hair, Twin tails, Headset).
+- **Bocchi** stands to the right in her pink tracksuit: loose pink track pants with white outer
+  stripes and white/grey/pink sneakers, pink track jacket with white zip, waistband, collar and
+  cuffs, shoulder stripes and chest pocket, long pink back hair with pointed tips, layered pink
+  bangs, side locks, blue eyes with highlights, pink brows and blush, blue and yellow cube hair
+  clips, and a black Les Paul-style guitar across her front with white binding, wood neck,
+  fretboard/frets, headstock with gold tuning pegs, pickups, bridge, four strings, strap and a
+  cable to the stage. Groups are prefixed `Bocchi / ` (Base, Body, Outfit, Hair, Face, Guitar,
+  Accessories).
+
+**Visible stages.** Four stage files and matching renders are under `build/miku_stages/`:
+`duo_stage1_blockout`, `duo_stage2_outfit_guitar`, `duo_stage3_hair` and
+`hatsune_miku_bocchi` (`.wb` and `.png`). The generator is `build/make_duo.cpp` under the ignored
+`build/` tree and was not added to the repository.
+
+**Verified.** Every stage reloads through `loadDocumentFile` and passes `Mesh::validate` with
+matching face/vertex/group counts; the final model was captured in the Workbench window through
+`build/capture_furniture`. No application source changed.
+
+**Where.** `projects/hatsune_miku_bocchi.wb`, `docs/STATUS.md`; stage models and previews under
+ignored `build/miku_stages/`.
+
+## Session 336 — a Hatsune Miku figure model, built in stages
+
+**Asked.** Model a Hatsune Miku and make the process visible.
+
+**What was made.** Saved `projects/hatsune_miku.wb` (5,323 faces, 4,916 vertices, 8 groups): a
+stylised figure on a circular display base, with skin-tone mannequin geometry, a silver sleeveless
+top with teal tie and trim, a black pleated skirt with teal hem, detached black sleeves with teal
+cuffs, thigh-high black boots with teal bands, teal eyes/face details, teal hair cap with layered
+bangs and side locks, long curved twin tails with black/teal hair ties, and a black headset with
+teal ear accents and a microphone boom. A `Hatsune Miku` text label sits in front of the base.
+Groups: Display base, Body, Outfit, Boots, Head and face, Hair, Twin tails, Headset. Built with a
+throwaway C++ generator under `build/make_miku.cpp` linked against the kernel, document and I/O
+sources; the generator was left under the ignored `build/` tree.
+
+**Visible stages.** Rebuilt and saved four stages under `build/miku_stages/`, each captured with
+`build/capture_furniture` to a matching PNG: `stage1_blockout.wb/png` (base, limbs, torso, head),
+`stage2_outfit_face.wb/png` (outfit, skirt, boots trim, face), `stage3_hair.wb/png` (hair, twin
+tails, headset), and `hatsune_miku.wb/png` (final with label). Organic forms were softened with
+edge smoothing so their triangle tessellation does not read as wireframe.
+
+**Verified.** Every generated stage reloads through `loadDocumentFile` and passes
+`Mesh::validate` with matching face/vertex/group counts; the final model was also captured in the
+Release `workbench` through the existing offscreen capture tool. No application source changed.
+
+**Where.** `projects/hatsune_miku.wb`, `docs/STATUS.md`; stage files and previews under the
+ignored `build/miku_stages/`.
+
 ## Session 335 — undo deltas and picking acceleration (roadmap item 13)
 
 **Asked.** Finish roadmap item 13: per-command undo deltas and a picking acceleration

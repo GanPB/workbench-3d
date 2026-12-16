@@ -286,6 +286,69 @@ void componentsRoundTrip()
     }
 }
 
+// A per-face grain override is stored on the stable face id, so it survives a
+// save separately from the object's direction. One face carries the override
+// while its neighbour keeps the collection's axis.
+void faceGrainRoundTrips()
+{
+    wb::Document original;
+    check(original.addFace({wb::Vec3(0.0, 0.0, 0.0), wb::Vec3(2.0, 0.0, 0.0),
+                            wb::Vec3(2.0, 1.0, 0.0), wb::Vec3(0.0, 1.0, 0.0)}),
+          "the board face is drawn");
+    check(original.extrudeFace(0, 1.0) >= 0, "the board is a solid");
+    const int board = original.createGroup({0, 1, 2, 3, 4, 5}, "Board");
+    check(board >= 0, "the board is grouped");
+    check(original.setGroupGrain(board, wb::Vec3(0.0, 1.0, 0.0)),
+          "the board takes a collection grain axis");
+    check(original.setFaceGrain(0, wb::Vec3(0.0, 0.0, 3.0)),
+          "one face takes an override axis");
+    check(original.faceGrainOverride(0).z > 0.99 &&
+              glm::length(original.faceGrainOverride(1)) < 1e-9,
+          "only the chosen face carries the override");
+    check(original.grainForFace(0).y > 0.99,
+          "the object's own direction is unchanged by the override");
+    check(
+        [&] {
+            const std::vector<wb::Vec3> axes = original.faceGrainAxes();
+            return axes.size() == 6 && axes[0].z > 0.99 && axes[1].y > 0.99;
+        }(),
+        "the override wins on its face while its neighbour keeps the board axis");
+    check(!original.setFaceGrain(0, wb::Vec3(0.0, 0.0, 3.0)),
+          "the same face override is not a second undo step");
+    original.clearHistory();
+
+    std::stringstream stream;
+    std::string error;
+    check(wb::saveDocument(original, stream, &error), "saving face grain succeeds: " + error);
+    check(stream.str().find("workbench 15") != std::string::npos,
+          "the face grain bumps the format to version 15");
+    check(stream.str().find("facegrain ") != std::string::npos,
+          "the face override is written beside the face data");
+
+    wb::Document loaded;
+    check(wb::loadDocument(loaded, stream, &error), "the face grain reopens: " + error);
+    check(loaded.mesh().faceCount() == 6, "the board's faces come back");
+    check(loaded.faceGrainOverride(0).z > 0.99 &&
+              glm::length(loaded.faceGrainOverride(1)) < 1e-9,
+          "only the overridden face comes back with its direction");
+    check(loaded.grainForFace(0).y > 0.99 && loaded.grainForFace(1).y > 0.99,
+          "the board's collection direction comes back unchanged");
+    const std::vector<wb::Vec3> axes = loaded.faceGrainAxes();
+    check(axes.size() == 6 && axes[0].z > 0.99 && axes[1].y > 0.99,
+          "the reloaded override and collection axes reach the renderer table");
+
+    wb::Document undoable;
+    check(undoable.addFace({wb::Vec3(0.0, 0.0, 0.0), wb::Vec3(1.0, 0.0, 0.0),
+                            wb::Vec3(1.0, 1.0, 0.0), wb::Vec3(0.0, 1.0, 0.0)}),
+          "the undoable face is drawn");
+    check(undoable.setFaceGrain(0, wb::Vec3(1.0, 0.0, 0.0)),
+          "the undoable face takes an override");
+    check(undoable.undo() && glm::length(undoable.faceGrainOverride(0)) < 1e-9,
+          "undo clears the face override");
+    check(undoable.redo() && undoable.faceGrainOverride(0).x > 0.99,
+          "redo restores the face override");
+}
+
 // The grain direction is part of the object rather than a render-time guess, so
 // it has to survive a save. The `grain` entry follows the group it belongs to.
 void grainRoundTrips()
@@ -664,6 +727,7 @@ int main()
     malformedFilesAreRefused();
     componentsRoundTrip();
     grainRoundTrips();
+    faceGrainRoundTrips();
     volumeStandingOnAFaceRoundTrips();
     olderFilesStillLoad();
     accentedPathRoundTrips();

@@ -167,27 +167,6 @@ not reset it, and that a low beam and a thin post beside the path both block the
 
 ---
 
-## 20. A grain direction per face — the rest of item 19
-
-**Why.** Item 19 landed the object-level direction: a group or component stores its grain axis, the
-Materials card sets it, and it is saved with the document. What is left is the case the object
-medium cannot express: one connected solid whose faces want different directions, or a single face
-of a board that was painted against its neighbours.
-
-**What.** An optional per-face override on the stable face id, used by `finishSpaces` in place of
-the collection's direction. The UI is the same row in the Materials card with one more choice
-("This face"), and the save format carries it as `facegrain <face-orbital> x y z` beside
-`facefinish`. Add it only when a real model asks for it: the object-level direction covers the
-frame and table that motivated the work.
-
-**Where.** `src/model/document.{h,cpp}`, `src/kernel/triangulate.cpp` (`faceGrain` table),
-`src/io/document_io.cpp`, `src/ui/FinishPanel.{h,cpp}`.
-
-**Verify.** `io_test` round-trips a face direction on one face of a two-face solid; `kernel_test`
-checks the overridden face takes it while its neighbour keeps the collection's axis.
-
----
-
 ## Not planned
 
 Kept here so the same ground is not re-argued: textures and a material library, sun and shadows,

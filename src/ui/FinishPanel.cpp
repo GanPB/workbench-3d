@@ -372,11 +372,23 @@ FinishPanel::FinishPanel(QWidget* parent)
     layout->addLayout(patterns);
 
     // --- Grain --------------------------------------------------------------
-    // The grain belongs to the object rather than the face, so this row acts on
-    // the group or component the selected faces are in.
+    // A grain direction can live on the group or component, or on the selected
+    // faces alone. The scope combo chooses which one the direction combo edits.
     auto* grainLabel = new QLabel(tr("Grain"), this);
     grainLabel->setObjectName(QStringLiteral("finishCategory"));
     layout->addWidget(grainLabel);
+
+    auto* grainRow = new QHBoxLayout();
+    grainRow->setContentsMargins(0, 0, 0, 0);
+
+    grainScope_ = new QComboBox(this);
+    grainScope_->setObjectName(QStringLiteral("materialGrainScope"));
+    grainScope_->setFocusPolicy(Qt::NoFocus);
+    grainScope_->setToolTip(tr("Where the grain choice applies: the group or component, or only "
+                               "the selected faces."));
+    grainScope_->addItem(tr("Object"), 0);
+    grainScope_->addItem(tr("This face"), 1);
+    grainRow->addWidget(grainScope_);
 
     grain_ = new QComboBox(this);
     grain_->setObjectName(QStringLiteral("materialGrain"));
@@ -387,9 +399,17 @@ FinishPanel::FinishPanel(QWidget* parent)
     grain_->addItem(tr("Along X"), 1);
     grain_->addItem(tr("Along Y"), 2);
     grain_->addItem(tr("Along Z"), 3);
-    layout->addWidget(grain_);
+    grainRow->addWidget(grain_);
+    layout->addLayout(grainRow);
+    connect(grainScope_, QOverload<int>::of(&QComboBox::currentIndexChanged), this,
+            [this](int) { updateGrainDirection(); });
     connect(grain_, QOverload<int>::of(&QComboBox::currentIndexChanged), this, [this](int index) {
-        emit grainRequested(grainAxis(grain_->itemData(index).toInt()));
+        const wb::Vec3 direction = grainAxis(grain_->itemData(index).toInt());
+        const bool faceOnly = grainScope_ && grainScope_->currentData().toInt() == 1;
+        if (faceOnly)
+            emit faceGrainRequested(direction);
+        else
+            emit grainRequested(direction);
     });
 
     status_ = new QLabel(this);
@@ -452,6 +472,42 @@ void FinishPanel::clearActiveMaterial()
     choices_->setExclusive(true);
 }
 
+void FinishPanel::updateGrainDirection()
+{
+    const bool faceOnly = grainScope_ && grainScope_->currentData().toInt() == 1;
+    const bool enabled = !grainFaces_.empty() && (faceOnly || grainAnyGrouped_);
+
+    // Mixed directions fall back to Auto rather than promising one direction for
+    // all the selected faces.
+    bool haveGrain = false;
+    wb::Vec3 direction(0.0);
+    if (enabled) {
+        for (std::size_t i = 0; i < grainFaces_.size(); ++i) {
+            if (!faceOnly && !grainGroupedFaces_[i]) continue;
+            const wb::Vec3 current = faceOnly ? grainOverrides_[i] : grainObject_[i];
+            if (!haveGrain) {
+                haveGrain = true;
+                direction = current;
+            } else if (!(current == direction)) {
+                direction = wb::Vec3(0.0);
+            }
+        }
+    }
+    {
+        const QSignalBlocker blocker(grain_);
+        grain_->setCurrentIndex(grain_->findData(grainCode(direction)));
+    }
+    grain_->setEnabled(enabled);
+    if (faceOnly) {
+        grain_->setToolTip(tr("Which way the grain runs through the selected faces. Auto follows "
+                              "the group or shape."));
+    } else {
+        grain_->setToolTip(enabled ? tr("Which way the grain runs through the selected group or "
+                                        "component. Auto follows the shape.")
+                                   : tr("Group the faces or make a component to choose their grain."));
+    }
+}
+
 void FinishPanel::setDocument(const wb::Document& document)
 {
     const wb::Mesh& mesh = document.mesh();
@@ -485,32 +541,41 @@ void FinishPanel::setDocument(const wb::Document& document)
         }
     }
 
-    // The grain row follows the collections the selection belongs to. Mixed
-    // faces fall back to Auto rather than promising one direction for all of
-    // them.
-    bool grouped = false;
-    bool haveGrain = false;
-    wb::Vec3 grainDirection(0.0);
+    // Cache the selected faces' object and face-grain directions so changing
+    // the scope combo can read them back without another document scan.
+    std::vector<int> selectedFaces;
+    std::vector<wb::Vec3> objectDirections;
+    std::vector<wb::Vec3> overrides;
+    std::vector<char> groupedFlags;
+    bool anyGrouped = false;
     for (int face : faces) {
-        if (face < 0 || face >= mesh.faceCount() || !document.faceIsGrouped(face)) continue;
-        grouped = true;
-        const wb::Vec3 direction = document.grainForFace(face);
-        if (!haveGrain) {
-            haveGrain = true;
-            grainDirection = direction;
-        } else if (!(direction == grainDirection)) {
-            // One direction is not the truth for this selection; leave it clear.
-            grainDirection = wb::Vec3(0.0);
-        }
+        if (face < 0 || face >= mesh.faceCount()) continue;
+        selectedFaces.push_back(face);
+        objectDirections.push_back(document.grainForFace(face));
+        overrides.push_back(document.faceGrainOverride(face));
+        const char grouped = document.faceIsGrouped(face) ? 1 : 0;
+        groupedFlags.push_back(grouped);
+        anyGrouped = anyGrouped || grouped != 0;
     }
-    {
-        const QSignalBlocker blocker(grain_);
-        grain_->setCurrentIndex(grain_->findData(grainCode(grainDirection)));
+    const bool selectionChanged = grainFaces_ != selectedFaces;
+    grainFaces_ = std::move(selectedFaces);
+    grainObject_ = std::move(objectDirections);
+    grainOverrides_ = std::move(overrides);
+    grainGroupedFaces_ = std::move(groupedFlags);
+    grainAnyGrouped_ = anyGrouped;
+
+    if (grainScope_) {
+        bool anyOverride = false;
+        for (const wb::Vec3& grain : grainOverrides_)
+            if (glm::length(grain) > wb::kGeometryEpsilon) anyOverride = true;
+        const QSignalBlocker blocker(grainScope_);
+        int scope = grainScope_->currentData().toInt();
+        if (selectionChanged) scope = anyOverride ? 1 : 0;
+        const int index = grainScope_->findData(scope);
+        grainScope_->setCurrentIndex(index >= 0 ? index : 0);
+        grainScope_->setEnabled(!grainFaces_.empty());
     }
-    grain_->setEnabled(grouped);
-    grain_->setToolTip(grouped ? tr("Which way the grain runs through the selected group or "
-                                    "component. Auto follows the shape.")
-                               : tr("Group the faces or make a component to choose their grain."));
+    updateGrainDirection();
 
     if (total == 0) {
         status_->setText(tr("Select faces to fill."));

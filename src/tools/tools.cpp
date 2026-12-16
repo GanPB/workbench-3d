@@ -1388,6 +1388,11 @@ void RectangleTool::hover(const InferQuery& query)
         snap_ = SnapHit{};
         return;
     }
+    // Moving on after a refused click asks for a new corner, so the refused
+    // sentence belongs to that click rather than staying on screen while the
+    // pointer moves. A failed typed height keeps its own sentence until the
+    // next click or a typed flat size replaces it.
+    if (hasCorner_) refused_ = false;
 
     // The plane is not frozen by the first click: a cursor that moves onto
     // another surface takes the rectangle with it.
@@ -1504,6 +1509,7 @@ bool RectangleTool::place(double width, double depth)
 {
     if (!hasCorner_ || !plane_.valid) return false;
     refused_ = false;
+    sizeRefusal_ = PushPullRefusal::None;
     const std::uint64_t revision = document_.revision();
     if (!document_.addFace(corners(width, depth))) {
         refused_ = true;
@@ -1596,6 +1602,8 @@ bool RectangleTool::resizeLast(double width, double depth)
     // The rectangle's own step must still be the last edit, or undoing it would
     // throw away something else.
     if (document_.revision() != lastRevision_) return false;
+    refused_ = false;
+    sizeRefusal_ = PushPullRefusal::None;
 
     const std::vector<Vec3> points =
         rectangleCorners(lastPlane_, lastCorner_, lastCursor_, width, depth);

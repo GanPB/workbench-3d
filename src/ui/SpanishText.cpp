@@ -637,6 +637,11 @@ const Entry kSpanish[] = {
      "Materiales mezclados · %n caras"},
     {"%1 applied.", "%1 aplicado.", nullptr},
     {"Grain", "Veta", nullptr},
+    {"Object", "Objeto", nullptr},
+    {"This face", "Esta cara", nullptr},
+    {"Where the grain choice applies: the group or component, or only the selected faces.",
+     "Dónde se aplica la veta: al grupo o componente, o solo a las caras seleccionadas.",
+     nullptr},
     {"Auto", "Automática", nullptr},
     {"Along X", "A lo largo de X", nullptr},
     {"Along Y", "A lo largo de Y", nullptr},
@@ -644,6 +649,9 @@ const Entry kSpanish[] = {
     {"Which way the grain runs through the selected group or component. Auto follows the "
      "shape.",
      "Hacia dónde corre la veta del grupo o componente seleccionado. Automática sigue la "
+     "forma.", nullptr},
+    {"Which way the grain runs through the selected faces. Auto follows the group or shape.",
+     "Hacia dónde corre la veta de las caras seleccionadas. Automática sigue el grupo o la "
      "forma.", nullptr},
     {"Group the faces or make a component to choose their grain.",
      "Agrupa las caras o crea un componente para elegir su veta.", nullptr},

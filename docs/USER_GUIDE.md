@@ -972,20 +972,20 @@ carries, so it is a few bytes per face and comes back identical.
 Only one of **Properties**, **Groups & Components** and **Materials** is open at a time: opening
 one minimizes the other, so the right-hand column always shows the card just asked for.
 
-**Grain** under the swatches says which way the grain runs. **Auto** leaves it to the shape, as
-described above; **Along X**, **Along Y** and **Along Z** store a direction on the object, and a
-face across that direction then shows end grain while the rest show long grain. This is what a
+**Grain** under the swatches says which way the grain runs. Its scope row chooses where the choice
+applies: **Object** stores the direction on the selected group or component, while **This face**
+stores an override on the selected faces alone and leaves their neighbours on the object's
+direction. **Auto** leaves the direction to the shape (for an object) or clears the face's override
+so it follows its object again; **Along X**, **Along Y** and **Along Z** store that axis. A face
+across the chosen direction then shows end grain while the rest show long grain. This is what a
 solid made by joining boards needs: a frame is one connected piece to the renderer, so on its own
 it can only guess one axis, and the rail whose grain should run along its length had no way to say
 so.
 
-The direction is stored per group or component, not per face, so the row is only active while the
-selected faces belong to one. Group the faces (or make them a component) first; the choice is saved
-with the document, and choosing **Auto** goes back to the guess.
-
-The grain is stored on the object, so a diagonal direction written by another tool shows as **Auto**
-and picking any of the axes replaces it. A face can still not be given a direction of its own while
-its neighbours disagree; that is a later step, recorded in the roadmap.
+The object direction needs the selected faces to belong to a group or component; group the faces
+(or make them a component) first, or switch the scope to **This face** to give a face a direction
+of its own. Both directions are saved with the document. A diagonal direction written by another
+tool shows as **Auto** and picking any of the axes replaces it.
 
 The older **Wood Finish** and **Plain Finish** commands are still in the face right-click menu, and
 the face-colour commands beside them.

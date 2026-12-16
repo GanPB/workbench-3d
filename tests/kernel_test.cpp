@@ -1464,6 +1464,37 @@ void testPolygonCrossingAFaceBoundary()
           "the refused crossing split changes nothing");
 }
 
+/// A polygon that touches an opening's rim cannot be kept as a separate coplanar
+/// cell: the rim already carries the face and the geometry behind the opening,
+/// and rebuilding the ring from its outer boundary would drop the opening and
+/// double the covered area. The split is refused and the ring stays intact.
+void testPolygonTouchingAnOpeningRimIsRefused()
+{
+    wb::Mesh ring;
+    check(ring.addFaceWelded(
+              {wb::Vec3(0.0, 0.0, 0.0), wb::Vec3(4.0, 0.0, 0.0),
+               wb::Vec3(4.0, 4.0, 0.0), wb::Vec3(0.0, 4.0, 0.0)},
+              {{wb::Vec3(1.0, 1.0, 0.0), wb::Vec3(3.0, 1.0, 0.0),
+                wb::Vec3(3.0, 3.0, 0.0), wb::Vec3(1.0, 3.0, 0.0)}}) >= 0,
+          "the holed sheet is built");
+    const int freeBefore = freeHalfEdges(ring);
+    check(near(areaOf(wb::triangulate(ring)), 12.0, 1e-9),
+          "the ring covers 16 minus the 2x2 opening");
+
+    const int split = ring.splitFaceByPolygon(
+        0, {wb::Vec3(3.0, 0.5, 0.0), wb::Vec3(3.8, 0.5, 0.0),
+            wb::Vec3(3.8, 3.5, 0.0), wb::Vec3(3.0, 3.5, 0.0)});
+    check(split < 0, "a polygon touching the opening rim is refused");
+    check(ring.faceCount() == 1 && ring.faceHasHoles(0),
+          "the refused split leaves the ring as one holed face, got " + topology(ring));
+    check(near(areaOf(wb::triangulate(ring)), 12.0, 1e-9),
+          "the refused split changes no area, got " +
+              std::to_string(areaOf(wb::triangulate(ring))));
+    check(freeHalfEdges(ring) == freeBefore,
+          "the refused split adds no free half-edges");
+    checkValid(ring, "after a refused polygon touching an opening rim");
+}
+
 /// A cut across a holed face keeps each opening on the half that contains it,
 /// and erasing the edge between a ring and its fill dissolves the opening.
 void testSplittingAndErasingHoleBoundaries()
@@ -2223,6 +2254,57 @@ void testFinishScaleFollowsTheObject()
     }
 }
 
+/// A per-face grain direction reaches only the face that carries it: the face's
+/// own override wins over the object's axis while its neighbour keeps the
+/// object's stored direction.
+void testPerFaceGrainOverride()
+{
+    wb::Mesh box = wb::makeBox(wb::Vec3(0.0, 0.0, 0.0), wb::Vec3(2.0, 1.0, 1.0));
+    for (int face = 0; face < box.faceCount(); ++face)
+        box.setFaceFinish(face, wb::FaceFinish::Oak);
+
+    int right = -1;
+    int front = -1;
+    for (int face = 0; face < box.faceCount(); ++face) {
+        const wb::Vec3 normal = box.faceNormal(face);
+        if (normal.x > 0.99) right = face;
+        if (normal.y < -0.99) front = face;
+    }
+    check(right >= 0 && front >= 0, "the box has a right and a front face");
+
+    std::vector<wb::Vec3> grain(static_cast<std::size_t>(box.faceCount()), wb::Vec3(1.0, 0.0, 0.0));
+    grain[static_cast<std::size_t>(right)] = wb::Vec3(0.0, 0.0, 1.0);
+    const wb::RenderMesh render = wb::triangulate(box, grain);
+
+    int rightTriangles = 0;
+    int frontTriangles = 0;
+    bool rightUsesOverride = true;
+    bool frontKeepsObject = true;
+    for (int triangle = 0; triangle < render.triangleCount(); ++triangle) {
+        const int face = render.triangleFaces[static_cast<std::size_t>(triangle)];
+        if (face != right && face != front) continue;
+        if (face == right) ++rightTriangles;
+        else ++frontTriangles;
+        for (int corner = 0; corner < 3; ++corner) {
+            const std::size_t vertex = static_cast<std::size_t>(triangle) * 3 + corner;
+            const float ax = render.triangleFinishParams[vertex * 4 + 0];
+            const float ay = render.triangleFinishParams[vertex * 4 + 1];
+            const float az = render.triangleFinishParams[vertex * 4 + 2];
+            if (face == right) {
+                if (std::abs(ax) > 1e-4f || std::abs(ay) > 1e-4f || std::abs(az - 1.0f) > 1e-4f)
+                    rightUsesOverride = false;
+            } else if (std::abs(ax - 1.0f) > 1e-4f || std::abs(ay) > 1e-4f ||
+                       std::abs(az) > 1e-4f) {
+                frontKeepsObject = false;
+            }
+        }
+    }
+    check(rightTriangles > 0 && frontTriangles > 0,
+          "both faces are tessellated with their finish");
+    check(rightUsesOverride, "the overridden face takes the face's own grain direction");
+    check(frontKeepsObject, "the neighbouring face keeps the object's grain direction");
+}
+
 /// A seeded run of pushes, on whatever face the sequence lands on. Every
 /// accepted edit has to leave a valid half-edge structure and a closed surface:
 /// starting from a box, a push may be refused, but a success must not open a
@@ -2285,6 +2367,7 @@ int main()
     testOffsetAndPushOnAHoledFace();
     testOffsetWithAFilledOpening();
     testPolygonCrossingAFaceBoundary();
+    testPolygonTouchingAnOpeningRimIsRefused();
     testSplittingAndErasingHoleBoundaries();
     testFilletingAHoledFace();
     testErasingASplitVertex();
@@ -2297,6 +2380,7 @@ int main()
     testPushPastTheWallsAroundARecess();
     testPushPastTwoWallsAtOnce();
     testFinishScaleFollowsTheObject();
+    testPerFaceGrainOverride();
     testRandomPushesKeepTheSurfaceClosed();
 
     if (g_failures == 0) {

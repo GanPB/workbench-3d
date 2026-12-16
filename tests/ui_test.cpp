@@ -985,6 +985,42 @@ int main(int argc, char** argv)
                 grain->setCurrentIndex(0);
                 check(glm::length(model.groups()[0].grain) < 1e-9,
                       "Auto clears the stored direction");
+
+                // The scope row can put a direction on the selected face alone,
+                // leaving the group's own direction in place for its neighbours.
+                auto* scope = finish->findChild<QComboBox*>(QStringLiteral("materialGrainScope"));
+                check(scope != nullptr, "the materials panel offers a grain scope");
+                if (scope) {
+                    check(scope->findText(QStringLiteral("This face")) >= 0,
+                          "the grain scope offers This face");
+                    grain->setCurrentIndex(3);  // Along Z on the object
+                    check(model.groups()[0].grain.z > 0.99,
+                          "the object scope still sets the group's direction");
+                    const int faceScope = scope->findText(QStringLiteral("This face"));
+                    scope->setCurrentIndex(faceScope);
+                    check(grain->isEnabled(), "the face scope can choose a direction");
+                    grain->setCurrentIndex(1);  // Along X on this face
+                    check(model.faceGrainOverride(0).x > 0.99,
+                          "choosing an axis in This face stores a face override");
+                    check(model.groups()[0].grain.z > 0.99,
+                          "the face override leaves the group's direction alone");
+                    std::vector<wb::Vec3> faceAxes = model.faceGrainAxes();
+                    check(faceAxes.size() > 0 && faceAxes[0].x > 0.99,
+                          "the face override reaches the renderer's table");
+
+                    finish->setDocument(model);
+                    check(scope->currentData().toInt() == 1,
+                          "a refresh keeps the face scope");
+                    check(grain->currentIndex() == 1,
+                          "a refresh reads the face override back");
+
+                    grain->setCurrentIndex(0);
+                    check(glm::length(model.faceGrainOverride(0)) < 1e-9,
+                          "Auto in the face scope clears the face override");
+                    faceAxes = model.faceGrainAxes();
+                    check(faceAxes.size() > 0 && faceAxes[0].z > 0.99,
+                          "the cleared face falls back to the group's direction");
+                }
             }
         }
     }

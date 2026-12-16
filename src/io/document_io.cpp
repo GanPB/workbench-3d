@@ -28,8 +28,9 @@ namespace {
 // protractor's angle line written as `guide-dotted <a> <b>`; 13 adds the stored
 // grain direction, written as `grain <x> <y> <z>` on the line after the group or
 // component it belongs to; 14 adds a measured dimension, written as
-// `dimension <a> <b> <offset>` with both anchors and the lift of its line.
-constexpr int kFormatVersion = 14;
+// `dimension <a> <b> <offset>` with both anchors and the lift of its line; 15
+// adds a per-face grain override, written as `facegrain <face> <x> <y> <z>`.
+constexpr int kFormatVersion = 15;
 
 /// The path handed in is UTF-8, which is what QString::toStdString() produces.
 /// Building the filesystem path from char8_t keeps that meaning on Windows too,
@@ -188,6 +189,16 @@ bool saveDocument(const Document& document, std::ostream& out, std::string* erro
         }
     }
 
+    // A face's own grain override is written by face ordinal like the finish.
+    // Only overrides are stored; a face with none is absent and follows its
+    // object or the shape when loaded.
+    for (int face = 0; face < mesh.faceCount(); ++face) {
+        const Vec3 grain = document.faceGrainOverride(face);
+        if (glm::length(grain) <= kGeometryEpsilon) continue;
+        const Vec3 unit = glm::normalize(grain);
+        out << "facegrain " << face << ' ' << unit.x << ' ' << unit.y << ' ' << unit.z << "\n";
+    }
+
     // Softened edges are written as the pair of vertices they run between, not
     // as edge ids: ids are assigned as the faces are rebuilt on load. A hard
     // edge is absent, which is also how an older file reads.
@@ -303,6 +314,7 @@ bool loadDocument(Document& document, std::istream& in, std::string* error)
     std::vector<PendingCollection> pendingCollections;
     std::vector<std::pair<int, Vec3>> pendingFaceColors;
     std::vector<std::pair<int, FaceFinish>> pendingFaceFinishes;
+    std::vector<std::pair<int, Vec3>> pendingFaceGrains;
     std::vector<std::pair<int, int>> pendingSmoothEdges;
 
     std::string line;
@@ -458,6 +470,14 @@ bool loadDocument(Document& document, std::istream& in, std::string* error)
                 pendingFaceFinishes.emplace_back(ordinal, FaceFinish::Plain);
             else
                 return bad("an unknown face finish.");
+        } else if (kind == "facegrain") {
+            if (version < 15) return bad("a face grain direction in an older file.");
+            int ordinal = 0;
+            Vec3 direction;
+            if (!(stream >> ordinal) || !parsePoint(stream, &direction) || !atEnd(stream))
+                return bad("malformed face grain direction.");
+            if (ordinal < 0) return bad("a face grain direction refers to a missing face.");
+            pendingFaceGrains.emplace_back(ordinal, direction);
         } else if (kind == "smooth") {
             if (version < 11) return bad("a softened edge in an older file.");
             int from = 0;
@@ -521,6 +541,14 @@ bool loadDocument(Document& document, std::istream& in, std::string* error)
         if (entry.first >= loaded.mesh().faceCount())
             return fail("A face finish refers to a face that does not exist.");
         loaded.setFaceFinishes({entry.first}, entry.second);
+    }
+
+    for (const auto& entry : pendingFaceGrains) {
+        if (entry.first >= loaded.mesh().faceCount())
+            return fail("A face grain direction refers to a face that does not exist.");
+        // A zero direction is a no-op that clears the override; a repeated
+        // direction is also harmless, so the setter's false is not an error.
+        loaded.setFaceGrain(entry.first, entry.second);
     }
 
     // Softened edges are applied once the faces exist: the vertices are already

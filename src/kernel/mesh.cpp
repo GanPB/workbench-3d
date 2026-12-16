@@ -1968,6 +1968,21 @@ int Mesh::splitFaceByPolygon(int face, const std::vector<Vec3>& polygon)
     const int firstNewFace = faceCount();
     const int originalId = faces_[face].id;
 
+    // The split is rebuilt from every loop the face carries. When that misses
+    // an opening or a neighbour's edge, the rebuild can still look successful
+    // while leaving another face with an unpaired edge, which tears a closed
+    // solid open. Remember the mesh so a broken rebuild can be refused whole:
+    // the caller then gets -1 and the model stays exactly as it was. Faces
+    // other than the split one must never gain a free edge here; a valid
+    // sheet's own border may already be free and is not counted against it.
+    std::unordered_map<int, int> freeEdgesByFace;
+    for (const HalfEdge& edge : halfEdges_) {
+        if (edge.twin >= 0 || edge.face < 0 || edge.face >= faceCount()) continue;
+        const int id = faces_[static_cast<std::size_t>(edge.face)].id;
+        if (id != originalId) ++freeEdgesByFace[id];
+    }
+    Mesh backup = *this;
+
     std::vector<std::vector<int>> loops = allLoops();
     std::vector<std::vector<std::vector<int>>> holes;
     holes.reserve(faces_.size() + kept.size());
@@ -2070,6 +2085,77 @@ int Mesh::splitFaceByPolygon(int face, const std::vector<Vec3>& polygon)
             // The split rebuilds the mesh, so re-find the new vertex by id.
             from = vertexIndexById(vertexId(inserted));
             if (from < 0) break;
+        }
+    }
+
+    if (!validate(nullptr)) {
+        *this = std::move(backup);
+        return -1;
+    }
+    std::unordered_map<int, int> freeAfter;
+    for (const HalfEdge& edge : halfEdges_) {
+        if (edge.twin >= 0 || edge.face < 0 || edge.face >= faceCount()) continue;
+        ++freeAfter[faces_[static_cast<std::size_t>(edge.face)].id];
+    }
+    for (const auto& [id, before] : freeEdgesByFace) {
+        const auto it = freeAfter.find(id);
+        if (it != freeAfter.end() && it->second > before) {
+            *this = std::move(backup);
+            return -1;
+        }
+    }
+
+    // The cells the split kept must cover the union once, without stacking.
+    // A face with an opening that this path cannot represent can come back as
+    // its full outer boundary plus a cell drawn over it; the opening is then
+    // gone and the same patch is covered twice. Coplanar cells sharing only an
+    // edge or a corner are fine; overlapping interiors are not.
+    const int firstKeptFace = faceCount() - static_cast<int>(kept.size());
+    const auto strictInsideLoop = [](const std::vector<glm::dvec2>& loop,
+                                     const glm::dvec2& point) {
+        if (!pointInPolygon2(loop, point)) return false;
+        for (std::size_t i = 0; i < loop.size(); ++i) {
+            if (pointOnSegment2(loop[i], loop[(i + 1) % loop.size()], point, 1e-9))
+                return false;
+        }
+        return true;
+    };
+    std::vector<std::vector<glm::dvec2>> keptFlat;
+    keptFlat.reserve(kept.size());
+    for (int f = firstKeptFace; f < faceCount(); ++f) {
+        std::vector<glm::dvec2> flat;
+        for (int vertex : faceLoop(f))
+            flat.push_back(project(vertices_[static_cast<std::size_t>(vertex)].position));
+        keptFlat.push_back(std::move(flat));
+    }
+    for (std::size_t i = 0; i < keptFlat.size(); ++i) {
+        for (std::size_t j = i + 1; j < keptFlat.size(); ++j) {
+            const std::vector<glm::dvec2>& a = keptFlat[i];
+            const std::vector<glm::dvec2>& b = keptFlat[j];
+            bool overlaps = false;
+            for (const glm::dvec2& point : a)
+                if (strictInsideLoop(b, point)) overlaps = true;
+            for (const glm::dvec2& point : b)
+                if (strictInsideLoop(a, point)) overlaps = true;
+            for (std::size_t ai = 0; ai < a.size() && !overlaps; ++ai) {
+                const glm::dvec2& p0 = a[ai];
+                const glm::dvec2& p1 = a[(ai + 1) % a.size()];
+                for (std::size_t bi = 0; bi < b.size() && !overlaps; ++bi) {
+                    const glm::dvec2& q0 = b[bi];
+                    const glm::dvec2& q1 = b[(bi + 1) % b.size()];
+                    const double o1 = cross2(p1 - p0, q0 - p0);
+                    const double o2 = cross2(p1 - p0, q1 - p0);
+                    const double o3 = cross2(q1 - q0, p0 - q0);
+                    const double o4 = cross2(q1 - q0, p1 - q0);
+                    if (((o1 > 1e-12 && o2 < -1e-12) || (o1 < -1e-12 && o2 > 1e-12)) &&
+                        ((o3 > 1e-12 && o4 < -1e-12) || (o3 < -1e-12 && o4 > 1e-12)))
+                        overlaps = true;
+                }
+            }
+            if (overlaps) {
+                *this = std::move(backup);
+                return -1;
+            }
         }
     }
 

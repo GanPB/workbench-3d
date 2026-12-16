@@ -7478,6 +7478,145 @@ void addFaceReportsOnlyWhatItAdds()
     checkValid(document, "after a shape crossing a face's edge");
 }
 
+/// A refused second click keeps the first corner so the user can simply move
+/// and click again, and moving on clears the refusal sentence instead of
+/// leaving it up while the cursor goes somewhere valid.
+void rectangleRecoversFromARefusedClick()
+{
+    wb::Document document;
+    const Camera camera = testCamera();
+    wb::RectangleTool tool(document);
+    tool.activate();
+
+    const wb::InferQuery corner = queryAt(camera, document, wb::Vec3(0.0));
+    check(!tool.click(corner), "the first click places the corner");
+    check(!tool.click(corner), "a second click on the same corner adds nothing");
+    check(tool.refused(), "the same-corner click is reported as refused");
+    check(tool.hasCorner(), "the refused click keeps the first corner");
+    const wb::Prompt refused = tool.prompt(wb::Unit::Meter);
+    check(refused.alert && std::string(refused.text).find("refused") != std::string::npos,
+          "the status line explains the refusal, got: " + std::string(refused.text));
+    check(document.mesh().faceCount() == 0, "the refused click adds no face");
+
+    const wb::InferQuery opposite = queryAt(camera, document, wb::Vec3(3.0, 2.0, 0.0));
+    tool.hover(opposite);
+    check(!tool.refused(), "moving the cursor clears the refusal");
+    const wb::Prompt moved = tool.prompt(wb::Unit::Meter);
+    check(!moved.alert && std::string(moved.text).find("refused") == std::string::npos,
+          "the status line goes back to the rectangle size, got: " + std::string(moved.text));
+    check(tool.click(opposite), "the rectangle commits on the next valid click");
+    check(document.mesh().faceCount() == 1, "the recovered rectangle has one face");
+    check(near(area(document), 6.0, 1e-6), "the recovered rectangle is 3 x 2");
+    checkValid(document, "after recovering from a refused click");
+    check(document.undo() && document.mesh().faceCount() == 0,
+          "one undo removes the recovered rectangle");
+}
+
+/// A typed height that is refused leaves the corner in place so the user can
+/// fall back to a flat rectangle. The old Push/Pull refusal must not remain in
+/// the status line once the flat rectangle has committed.
+void typedBoxRefusalClearsWhenAFlatRectangleReplacesIt()
+{
+    wb::Document document;
+    const Camera camera = testCamera();
+    wb::RectangleTool tool(document);
+    tool.activate();
+    check(!tool.click(queryAt(camera, document, wb::Vec3(0.0))), "the corner is placed");
+    check(tool.hasCorner(), "the first corner is held");
+
+    // A separate slab above the ground, wide enough to sit in the footprint's
+    // path whichever way the rectangle's plane is turned.
+    check(document.addFace({wb::Vec3(-5.0, -5.0, 1.0), wb::Vec3(5.0, -5.0, 1.0),
+                            wb::Vec3(5.0, 5.0, 1.0), wb::Vec3(-5.0, 5.0, 1.0)}),
+          "the floating slab footprint is drawn");
+    check(document.extrudeFace(0, 1.0) >= 0, "the floating slab is one metre thick");
+    check(document.mesh().faceCount() == 6, "the floating slab has six faces");
+
+    const std::uint64_t revision = document.revision();
+    check(!tool.applySize(1.0, 1.0, 3.0),
+          "a box tall enough to pass through the block is refused");
+    check(tool.hasCorner(), "the refused box keeps the corner");
+    check(document.revision() == revision, "the refused box records nothing");
+    check(document.mesh().faceCount() == 6, "the refused box adds no faces");
+    const wb::Prompt refused = tool.prompt(wb::Unit::Meter);
+    check(refused.alert && std::string(refused.text).find("refused") != std::string::npos,
+          "the refused box says why: " + std::string(refused.text));
+
+    check(tool.applySize(1.0, 1.0), "a flat rectangle takes the kept corner");
+    check(!tool.hasCorner(), "the flat rectangle finishes the gesture");
+    check(document.mesh().faceCount() == 7, "the flat rectangle adds one face");
+    const wb::Prompt placed = tool.prompt(wb::Unit::Meter);
+    check(!placed.alert && std::string(placed.text).find("refused") == std::string::npos,
+          "the old box refusal is cleared, got: " + std::string(placed.text));
+    checkValid(document, "after replacing a refused box with a flat rectangle");
+    check(document.undo() && document.mesh().faceCount() == 6,
+          "one undo removes the flat rectangle and leaves the block");
+}
+
+/// A rectangle drawn on a wall beside a recess mouth touches the rim, where the
+/// wall ring and the recess side already meet. Until a seam can take a third
+/// face, the click must be refused without changing the box, and the kept
+/// corner must still be able to place a rectangle clear of the rim.
+void rectangleBesideARecessMouthIsRefusedCleanly()
+{
+    wb::Document document;
+    const Camera camera = testCamera();
+    check(document.addFace({wb::Vec3(0.0, 0.0, 0.0), wb::Vec3(2.0, 0.0, 0.0),
+                            wb::Vec3(2.0, 2.0, 0.0), wb::Vec3(0.0, 2.0, 0.0)}),
+          "the plate is built");
+    check(document.extrudeFace(0, 2.0) >= 0, "the box is built");
+    check(document.addFace({wb::Vec3(0.5, 0.0, 0.5), wb::Vec3(1.5, 0.0, 0.5),
+                            wb::Vec3(1.5, 0.0, 1.5), wb::Vec3(0.5, 0.0, 1.5)}),
+          "the recess outline is drawn on the wall");
+    int inner = -1;
+    for (int face = 0; face < document.mesh().faceCount(); ++face) {
+        if (document.mesh().faceNormal(face).y > -0.9) continue;
+        if (glm::distance(document.mesh().faceCenter(face), wb::Vec3(1.0, 0.0, 1.0)) <
+            1e-6)
+            inner = face;
+    }
+    check(inner >= 0, "the drawn face is on the wall");
+    check(document.extrudeFace(inner, -0.5) >= 0, "the recess is pushed in");
+
+    const std::size_t facesBefore = static_cast<std::size_t>(document.mesh().faceCount());
+    const double areaBefore = area(document);
+    const std::uint64_t revision = document.revision();
+    wb::RectangleTool tool(document);
+    tool.activate();
+    check(!tool.click(queryAt(camera, document, wb::Vec3(1.5, 0.0, 0.25))),
+          "the first corner is placed on the wall beside the mouth");
+    check(!tool.click(queryAt(camera, document, wb::Vec3(1.9, 0.0, 1.75))),
+          "a rectangle touching the recess rim is refused");
+    check(tool.refused(), "the recess-side refusal is reported");
+    check(tool.hasCorner(), "the refused rectangle keeps its corner");
+    const wb::Prompt refused = tool.prompt(wb::Unit::Meter);
+    check(refused.alert && std::string(refused.text).find("refused") != std::string::npos,
+          "the status line explains the refusal, got: " + std::string(refused.text));
+    check(static_cast<std::size_t>(document.mesh().faceCount()) == facesBefore,
+          "the refused rectangle adds no face");
+    check(near(area(document), areaBefore, 1e-9), "the refused rectangle changes no area");
+    check(document.revision() == revision, "the refused rectangle records no revision");
+    int freeHalfEdges = 0;
+    for (const wb::HalfEdge& edge : document.mesh().halfEdges())
+        if (edge.twin < 0) ++freeHalfEdges;
+    check(freeHalfEdges == 0, "the refused rectangle leaves the box closed, got " +
+                                  std::to_string(freeHalfEdges) + " free half-edges");
+    checkValid(document, "after a rectangle refused beside a recess mouth");
+
+    check(tool.applySize(0.4, 0.2),
+          "the kept corner still places a typed rectangle clear of the rim");
+    check(!tool.refused(), "the clear rectangle is not refused");
+    check(static_cast<std::size_t>(document.mesh().faceCount()) == facesBefore + 1,
+          "the clear rectangle splits the wall with one added face");
+    check(near(area(document), areaBefore, 1e-9), "the wall still covers the same area");
+    checkValid(document, "after the recovered rectangle beside the recess");
+    check(document.undo() &&
+              static_cast<std::size_t>(document.mesh().faceCount()) == facesBefore,
+          "one undo merges the wall back together");
+    check(near(area(document), areaBefore, 1e-9), "the undo restores the wall's area");
+    checkValid(document, "after undoing the wall split beside the recess");
+}
+
 /// Two segments eyedropped to the same length come out exactly equal. A picked
 /// endpoint that inference left free lands on a whole millimetre of the
 /// project's drawing unit, so a run of equal walls does not drift by a hair per
@@ -9147,6 +9286,60 @@ void jointsOnACtrlExtrudedFootOpenAtTheRim()
             upperNearRim, wb::JointPreset::Dado, -1.0, -1.0, true, -1.0);
 }
 
+/// A per-face grain override wins over the group's axis only on its own face,
+/// is one undo step, and is copied with the face when the selection is copied.
+void faceGrainOverrideWinsOverCollectionGrain()
+{
+    wb::Document document;
+    check(document.addFace({wb::Vec3(0.0, 0.0, 0.0), wb::Vec3(2.0, 0.0, 0.0),
+                            wb::Vec3(2.0, 1.0, 0.0), wb::Vec3(0.0, 1.0, 0.0)}),
+          "the board face is drawn");
+    check(document.extrudeFace(0, 1.0) >= 0, "the board is built");
+    const int board = document.createGroup({0, 1, 2, 3, 4, 5}, "Board");
+    check(board >= 0 && document.setGroupGrain(board, wb::Vec3(0.0, 1.0, 0.0)),
+          "the board's grain runs along Y");
+    document.clearHistory();
+
+    check(document.setFaceGrain(0, wb::Vec3(2.0, 0.0, 0.0)),
+          "face 0 takes an X override");
+    check(!document.setFaceGrain(0, wb::Vec3(2.0, 0.0, 0.0)),
+          "the same face override is refused");
+    check(document.faceGrainOverride(0).x > 0.99 &&
+              glm::length(document.faceGrainOverride(1)) < 1e-9,
+          "only face 0 carries the override");
+    check(document.grainForFace(0).y > 0.99,
+          "the group's own direction stays available for readback");
+    std::vector<wb::Vec3> axes = document.faceGrainAxes();
+    check(axes.size() == 6 && axes[0].x > 0.99 && axes[1].y > 0.99,
+          "the override reaches face 0 while face 1 keeps the group axis");
+
+    check(document.undo() && glm::length(document.faceGrainOverride(0)) < 1e-9,
+          "undo clears the face override");
+    check(document.redo() && document.faceGrainOverride(0).x > 0.99,
+          "redo puts the face override back");
+
+    check(document.copyFaces({0}, wb::Vec3(3.0, 0.0, 0.0)),
+          "the overridden face is copied");
+    const int copiedFace = document.selection().faces.empty() ? -1 : document.selection().faces.front();
+    check(copiedFace >= 0 && document.faceGrainOverride(copiedFace).x > 0.99,
+          "the copied face keeps its grain override");
+    check(document.undo() && document.faceGrainOverride(0).x > 0.99,
+          "undoing the copy leaves the original override");
+
+    check(document.setFaceGrains({0, 1}, wb::Vec3(0.0, 0.0, 1.0)),
+          "two faces take a Z override as one step");
+    axes = document.faceGrainAxes();
+    check(axes[0].z > 0.99 && axes[1].z > 0.99 && axes[2].y > 0.99,
+          "the two overridden faces follow Z and the rest follow the group");
+    check(document.setFaceGrain(0, wb::Vec3(0.0)),
+          "clearing one override is accepted");
+    axes = document.faceGrainAxes();
+    check(axes[0].y > 0.99 && axes[1].z > 0.99,
+          "the cleared face returns to the group's direction");
+    check(document.undo() && document.faceGrainOverride(0).z > 0.99,
+          "undoing the clear restores the face's override");
+}
+
 int main()
 {
     jointCutsADadoOnACtrlExtrudedFoot();
@@ -9254,6 +9447,10 @@ int main()
     rectangleFromASharedCornerStaysOnTheFace();
     rectangleStartedFromAHoveredFaceStaysOnIt();
     addFaceReportsOnlyWhatItAdds();
+    rectangleRecoversFromARefusedClick();
+    typedBoxRefusalClearsWhenAFlatRectangleReplacesIt();
+    rectangleBesideARecessMouthIsRefusedCleanly();
+    faceGrainOverrideWinsOverCollectionGrain();
     typedRectangleMakesABox();
     pushThroughAnotherSolidIsRefused();
     eyeballedLengthsLandOnWholeMillimetres();

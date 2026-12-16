@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstdint>
+#include <map>
 #include <string>
 #include <vector>
 
@@ -318,6 +319,7 @@ public:
         bool hasColor = false;
         Vec3 color{1.0};
         FaceFinish finish = FaceFinish::Plain;
+        Vec3 grain{0.0};
     };
 
     /// Copies the selected faces into an internal clipboard (not the system
@@ -400,13 +402,27 @@ public:
     bool setComponentGrain(int id, const Vec3& direction);
 
     /// The grain direction the face's group or component carries, zero when it
-    /// has none or the face is in no collection. This is what the materials card
-    /// reads back.
+    /// has none or the face is in no collection. A face override is separate;
+    /// use `faceGrainOverride` to read that. This is what the materials card
+    /// reads back for the object scope.
     Vec3 grainForFace(int face) const;
 
-    /// The grain direction every face inherits from its group or component, one
-    /// entry per face, zero where there is none. This is what the renderer hands
-    /// to `triangulate`, so a stored direction reaches the finish shader.
+    /// An optional grain direction stored on this face's stable id, overriding
+    /// its group's or component's direction. Zero means no override, so the
+    /// object's direction and then the shape still decide. `direction` is
+    /// normalised; a zero vector clears the override. Returns false for an
+    /// unknown face, a non-finite direction, or when nothing changed.
+    bool setFaceGrain(int face, const Vec3& direction);
+    /// Applies one face override to several selected faces in one undo step; a
+    /// zero direction clears each face's override.
+    bool setFaceGrains(const std::vector<int>& faces, const Vec3& direction);
+    /// The face's own override, zero when it has none.
+    Vec3 faceGrainOverride(int face) const;
+
+    /// The grain direction every face uses, one entry per face: the face's own
+    /// override when it has one, otherwise its group or component direction,
+    /// zero where neither is stored. This is what the renderer hands to
+    /// `triangulate`, so stored directions reach the finish shader.
     std::vector<Vec3> faceGrainAxes() const;
 
     int createComponent(const std::vector<int>& faces, const std::string& name);
@@ -470,7 +486,8 @@ private:
         EditGroups = 1u << 6,
         EditComponents = 1u << 7,
         EditSelection = 1u << 8,
-        EditAll = 0x1ffu,
+        EditFaceGrain = 1u << 9,
+        EditAll = 0x3ffu,
     };
 
     /// Per-command undo delta: records only the mesh changes and document fields
@@ -498,6 +515,8 @@ private:
         int nextComponentId = 1;
         bool selectionChanged = false;
         Selection selection;
+        bool faceGrainChanged = false;
+        std::map<int, Vec3> faceGrain;
     };
 
     struct ScopedEdit {
@@ -556,7 +575,7 @@ private:
     void commitEdit(UndoEntry& entry);
     void abortEdit(UndoEntry& entry);
     void cancelEdit(UndoEntry& entry);
-    void applyUndoEntry(UndoEntry& entry);
+    void applyUndoEntry(UndoEntry& entry, bool touchRevision = true);
 
     /// The drag in progress, if any: the delta since it began, what it moves,
     /// and how far it has moved so far.
@@ -646,6 +665,9 @@ private:
     std::vector<PointMarker> points_;
     std::vector<Group> groups_;
     std::vector<Component> components_;
+    /// Per-face grain overrides by stable face id. A zero direction is never
+    /// stored; absent means the face inherits its object's direction.
+    std::map<int, Vec3> faceGrains_;
     Selection selection_;
     /// Copied geometry, in world positions. Not part of the document, the undo
     /// history or the saved file: it is a place to paste from.

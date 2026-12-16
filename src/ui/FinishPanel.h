@@ -47,16 +47,26 @@ signals:
     /// The user chose which way the wood grain runs through the selected group
     /// or component. A zero vector means "follow the shape".
     void grainRequested(wb::Vec3 direction);
+    /// The user chose a grain direction stored only on the selected faces. A
+    /// zero vector clears those overrides and lets the object decide again.
+    void faceGrainRequested(wb::Vec3 direction);
 
 private:
     void applyStyle();
+    void updateGrainDirection();
     QPushButton* addSwatch(const QString& objectName, const QString& text,
                            const wb::Material& material, const QString& tooltip);
     void checkOnly(const wb::Material& material);
 
     QLabel* status_ = nullptr;
     QLabel* hint_ = nullptr;
+    QComboBox* grainScope_ = nullptr;
     QComboBox* grain_ = nullptr;
+    std::vector<int> grainFaces_;
+    std::vector<wb::Vec3> grainObject_;
+    std::vector<wb::Vec3> grainOverrides_;
+    std::vector<char> grainGroupedFaces_;
+    bool grainAnyGrouped_ = false;
     QButtonGroup* choices_ = nullptr;
     std::vector<std::pair<wb::Material, QPushButton*>> swatches_;
     wb::Material active_;

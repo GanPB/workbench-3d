@@ -2058,6 +2058,20 @@ void MainWindow::createSidePanels()
                                                     : tr("Grain direction set."),
                           2000);
     });
+    connect(finishPanel_, &FinishPanel::faceGrainRequested, this, [this](wb::Vec3 direction) {
+        // A per-face direction is stored on the selected faces' stable ids and
+        // wins over the object's direction until cleared. One undo step.
+        wb::Document& document = viewport_->document();
+        const std::vector<int>& faces = document.selection().faces;
+        if (faces.empty() || !document.setFaceGrains(faces, direction)) return;
+
+        viewport_->refreshView();
+        refreshProperties();
+        updateWindowTitle();
+        showStatusMessage(direction == wb::Vec3(0.0) ? tr("Grain follows the shape again.")
+                                                    : tr("Grain direction set."),
+                          2000);
+    });
 
     jointsPanel_ = new JointsPanel(viewport_);
     auto* jointsShadow = new QGraphicsDropShadowEffect(jointsPanel_);

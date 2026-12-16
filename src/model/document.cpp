@@ -393,6 +393,77 @@ int overlappingFaceForPolygon(const Mesh& mesh, const std::vector<Vec3>& polygon
     return -1;
 }
 
+/// True when `polygon` and `face` share interior area, as opposed to merely
+/// touching along an edge or a corner. A coplanar face that shares area with a
+/// drawn shape is the split path's job; if that split had to refuse, adding the
+/// shape as a separate welded face would stack two faces over the same patch.
+bool faceInteriorOverlapsPolygon(const Mesh& mesh, int face, const std::vector<Vec3>& polygon)
+{
+    const Vec3 normal = mesh.faceNormal(face);
+    const int start = mesh.faces()[face].halfEdge;
+    if (start < 0) return false;
+    const int originVertex = mesh.halfEdges()[start].origin;
+    if (originVertex < 0) return false;
+    const Vec3 origin = mesh.vertices()[originVertex].position;
+    for (const Vec3& point : polygon)
+        if (std::abs(glm::dot(point - origin, normal)) > 1e-7) return false;
+
+    const int axis = dominantAxis(normal);
+    const std::vector<std::vector<int>> loops = mesh.faceLoops(face);
+    if (loops.empty()) return false;
+
+    std::vector<std::vector<glm::dvec2>> flatLoops;
+    flatLoops.reserve(loops.size());
+    for (const std::vector<int>& loop : loops) {
+        std::vector<glm::dvec2> flat;
+        flat.reserve(loop.size());
+        for (int vertex : loop) flat.push_back(dropAxis(mesh.vertices()[vertex].position, axis));
+        flatLoops.push_back(std::move(flat));
+    }
+    std::vector<glm::dvec2> inner;
+    inner.reserve(polygon.size());
+    for (const Vec3& point : polygon) inner.push_back(dropAxis(point, axis));
+
+    const auto strictlyInsideFace = [&](const glm::dvec2& point) {
+        if (!insidePolygon(flatLoops.front(), point) ||
+            pointOnPolygonBoundary(flatLoops.front(), point, 1e-9))
+            return false;
+        for (std::size_t li = 1; li < flatLoops.size(); ++li) {
+            const std::vector<glm::dvec2>& hole = flatLoops[li];
+            if (insidePolygon(hole, point) || pointOnPolygonBoundary(hole, point, 1e-9))
+                return false;
+        }
+        return true;
+    };
+    for (const glm::dvec2& point : inner)
+        if (strictlyInsideFace(point)) return true;
+
+    const auto strictlyInPolygon = [&](const glm::dvec2& point) {
+        return insidePolygon(inner, point) && !pointOnPolygonBoundary(inner, point, 1e-9);
+    };
+    for (const glm::dvec2& point : flatLoops.front())
+        if (strictlyInPolygon(point)) return true;
+
+    for (std::size_t i = 0; i < inner.size(); ++i) {
+        const glm::dvec2& a = inner[i];
+        const glm::dvec2& b = inner[(i + 1) % inner.size()];
+        for (const std::vector<glm::dvec2>& loop : flatLoops) {
+            for (std::size_t j = 0; j < loop.size(); ++j) {
+                const glm::dvec2& c = loop[j];
+                const glm::dvec2& d = loop[(j + 1) % loop.size()];
+                const double o1 = cross2(b - a, c - a);
+                const double o2 = cross2(b - a, d - a);
+                const double o3 = cross2(d - c, a - c);
+                const double o4 = cross2(d - c, b - c);
+                if (((o1 > 1e-12 && o2 < -1e-12) || (o1 < -1e-12 && o2 > 1e-12)) &&
+                    ((o3 > 1e-12 && o4 < -1e-12) || (o3 < -1e-12 && o4 > 1e-12)))
+                    return true;
+            }
+        }
+    }
+    return false;
+}
+
 /// True when `polygon` is the loop `hole` itself: same corners, in the order
 /// they run round the opening (either direction, from any start).
 bool sameLoop(const Mesh& mesh, const std::vector<int>& hole,
@@ -971,6 +1042,57 @@ Vec3 Document::grainForFace(int face) const
     return glm::length(grain) > kGeometryEpsilon ? grain : find(components_);
 }
 
+bool Document::setFaceGrains(const std::vector<int>& faces, const Vec3& direction)
+{
+    const double length = glm::length(direction);
+    if (!std::isfinite(length)) return false;
+    const Vec3 wanted = length > kGeometryEpsilon ? direction / length : Vec3(0.0);
+
+    std::vector<int> ids;
+    for (int face : faces) {
+        const int id = mesh_.faceId(face);
+        if (id >= 0 && std::find(ids.begin(), ids.end(), id) == ids.end()) ids.push_back(id);
+    }
+    if (ids.empty()) return false;
+
+    const auto current = [this](int id) {
+        const auto it = faceGrains_.find(id);
+        return it == faceGrains_.end() ? Vec3(0.0) : it->second;
+    };
+    bool changed = false;
+    for (int id : ids) {
+        if (!(current(id) == wanted)) {
+            changed = true;
+            break;
+        }
+    }
+    if (!changed) return false;
+
+    ScopedEdit edit(*this, EditFaceGrain);
+    for (int id : ids) {
+        if (glm::length(wanted) <= kGeometryEpsilon)
+            faceGrains_.erase(id);
+        else
+            faceGrains_[id] = wanted;
+    }
+    edit.commit();
+    touch();
+    return true;
+}
+
+bool Document::setFaceGrain(int face, const Vec3& direction)
+{
+    return setFaceGrains({face}, direction);
+}
+
+Vec3 Document::faceGrainOverride(int face) const
+{
+    const int id = mesh_.faceId(face);
+    if (id < 0) return Vec3(0.0);
+    const auto it = faceGrains_.find(id);
+    return it == faceGrains_.end() ? Vec3(0.0) : it->second;
+}
+
 std::vector<Vec3> Document::faceGrainAxes() const
 {
     std::vector<Vec3> axes(static_cast<std::size_t>(mesh_.faceCount()), Vec3(0.0));
@@ -989,6 +1111,12 @@ std::vector<Vec3> Document::faceGrainAxes() const
     // other, so the order they are applied in cannot matter.
     apply(groups_);
     apply(components_);
+    // A direction stored on the face itself wins over its object's direction.
+    for (const auto& [id, grain] : faceGrains_) {
+        if (glm::length(grain) <= kGeometryEpsilon) continue;
+        const int face = mesh_.faceIndexById(id);
+        if (face >= 0) axes[static_cast<std::size_t>(face)] = grain;
+    }
     return axes;
 }
 
@@ -1084,6 +1212,12 @@ bool Document::addFaceInternal(const std::vector<Vec3>& polygon)
     if (split && (static_cast<std::size_t>(mesh_.faceCount()) != facesBefore ||
                   static_cast<std::size_t>(mesh_.vertexCount()) != verticesBefore))
         return true;
+
+    // The split path could not build the union (for example a shape touching a
+    // recess rim, which would need a third face on that edge). Adding the shape
+    // as its own face then would overlap the coplanar face rather than join it,
+    // so a shape that shares interior area with that face is refused instead.
+    if (untouched >= 0 && faceInteriorOverlapsPolygon(mesh_, untouched, cleaned)) return false;
 
     const int added = mesh_.addFaceWelded(cleaned);
     if (added >= 0) {
@@ -2145,10 +2279,11 @@ bool Document::copyFaces(const std::vector<int>& faces, const Vec3& delta)
 {
     if (faces.empty() || glm::length(delta) <= kWeldTolerance) return false;
 
-    ScopedEdit edit(*this, EditMesh | EditSelection);
+    ScopedEdit edit(*this, EditMesh | EditSelection | EditFaceGrain);
     Mesh copied = mesh_;
     std::vector<int> vertexMap(static_cast<std::size_t>(mesh_.vertexCount()), -1);
     std::vector<int> newFaces;
+    std::vector<std::pair<int, Vec3>> copiedGrain;
 
     for (int face : faces) {
         if (face < 0 || face >= mesh_.faceCount()) continue;
@@ -2172,12 +2307,19 @@ bool Document::copyFaces(const std::vector<int>& faces, const Vec3& delta)
         if (mesh_.hasFaceColor(face)) copied.setFaceColor(duplicateFace, mesh_.faceColor(face));
         if (mesh_.faceFinish(face) != FaceFinish::Plain)
             copied.setFaceFinish(duplicateFace, mesh_.faceFinish(face));
+        const Vec3 grain = faceGrainOverride(face);
+        if (glm::length(grain) > kGeometryEpsilon)
+            copiedGrain.emplace_back(duplicateFace, grain);
         newFaces.push_back(duplicateFace);
     }
 
     if (newFaces.empty()) return false;
     mesh_.clear();
     mesh_ = std::move(copied);
+    for (const auto& [face, grain] : copiedGrain) {
+        const int id = mesh_.faceId(face);
+        if (id >= 0) faceGrains_[id] = grain;
+    }
     selection_.faces = std::move(newFaces);
     selection_.edges.clear();
     selection_.vertices.clear();
@@ -2219,6 +2361,7 @@ int Document::copySelectionToClipboard()
         record.hasColor = mesh_.hasFaceColor(face);
         if (record.hasColor) record.color = mesh_.faceColor(face);
         record.finish = mesh_.faceFinish(face);
+        record.grain = faceGrainOverride(face);
         taken.push_back(std::move(record));
     }
 
@@ -2248,7 +2391,7 @@ bool Document::pasteClipboard(const Vec3& delta)
 {
     if (clipboard_.empty() || glm::length(delta) <= kWeldTolerance) return false;
 
-    ScopedEdit edit(*this, EditMesh | EditSelection);
+    ScopedEdit edit(*this, EditMesh | EditSelection | EditFaceGrain);
     Mesh pasted = mesh_;
     struct Placed {
         Vec3 position;
@@ -2256,6 +2399,7 @@ bool Document::pasteClipboard(const Vec3& delta)
     };
     std::vector<Placed> placed;
     std::vector<int> newFaces;
+    std::vector<std::pair<int, Vec3>> pastedGrain;
     newFaces.reserve(clipboard_.size());
 
     for (const ClipboardFace& record : clipboard_) {
@@ -2288,12 +2432,18 @@ bool Document::pasteClipboard(const Vec3& delta)
         if (face < 0) return false;
         if (record.hasColor) pasted.setFaceColor(face, record.color);
         if (record.finish != FaceFinish::Plain) pasted.setFaceFinish(face, record.finish);
+        if (glm::length(record.grain) > kGeometryEpsilon)
+            pastedGrain.emplace_back(face, record.grain);
         newFaces.push_back(face);
     }
 
     if (newFaces.empty()) return false;
     mesh_.clear();
     mesh_ = std::move(pasted);
+    for (const auto& [face, grain] : pastedGrain) {
+        const int id = mesh_.faceId(face);
+        if (id >= 0) faceGrains_[id] = grain;
+    }
     selection_.clear();
     selection_.faces = std::move(newFaces);
     edit.commit();
@@ -3218,6 +3368,7 @@ void Document::clear()
     points_.clear();
     groups_.clear();
     components_.clear();
+    faceGrains_.clear();
     selection_.clear();
     nextGroupId_ = 1;
     nextComponentId_ = 1;
@@ -3263,6 +3414,8 @@ std::size_t Document::entryBytes(const UndoEntry& entry)
     if (entry.pointsChanged) bytes += entry.points.capacity() * sizeof(PointMarker);
     if (entry.groupsChanged) bytes += entry.groups.capacity() * sizeof(Group);
     if (entry.componentsChanged) bytes += entry.components.capacity() * sizeof(Component);
+    if (entry.faceGrainChanged)
+        bytes += entry.faceGrain.size() * (sizeof(int) + sizeof(Vec3));
     return bytes;
 }
 
@@ -3310,6 +3463,10 @@ void Document::beginEdit(UndoEntry& entry, unsigned mask)
         entry.selectionChanged = true;
         entry.selection = selection_;
     }
+    if (mask & EditFaceGrain) {
+        entry.faceGrainChanged = true;
+        entry.faceGrain = faceGrains_;
+    }
 }
 
 void Document::commitEdit(UndoEntry& entry)
@@ -3343,7 +3500,9 @@ void Document::abortEdit(UndoEntry& entry)
 {
     if (entry.hasMeshDelta) mesh_.endDelta();
     if (historySuspended_) return;
-    applyUndoEntry(entry);
+    // Put the state back without touching the revision: the edit is abandoned,
+    // so nothing changed as far as the document is concerned.
+    applyUndoEntry(entry, false);
 }
 
 void Document::cancelEdit(UndoEntry& entry)
@@ -3351,7 +3510,7 @@ void Document::cancelEdit(UndoEntry& entry)
     if (entry.hasMeshDelta) mesh_.endDelta();
 }
 
-void Document::applyUndoEntry(UndoEntry& entry)
+void Document::applyUndoEntry(UndoEntry& entry, bool touchRevision)
 {
     if (entry.hasMeshDelta) mesh_.toggleDelta(entry.meshDelta);
     if (entry.looseEdgesChanged) std::swap(looseEdges_, entry.looseEdges);
@@ -3368,7 +3527,8 @@ void Document::applyUndoEntry(UndoEntry& entry)
         std::swap(nextComponentId_, entry.nextComponentId);
     }
     if (entry.selectionChanged) std::swap(selection_, entry.selection);
-    touch();
+    if (entry.faceGrainChanged) std::swap(faceGrains_, entry.faceGrain);
+    if (touchRevision) touch();
 }
 
 bool Document::undo()

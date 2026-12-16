@@ -305,7 +305,7 @@ on import/export, later.
 
 ### 7.11 The saved file carries the mesh's vertex table
 
-The `.wb` format (version 14) writes every referenced vertex once and each face lists vertex indices,
+The `.wb` format (version 15) writes every referenced vertex once and each face lists vertex indices,
 instead of writing face corners as bare coordinates. Loading therefore restores the topology the
 model actually has; nothing is welded by position. That matters because coincident-but-separate
 corners are deliberate geometry: a Ctrl push stands a volume on the face it was pulled from, and the
@@ -324,10 +324,12 @@ wood species, version 10 the pattern finishes (checker, stripes, herringbone), v
 softened edges (`smooth <a> <b>`, by file vertex pair; a hard edge is absent), version 12 the
 dotted angle guide (`guide-dotted <a> <b>`, which a file older than version 12 cannot contain), and
 version 13 the stored grain direction (`grain <x> <y> <z>` on the line after the group or component
-it belongs to, so the entry means "the object just written" and the name stays free-form), and
-version 14 the measured dimension (`dimension <ax> <ay> <az> <bx> <by> <bz> <ox> <oy> <oz>`: the two
-anchors and the vector that lifts the dimension line clear of them). A file without a line simply
-has a plain face, a hard edge, a solid guide, a shape-guessed grain or no dimension there, so every
+it belongs to, so the entry means "the object just written" and the name stays free-form), version
+14 the measured dimension (`dimension <ax> <ay> <az> <bx> <by> <bz> <ox> <oy> <oz>`: the two anchors
+and the vector that lifts the dimension line clear of them), and version 15 the per-face grain
+override (`facegrain <face> <x> <y> <z>`, written by face ordinal beside `facefinish` and winning
+over the object's stored direction on that face). A file without a line simply has a plain face, a
+hard edge, a solid guide, a shape-guessed grain, no dimension or no face override there, so every
 older version still loads.
 
 ## 8. Rendering plan
