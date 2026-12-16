@@ -768,12 +768,12 @@ Opening a malformed file leaves the current document untouched.
 
 **File -> Open also accepts SketchUp `.skp` files.** A SketchUp model opens as an unsaved Workbench
 document, converted from SketchUp's inches to metres; Save then asks for a `.wb` name and the
-original `.skp` is never overwritten. Faces, holes, flat material colours, transforms, and
-top-level groups and components come across (each component placement becomes a Workbench group or
-component containing its geometry; nested instances are flattened into it). Textures, tags,
-layers, scenes, styles, section planes, guides, texts, dimensions, loose edges that bound no face,
-hidden flags, and the linked definition behind repeated components are not imported. An imported
-component is an independent named collection, not a reusable definition yet. A malformed or
+original `.skp` is never overwritten. Faces, holes, flat material colours, transforms, top-level
+groups, and top-level component definitions come across; repeated instances of one definition
+become one Workbench component with linked placements (the first placement is the base geometry,
+later ones store their relative transform). Nested instances are still flattened into their
+top-level collection. Textures, tags, layers, scenes, styles, section planes, guides, texts,
+dimensions, loose edges that bound no face, and hidden flags are not imported. A malformed or
 unsupported `.skp` is refused with a message and leaves the open document alone.
 
 The title bar shows the file name and a `*` while the model has unsaved changes. New, Open and
@@ -796,12 +796,14 @@ such file. A save writes the new document beside the old one and replaces it onl
 file is there, so an interrupted save (a full disk, a closed lid) leaves the previous version
 intact rather than a half-written file.
 
-**File -> Export…** writes the model out for another program: binary STL (`model.stl`) or Wavefront
-OBJ (`model.obj`), every face as triangles, in metres and Z-up as the model is stored. The name's
-suffix picks the format, and a name without one takes the format selected in the dialog. Export
-carries surfaces only — drawn lines, guides and labels are not part of either format — and the
-`.wb` project remains the document. SketchUp `.skp` files can be opened (see Files above), but
-`.skp` export is not available yet.
+**File -> Export…** writes the model out for another program: binary STL (`model.stl`), Wavefront
+OBJ (`model.obj`), or a SketchUp model (`model.skp`). STL and OBJ write every face as triangles, in
+metres and Z-up as the model is stored; the name's suffix picks the format, and a name without one
+takes the format selected in the dialog. SketchUp export writes faces with holes, flat face colours
+as materials, groups, component definitions, and linked component placements, converted to inches
+so SketchUp opens it at the right size. Export carries surfaces and those object groupings only —
+drawn lines, guides, labels, dimensions, stored grain and procedural finishes are not written to
+STL, OBJ or `.skp` — and the `.wb` project remains the document.
 
 A `.wb` file opens by double-clicking it where the system is told the type belongs to Workbench 3D:
 the Linux install lays down the desktop entry and MIME definition, and the Windows installer
@@ -1072,11 +1074,11 @@ group-level transform.
   refuse rather than guess at new topology.
 - Two fillets that meet at a corner share a face there instead of blending into a rounded one. The
   second fillet goes through while its radius fits the first fillet's arc segments; a larger radius
-  is refused. When a fillet is refused, the status line says which limit it hit.
-- Export writes triangles only: drawn lines, guides and labels are not part of an STL or OBJ, and
-there is no way to import one back. SketchUp `.skp` import is available through File -> Open, with
-the scope and limits described under Files: textures, tags, scenes and linked reusable component
-definitions are not imported, and `.skp` export is not available yet.
+  is refused. When a fillet is refused, the status line says which limit it hit.- Export writes surfaces only: drawn lines, guides, labels, dimensions, stored grain and procedural
+  finishes are not part of an STL, OBJ or SketchUp `.skp` export, and STL/OBJ cannot be imported
+  back. SketchUp import/export is available through File -> Open and File -> Export, with the scope
+  and limits described under Files: textures, tags, scenes and nested component definitions are not
+  imported.
 - A shape drawn past the edge of a solid keeps its overhang as an open sheet joined along that
   edge. Pushing a face beside such a non-manifold edge (the patch on the solid or the overhang
   itself) is refused cleanly and leaves the model unchanged.

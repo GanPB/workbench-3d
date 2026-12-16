@@ -72,12 +72,12 @@ reputation builds slowly.
 
 ## 12. Component instancing — adopted, next milestone
 
-**Why.** `Component` is currently an alias for `Group` (`src/model/document.h`), and
-`docs/PROJECT_GUIDE.md` had left reusable instancing out of v1. It is nonetheless the single biggest
-productivity jump available: repeated objects, edited once. The model already keeps component
-membership separate from groups, and `.skp` import now flattens SketchUp definitions into ordinary
-components because linked definitions do not exist yet; preserving them in the importer is the
-obvious payoff.
+**Why.** Reusable instancing is the single biggest productivity jump available: repeated objects,
+edited once. The first slice landed in session 345: a component definition can carry linked
+transformed placements, rendered/exported everywhere and saved in `.wb` v16; repeated top-level
+SketchUp definitions now import as linked placements and `.skp` export writes them back. What
+remains is making those placements first-class in the viewport tools and completing the panel and
+nested-definition work.
 
 **Decision (December 2026): adopted.** Workbench 3D will support reusable component instancing.
 The first bounded step is **linked copies of groups**: one shared face set with multiple
@@ -93,8 +93,9 @@ browsers in the first pass. Full milestones after that, in order:
    with the tools (currently placements are edited through the panel/API only).
 2. Components panel/list showing definition name and instance count; create/rename/explode; list
    and remove individual placements; SketchUp's component edit through a copy.
-3. `.skp` importer keeps OpenSKP definitions and instances instead of flattening them; later
-   `.skp` export reuses the same definitions.
+3. `.skp` importer keeps OpenSKP definitions and instances instead of flattening them — **top-level
+already lands** (repeated top-level definitions become linked placements); **still open:** nested
+definitions. `.skp` export already reuses the same definitions/placements.
 4. Nested definitions only if users need them; otherwise flat linked copies are the contract.
 
 **What to expect.** This is a multi-session kernel/document change, not a casual feature: it touches
@@ -114,7 +115,6 @@ instances.
 ## Not planned
 
 Kept here so the same ground is not re-argued: textures and a material library, sun and shadows,
-follow-me, constraints and parametric history, SketchUp `.skp` export/write-back (import exists
-and is the active interop path, see `PROJECT_GUIDE.md` §7.10), a plugin API, multi-document tabs,
-cloud storage and collaboration, an organic/NURBS modeller. Each is either a second engine or a
+follow-me, constraints and parametric history, a plugin API, multi-document tabs, cloud storage and
+collaboration, an organic/NURBS modeller. Each is either a second engine or a
 distraction from the draw → extrude → assemble loop that `docs/PROJECT_GUIDE.md` §1 defines.

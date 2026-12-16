@@ -51,6 +51,7 @@
 #include <cmath>
 
 #include "io/document_io.h"
+#include "io/export_skp.h"
 #include "io/import_skp.h"
 #include "render/Viewport.h"
 #include "ui/CollectionsPanel.h"
@@ -2481,7 +2482,8 @@ bool MainWindow::saveDocumentAs()
 
 void MainWindow::exportGeometry()
 {
-    const QString filters = tr("STL, binary (*.stl);;Wavefront OBJ (*.obj)");
+    const QString filters =
+        tr("STL, binary (*.stl);;Wavefront OBJ (*.obj);;SketchUp model (*.skp)");
     QString selectedFilter;
     QString path = QFileDialog::getSaveFileName(
         this, tr("Export Model"),
@@ -2493,16 +2495,26 @@ void MainWindow::exportGeometry()
     // the STL filter still writes OBJ; the filter only answers an unnamed file.
     const QString suffix = QFileInfo(path).suffix().toLower();
     QString chosen = suffix;
-    if (chosen.isEmpty())
-        chosen = selectedFilter.contains(QStringLiteral("OBJ")) ? QStringLiteral("obj")
-                                                                : QStringLiteral("stl");
+    if (chosen.isEmpty()) {
+        if (selectedFilter.contains(QStringLiteral("OBJ")))
+            chosen = QStringLiteral("obj");
+        else if (selectedFilter.contains(QStringLiteral("SKP")))
+            chosen = QStringLiteral("skp");
+        else
+            chosen = QStringLiteral("stl");
+    }
     if (suffix.isEmpty()) path += QLatin1Char('.') + chosen;
 
-    const bool obj = chosen == QLatin1String("obj");
     std::string error;
-    if (!wb::exportDocumentFile(viewport_->document(),
-                                obj ? wb::ExportFormat::Obj : wb::ExportFormat::Stl,
-                                path.toStdString(), &error)) {
+    const bool exported = chosen == QLatin1String("skp")
+                              ? wb::exportSkpFile(viewport_->document(),
+                                                  path.toStdString(), &error)
+                              : wb::exportDocumentFile(
+                                    viewport_->document(),
+                                    chosen == QLatin1String("obj") ? wb::ExportFormat::Obj
+                                                                   : wb::ExportFormat::Stl,
+                                    path.toStdString(), &error);
+    if (!exported) {
         QMessageBox::warning(this, tr("Workbench 3D"),
                              tr("Could not export the model.\n\n%1")
                                  .arg(QString::fromStdString(error)));

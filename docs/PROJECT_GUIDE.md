@@ -33,13 +33,13 @@ push a face and the side walls follow; erase an edge and two coplanar faces heal
 | Modify | Push/Pull (extrude a planar face), Joint (preset rabbet, groove, dado, half lap, dovetail), Erase, Move/Copy, Rotate, Scale, Offset, Fillet |
 | Annotate | Tape Measure (distance, guide line, and a saved dimension), Protractor (angle between two edges), Text (screen-facing leader) |
 | Core | Inference/snapping, numeric entry (VCB), selection, undo/redo |
-| Document | Groups, named components, save/load own format, flat colours and procedural finishes |
+| Document | Groups, named components with linked placements, save/load own format, flat colours and procedural finishes, SketchUp `.skp` import/export |
 
 ### Deliberately out of scope for now
 
-Styles (sketchy edges), scenes, sun/shadows, reusable component instancing (planned, roadmap item
-12), follow-me, arrays, plugins, `.skp` export/write-back, 3D extruded text, web/cloud,
-collaboration.
+Styles (sketchy edges), scenes, sun/shadows, full nested component instancing and copy editing
+through a placement (first linked-placement slice landed, roadmap item 12), follow-me, arrays,
+plugins, 3D extruded text, web/cloud, collaboration.
 
 Most of these are not hard to *add* later if the architecture is right; the point is not to pay
 for them now.
@@ -308,7 +308,7 @@ Qt-free so it can be tested directly. Consequences:
   input must resolve to an integer millimetre, and millimetre readouts are rounded to the nearest
   whole millimetre. Explicit non-mm suffixes remain available for interoperability.
 
-### 7.10 SketchUp `.skp` import through vendored OpenSKP
+### 7.10 SketchUp `.skp` import and export through vendored OpenSKP
 
 The format is proprietary, but OpenSKP 1.10.0 (MIT, C++17) is a maintained reader/writer built by
 reverse engineering both the classic MFC and modern VFF containers, with no Trimble SDK and no
@@ -322,14 +322,21 @@ the app and the model-bearing checks. `src/kernel` still knows nothing about Ske
 `src/io/import_skp.{h,cpp}` is the Workbench boundary: it parses into a temporary `Document`
 first, then replaces the target, so a malformed `.skp` leaves the open model untouched. File >
 Open accepts `.skp` and opens it as an unsaved `.wb` document (Save asks for a Workbench name; the
-original file is never overwritten). Supported in this first version: faces with holes, local
-welding within each placement, top-level groups and components (multiple placements and nested
-instances are flattened into their top-level collection), transforms, front/back material colours
-as flat face colours, and inch-to-metre conversion. Deliberately dropped for now: textures,
-tags/layers, scenes/styles, section planes, guides, texts, dimensions, loose edges that bound no
-face, hidden flags, and reusable component definitions/linked copies. Imported components are
-ordinary Workbench groups/components, not linked definitions; preserving OpenSKP's definitions
-becomes possible when roadmap item 12 lands. `.skp` export/write-back is not exposed yet.
+original file is never overwritten). Supported: faces with holes, local welding within each
+placement, top-level groups, top-level component definitions and repeated placements (repeated
+instances of one definition become one Workbench component with linked placements, using the
+first instance as the base geometry; nested instances are still flattened into their top-level
+collection), transforms, front/back material colours as flat face colours, and inch-to-metre
+conversion. Deliberately dropped for now: textures, tags/layers, scenes/styles, section planes,
+guides, texts, dimensions, loose edges that bound no face, and hidden flags.
+
+`src/io/export_skp.{h,cpp}` is the export boundary and writes a classic SketchUp v17 file through
+OpenSKP's `SkpBuilder`: File > Export accepts `.skp` beside STL and OBJ. Faces, holes, quantised
+flat face colours as SketchUp materials, groups, component definitions and every linked placement
+(linear part plus inch translation) are written; metres become inches. Loose edges, guides, labels,
+dimensions, stored grain and procedural finishes have no mapping here and are not written. The
+export is tested by writing a model with a hole, colours, a group and a linked component placement
+and reading it back through `loadSkpFile`.
 
 **Rollout and fallback.** This is a larger integration than a normal feature, so it stays on
 `dev` and the current GitHub release remains the stable fallback until real SketchUp files have
@@ -345,15 +352,19 @@ sweep covers classic v3–2020 and modern VFF 2021+ files, nested components and
 models; 130/131 match exactly and all validate. The one mismatch is two faces skipped out of
 127,444 in `coedge_orientation_regression.skp`; the fixture `vff_doubling_chain.skp` expands to
 4,194,304 faces and is refused cleanly by the one-million-face flattening ceiling rather than
-hanging. Importer construction writes vertices, faces and colours straight into the temporary
-mesh (history is suspended) so models in the 40k-face range import in under a second; never go
-back to per-face `Document::setFaceColors`/`addFaceFromVertices` calls there, whose reverse-id
-lookups are linear scans.
+hanging. That sweep predates top-level linked definitions: a fixture with two root instances of
+one definition now imports one mesh face set plus one linked placement, so a future sweep should
+compare the expanded `renderDocument` face count (or mesh faces + placements) against OpenSKP's
+flattened count rather than raw mesh faces. Importer construction writes vertices, faces and
+colours straight into the temporary mesh (history is suspended) so models in the 40k-face range
+import in under a second; never go back to per-face `Document::setFaceColors`/
+`addFaceFromVertices` calls there, whose reverse-id lookups are linear scans.
 
-**Next steps.** 1) test against exports from current SketchUp (2021+ and classic) beyond the
-written fixture; 2) decide whether `.skp` export joins File > Export; 3) preserve definitions and
-instances in the importer once component instancing exists. The imported model remains a normal
-`.wb` file, so the project format stays the single source of truth.
+**Next steps.** 1) test against real exports from current SketchUp (2021+ and classic) beyond the
+written fixtures; 2) preserve nested definitions instead of flattening them; 3) decide whether
+extra Workbench data (grain, finishes, guides, labels) should map to SketchUp entities on export.
+The imported model remains a normal `.wb` file, so the project format stays the single source of
+truth.
 
 ### 7.11 The saved file carries the mesh's vertex table
 
@@ -452,8 +463,9 @@ Identity and grouping:
   keep their definition face index so highlighting matches all placements. Editing the definition
   (including component edit mode) therefore updates every copy without any synchronisation code.
   First slice still to grow: picking/selecting a copy in the viewport, moving a placement with the
-  Move/Rotate/Scale tools, and preserving SketchUp definitions instead of flattening them.
-  Imported `.skp` groups and components still use the flat definition form.
+  Move/Rotate/Scale tools, listing/removing individual placements, and nested SketchUp definitions.
+  Top-level repeated SketchUp definitions now import as linked placements and `.skp` export
+  writes them back as SketchUp definitions/instances.
 - Undo as command deltas is **not** what was built: `Document` keeps whole-model snapshots,
   recorded after each successful mutation, bounded by step count (100) and by heap bytes (256 MB).
   Deltas would need an inverse per operation (including splits and merges); snapshots need none,

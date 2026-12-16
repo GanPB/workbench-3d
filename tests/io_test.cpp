@@ -12,6 +12,7 @@
 
 #include "io/document_io.h"
 #include "io/export_mesh.h"
+#include "io/export_skp.h"
 #include "io/import_skp.h"
 #include "kernel/triangulate.h"
 #include <openskp/create.hpp>
@@ -784,6 +785,9 @@ void sketchUpImport()
         openskp::InstanceOptions placement;
         placement.translation = {50, 0, 0};
         builder->add_instance(post, placement);
+        openskp::InstanceOptions secondPlacement;
+        secondPlacement.translation = {80, 0, 0};
+        builder->add_instance(post, secondPlacement);
 
         openskp::FaceOptions faceOptions;
         faceOptions.material = red;
@@ -806,6 +810,15 @@ void sketchUpImport()
         check(loaded.components().front().name == "Post", "the component keeps its name");
         check(loaded.componentFaces(loaded.components().front().id).size() == 1,
               "the component owns its placed face");
+        check(loaded.componentInstanceCount(loaded.components().front().id) == 2,
+              "two SketchUp placements of one definition become linked placements");
+    }
+    check(loaded.componentInstances().size() == 1,
+          "the repeated SketchUp placement is imported as one linked placement");
+    if (!loaded.componentInstances().empty()) {
+        const auto& matrix = loaded.componentInstances().front().transform.matrix;
+        check(near(matrix[3], 0.762),
+              "the linked placement is relative to the first placement (30 in = 0.762 m)");
     }
 
     bool foundPostCorner = false;
@@ -850,6 +863,86 @@ void sketchUpImport()
 
     std::filesystem::remove(path, ignored);
     std::filesystem::remove(badPath, ignored);
+}
+
+/// Exporting to SketchUp and reading it back keeps holes, colours, groups,
+/// component definitions and linked placements in the right places.
+void sketchUpExportRoundTrips()
+{
+    const std::filesystem::path path =
+        std::filesystem::temp_directory_path() / "workbench_skp_export_test.skp";
+    std::error_code ignored;
+    std::filesystem::remove(path, ignored);
+
+    wb::Document original;
+    check(original.addFaceWithHoles(
+              {wb::Vec3(0.0, 0.0, 0.0), wb::Vec3(4.0, 0.0, 0.0),
+               wb::Vec3(4.0, 4.0, 0.0), wb::Vec3(0.0, 4.0, 0.0)},
+              {{wb::Vec3(1.0, 1.0, 0.0), wb::Vec3(2.0, 1.0, 0.0),
+                wb::Vec3(2.0, 2.0, 0.0), wb::Vec3(1.0, 2.0, 0.0)}}),
+          "the wall with a hole is built");
+    check(original.addFace({wb::Vec3(0.0, 6.0, 0.0), wb::Vec3(2.0, 6.0, 0.0),
+                            wb::Vec3(2.0, 7.0, 0.0), wb::Vec3(0.0, 7.0, 0.0)}),
+          "the group face is built");
+    check(original.addFace({wb::Vec3(6.0, 0.0, 0.0), wb::Vec3(8.0, 0.0, 0.0),
+                            wb::Vec3(8.0, 1.0, 0.0), wb::Vec3(6.0, 1.0, 0.0)}),
+          "the component face is built");
+    check(original.setFaceColors({0}, wb::Vec3(1.0, 0.0, 0.0)), "the wall is red");
+    check(original.setFaceColors({2}, wb::Vec3(0.0, 0.0, 1.0)), "the panel is blue");
+    check(original.createGroup({1}, "Walls") > 0, "the wall piece is a group");
+    const int panel = original.createComponent({2}, "Panel");
+    check(panel > 0, "the panel is a component");
+    check(original.addComponentInstance(panel, wb::Vec3(0.0, 3.0, 0.0)) > 0,
+          "the panel has a linked placement");
+
+    std::string error;
+    check(wb::exportSkpFile(original, path.string(), &error),
+          "exporting to SketchUp succeeds: " + error);
+
+    wb::Document loaded;
+    check(wb::loadSkpFile(loaded, path.string(), &error),
+          "the exported SketchUp file loads back: " + error);
+    check(loaded.mesh().faceCount() == 3,
+          "the exported faces come back once each, got " +
+              std::to_string(loaded.mesh().faceCount()));
+    check(loaded.groups().size() == 1 && loaded.groups().front().name == "Walls",
+          "the group comes back with its name");
+    check(loaded.components().size() == 1 && loaded.components().front().name == "Panel",
+          "the component definition comes back with its name");
+    check(loaded.componentInstances().size() == 1,
+          "the linked placement comes back as a placement");
+    if (!loaded.componentInstances().empty() && !loaded.components().empty()) {
+        check(loaded.componentInstances().front().componentId == loaded.components().front().id,
+              "the placement belongs to the rebuilt component");
+        check(loaded.componentInstanceCount(loaded.components().front().id) == 2,
+              "the component counts its base and its linked placement");
+        const auto& matrix = loaded.componentInstances().front().transform.matrix;
+        check(near(matrix[7], 3.0),
+              "the linked placement keeps its 3 m offset, got " + std::to_string(matrix[7]));
+    }
+    bool hasHole = false;
+    for (int face = 0; face < loaded.mesh().faceCount(); ++face)
+        if (loaded.mesh().faceHasHoles(face)) hasHole = true;
+    check(hasHole, "the hole survives the SketchUp round trip");
+    bool red = false;
+    bool blue = false;
+    for (int face = 0; face < loaded.mesh().faceCount(); ++face) {
+        if (!loaded.mesh().hasFaceColor(face)) continue;
+        const wb::Vec3 color = loaded.mesh().faceColor(face);
+        if (near(color.x, 1.0) && near(color.y, 0.0) && near(color.z, 0.0)) red = true;
+        if (near(color.x, 0.0) && near(color.y, 0.0) && near(color.z, 1.0)) blue = true;
+    }
+    check(red && blue, "the flat face colours survive the SketchUp round trip");
+    std::string validation;
+    check(loaded.mesh().validate(&validation),
+          "the round-tripped mesh validates: " + validation);
+
+    wb::Document empty;
+    std::string emptyError;
+    check(!wb::exportSkpFile(empty, path.string(), &emptyError) && !emptyError.empty(),
+          "exporting an empty document is refused with a message");
+
+    std::filesystem::remove(path, ignored);
 }
 
 void overhangRoundTrips()
@@ -916,6 +1009,7 @@ int main()
     softenedEdgeRoundTrips();
     overhangRoundTrips();
     sketchUpImport();
+    sketchUpExportRoundTrips();
 
     if (g_failures == 0) {
         std::printf("io_test: all checks passed\n");

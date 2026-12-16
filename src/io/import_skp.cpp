@@ -72,6 +72,46 @@ Transform compose(const Transform& parent, const Transform& child)
     return out;
 }
 
+Transform inverse(const Transform& transform)
+{
+    const auto& m = transform.m;
+    const double determinant =
+        m[0] * (m[4] * m[8] - m[5] * m[7]) - m[1] * (m[3] * m[8] - m[5] * m[6]) +
+        m[2] * (m[3] * m[7] - m[4] * m[6]);
+    if (std::abs(determinant) <= kGeometryEpsilon) return Transform::identity();
+
+    Transform out;
+    const double inverseDet = 1.0 / determinant;
+    out.m[0] = (m[4] * m[8] - m[5] * m[7]) * inverseDet;
+    out.m[1] = (m[2] * m[7] - m[1] * m[8]) * inverseDet;
+    out.m[2] = (m[1] * m[5] - m[2] * m[4]) * inverseDet;
+    out.m[3] = (m[5] * m[6] - m[3] * m[8]) * inverseDet;
+    out.m[4] = (m[0] * m[8] - m[2] * m[6]) * inverseDet;
+    out.m[5] = (m[2] * m[3] - m[0] * m[5]) * inverseDet;
+    out.m[6] = (m[3] * m[7] - m[4] * m[6]) * inverseDet;
+    out.m[7] = (m[1] * m[6] - m[0] * m[7]) * inverseDet;
+    out.m[8] = (m[0] * m[4] - m[1] * m[3]) * inverseDet;
+    for (int row = 0; row < 3; ++row) {
+        out.m[9 + row] = -(out.m[row * 3] * m[9] + out.m[row * 3 + 1] * m[10] +
+                           out.m[row * 3 + 2] * m[11]);
+    }
+    return out;
+}
+
+/// Converts an OpenSKP-space affine (linear part + inch translation) into the
+/// Workbench placement form, whose translation is in metres.
+InstanceTransform toInstanceTransform(const Transform& transform)
+{
+    InstanceTransform out;
+    out.matrix = {transform.m[0], transform.m[1], transform.m[2],
+                  transform.m[9] * kInchesToMetres,
+                  transform.m[3], transform.m[4], transform.m[5],
+                  transform.m[10] * kInchesToMetres,
+                  transform.m[6], transform.m[7], transform.m[8],
+                  transform.m[11] * kInchesToMetres};
+    return out;
+}
+
 std::filesystem::path fromUtf8(const std::string& text)
 {
     return std::filesystem::path(
@@ -268,6 +308,12 @@ bool loadSkpFile(Document& document, const std::string& path, std::string* error
         importer.appendDefinition(model.root(), Transform::identity(), rootFaces,
                                   /*includeInstances=*/false);
 
+        struct PlacedDefinition {
+            int componentId = -1;
+            Transform base;
+        };
+        std::map<openskp::EntityId, PlacedDefinition> linkedDefinitions;
+
         for (const openskp::Instance& instance : model.root().instances) {
             if (!instance.ref_idx) continue;
             const auto definitionIt = model.definitions.find(*instance.ref_idx);
@@ -275,20 +321,37 @@ bool loadSkpFile(Document& document, const std::string& path, std::string* error
             const openskp::Definition& definition = definitionIt->second;
             if (importer.activeDefinitions.count(*instance.ref_idx)) continue;
 
+            const Transform world = Transform::fromOpenSkp(instance.matrix);
+            const bool isGroup = definition.is_group || instance.is_group;
+            if (!isGroup) {
+                const auto seen = linkedDefinitions.find(*instance.ref_idx);
+                if (seen != linkedDefinitions.end()) {
+                    // A repeated top-level component definition becomes a linked
+                    // placement: the first instance is the base geometry in the
+                    // mesh, so later placements store the transform relative to it.
+                    const Transform relative = compose(inverse(seen->second.base), world);
+                    imported.addComponentInstance(seen->second.componentId,
+                                                  toInstanceTransform(relative));
+                    continue;
+                }
+            }
+
             std::vector<int> faces;
             importer.activeDefinitions.insert(*instance.ref_idx);
-            importer.appendDefinition(
-                definition, Transform::fromOpenSkp(instance.matrix), faces);
+            importer.appendDefinition(definition, world, faces);
             importer.activeDefinitions.erase(*instance.ref_idx);
             if (faces.empty()) continue;
 
             std::string name = instance.name;
             if (name.empty()) name = definition.name;
-            const bool isGroup = definition.is_group || instance.is_group;
-            if (isGroup)
+            if (isGroup) {
                 imported.createGroup(faces, name);
-            else
-                imported.createComponent(faces, name);
+            } else {
+                const int component = imported.createComponent(faces, name);
+                if (component >= 0)
+                    linkedDefinitions.emplace(*instance.ref_idx,
+                                              PlacedDefinition{component, world});
+            }
         }
 
         imported.setHistorySuspended(false);

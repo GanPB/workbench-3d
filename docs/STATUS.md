@@ -2,6 +2,51 @@
 
 Living handoff file. **Update this at the end of every work session.**
 
+## Session 346 — SketchUp `.skp` export and linked-definition import
+
+**Asked.** Add `.skp` export with round-trip tests, after the instancing baseline made linked
+definitions representable.
+
+**What changed.**
+
+- **Exporter (`src/io/export_skp.{h,cpp}`).** Uses OpenSKP's `SkpBuilder` to write a classic
+  SketchUp v17 file. Faces (including holes), quantised flat face colours as SketchUp materials,
+  groups, top-level component definitions and every linked placement are written in inches
+  (metres × 1/0.0254), with the definition's own mesh faces as the base identity instance. Each
+  placement's row-major 3x3 linear part and inch translation map directly to OpenSKP's
+  `matrix3x3`/`translation`. Empty models and writer failures return a clear error. Loose edges,
+  guides, labels, dimensions, grain and procedural finishes are not exported.
+- **UI (`src/ui/MainWindow.cpp`, `src/ui/SpanishText.cpp`).** File > Export now accepts
+  `SketchUp model (*.skp)` beside STL and OBJ; the suffix or selected filter chooses the writer.
+  Spanish filter translation added.
+- **Importer (`src/io/import_skp.{h,cpp}`).** Repeated top-level instances of the same non-group
+  definition now become one Workbench component with linked placements instead of independent flat
+  components. The first instance builds the definition's mesh geometry at its world transform;
+  later instances store `inverse(first) * instance` as an `InstanceTransform` (with translation
+  converted to metres). Added affine inverse helper and converted OpenSKP's row-major 3x3 + inch
+  translation layout into `InstanceTransform`. Nested instances are still flattened; groups stay
+  independent per placement.
+- **Tests (`tests/io_test.cpp`).** `sketchUpImport` now places the same Post definition twice and
+  verifies one component owns its face, one linked placement exists, and its relative offset is
+  30 in = 0.762 m. New `sketchUpExportRoundTrips` builds a model with a hole, red/blue face
+  colours, a group and a linked component placement, exports it, imports it back, and checks face
+  count, names, hole, colours, linked placement count/offset and mesh validation; also checks an
+  empty export is refused with a message.
+- **Docs.** `PROJECT_GUIDE.md` scope/§7.10/§10, `USER_GUIDE.md` Files and export limits,
+  `ROADMAP.md` item 12 and Not planned, this handoff.
+
+**Verified.** Debug build succeeded (CMake reconfigured for the new source files); full `ctest`
+passes 9/11 (`io_test`, `language_test`, `tools_test`, `kernel_test`, `camera_test`,
+`render_smoke`, `units_test`, `perf_test`, `ui_test`). `screenshot_check` and
+`screenshot_check_2x` fail only on the existing local `joint-labels` font-golden drift (no
+Liberation Sans installed). `git diff --check` clean.
+
+**Notes / next.** The import fixture sweep documented in session 344 compared raw mesh face
+counts; with top-level linked definitions a repeated root instance now shares one mesh face set,
+so that probe's criterion needs to compare expanded `renderDocument` face count. Real SketchUp
+files still need a manual smoke test on the target platforms, especially v17 export opening in
+SketchUp 2017–2026.
+
 ## Session 345 — first component-instancing slice: linked placements
 
 **Asked.** Start component instancing as promised in roadmap item 12, committing after each item.
