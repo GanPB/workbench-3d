@@ -526,10 +526,10 @@ public:
     /// swaps the grip on the model: a move drags the real geometry, a copy
     /// leaves it behind and shows a ghost where the duplicate will land.
     void setCopyModifier(bool on);
-    /// True while the gesture would leave a copy behind. Only faces can be
-    /// copied, so Alt on an edge or vertex selection is an ordinary move rather
-    /// than a gesture that would silently do nothing.
-    bool copying() const { return copyModifier_ && !faces_.empty(); }
+    /// True while the gesture would leave a copy behind. Faces and linked
+    /// placements can be copied, so Alt on an edge or vertex selection is an
+    /// ordinary move rather than a gesture that would silently do nothing.
+    bool copying() const { return copyModifier_ && (!faces_.empty() || !instanceIds_.empty()); }
     /// The point the selection would land on, following the cursor in plan
     /// and in height.
     const SnapHit& snap() const { return snap_; }

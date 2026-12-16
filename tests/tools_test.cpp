@@ -1816,8 +1816,9 @@ void altCopiesWhileMoving()
     check(document.undo(), "a copying move is one undo step");
     check(document.mesh().faceCount() == 1, "undo takes the copy away");
 
-    // Only a face can be copied. Alt over an edge selection is an ordinary move,
-    // and the prompt says so rather than promising a copy that cannot happen.
+    // Only faces and placements can be copied. Alt over an edge selection is an
+    // ordinary move, and the prompt says so rather than promising a copy that
+    // cannot happen.
     int edge = -1;
     for (int h = 0; h < document.mesh().halfEdgeCount(); ++h) {
         if (document.mesh().halfEdges()[static_cast<std::size_t>(h)].next >= 0) {
@@ -4220,6 +4221,167 @@ void placementsCanBeRenamedAndExploded()
     check(holed.mesh().faceCount() == 2 && holed.mesh().faceHasHoles(1),
           "the exploded face keeps its opening");
     checkValid(holed, "after exploding a holed placement");
+}
+
+/// A linked placement can be duplicated by Alt during a move, by the document's
+/// copy call, or through the clipboard; every copy shares the definition, keeps
+/// the placement name and is one undo step.
+void placementsCanBeCopied()
+{
+    wb::Document document;
+    document.addFace({wb::Vec3(0.0, 0.0, 0.0), wb::Vec3(2.0, 0.0, 0.0),
+                      wb::Vec3(2.0, 1.0, 0.0), wb::Vec3(0.0, 1.0, 0.0)});
+    const int component = document.createComponent({0}, "Panel");
+    wb::InstanceTransform rotated;
+    rotated.matrix = {0.0, -1.0, 0.0, 3.0,
+                      1.0, 0.0, 0.0, 0.0,
+                      0.0, 0.0, 1.0, 0.0};
+    const int copy = document.addComponentInstance(component, rotated);
+    check(copy > 0, "the rotated placement exists");
+    check(document.renameComponentInstance(copy, "Right panel"),
+          "the placement has a custom name");
+    document.clearHistory();
+
+    check(!document.copyComponentInstances({}, wb::Vec3(1.0, 0.0, 0.0)),
+          "copying no placement is refused");
+    check(!document.copyComponentInstances({copy}, wb::Vec3(0.0)),
+          "copying a placement in place is refused");
+    check(document.copyComponentInstances({copy, copy}, wb::Vec3(0.0, 2.0, 0.0)),
+          "a placement can be copied by a world delta");
+    check(document.componentInstances().size() == 2,
+          "the repeated source id adds only one copy");
+    check(document.selection().instances.size() == 1 &&
+              document.selection().instances.front() != copy,
+          "the new placement becomes the selection");
+    const int second = document.selection().instances.front();
+    const wb::ComponentInstance* source = document.componentInstance(copy);
+    const wb::ComponentInstance* copied = document.componentInstance(second);
+    check(source != nullptr && copied != nullptr, "both placements are present");
+    if (source && copied) {
+        check(copied->componentId == component, "the copy shares the definition");
+        check(copied->name == "Right panel", "the copy keeps the placement name");
+        check(near(copied->transform.matrix[3], 3.0) && near(copied->transform.matrix[7], 2.0) &&
+                  near(copied->transform.matrix[0], 0.0) && near(copied->transform.matrix[1], -1.0),
+              "the copy is translated in world space with its rotation unchanged");
+        check(near(source->transform.matrix[3], 3.0) && near(source->transform.matrix[7], 0.0),
+              "the source placement stays where it was");
+    }
+    check(document.mesh().faceCount() == 1, "copying a placement adds no loose geometry");
+    check(document.components().size() == 1 && document.componentFaces(component).size() == 1,
+          "copying a placement leaves the definition untouched");
+    check(document.undo() && document.componentInstances().size() == 1,
+          "copying a placement is one undo step");
+    check(document.redo() && document.componentInstances().size() == 2,
+          "redo brings the copied placement back");
+
+    // Alt during a Move on a placement duplicates it at the drag's target.
+    wb::Document moving;
+    Camera camera = testCamera();
+    moving.addFace({wb::Vec3(0.0, 0.0, 0.0), wb::Vec3(2.0, 0.0, 0.0),
+                    wb::Vec3(2.0, 1.0, 0.0), wb::Vec3(0.0, 1.0, 0.0)});
+    const int plate = moving.createComponent({0}, "Plate");
+    const int placed = moving.addComponentInstance(plate, wb::Vec3(3.0, 0.0, 0.0));
+    check(moving.renameComponentInstance(placed, "Plate copy"), "the plate placement is named");
+    moving.clearHistory();
+
+    wb::SelectTool select(moving);
+    select.activate();
+    const wb::InferQuery selectQuery = queryAt(camera, moving, wb::Vec3(4.0, 0.5, 0.0));
+    select.hover(selectQuery);
+    check(select.click(selectQuery, false), "the placement is selected before copying");
+    const std::string placementPrompt = select.prompt().text;
+    check(placementPrompt.find("Alt to copy") != std::string::npos,
+          "a placement selection mentions the Alt copy, got " + placementPrompt);
+
+    wb::MoveTool move(moving);
+    move.activate();
+    move.setSelection({}, {}, {}, {}, {}, {placed});
+    check(!move.click(queryAt(camera, moving, wb::Vec3(4.0, 0.5, 0.0))),
+          "the placement copy first click sets its base");
+    move.setCopyModifier(true);
+    check(move.copying(), "Alt turns a placement move into a copy");
+    check(move.click(queryAt(camera, moving, wb::Vec3(6.0, 0.5, 0.0))),
+          "the second click places the copied placement");
+    check(moving.componentInstances().size() == 2,
+          "the source placement stays and a copy is added");
+    check(moving.selection().instances.size() == 1 &&
+              moving.selection().instances.front() != placed,
+          "the copied placement becomes the selection");
+    if (moving.selection().instances.size() == 1) {
+        const int placedCopy = moving.selection().instances.front();
+        check(near(moving.componentInstance(placed)->transform.matrix[3], 3.0, 1e-4) &&
+                  near(moving.componentInstance(placedCopy)->transform.matrix[3], 5.0, 1e-4),
+              "the source stays at 3 m and the copy lands at 5 m");
+        check(moving.componentInstance(placedCopy)->componentId == plate &&
+                  moving.componentInstance(placedCopy)->name == "Plate copy",
+              "the copied placement shares the definition and keeps its name");
+    }
+    check(moving.mesh().faceCount() == 1 && moving.components().size() == 1,
+          "copying a placement leaves the definition and mesh untouched");
+    check(moving.undo() && moving.componentInstances().size() == 1,
+          "a copying placement move is one undo step");
+    check(moving.redo() && moving.componentInstances().size() == 2,
+          "redo brings the copied placement back");
+    checkValid(moving, "after a copying placement move");
+
+    // Clipboard copy/paste works on placements alone and beside loose faces.
+    wb::Document clip;
+    clip.addFace({wb::Vec3(0.0, 0.0, 0.0), wb::Vec3(2.0, 0.0, 0.0),
+                  wb::Vec3(2.0, 2.0, 0.0), wb::Vec3(0.0, 2.0, 0.0)});
+    const int panel = clip.createComponent({0}, "Panel");
+    const int placedPanel = clip.addComponentInstance(panel, wb::Vec3(3.0, 0.0, 0.0));
+    check(clip.renameComponentInstance(placedPanel, "Side panel"),
+          "the clipboard source placement is named");
+    clip.clearHistory();
+
+    clip.selection().clear();
+    clip.selection().instances = {placedPanel};
+    check(clip.copySelectionToClipboard() == 1, "copy takes the selected placement");
+    check(clip.clipboardFaceCount() == 0 && clip.clipboardInstanceCount() == 1,
+          "the clipboard holds the placement and no loose faces");
+    wb::Vec3 low(0.0), high(0.0);
+    check(clip.clipboardBounds(low, high), "the placement clipboard reports bounds");
+    check(near(low.x, 3.0) && near(high.x, 5.0) && near(low.y, 0.0) && near(high.y, 2.0),
+          "the clipboard bounds cover the placement's transformed faces");
+    check(!clip.pasteClipboard(wb::Vec3(0.0)), "pasting a placement in place is refused");
+    check(clip.pasteClipboard(wb::Vec3(0.0, 3.0, 0.0)), "the placement pastes beside it");
+    check(clip.componentInstances().size() == 2, "paste adds one placement");
+    check(clip.selection().instances.size() == 1 && clip.selection().faces.empty(),
+          "the pasted placement is selected without selecting loose faces");
+    if (clip.selection().instances.size() == 1) {
+        const int pastedPanel = clip.selection().instances.front();
+        check(pastedPanel != placedPanel, "the paste is a new placement");
+        check(clip.componentInstance(pastedPanel)->componentId == panel &&
+                  clip.componentInstance(pastedPanel)->name == "Side panel" &&
+                  near(clip.componentInstance(pastedPanel)->transform.matrix[7], 3.0),
+              "the pasted placement shares the definition, keeps its name and is offset");
+    }
+    check(clip.mesh().faceCount() == 1, "pasting a placement adds no loose geometry");
+    check(clip.undo() && clip.componentInstances().size() == 1,
+          "pasting a placement is one undo step");
+    check(clip.redo() && clip.componentInstances().size() == 2,
+          "redo brings the pasted placement back");
+
+    clip.selection().clear();
+    clip.selection().faces = {0};
+    clip.selection().instances = {placedPanel};
+    check(clip.copySelectionToClipboard() == 2, "copy takes a face and a placement together");
+    check(clip.pasteClipboard(wb::Vec3(0.0, -4.0, 0.0)),
+          "a mixed clipboard pastes both parts");
+    check(clip.mesh().faceCount() == 2 && clip.componentInstances().size() == 3,
+          "the paste adds the loose face and the placement");
+    check(clip.selection().faces.size() == 1 && clip.selection().instances.size() == 1,
+          "both pasted parts are selected");
+    check(clip.undo() && clip.mesh().faceCount() == 1 && clip.componentInstances().size() == 2,
+          "a mixed paste undoes as one step");
+
+    clip.selection().clear();
+    clip.selection().instances = {placedPanel};
+    check(clip.copySelectionToClipboard() == 1, "a placement is copied before its definition goes");
+    check(clip.removeComponent(panel), "the component definition is removed");
+    check(clip.componentInstances().empty(), "removing the definition drops its placements");
+    check(!clip.pasteClipboard(wb::Vec3(0.0, 1.0, 0.0)),
+          "pasting a placement whose definition is gone is refused");
 }
 
 /// Geometry drawn while a component is open joins that component, so leaving the
@@ -9990,6 +10152,7 @@ int main()
     linkedPlacementsPickAndTransform();
     linkedPlacementHandlesAndEraser();
     placementsCanBeRenamedAndExploded();
+    placementsCanBeCopied();
     lineSpansSeamsToTheFarEdge();
     redrawingADeletedEdgeRestoresBothFaces();
     lineAcrossAStackedSeamReachesTheTopEdge();

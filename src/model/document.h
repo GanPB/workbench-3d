@@ -355,6 +355,11 @@ public:
     /// independent topology and become the new selection.
     bool copyFaces(const std::vector<int>& faces, const Vec3& delta);
 
+    /// Copies the named linked placements by `delta`, as one undo step. Each
+    /// copy refers to the same component definition and keeps the source's
+    /// optional placement name; the copies become the selection.
+    bool copyComponentInstances(const std::vector<int>& instanceIds, const Vec3& delta);
+
     /// One face held on the clipboard: its boundary loops as world positions,
     /// plus the colour and finish a pasted copy should keep. Positions rather
     /// than vertex indices, so a copy survives edits and undo between the copy
@@ -368,19 +373,33 @@ public:
         Vec3 grain{0.0};
     };
 
-    /// Copies the selected faces into an internal clipboard (not the system
-    /// clipboard) and returns how many it took. Not an undo step: nothing in
-    /// the model changes.
+    /// One linked placement held on the clipboard. It names the shared
+    /// definition by id, because the definition stays in the document; the
+    /// transform and optional placement name are copied as they stood.
+    struct ClipboardInstance {
+        int componentId = -1;
+        InstanceTransform transform;
+        std::string name;
+    };
+
+    /// Copies the selected faces and linked placements into an internal
+    /// clipboard (not the system clipboard) and returns how many it took. Not
+    /// an undo step: nothing in the model changes.
     int copySelectionToClipboard();
-    bool clipboardEmpty() const { return clipboard_.empty(); }
+    bool clipboardEmpty() const { return clipboard_.empty() && clipboardInstances_.empty(); }
     int clipboardFaceCount() const { return static_cast<int>(clipboard_.size()); }
+    int clipboardInstanceCount() const
+    {
+        return static_cast<int>(clipboardInstances_.size());
+    }
     /// The clipboard's bounds in world space, so a paste can be placed beside
     /// the original. False when it is empty.
     bool clipboardBounds(Vec3& low, Vec3& high) const;
     /// Pastes the clipboard offset by `delta` as one undo step; the copies
     /// become the selection. Refuses an empty clipboard, and an offset no
     /// larger than the weld tolerance, which would paste a copy on top of the
-    /// geometry it came from.
+    /// geometry it came from. A placement whose component was removed before
+    /// the paste is skipped.
     bool pasteClipboard(const Vec3& delta);
 
     /// Tape Measure and Protractor: a guide line. Guides are reference geometry
@@ -758,9 +777,11 @@ private:
     /// stored; absent means the face inherits its object's direction.
     std::map<int, Vec3> faceGrains_;
     Selection selection_;
-    /// Copied geometry, in world positions. Not part of the document, the undo
-    /// history or the saved file: it is a place to paste from.
+    /// Copied geometry, in world positions, and copied placements. Not part of
+    /// the document, the undo history or the saved file: it is a place to paste
+    /// from.
     std::vector<ClipboardFace> clipboard_;
+    std::vector<ClipboardInstance> clipboardInstances_;
     int nextGroupId_ = 1;
     int nextComponentId_ = 1;
     int nextInstanceId_ = 1;

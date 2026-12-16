@@ -469,11 +469,15 @@ Identity and grouping:
   `Selection::instances` holds stable placement ids (the selection and delete paths treat them
   separately from faces), the viewport/screen pick compares the placement's transformed faces
   with the base face depth, and Move/Rotate/Scale transform only the selected placements through
-  `Document::beginMove`/`transformComponentInstances` (one undo step each). Scale's axis handles
-  are boxed from the transformed definition boundary (instances have no moving mesh vertices), and
-  the eraser treats a placement as one object: `Document::deleteEntities` drops marked placement
-  ids in the same undo step, leaving the definition and other copies alone, and marks that copy
-  crimson through `MeshRenderer::setFaceMarks`'s danger-instance list. The Groups & Components
+  `Document::beginMove`/`transformComponentInstances` (one undo step each). Placements duplicate
+  through `Document::copyComponentInstances` (the Move tool's Alt-copy gesture) and through the
+  internal clipboard alongside faces (`copySelectionToClipboard`/`pasteClipboard` copy the
+  definition id, transform and optional placement name; a pasted placement whose definition was
+  removed is skipped). Scale's axis handles are boxed from the transformed definition boundary
+  (instances have no moving mesh vertices), and the eraser treats a placement as one object:
+  `Document::deleteEntities` drops marked placement ids in the same undo step, leaving the
+  definition and other copies alone, and marks that copy crimson through
+  `MeshRenderer::setFaceMarks`'s danger-instance list. The Groups & Components
   panel shows a component's total placement count, lists each linked placement as an indented row,
   mirrors a selected placement to its row, and offers select, rename (`renameComponentInstance`,
   per-placement name, also written to `.wb` v17 and SketchUp instance names), explode and remove

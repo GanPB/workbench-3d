@@ -2749,8 +2749,8 @@ Prompt SelectTool::prompt() const
                 "drag a box"};
 
     // The next step after picking is usually moving what is held, so the line
-    // names the way there; copying is only a face gesture.
-    if (!current.faces.empty())
+    // names the way there; copying is only a face or placement gesture.
+    if (!current.faces.empty() || !current.instances.empty())
         return {"Select: %n entity selected - Shift-click to add or remove, M to move (Alt to "
                 "copy)",
                 nullptr, {}, {}, static_cast<int>(count)};
@@ -3187,9 +3187,21 @@ bool MoveTool::applyDistance(double distance)
 bool MoveTool::commit(const Vec3& delta)
 {
     bool changed = false;
+    std::vector<int> copiedFaces;
+    std::vector<int> copiedInstances;
     if (copying()) {
         document_.cancelMove();
-        changed = document_.copyFaces(faces_, delta);
+        if (!faces_.empty()) {
+            changed = document_.copyFaces(faces_, delta);
+            if (changed) copiedFaces = document_.selection().faces;
+        }
+        if (!instanceIds_.empty()) {
+            const bool copied = document_.copyComponentInstances(instanceIds_, delta);
+            if (copied) {
+                copiedInstances = document_.selection().instances;
+                changed = true;
+            }
+        }
         if (!pointIndices_.empty())
             changed = document_.movePoints(pointIndices_, delta) || changed;
     } else if (document_.moveInProgress()) {
@@ -3208,7 +3220,7 @@ bool MoveTool::commit(const Vec3& delta)
     preview_.clear();
     if (changed) {
         if (copying())
-            setSelection(document_.selection().faces);
+            setSelection(copiedFaces, {}, {}, {}, {}, copiedInstances);
         else
             setSelection(faces_, edges_, vertexIndices_, pointIndices_, segmentIndices_,
                          instanceIds_);

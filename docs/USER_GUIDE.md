@@ -490,23 +490,26 @@ renumbers the mesh (for example erasing an earlier face).
 
 ### Copy and paste
 
-Select faces and press Ctrl+C, or choose **Copy** from the context menu. The copy goes to an
-internal clipboard rather than the system clipboard, and it is kept as geometry, not as a reference:
-editing or undoing something after the copy does not change what will be pasted.
+Select faces or a linked component placement and press Ctrl+C, or choose **Copy** from the context
+menu. Face copies go to an internal clipboard as geometry, not as a reference: editing or undoing
+something after the copy does not change what will be pasted. A copied placement stays a linked
+placement of the same shared component definition and keeps its placement name; if that definition
+is removed before the paste, the placement is skipped.
 
-Ctrl+V, or **Paste** in the context menu, adds the faces back in one undo step and selects the
-copies. A paste lands under the cursor on the ground, keeping the copy's height, so the mouse
-chooses where it goes; with the cursor off the ground, or sitting exactly where the copy came from,
-it goes one face-width beside the original instead. The clipboard lasts as long as the document is
-open.
+Ctrl+V, or **Paste** in the context menu, adds the faces and/or placements back in one undo step and
+selects the copies. A paste lands under the cursor on the ground, keeping the copy's height, so the
+mouse chooses where it goes; with the cursor off the ground, or sitting exactly where the copy came
+from, it goes one face-width beside the original instead. The clipboard lasts as long as the document
+is open.
 
 A move can also leave a copy behind: hold **Alt** while placing the object and the source stays where
 it was while the duplicate follows the pointer, snapped against existing geometry by the same
-inference. Alt works mid-drag too: pressing it puts the source back where it started and hands the
-gesture over to the ghost, so the choice can wait until you see where the object would land. The status line changes its verb from Move to Copy as soon as Alt goes down, so the click
-that follows does what the line says. This is the gesture to reach for when the copy has to land
-against something in the model; Copy and Paste is the one for putting an object somewhere else
-without touching the source.
+inference. This works for faces and for selected linked placements. Alt works mid-drag too: pressing
+it puts the source back where it started and hands the gesture over to the ghost, so the choice can
+wait until you see where the object would land. The status line changes its verb from Move to Copy as
+soon as Alt goes down, so the click that follows does what the line says. This is the gesture to
+reach for when the copy has to land against something in the model; Copy and Paste is the one for
+putting an object somewhere else without touching the source.
 
 Ctrl+C and Ctrl+V act on geometry while the canvas has the keyboard. Inside the measurements box
 they do what they do everywhere else: copy and paste the text being typed.
@@ -540,8 +543,10 @@ moving/rotating/scaling it in the viewport) updates every copy, while each place
 removed or undone on its own. Click a linked copy in the viewport to select that placement by
 itself (hovering highlights only that copy); Move, Rotate and Scale then transform the selected
 placement about the pivot or drag without changing the definition, Scale shows the same coloured
-axis handles around the copy's box, and Delete or the Eraser removes just that placement. The
-definition's own faces at the original position remain the base placement.
+axis handles around the copy's box, and Delete or the Eraser removes just that placement. Alt while
+moving a selected placement leaves the source and places another linked copy at the target, and
+Copy/Paste also duplicates a placement. The definition's own faces at the original position remain
+the base placement.
 
 A component row shows its total placement count when it has linked copies, and each linked copy
 is listed beneath it as its own indented row. Clicking a placement row selects that copy in the

@@ -2,6 +2,48 @@
 
 Living handoff file. **Update this at the end of every work session.**
 
+## Session 353 — duplicate linked placements
+
+**Asked.** Continue roadmap item 12: let linked placements be copied.
+
+**What changed.**
+
+- **Move-tool copy (`src/tools/tools.h/.cpp`).** `MoveTool::copying()` now allows a selection that
+  holds linked placements as well as faces, and `MoveTool::commit` duplicating placements through
+  `Document::copyComponentInstances` before selecting the copied faces/placements together. Alt on
+  a selected placement leaves the source in place and places a new linked placement at the drag
+  target, one undo step. The Select status line now offers `(Alt to copy)` for a placement selection
+  as well as a face selection.
+- **Document copy (`src/model/document.h/.cpp`).** New `Document::copyComponentInstances(ids,
+  delta)` adds translated copies referencing the same definition and keeping the source placement
+  name, skips duplicate/unknown ids, selects the new ids and commits one `EditComponents |
+  EditSelection` step.
+- **Clipboard (`src/model/document.h/.cpp`, `src/render/Viewport.cpp`, `src/ui/MainWindow.cpp`).**
+  The internal clipboard now also holds linked placements (`ClipboardInstance{componentId,
+  transform, name}`). `copySelectionToClipboard` takes selected faces and placements; `pasteClipboard`
+  rebuilds both in one undo step under the cursor, selects all copies, and skips a placement whose
+  definition was removed before the paste. `clipboardBounds` includes the transformed placement
+  faces. The Copy action is enabled for a placement selection and the status strings now mention
+  faces or placements (Spanish entries updated).
+- **Tests (`tests/tools_test.cpp`).** New `placementsCanBeCopied` covers direct
+  `copyComponentInstances` (rotation-preserving world translation, name/definition sharing, source
+  untouched, duplicate-id guard, undo/redo), Alt-copy move on a placement with the copied selection,
+  placement-only clipboard copy/bounds/paste/undo/redo, mixed face+placement clipboard paste in one
+  undo step, and refusing to paste a placement whose definition was removed.
+- **Docs.** `PROJECT_GUIDE.md` §10, `ROADMAP.md` item 12, `USER_GUIDE.md` copy/paste and Groups &
+  Components sections, this handoff.
+
+**Left for item 12 / what is next.**
+
+1. **Nested SketchUp definitions** — only if users need them; current contract is flat linked
+   copies and nested `.skp` definitions still flatten.
+2. **Real SketchUp smoke tests** — open exports from SketchUp 2017–2026 and import real sample
+   models on target platforms.
+3. **Signing (roadmap item 10)** — deferred until there is a user base / Windows feedback.
+
+**Verified.** `cmake --build build` clean; `./build/tools_test` and `./build/language_test` pass;
+full `ctest --output-on-failure` passes **11/11**; `git diff --check` clean.
+
 ## Session 352 — placement rename and explode controls
 
 **Asked.** Continue roadmap item 12: add the remaining optional placement panel controls

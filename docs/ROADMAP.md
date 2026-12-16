@@ -93,7 +93,10 @@ browsers in the first pass. Full milestones after that, in order:
    tools (one undo step each; definition geometry untouched). Placement scale handles and eraser
    support landed in session 350: the Scale tool shows the six world-axis handles around a
    selected placement's transformed box, and the Eraser hovers, marks and deletes a placement as
-   one object without touching the definition (one undo step per stroke).
+   one object without touching the definition (one undo step per stroke). **Landed (session 353):**
+   selected placements duplicate via the Move tool's Alt-copy gesture or Copy/Paste (sharing the
+   definition, keeping the placement name, one undo step; a pasted placement whose definition was
+   removed is skipped).
 2. Components panel/list showing definition name and instance count; create/rename/explode; list
    and remove individual placements; SketchUp's component edit through a copy — **landed (session
    348)**: components show total placement counts, each linked placement has an indented row with
@@ -114,9 +117,9 @@ components are independent copies. New code and tests must keep the definition/i
 (do not bake a second notion of component membership into unrelated tools).
 
 **Verify.** `kernel_test`/`tools_test` should cover edit-through updating every instance, picking and
-transforms under rotation/scale, placement scale handles, eraser deletion, rename and explode,
-undo/redo of definition edits and placement moves, independent placement deletion, and `.wb`
-round-trip;
+transforms under rotation/scale, placement scale handles, eraser deletion, rename, explode,
+duplication and clipboard copy/paste, undo/redo of definition edits and placement moves, independent
+placement deletion, and `.wb` round-trip;
 `io_test` should cover a reuse-count fixture and an `.skp` fixture with repeated definitions;
 `perf_test` should keep edit/pick costs bounded with many instances.
 

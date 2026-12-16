@@ -2732,6 +2732,39 @@ bool Document::copyFaces(const std::vector<int>& faces, const Vec3& delta)
     return true;
 }
 
+bool Document::copyComponentInstances(const std::vector<int>& instanceIds, const Vec3& delta)
+{
+    if (instanceIds.empty() || glm::length(delta) <= kWeldTolerance) return false;
+
+    ScopedEdit edit(*this, EditComponents | EditSelection);
+    const InstanceTransform offset = InstanceTransform::translated(delta);
+    std::vector<int> newIds;
+    std::set<int> seen;
+    for (int id : instanceIds) {
+        if (!seen.insert(id).second) continue;
+        const auto it = std::find_if(componentInstances_.begin(), componentInstances_.end(),
+                                     [id](const ComponentInstance& instance) {
+                                         return instance.id == id;
+                                     });
+        if (it == componentInstances_.end()) continue;
+        ComponentInstance copy = *it;
+        copy.transform = InstanceTransform::compose(offset, copy.transform);
+        if (!validInstanceTransform(copy.transform)) continue;
+        copy.id = nextInstanceId_++;
+        componentInstances_.push_back(copy);
+        newIds.push_back(copy.id);
+    }
+    if (newIds.empty()) {
+        edit.abort();
+        return false;
+    }
+    selection_.clear();
+    selection_.instances = newIds;
+    edit.commit();
+    touch();
+    return true;
+}
+
 int Document::copySelectionToClipboard()
 {
     std::vector<ClipboardFace> taken;
@@ -2769,87 +2802,149 @@ int Document::copySelectionToClipboard()
         taken.push_back(std::move(record));
     }
 
+    std::vector<ClipboardInstance> takenInstances;
+    for (int instanceId : selection_.instances) {
+        const ComponentInstance* instance = componentInstance(instanceId);
+        if (!instance) continue;
+        takenInstances.push_back(ClipboardInstance{instance->componentId, instance->transform,
+                                                   instance->name});
+    }
+
     clipboard_ = std::move(taken);
-    return static_cast<int>(clipboard_.size());
+    clipboardInstances_ = std::move(takenInstances);
+    return static_cast<int>(clipboard_.size() + clipboardInstances_.size());
 }
 
 bool Document::clipboardBounds(Vec3& low, Vec3& high) const
 {
-    if (clipboard_.empty()) return false;
-    low = clipboard_.front().outer.front();
-    high = low;
+    if (clipboardEmpty()) return false;
+    bool any = false;
+    const auto extend = [&low, &high, &any](const Vec3& point) {
+        if (!any) {
+            low = high = point;
+            any = true;
+        } else {
+            low = glm::min(low, point);
+            high = glm::max(high, point);
+        }
+    };
     for (const ClipboardFace& record : clipboard_) {
-        const auto extend = [&low, &high](const std::vector<Vec3>& points) {
-            for (const Vec3& point : points) {
-                low = glm::min(low, point);
-                high = glm::max(high, point);
-            }
-        };
-        extend(record.outer);
-        for (const std::vector<Vec3>& hole : record.holes) extend(hole);
+        for (const Vec3& point : record.outer) extend(point);
+        for (const std::vector<Vec3>& hole : record.holes)
+            for (const Vec3& point : hole) extend(point);
     }
-    return true;
+    for (const ClipboardInstance& record : clipboardInstances_) {
+        const auto component = std::find_if(
+            components_.begin(), components_.end(),
+            [&record](const Component& entry) { return entry.id == record.componentId; });
+        if (component == components_.end()) continue;
+        for (int member : component->faceIds) {
+            const int face = mesh_.faceIndexById(member);
+            if (face < 0) continue;
+            for (const std::vector<int>& loop : mesh_.faceLoops(face)) {
+                for (int vertex : loop) {
+                    if (vertex < 0 || vertex >= mesh_.vertexCount()) continue;
+                    extend(record.transform.applyPoint(
+                        mesh_.vertices()[static_cast<std::size_t>(vertex)].position));
+                }
+            }
+        }
+    }
+    return any;
 }
 
 bool Document::pasteClipboard(const Vec3& delta)
 {
-    if (clipboard_.empty() || glm::length(delta) <= kWeldTolerance) return false;
+    if (clipboardEmpty() || glm::length(delta) <= kWeldTolerance) return false;
 
-    ScopedEdit edit(*this, EditMesh | EditSelection | EditFaceGrain);
-    Mesh pasted = mesh_;
-    struct Placed {
-        Vec3 position;
-        int vertex;
-    };
-    std::vector<Placed> placed;
+    const bool hasFaces = !clipboard_.empty();
+    const bool hasInstances = !clipboardInstances_.empty();
+    unsigned mask = EditSelection;
+    if (hasFaces) mask |= EditMesh | EditFaceGrain;
+    if (hasInstances) mask |= EditComponents;
+    ScopedEdit edit(*this, mask);
+
     std::vector<int> newFaces;
-    std::vector<std::pair<int, Vec3>> pastedGrain;
-    newFaces.reserve(clipboard_.size());
-
-    for (const ClipboardFace& record : clipboard_) {
-        // A clipboard face's loops share corners with each other and with the
-        // other faces, so a vertex is added once per position, not once per
-        // loop or per face.
-        const auto vertexFor = [&pasted, &placed, &delta](const Vec3& point) {
-            const Vec3 moved = point + delta;
-            for (const Placed& entry : placed)
-                if (glm::distance(entry.position, moved) <= kWeldTolerance) return entry.vertex;
-            const int vertex = pasted.addVertex(moved);
-            placed.push_back(Placed{moved, vertex});
-            return vertex;
+    if (hasFaces) {
+        Mesh pasted = mesh_;
+        struct Placed {
+            Vec3 position;
+            int vertex;
         };
+        std::vector<Placed> placed;
+        std::vector<std::pair<int, Vec3>> pastedGrain;
+        newFaces.reserve(clipboard_.size());
 
-        std::vector<int> outer;
-        outer.reserve(record.outer.size());
-        for (const Vec3& point : record.outer) outer.push_back(vertexFor(point));
+        for (const ClipboardFace& record : clipboard_) {
+            // A clipboard face's loops share corners with each other and with
+            // the other faces, so a vertex is added once per position, not once
+            // per loop or per face.
+            const auto vertexFor = [&pasted, &placed, &delta](const Vec3& point) {
+                const Vec3 moved = point + delta;
+                for (const Placed& entry : placed)
+                    if (glm::distance(entry.position, moved) <= kWeldTolerance)
+                        return entry.vertex;
+                const int vertex = pasted.addVertex(moved);
+                placed.push_back(Placed{moved, vertex});
+                return vertex;
+            };
 
-        std::vector<std::vector<int>> holes;
-        holes.reserve(record.holes.size());
-        for (const std::vector<Vec3>& hole : record.holes) {
-            std::vector<int> indices;
-            indices.reserve(hole.size());
-            for (const Vec3& point : hole) indices.push_back(vertexFor(point));
-            holes.push_back(std::move(indices));
+            std::vector<int> outer;
+            outer.reserve(record.outer.size());
+            for (const Vec3& point : record.outer) outer.push_back(vertexFor(point));
+
+            std::vector<std::vector<int>> holes;
+            holes.reserve(record.holes.size());
+            for (const std::vector<Vec3>& hole : record.holes) {
+                std::vector<int> indices;
+                indices.reserve(hole.size());
+                for (const Vec3& point : hole) indices.push_back(vertexFor(point));
+                holes.push_back(std::move(indices));
+            }
+
+            const int face = pasted.addFace(outer, holes);
+            if (face < 0) return false;
+            if (record.hasColor) pasted.setFaceColor(face, record.color);
+            if (record.finish != FaceFinish::Plain) pasted.setFaceFinish(face, record.finish);
+            if (glm::length(record.grain) > kGeometryEpsilon)
+                pastedGrain.emplace_back(face, record.grain);
+            newFaces.push_back(face);
         }
 
-        const int face = pasted.addFace(outer, holes);
-        if (face < 0) return false;
-        if (record.hasColor) pasted.setFaceColor(face, record.color);
-        if (record.finish != FaceFinish::Plain) pasted.setFaceFinish(face, record.finish);
-        if (glm::length(record.grain) > kGeometryEpsilon)
-            pastedGrain.emplace_back(face, record.grain);
-        newFaces.push_back(face);
+        if (newFaces.empty()) return false;
+        mesh_.clear();
+        mesh_ = std::move(pasted);
+        for (const auto& [face, grain] : pastedGrain) {
+            const int id = mesh_.faceId(face);
+            if (id >= 0) faceGrains_[id] = grain;
+        }
     }
 
-    if (newFaces.empty()) return false;
-    mesh_.clear();
-    mesh_ = std::move(pasted);
-    for (const auto& [face, grain] : pastedGrain) {
-        const int id = mesh_.faceId(face);
-        if (id >= 0) faceGrains_[id] = grain;
+    std::vector<int> newInstances;
+    if (hasInstances) {
+        const InstanceTransform offset = InstanceTransform::translated(delta);
+        for (const ClipboardInstance& record : clipboardInstances_) {
+            const bool known = std::any_of(
+                components_.begin(), components_.end(),
+                [&record](const Component& component) {
+                    return component.id == record.componentId;
+                });
+            if (!known) continue;
+            ComponentInstance copy;
+            copy.componentId = record.componentId;
+            copy.name = record.name;
+            copy.transform = InstanceTransform::compose(offset, record.transform);
+            if (!validInstanceTransform(copy.transform)) continue;
+            copy.id = nextInstanceId_++;
+            componentInstances_.push_back(copy);
+            newInstances.push_back(copy.id);
+        }
     }
+
+    if (newFaces.empty() && newInstances.empty()) return false;
     selection_.clear();
     selection_.faces = std::move(newFaces);
+    selection_.instances = std::move(newInstances);
     edit.commit();
     touch();
     return true;

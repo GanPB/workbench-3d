@@ -838,10 +838,10 @@ void MainWindow::createActions()
     copyAct_->setShortcut(QKeySequence::Copy);
     copyAct_->setShortcutContext(Qt::WidgetShortcut);
     copyAct_->setEnabled(false);
-    copyAct_->setStatusTip(tr("Copy the selected faces so they can be pasted."));
+    copyAct_->setStatusTip(tr("Copy the selected faces or placements so they can be pasted."));
     connect(copyAct_, &QAction::triggered, this, [this] {
         if (viewport_->document().copySelectionToClipboard() == 0) {
-            showStatusMessage(tr("Select a face to copy first."), 3000, true);
+            showStatusMessage(tr("Select a face or placement to copy first."), 3000, true);
             return;
         }
         showStatusMessage(tr("Copied the selection."), 2000);
@@ -853,7 +853,7 @@ void MainWindow::createActions()
     pasteAct_->setShortcut(QKeySequence::Paste);
     pasteAct_->setShortcutContext(Qt::WidgetShortcut);
     pasteAct_->setEnabled(false);
-    pasteAct_->setStatusTip(tr("Paste the copied faces as a new, selected copy."));
+    pasteAct_->setStatusTip(tr("Paste the copied faces or placements as a new, selected copy."));
     connect(pasteAct_, &QAction::triggered, this, [this] {
         if (!viewport_->pasteClipboard()) {
             showStatusMessage(tr("Nothing to paste."), 3000, true);
@@ -2303,8 +2303,10 @@ void MainWindow::refreshProperties()
 void MainWindow::updateEditActions()
 {
     if (!viewport_) return;
-    if (copyAct_)
-        copyAct_->setEnabled(!viewport_->document().selection().faces.empty());
+    if (copyAct_) {
+        const wb::Selection& selection = viewport_->document().selection();
+        copyAct_->setEnabled(!selection.faces.empty() || !selection.instances.empty());
+    }
     if (pasteAct_) pasteAct_->setEnabled(!viewport_->document().clipboardEmpty());
 }
 
