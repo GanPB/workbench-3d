@@ -710,6 +710,7 @@ void MeshRenderer::setMesh(QOpenGLFunctions_3_3_Core* gl, const wb::RenderMesh& 
 {
     reference_ = reference;
     faceIds_ = mesh.triangleFaces;
+    instanceIds_ = mesh.triangleInstances;
 
     // Interleave the static attributes for the solid pass. The cue mark is not
     // in here: it changes on every hover and lives in its own buffer.
@@ -781,13 +782,16 @@ void MeshRenderer::setMesh(QOpenGLFunctions_3_3_Core* gl, const wb::RenderMesh& 
 void MeshRenderer::setFaceMarks(QOpenGLFunctions_3_3_Core* gl,
                                 const std::vector<int>& selectedFaces,
                                 const std::vector<int>& hoveredFaces,
-                                const std::vector<int>& dangerFaces)
+                                const std::vector<int>& dangerFaces,
+                                const std::vector<int>& selectedInstances,
+                                const std::vector<int>& hoveredInstances)
 {
     if (solidVertexCount_ <= 0) return;
 
-    // Each face is marked once, then looked up per vertex: 0 plain, 1 hovered,
-    // 2 selected, 3 erase-marked. Erase-marked wins so anything about to be
-    // deleted reads clearly in crimson even if it was selected.
+    // Each face and linked placement is marked once, then looked up per vertex:
+    // 0 plain, 1 hovered, 2 selected, 3 erase-marked. Erase-marked wins so
+    // anything about to be deleted reads clearly in crimson even if it was
+    // selected; a face on a selected placement is still selected.
     int faceSlots = 0;
     for (int face : faceIds_) faceSlots = std::max(faceSlots, face + 1);
     std::vector<unsigned char> faceMark(static_cast<std::size_t>(faceSlots), 0);
@@ -798,13 +802,29 @@ void MeshRenderer::setFaceMarks(QOpenGLFunctions_3_3_Core* gl,
     for (int face : dangerFaces)
         if (face >= 0 && face < faceSlots) faceMark[face] = 3;
 
+    int instanceSlots = 1;
+    for (int id : instanceIds_) instanceSlots = std::max(instanceSlots, id + 1);
+    std::vector<unsigned char> instanceMark(static_cast<std::size_t>(instanceSlots), 0);
+    for (int id : hoveredInstances)
+        if (id > 0 && id < instanceSlots) instanceMark[id] = 1;
+    for (int id : selectedInstances)
+        if (id > 0 && id < instanceSlots) instanceMark[id] = 2;
+
     std::vector<float> marks(static_cast<std::size_t>(solidVertexCount_), 0.0f);
     for (int i = 0; i < solidVertexCount_; ++i) {
         const int triangle = i / 3;
         if (triangle >= static_cast<int>(faceIds_.size())) continue;
         const int face = faceIds_[triangle];
-        if (face >= 0 && face < faceSlots)
-            marks[static_cast<std::size_t>(i)] = static_cast<float>(faceMark[face]);
+        unsigned char mark = face >= 0 && face < faceSlots ? faceMark[face] : 0;
+        const int instanceId = triangle < static_cast<int>(instanceIds_.size())
+                                   ? instanceIds_[triangle]
+                                   : 0;
+        if (instanceId > 0 && instanceId < instanceSlots) {
+            const unsigned char placementMark = instanceMark[instanceId];
+            if (mark == 0 && placementMark != 0) mark = placementMark;
+            else if (mark == 1 && placementMark == 2) mark = 2;
+        }
+        marks[static_cast<std::size_t>(i)] = static_cast<float>(mark);
     }
 
     // Orphan the buffer before writing: the previous frame may still be drawing

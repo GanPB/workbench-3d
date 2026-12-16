@@ -460,12 +460,17 @@ Identity and grouping:
   doubles). The definition's own faces are the base placement; extra placements render, export and
   count in bounds through `src/model/document_render.cpp` (`renderDocument`), which all consumers
   (viewport, thumbnail, STL/OBJ export) call instead of `triangulate` directly. Triangles of a copy
-  keep their definition face index so highlighting matches all placements. Editing the definition
-  (including component edit mode) therefore updates every copy without any synchronisation code.
-  First slice still to grow: picking/selecting a copy in the viewport, moving a placement with the
-  Move/Rotate/Scale tools, listing/removing individual placements, and nested SketchUp definitions.
-  Top-level repeated SketchUp definitions now import as linked placements and `.skp` export
-  writes them back as SketchUp definitions/instances.
+  keep their definition face index, and a parallel `triangleInstances` array lets selection/hover
+  cues target an individual placement (`RenderMesh::triangleInstances`; 0 is base geometry) rather
+  than lighting every copy. Editing the definition (including component edit mode) therefore
+  updates every copy without any synchronisation code. A linked placement is picked as one object:
+  `Selection::instances` holds stable placement ids (the selection and delete paths treat them
+  separately from faces), the viewport/screen pick compares the placement's transformed faces
+  with the base face depth, and Move/Rotate/Scale transform only the selected placements through
+  `Document::beginMove`/`transformComponentInstances` (one undo step each). Still to grow: listing
+  and removing individual placements in the panel, handles on selected placements, and nested
+  SketchUp definitions. Top-level repeated SketchUp definitions now import as linked placements
+  and `.skp` export writes them back as SketchUp definitions/instances.
 - Undo as command deltas is **not** what was built: `Document` keeps whole-model snapshots,
   recorded after each successful mutation, bounded by step count (100) and by heap bytes (256 MB).
   Deltas would need an inverse per operation (including splits and merges); snapshots need none,

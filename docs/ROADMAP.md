@@ -86,11 +86,11 @@ instance, transform and edit-through model without committing to nested definiti
 browsers in the first pass. Full milestones after that, in order:
 
 1. Definition + placements (one face set, several world transforms), edit-through, undo/redo and
-   `.wb` save/load — **first slice landed (session 345)**: `InstanceTransform` + `ComponentInstance`,
+   `.wb` save/load — **landed (sessions 345–347)**: `InstanceTransform` + `ComponentInstance`,
    `renderDocument` expands copies for viewport/export/thumbnails, format v16 round-trips, bounds
-   cover copies, and the Groups & Components panel adds a linked copy. **Still open in this step:**
-   picking/selecting a linked copy in the viewport and moving/rotating/scaling/deleting a placement
-   with the tools (currently placements are edited through the panel/API only).
+   cover copies, the Groups & Components panel adds a linked copy, and linked placements are picked,
+   hover-highlighted per copy, moved/rotated/scaled and deleted as one object from the viewport
+   tools (one undo step each; definition geometry untouched).
 2. Components panel/list showing definition name and instance count; create/rename/explode; list
    and remove individual placements; SketchUp's component edit through a copy.
 3. `.skp` importer keeps OpenSKP definitions and instances instead of flattening them — **top-level

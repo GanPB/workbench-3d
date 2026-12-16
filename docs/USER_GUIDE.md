@@ -534,9 +534,11 @@ Properties panel and each can be minimized back to its icon. Renaming and member
 undoable. A component's row also has a linked-copy button: it adds another placement of the same
 definition beside the original. Linked copies share their faces, so editing the definition (or
 moving/rotating/scaling it in the viewport) updates every copy, while each placement can be
-removed or undone on its own. This first step stores placements and draws them; picking, moving or
-deleting a linked copy directly in the viewport is still to come. Groups remain flat named sets of
-faces and cannot be instanced.
+removed or undone on its own. Click a linked copy in the viewport to select that placement by
+itself (hovering highlights only that copy); Move, Rotate and Scale then transform the selected
+placement about the pivot or drag without changing the definition, and Delete removes just that
+placement. The definition's own faces at the original position remain the base placement. Groups
+remain flat named sets of faces and cannot be instanced.
 
 The right-click menu offers Make Group and Make Component… when faces are selected. Making a
 component asks for its name. Right-clicking a face that already belongs to a component offers

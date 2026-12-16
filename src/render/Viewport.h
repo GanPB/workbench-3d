@@ -330,6 +330,8 @@ private:
     /// Faces the active tool would act on, drawn as hover rather than selection.
     std::vector<int> hoverFaces() const;
     std::vector<int> dangerFaces() const;
+    /// Linked placements the active tool hovers, drawn with the hover cue.
+    std::vector<int> hoveredInstances() const;
     /// World point under the cursor on the plane through the camera target.
     /// Used to draw the selection box at the right place on screen.
     wb::Vec3 viewPlanePoint(const QPointF& position) const;
@@ -412,6 +414,7 @@ private:
     std::vector<int> highlightedFaces_;
     std::vector<int> hoveredFaces_;
     std::vector<int> dangerFaces_;
+    std::vector<int> hoveredInstances_;
     QTimer snapLabelTimer_;
     bool snapLabelVisible_ = false;
     /// Frame-rate window for the FPS indicator. Only frames that follow the

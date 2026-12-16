@@ -378,7 +378,13 @@ private:
     std::vector<Vec3> preview_;
 };
 
-enum class SelectionKind { None, Face, Edge, Vertex, Point, Segment, Guide };
+enum class SelectionKind { None, Face, Edge, Vertex, Point, Segment, Guide, Instance };
+
+/// The linked component placement nearest the cursor, or -1 when no placement
+/// is nearer than `baseFace` (or the base mesh). Used by the viewport to tell
+/// whether a click while editing a component should leave the edit.
+int pickLinkedInstanceAt(const Document& document, const Mesh& mesh, const Camera& camera,
+                         const glm::dvec2& screen, int baseFace = -1);
 
 /// Selection: click a face, edge, or vertex; drag a box to select faces;
 /// Shift adds or removes an entity.
@@ -395,13 +401,13 @@ public:
     void clearSelection() { document_.selection().clear(); }
     void setSelection(const std::vector<int>& faces)
     {
-        document_.selection() = Selection{faces, {}, {}, {}, {}, {}, {}, {}};
+        document_.selection() = Selection{faces, {}, {}, {}, {}, {}, {}, {}, {}};
     }
     void setSelection(const std::vector<int>& faces, const std::vector<int>& edges,
                       const std::vector<int>& vertices, const std::vector<int>& points = {},
                       const std::vector<int>& segments = {})
     {
-        document_.selection() = Selection{faces, edges, vertices, points, segments, {}, {}, {}};
+        document_.selection() = Selection{faces, edges, vertices, points, segments, {}, {}, {}, {}};
     }
 
     const std::vector<int>& selection() const { return document_.selection().faces; }
@@ -410,6 +416,7 @@ public:
     const std::vector<int>& pointSelection() const { return document_.selection().points; }
     const std::vector<int>& segmentSelection() const { return document_.selection().segments; }
     const std::vector<int>& guideSelection() const { return document_.selection().guides; }
+    const std::vector<int>& instanceSelection() const { return document_.selection().instances; }
     const std::vector<int>& textSelection() const { return document_.selection().texts; }
     const std::vector<int>& dimensionSelection() const
     {
@@ -428,6 +435,7 @@ public:
     int hoveredPoint() const { return hoveredPoint_; }
     int hoveredSegment() const { return hoveredSegment_; }
     int hoveredGuide() const { return hoveredGuide_; }
+    int hoveredInstance() const { return hoveredInstance_; }
     SelectionKind hoveredKind() const { return hoveredKind_; }
     bool isSelected(int face) const;
     bool isSelected(SelectionKind kind, int index) const;
@@ -457,7 +465,8 @@ private:
     bool sameSelection(const std::vector<int>& faces, const std::vector<int>& edges,
                        const std::vector<int>& vertices, const std::vector<int>& points,
                        const std::vector<int>& segments = {},
-                       const std::vector<int>& guides = {}) const;
+                       const std::vector<int>& guides = {},
+                       const std::vector<int>& instances = {}) const;
     void setHovered(SelectionKind kind, int index);
     /// Whether an edge or vertex is part of the geometry being edited. Uses the
     /// faces it belongs to, so a component boundary edge stays pickable.
@@ -472,6 +481,7 @@ private:
         int hoveredPoint_ = -1;
     int hoveredSegment_ = -1;
     int hoveredGuide_ = -1;
+    int hoveredInstance_ = -1;
     SelectionKind hoveredKind_ = SelectionKind::None;
 };
 
@@ -494,12 +504,14 @@ public:
     void setSelection(const std::vector<int>& faces) { setSelection(faces, {}, {}); }
     void setSelection(const std::vector<int>& faces, const std::vector<int>& edges,
                       const std::vector<int>& vertices, const std::vector<int>& points = {},
-                      const std::vector<int>& segments = {});
+                      const std::vector<int>& segments = {},
+                      const std::vector<int>& instances = {});
     const std::vector<int>& faces() const { return faces_; }
     const std::vector<int>& edges() const { return edges_; }
     const std::vector<int>& vertices() const { return vertexIndices_; }
     const std::vector<int>& points() const { return pointIndices_; }
     const std::vector<int>& segments() const { return segmentIndices_; }
+    const std::vector<int>& instances() const { return instanceIds_; }
 
     bool hasBase() const { return hasBase_; }
     const Vec3& base() const { return base_; }
@@ -526,6 +538,7 @@ public:
     int hoveredVertex() const { return hoveredVertex_; }
     int hoveredPoint() const { return hoveredPoint_; }
     int hoveredSegment() const { return hoveredSegment_; }
+    int hoveredInstance() const { return hoveredInstance_; }
     SelectionKind hoveredKind() const { return hoveredKind_; }
     double distance() const { return glm::length(target_ - base_); }
     /// How far the selection's lowest point would sit from the ground at the
@@ -561,6 +574,7 @@ private:
     std::vector<int> vertexIndices_;
     std::vector<int> pointIndices_;
     std::vector<int> segmentIndices_;
+    std::vector<int> instanceIds_;
     std::vector<int> movingVertexIndices_;
     /// The model as it stood when the drag began. Inference reads this while the
     /// drag runs, so the object travelling with the cursor neither hides the
@@ -579,6 +593,7 @@ private:
     int hoveredVertex_ = -1;
     int hoveredPoint_ = -1;
     int hoveredSegment_ = -1;
+    int hoveredInstance_ = -1;
     SelectionKind hoveredKind_ = SelectionKind::None;
     /// Lowest point of the selection as it stands, so a plain lift stops at the
     /// ground instead of sinking the object through it.
@@ -817,11 +832,13 @@ public:
 
     void setSelection(const std::vector<int>& faces, const std::vector<int>& edges,
                       const std::vector<int>& vertices,
-                      const std::vector<int>& segments = {});
+                      const std::vector<int>& segments = {},
+                      const std::vector<int>& instances = {});
     const std::vector<int>& faces() const { return faces_; }
     const std::vector<int>& edges() const { return edges_; }
     const std::vector<int>& vertices() const { return vertexIndices_; }
     const std::vector<int>& segments() const { return segmentIndices_; }
+    const std::vector<int>& instances() const { return instanceIds_; }
 
     bool hasPivot() const { return hasPivot_; }
     const Vec3& pivot() const { return pivot_; }
@@ -833,6 +850,7 @@ public:
     int hoveredEdge() const { return hoveredEdge_; }
     int hoveredVertex() const { return hoveredVertex_; }
     int hoveredSegment() const { return hoveredSegment_; }
+    int hoveredInstance() const { return hoveredInstance_; }
     SelectionKind hoveredKind() const { return hoveredKind_; }
 
     void hover(const InferQuery& query);
@@ -852,6 +870,7 @@ private:
     std::vector<int> edges_;
     std::vector<int> vertexIndices_;
     std::vector<int> segmentIndices_;
+    std::vector<int> instanceIds_;
     std::vector<int> movingVertexIndices_;
     std::vector<Vec3> boundary_;
     Vec3 pivot_{0.0};
@@ -863,6 +882,7 @@ private:
     int hoveredEdge_ = -1;
     int hoveredVertex_ = -1;
     int hoveredSegment_ = -1;
+    int hoveredInstance_ = -1;
     SelectionKind hoveredKind_ = SelectionKind::None;
     /// Hover refreshes also run on camera motion; measuring only after the
     /// pointer reaches a new screen point keeps a live angle from jumping.
@@ -883,11 +903,13 @@ public:
 
     void setSelection(const std::vector<int>& faces, const std::vector<int>& edges,
                       const std::vector<int>& vertices,
-                      const std::vector<int>& segments = {});
+                      const std::vector<int>& segments = {},
+                      const std::vector<int>& instances = {});
     const std::vector<int>& faces() const { return faces_; }
     const std::vector<int>& edges() const { return edges_; }
     const std::vector<int>& vertices() const { return vertexIndices_; }
     const std::vector<int>& segments() const { return segmentIndices_; }
+    const std::vector<int>& instances() const { return instanceIds_; }
 
     bool hasPivot() const { return hasPivot_; }
     bool hasReference() const { return hasReference_; }
@@ -901,6 +923,7 @@ public:
     int hoveredEdge() const { return hoveredEdge_; }
     int hoveredVertex() const { return hoveredVertex_; }
     int hoveredSegment() const { return hoveredSegment_; }
+    int hoveredInstance() const { return hoveredInstance_; }
     SelectionKind hoveredKind() const { return hoveredKind_; }
 
     void hover(const InferQuery& query);
@@ -928,6 +951,7 @@ private:
     std::vector<int> edges_;
     std::vector<int> vertexIndices_;
     std::vector<int> segmentIndices_;
+    std::vector<int> instanceIds_;
     std::vector<int> movingVertexIndices_;
     std::vector<Vec3> boundary_;
     Vec3 pivot_{0.0};
@@ -940,6 +964,7 @@ private:
     int hoveredEdge_ = -1;
     int hoveredVertex_ = -1;
     int hoveredSegment_ = -1;
+    int hoveredInstance_ = -1;
     SelectionKind hoveredKind_ = SelectionKind::None;
     /// Hover refreshes also run on camera motion; measuring only after the
     /// pointer reaches a new screen point keeps a live factor from jumping.

@@ -1084,7 +1084,8 @@ void Viewport::rebuildModel()
     }
 
     meshRenderer_.setMesh(this, render, highlightedFaces_, hoveredFaces_, renderReference_);
-    meshRenderer_.setFaceMarks(this, highlightedFaces_, hoveredFaces_, dangerFaces_);
+    meshRenderer_.setFaceMarks(this, highlightedFaces_, hoveredFaces_, dangerFaces_,
+                               document_.selection().instances, hoveredInstances_);
     if (borrowed) doneCurrent();
 
     emit documentChanged();
@@ -1266,6 +1267,31 @@ std::vector<int> Viewport::dangerFaces() const
     return eraserTool_.markedFaces();
 }
 
+std::vector<int> Viewport::hoveredInstances() const
+{
+    int id = -1;
+    switch (tool_) {
+        case ToolKind::Select:
+            if (selectTool_.hoveredKind() == wb::SelectionKind::Instance)
+                id = selectTool_.hoveredInstance();
+            break;
+        case ToolKind::Move:
+            if (moveTool_.hoveredKind() == wb::SelectionKind::Instance)
+                id = moveTool_.hoveredInstance();
+            break;
+        case ToolKind::Rotate:
+            if (rotateTool_.hoveredKind() == wb::SelectionKind::Instance)
+                id = rotateTool_.hoveredInstance();
+            break;
+        case ToolKind::Scale:
+            if (scaleTool_.hoveredKind() == wb::SelectionKind::Instance)
+                id = scaleTool_.hoveredInstance();
+            break;
+        default: break;
+    }
+    return id > 0 ? std::vector<int>{id} : std::vector<int>{};
+}
+
 void Viewport::updateHighlight()
 {
     // The selection carries its cue stipple; whatever the active tool hovers is
@@ -1275,16 +1301,20 @@ void Viewport::updateHighlight()
     const std::vector<int> selected = selectTool_.selection();
     const std::vector<int> hovered = hoverFaces();
     const std::vector<int> danger = dangerFaces();
-    if (selected == highlightedFaces_ && hovered == hoveredFaces_ && danger == dangerFaces_)
+    const std::vector<int> hoveredPlacements = hoveredInstances();
+    if (selected == highlightedFaces_ && hovered == hoveredFaces_ && danger == dangerFaces_ &&
+        hoveredPlacements == hoveredInstances_)
         return;
     highlightedFaces_ = selected;
     hoveredFaces_ = hovered;
     dangerFaces_ = danger;
+    hoveredInstances_ = hoveredPlacements;
     if (!ready_) return;
 
     const bool borrowed = QOpenGLContext::currentContext() != context();
     if (borrowed) makeCurrent();
-    meshRenderer_.setFaceMarks(this, highlightedFaces_, hoveredFaces_, dangerFaces_);
+    meshRenderer_.setFaceMarks(this, highlightedFaces_, hoveredFaces_, dangerFaces_,
+                               document_.selection().instances, hoveredInstances_);
     if (borrowed) doneCurrent();
     update();
 }
@@ -1306,17 +1336,21 @@ void Viewport::setTool(ToolKind tool)
     if (tool_ == ToolKind::Move) {
         moveTool_.setSelection(selectTool_.selection(), selectTool_.edgeSelection(),
                                selectTool_.vertexSelection(), selectTool_.pointSelection(),
-                               selectTool_.segmentSelection());
+                               selectTool_.segmentSelection(),
+                               selectTool_.instanceSelection());
     }
     else if (tool_ == ToolKind::Rotate)
         rotateTool_.setSelection(selectTool_.selection(), selectTool_.edgeSelection(),
-                                 selectTool_.vertexSelection(), selectTool_.segmentSelection());
+                                 selectTool_.vertexSelection(), selectTool_.segmentSelection(),
+                                 selectTool_.instanceSelection());
     else if (tool_ == ToolKind::Scale)
         scaleTool_.setSelection(selectTool_.selection(), selectTool_.edgeSelection(),
-                                selectTool_.vertexSelection(), selectTool_.segmentSelection());
+                                selectTool_.vertexSelection(), selectTool_.segmentSelection(),
+                                selectTool_.instanceSelection());
     highlightedFaces_.clear();
     hoveredFaces_.clear();
     dangerFaces_.clear();
+    hoveredInstances_.clear();
     applyToolCursor();
     rebuildModel();
     updateOverlay();
@@ -1481,6 +1515,10 @@ bool Viewport::selectTargetOutsideComponent(const QPointF& position) const
     const wb::InferQuery query = inferQueryAt(position);
     const wb::Mesh& mesh = document_.mesh();
     const int face = wb::pickFace(mesh, camera_, query.screen);
+    // A linked placement is an object outside the component being edited, so
+    // clicking it leaves the edit instead of passing through it.
+    if (wb::pickLinkedInstanceAt(document_, mesh, camera_, query.screen, face) >= 0)
+        return true;
     if (face >= 0) return !inScope(face);
 
     // Thin targets are taken only when they are visible. Without this, a corner
@@ -1891,6 +1929,7 @@ bool Viewport::undo()
     highlightedFaces_.clear();
     hoveredFaces_.clear();
     dangerFaces_.clear();
+    hoveredInstances_.clear();
 
     rebuildModel();
     updateOverlay();
@@ -1906,6 +1945,7 @@ bool Viewport::deleteSelection()
     highlightedFaces_.clear();
     hoveredFaces_.clear();
     dangerFaces_.clear();
+    hoveredInstances_.clear();
     rebuildModel();
     updateOverlay();
     emitToolStatus();

@@ -34,11 +34,16 @@ struct Selection {
     /// label, a dimension has no pickable geometry of its own in the mesh, so
     /// this is how one is selected and deleted.
     std::vector<int> dimensions;
+    /// Linked component placements, by stable component-instance id. Selecting
+    /// a placement selects the copy itself, not the definition's faces, so
+    /// moving or deleting it leaves the definition and other copies alone.
+    std::vector<int> instances;
 
     bool empty() const
     {
         return faces.empty() && edges.empty() && vertices.empty() && points.empty() &&
-               segments.empty() && texts.empty() && guides.empty() && dimensions.empty();
+               segments.empty() && texts.empty() && guides.empty() && dimensions.empty() &&
+               instances.empty();
     }
     void clear()
     {
@@ -50,6 +55,7 @@ struct Selection {
         texts.clear();
         guides.clear();
         dimensions.clear();
+        instances.clear();
     }
 };
 
@@ -99,6 +105,10 @@ struct InstanceTransform {
 
     static InstanceTransform identity() { return {}; }
     static InstanceTransform translated(const Vec3& offset);
+    /// Compose two placements: `outer` is applied in world space after `inner`,
+    /// so the result maps a local point through inner and then outer.
+    static InstanceTransform compose(const InstanceTransform& outer,
+                                     const InstanceTransform& inner);
 
     Vec3 applyPoint(const Vec3& point) const;
     Vec3 applyDirection(const Vec3& direction) const;
@@ -166,11 +176,13 @@ struct SelectionIds {
     std::vector<int> texts;
     std::vector<int> guides;
     std::vector<int> dimensions;
+    std::vector<int> instances;
 
     bool empty() const
     {
         return faces.empty() && edges.empty() && vertices.empty() && points.empty() &&
-               segments.empty() && texts.empty() && guides.empty() && dimensions.empty();
+               segments.empty() && texts.empty() && guides.empty() && dimensions.empty() &&
+               instances.empty();
     }
 };
 
@@ -290,7 +302,8 @@ public:
     /// started — but nothing is recorded until `endMove`, so one drag is one
     /// undo step; `cancelMove` puts every vertex back where it was.
     bool beginMove(const std::vector<int>& vertices, const std::vector<int>& segments = {},
-                   const std::vector<int>& points = {});
+                   const std::vector<int>& points = {},
+                   const std::vector<int>& instances = {});
     bool updateMove(const Vec3& totalDelta);
     bool endMove();
     void cancelMove();
@@ -469,11 +482,19 @@ public:
     int addComponentInstance(int componentId, const InstanceTransform& transform);
     int addComponentInstance(int componentId, const Vec3& offset);
     bool setComponentInstanceTransform(int instanceId, const InstanceTransform& transform);
+    /// Applies `worldTransform` in world space to each named placement
+    /// (new = worldTransform composed with the placement's transform), as one
+    /// undo step. Used by Rotate and Scale to turn or resize linked copies
+    /// about a world-space pivot without touching the definition.
+    bool transformComponentInstances(const std::vector<int>& instanceIds,
+                                     const InstanceTransform& worldTransform);
     bool removeComponentInstance(int instanceId);
     const std::vector<ComponentInstance>& componentInstances() const
     {
         return componentInstances_;
     }
+    /// The placement with this stable id, or nullptr when it no longer exists.
+    const ComponentInstance* componentInstance(int instanceId) const;
     /// Total placements of a component, including its base definition geometry:
     /// 1 when it has no linked copies, 0 for an unknown component.
     int componentInstanceCount(int componentId) const;
@@ -637,6 +658,7 @@ private:
     std::vector<int> moveVertices_;
     std::vector<int> moveSegments_;
     std::vector<int> movePoints_;
+    std::vector<int> moveInstances_;
     Vec3 moveApplied_{0.0};
     bool moveInProgress_ = false;
     bool moveChanged_ = false;

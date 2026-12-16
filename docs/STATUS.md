@@ -2,6 +2,46 @@
 
 Living handoff file. **Update this at the end of every work session.**
 
+## Session 347 — pick and transform linked placements in the viewport
+
+**Asked.** Make the linked placements added in session 345 first-class in the viewport: picking,
+highlighting, Move/Rotate/Scale and delete on a copy without touching the definition.
+
+**What changed.**
+
+- **Selection model (`src/model/document.h/.cpp`).** `Selection` and `SelectionIds` gained
+  `instances` (stable component-instance ids). `Document::deleteSelection` removes selected
+  placements in one `EditComponents` step and leaves the definition and other copies alone;
+  `reconcileEntities` filters stale placement ids after orphan cleanup. `InstanceTransform::compose`
+  multiplies world transforms; `transformComponentInstances(ids, worldTransform)` applies one
+  world-space affine to the named placements as one undo step; `beginMove` accepts placement ids
+  and drags their transforms live inside the existing move transaction (`updateMove`/`endMove`/
+  `cancelMove`).
+- **Picking (`src/tools/tools.cpp`, `src/tools/tools.h`).** `pickComponentInstance` projects a
+  placement's transformed definition faces, tests point-in-polygon, intersects the cursor ray
+  with the hit face and only wins when the placement is nearer than the base face. Select hovers
+  and clicks a placement as `SelectionKind::Instance` (box-select catches projected corners too);
+  Move/Rotate/Scale hover and directly pick a placement like components, and act on the selected
+  placements with `rotationAbout`/`scalingAbout` world transforms, previewing through the
+  placement's transformed boundary. Inside a component edit placements are not pick targets, and
+  clicking one from `selectTargetOutsideComponent` leaves the edit.
+- **Rendering (`src/kernel/triangulate.h`, `src/model/document_render.cpp`,
+  `src/render/MeshRenderer.*`, `src/render/Viewport.*`).** `RenderMesh::triangleInstances` tags
+  each triangle with its placement id (0 = base); `MeshRenderer::setFaceMarks` accepts selected and
+  hovered instance ids, and Viewport passes the current selection and active-tool hovered
+  placement, so only that copy gets the cue.
+- **Tests (`tests/tools_test.cpp`).** New `linkedPlacementsPickAndTransform` checks tagged render
+  triangles, hover/click selecting only the placement id, Move commit and undo/redo, Rotate and
+  Scale about a pivot changing only the transform with clean undo, and Delete removing only the
+  placement then undoing.
+- **Docs.** `PROJECT_GUIDE.md` §10, `ROADMAP.md` item 12, `USER_GUIDE.md` groups/components, this
+  handoff.
+
+**Verified.** Debug build succeeds with no new warnings; full `ctest` passes 9/11 (`tools_test`
+with `linkedPlacementsPickAndTransform`, `io_test`, `language_test`, `kernel_test`, `camera_test`,
+`render_smoke`, `units_test`, `perf_test`, `ui_test`). The two screenshot checks fail only on the
+pre-existing local `joint-labels` font-golden drift. `git diff --check` clean.
+
 ## Session 346 — SketchUp `.skp` export and linked-definition import
 
 **Asked.** Add `.skp` export with round-trip tests, after the instancing baseline made linked

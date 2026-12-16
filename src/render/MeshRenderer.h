@@ -51,7 +51,9 @@ public:
     void setFaceMarks(QOpenGLFunctions_3_3_Core* gl,
                       const std::vector<int>& selectedFaces,
                       const std::vector<int>& hoveredFaces,
-                      const std::vector<int>& dangerFaces = {});
+                      const std::vector<int>& dangerFaces = {},
+                      const std::vector<int>& selectedInstances = {},
+                      const std::vector<int>& hoveredInstances = {});
 
     void draw(QOpenGLFunctions_3_3_Core* gl, const glm::mat4& viewProjection);
 
@@ -110,6 +112,8 @@ private:
     /// Face index per triangle, kept from the last setMesh so a mark update
     /// needs no RenderMesh.
     std::vector<int> faceIds_;
+    /// Component-instance id per triangle, 0 for the base definition geometry.
+    std::vector<int> instanceIds_;
 
     unsigned int edgeVao_ = 0;
     unsigned int edgeVbo_ = 0;

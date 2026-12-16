@@ -16,7 +16,7 @@ namespace {
 /// the definition's local space so every placement shows the same figure, while
 /// the grain axis is rotated with the placement.
 void appendTransformedTriangle(RenderMesh& out, const RenderMesh& base, int triangle,
-                               const InstanceTransform& transform, int face)
+                               const InstanceTransform& transform, int face, int instanceId)
 {
     const std::size_t vertexStart = static_cast<std::size_t>(triangle) * 3;
     const std::size_t positionStart = vertexStart * 3;
@@ -84,6 +84,7 @@ void appendTransformedTriangle(RenderMesh& out, const RenderMesh& base, int tria
     }
 
     out.triangleFaces.push_back(face);
+    out.triangleInstances.push_back(instanceId);
 }
 
 }  // namespace
@@ -105,6 +106,9 @@ RenderMesh renderDocument(const Document& document)
         }
     }
 
+    // The base triangles are the definition placement at identity, not a linked
+    // instance, so their per-triangle instance id is 0.
+    out.triangleInstances.assign(static_cast<std::size_t>(out.triangleCount()), 0);
     const RenderMesh base = out;
     const int baseTriangles = base.triangleCount();
     for (const ComponentInstance& instance : document.componentInstances()) {
@@ -118,7 +122,7 @@ RenderMesh renderDocument(const Document& document)
             const int face = base.triangleFaces[static_cast<std::size_t>(triangle)];
             if (face < 0 || face >= static_cast<int>(faceComponent.size())) continue;
             if (faceComponent[static_cast<std::size_t>(face)] != instance.componentId) continue;
-            appendTransformedTriangle(out, base, triangle, transform, face);
+            appendTransformedTriangle(out, base, triangle, transform, face, instance.id);
         }
 
         // Copy the definition's drawn edges too. One pass over the half-edges

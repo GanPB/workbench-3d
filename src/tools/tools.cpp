@@ -536,13 +536,14 @@ void collectSelection(const Document& document, const std::vector<int>& faces,
 /// is left alone.
 void mirrorSelection(Document& document, const std::vector<int>& faces,
                      const std::vector<int>& edges, const std::vector<int>& vertices,
-                     const std::vector<int>& points, const std::vector<int>& segments)
+                     const std::vector<int>& points, const std::vector<int>& segments,
+                     const std::vector<int>& instances = {})
 {
     // Switching to a transform tool copies whatever the pointer held. A point
     // or a label alone is not a transform target, so an empty transform
     // selection must leave that selection as it was.
     if (faces.empty() && edges.empty() && vertices.empty() && points.empty() &&
-        segments.empty())
+        segments.empty() && instances.empty())
         return;
 
     Selection& current = document.selection();
@@ -551,6 +552,7 @@ void mirrorSelection(Document& document, const std::vector<int>& faces,
     current.vertices = vertices;
     current.points = points;
     current.segments = segments;
+    current.instances = instances;
 }
 
 /// Whether `face` is inside the component being edited. While one is open a
@@ -618,6 +620,185 @@ std::vector<int> pickedGroupFacesForVertex(const Document& document, int vertex)
     std::vector<int> members = groupFacesForVertex(document, vertex);
     if (!members.empty() && faceIsInOpenComponent(document, members.front())) return {};
     return members;
+}
+
+const Component* findComponentById(const Document& document, int componentId)
+{
+    for (const Component& component : document.components())
+        if (component.id == componentId) return &component;
+    return nullptr;
+}
+
+const ComponentInstance* findInstanceById(const Document& document, int instanceId)
+{
+    for (const ComponentInstance& instance : document.componentInstances())
+        if (instance.id == instanceId) return &instance;
+    return nullptr;
+}
+
+/// Adds the transformed outline of each named placement to `boundary`, as
+/// paired endpoints, and optionally every transformed corner to `points`.
+void appendInstanceBoundary(const Document& document, const std::vector<int>& instanceIds,
+                            std::vector<Vec3>* boundary, std::vector<Vec3>* points = nullptr)
+{
+    const Mesh& mesh = document.mesh();
+    for (int instanceId : instanceIds) {
+        const ComponentInstance* instance = findInstanceById(document, instanceId);
+        if (!instance) continue;
+        const Component* component = findComponentById(document, instance->componentId);
+        if (!component) continue;
+        for (int faceId : component->faceIds) {
+            const int face = mesh.faceIndexById(faceId);
+            if (face < 0) continue;
+            for (const std::vector<int>& loop : mesh.faceLoops(face)) {
+                for (std::size_t i = 0; i < loop.size(); ++i) {
+                    const Vec3 from = instance->transform.applyPoint(
+                        mesh.vertices()[loop[i]].position);
+                    const Vec3 to = instance->transform.applyPoint(
+                        mesh.vertices()[loop[(i + 1) % loop.size()]].position);
+                    if (boundary) {
+                        boundary->push_back(from);
+                        boundary->push_back(to);
+                    }
+                    if (points) points->push_back(from);
+                }
+            }
+        }
+    }
+}
+
+bool pointInScreenPolygon(const std::vector<glm::dvec2>& polygon, const glm::dvec2& point)
+{
+    if (polygon.size() < 3) return false;
+    bool inside = false;
+    for (std::size_t i = 0, j = polygon.size() - 1; i < polygon.size(); j = i++) {
+        const glm::dvec2& a = polygon[i];
+        const glm::dvec2& b = polygon[j];
+        if ((a.y > point.y) == (b.y > point.y)) continue;
+        const double crossing = (b.x - a.x) * (point.y - a.y) / (b.y - a.y) + a.x;
+        if (point.x < crossing) inside = !inside;
+    }
+    return inside;
+}
+
+/// What a click on a linked placement found: the placement id, the world point
+/// on its surface under the cursor, and the face of the definition it hit (for
+/// choosing a rotation axis). A negative id means no placement was nearer than
+/// the base mesh.
+struct InstancePick {
+    int instanceId = -1;
+    int face = -1;
+    Vec3 point{0.0};
+};
+
+InstancePick pickComponentInstance(const Document& document, const Mesh& mesh,
+                                   const Camera& camera, const glm::dvec2& screen,
+                                   int baseFace)
+{
+    InstancePick result;
+    if (document.componentInstances().empty()) return result;
+
+    const Ray ray = camera.rayThrough(screen);
+    double baseT = std::numeric_limits<double>::infinity();
+    if (baseFace >= 0 && baseFace < mesh.faceCount()) {
+        const std::vector<int> loop = mesh.faceLoop(baseFace);
+        if (!loop.empty()) {
+            const Vec3 normal = mesh.faceNormal(baseFace);
+            const double denominator = glm::dot(ray.dir, normal);
+            if (std::abs(denominator) > 1e-12) {
+                const double t = glm::dot(mesh.vertices()[loop.front()].position - ray.origin,
+                                          normal) / denominator;
+                if (t > 0.0) baseT = t;
+            }
+        }
+    }
+
+    // A placement is only picked when it is the surface the ray reaches
+    // first: a copy hidden behind a face, or behind another nearer copy, must
+    // not steal the click from what is visibly in front.
+    double bestT = baseT;
+    for (const ComponentInstance& instance : document.componentInstances()) {
+        const Component* component = findComponentById(document, instance.componentId);
+        if (!component) continue;
+        for (int faceId : component->faceIds) {
+            const int face = mesh.faceIndexById(faceId);
+            if (face < 0) continue;
+            const std::vector<std::vector<int>>& loops = mesh.faceLoops(face);
+            if (loops.empty() || loops.front().size() < 3) continue;
+
+            std::vector<glm::dvec2> projected;
+            projected.reserve(loops.front().size());
+            bool visible = true;
+            for (int vertex : loops.front()) {
+                glm::dvec2 point;
+                const Vec3 world = instance.transform.applyPoint(
+                    mesh.vertices()[vertex].position);
+                if (!camera.project(world, point)) {
+                    visible = false;
+                    break;
+                }
+                projected.push_back(point);
+            }
+            if (!visible || !pointInScreenPolygon(projected, screen)) continue;
+
+            const Vec3 normal = glm::normalize(instance.transform.applyDirection(
+                mesh.faceNormal(face)));
+            const Vec3 origin = instance.transform.applyPoint(
+                mesh.vertices()[loops.front().front()].position);
+            const double denominator = glm::dot(ray.dir, normal);
+            if (std::abs(denominator) <= 1e-12) continue;
+            const double t = glm::dot(origin - ray.origin, normal) / denominator;
+            if (!(t > 1e-9) || t >= bestT - 1e-9) continue;
+            bestT = t;
+            result.instanceId = instance.id;
+            result.face = face;
+            result.point = ray.origin + ray.dir * t;
+        }
+    }
+    return result;
+}
+
+InstanceTransform rotationAbout(const Vec3& pivot, const Vec3& axis, double radians)
+{
+    const Vec3 normal = glm::normalize(axis);
+    const double cosine = std::cos(radians);
+    const double sine = std::sin(radians);
+    const double oneMinus = 1.0 - cosine;
+    InstanceTransform result;
+    result.matrix = {cosine + normal.x * normal.x * oneMinus,
+                     normal.x * normal.y * oneMinus - normal.z * sine,
+                     normal.x * normal.z * oneMinus + normal.y * sine,
+                     0.0,
+                     normal.y * normal.x * oneMinus + normal.z * sine,
+                     cosine + normal.y * normal.y * oneMinus,
+                     normal.y * normal.z * oneMinus - normal.x * sine,
+                     0.0,
+                     normal.z * normal.x * oneMinus - normal.y * sine,
+                     normal.z * normal.y * oneMinus + normal.x * sine,
+                     cosine + normal.z * normal.z * oneMinus,
+                     0.0};
+    const Vec3 translated = pivot - Vec3(result.matrix[0] * pivot.x +
+                                             result.matrix[1] * pivot.y +
+                                             result.matrix[2] * pivot.z,
+                                         result.matrix[4] * pivot.x +
+                                             result.matrix[5] * pivot.y +
+                                             result.matrix[6] * pivot.z,
+                                         result.matrix[8] * pivot.x +
+                                             result.matrix[9] * pivot.y +
+                                             result.matrix[10] * pivot.z);
+    result.matrix[3] = translated.x;
+    result.matrix[7] = translated.y;
+    result.matrix[11] = translated.z;
+    return result;
+}
+
+InstanceTransform scalingAbout(const Vec3& pivot, const Vec3& factors)
+{
+    InstanceTransform result;
+    result.matrix = {factors.x, 0.0, 0.0, pivot.x * (1.0 - factors.x),
+                     0.0, factors.y, 0.0, pivot.y * (1.0 - factors.y),
+                     0.0, 0.0, factors.z, pivot.z * (1.0 - factors.z)};
+    return result;
 }
 
 /// The point marker nearest the cursor, or -1. Points are picked by their own
@@ -732,6 +913,13 @@ bool findRightAngleCorner(const Document& document, const Vec3& a, const Vec3& b
 }
 
 }  // namespace
+
+int pickLinkedInstanceAt(const Document& document, const Mesh& mesh, const Camera& camera,
+                         const glm::dvec2& screen, int baseFace)
+{
+    if (baseFace < 0) baseFace = pickFace(mesh, camera, screen);
+    return pickComponentInstance(document, mesh, camera, screen, baseFace).instanceId;
+}
 
 // ---------------------------------------------------------------------------
 // Line
@@ -1917,6 +2105,7 @@ void SelectTool::activate()
     hoveredPoint_ = -1;
     hoveredSegment_ = -1;
     hoveredGuide_ = -1;
+    hoveredInstance_ = -1;
     hoveredKind_ = SelectionKind::None;
 }
 
@@ -1968,6 +2157,7 @@ bool SelectTool::isSelected(SelectionKind kind, int index) const
         case SelectionKind::Point: values = &document_.selection().points; break;
         case SelectionKind::Segment: values = &document_.selection().segments; break;
         case SelectionKind::Guide: values = &document_.selection().guides; break;
+        case SelectionKind::Instance: values = &document_.selection().instances; break;
         case SelectionKind::None: return false;
     }
     return std::find(values->begin(), values->end(), index) != values->end();
@@ -1977,7 +2167,8 @@ bool SelectTool::sameSelection(const std::vector<int>& faces, const std::vector<
                                const std::vector<int>& vertices,
                                const std::vector<int>& points,
                                const std::vector<int>& segments,
-                               const std::vector<int>& guides) const
+                               const std::vector<int>& guides,
+                               const std::vector<int>& instances) const
 {
     const auto same = [](const std::vector<int>& a, const std::vector<int>& b) {
         if (a.size() != b.size()) return false;
@@ -1989,7 +2180,8 @@ bool SelectTool::sameSelection(const std::vector<int>& faces, const std::vector<
     const Selection& current = document_.selection();
     return same(current.faces, faces) && same(current.edges, edges) &&
            same(current.vertices, vertices) && same(current.points, points) &&
-           same(current.segments, segments) && same(current.guides, guides);
+           same(current.segments, segments) && same(current.guides, guides) &&
+           same(current.instances, instances);
 }
 
 void SelectTool::setHovered(SelectionKind kind, int index)
@@ -2001,6 +2193,7 @@ void SelectTool::setHovered(SelectionKind kind, int index)
     hoveredPoint_ = kind == SelectionKind::Point ? index : -1;
     hoveredSegment_ = kind == SelectionKind::Segment ? index : -1;
     hoveredGuide_ = kind == SelectionKind::Guide ? index : -1;
+    hoveredInstance_ = kind == SelectionKind::Instance ? index : -1;
 }
 
 void SelectTool::hover(const InferQuery& query)
@@ -2032,6 +2225,21 @@ void SelectTool::hover(const InferQuery& query)
     // for it. The reach also shrinks with the face, because on a thin strip a
     // fixed one covers the whole surface and the middle is still an edge.
     const int faceUnder = pickFace(*query.mesh, *query.camera, query.screen, query.cache);
+
+    // A linked placement is one object, so a click anywhere on it takes the
+    // placement rather than one of its definition faces. It only wins when it
+    // is the surface nearest the eye: the base model and nearer copies still
+    // hide it.
+    if (!scoped()) {
+        const InstancePick instance =
+            pickComponentInstance(document_, *query.mesh, *query.camera, query.screen,
+                                  faceUnder);
+        if (instance.instanceId >= 0) {
+            setHovered(SelectionKind::Instance, instance.instanceId);
+            return;
+        }
+    }
+
     const double thinTolerance =
         faceUnder >= 0 ? inFaceReach(*query.mesh, faceUnder, *query.camera, query.screen)
                        : query.tolerancePixels;
@@ -2158,6 +2366,26 @@ bool SelectTool::click(const InferQuery& query, bool additive)
         return changed;
     }
 
+    if (hoveredKind_ == SelectionKind::Instance) {
+        if (!additive) {
+            if (current.faces.empty() && current.edges.empty() && current.vertices.empty() &&
+                current.points.empty() && current.segments.empty() && current.texts.empty() &&
+                current.guides.empty() && current.dimensions.empty() &&
+                current.instances.size() == 1 && current.instances.front() == hoveredInstance_)
+                return false;
+            current.clear();
+            current.instances = {hoveredInstance_};
+            return true;
+        }
+        const auto found = std::find(current.instances.begin(), current.instances.end(),
+                                     hoveredInstance_);
+        if (found != current.instances.end())
+            current.instances.erase(found);
+        else
+            current.instances.push_back(hoveredInstance_);
+        return true;
+    }
+
     // A grouped face, edge or vertex selects its whole group: grouping is how
     // the user says "these faces are one object", and an edge is as much part
     // of that object as a face. While editing a component the click stays on
@@ -2204,7 +2432,7 @@ bool SelectTool::click(const InferQuery& query, bool additive)
         if (current.texts.empty() && current.dimensions.empty() &&
             sameSelection(faces, edges, vertices, points, segments, guides))
             return false;
-        current = Selection{faces, edges, vertices, points, segments, {}, guides, {}};
+        current = Selection{faces, edges, vertices, points, segments, {}, guides, {}, {}};
         return true;
     }
 
@@ -2232,6 +2460,7 @@ bool SelectTool::click(const InferQuery& query, bool additive)
         case SelectionKind::Point: values = &current.points; index = hoveredPoint_; break;
         case SelectionKind::Segment: values = &current.segments; index = hoveredSegment_; break;
         case SelectionKind::Guide: values = &current.guides; index = hoveredGuide_; break;
+        case SelectionKind::Instance: return false;
         case SelectionKind::None: return false;
     }
     const auto found = std::find(values->begin(), values->end(), index);
@@ -2417,6 +2646,34 @@ bool SelectTool::boxSelect(const InferQuery& query, const glm::dvec2& other, boo
         }
     }
 
+    // A linked placement is caught when any of its projected corners lies in
+    // the box; its whole placement becomes the selection target.
+    std::vector<int> instanceHits;
+    if (!scoped() && !document_.componentInstances().empty()) {
+        for (const ComponentInstance& instance : document_.componentInstances()) {
+            const Component* component = findComponentById(document_, instance.componentId);
+            if (!component) continue;
+            bool caught = false;
+            for (int faceId : component->faceIds) {
+                const int face = query.mesh->faceIndexById(faceId);
+                if (face < 0) continue;
+                for (int vertex : query.mesh->faceLoop(face)) {
+                    glm::dvec2 projectedPoint;
+                    const Vec3 world = instance.transform.applyPoint(
+                        query.mesh->vertices()[vertex].position);
+                    if (!query.camera->project(world, projectedPoint)) continue;
+                    if (projectedPoint.x < low.x || projectedPoint.x > high.x ||
+                        projectedPoint.y < low.y || projectedPoint.y > high.y)
+                        continue;
+                    caught = true;
+                    break;
+                }
+                if (caught) break;
+            }
+            if (caught) instanceHits.push_back(instance.id);
+        }
+    }
+
     Selection& current = document_.selection();
     if (additive) {
         std::vector<int> merged = current.faces;
@@ -2457,17 +2714,26 @@ bool SelectTool::boxSelect(const InferQuery& query, const glm::dvec2& other, boo
             inSegments[segment] = 1;
             mergedSegments.push_back(segment);
         }
-        if (sameSelection(merged, mergedEdges, current.vertices, mergedPoints, mergedSegments))
+        std::vector<int> mergedInstances = current.instances;
+        for (int instance : instanceHits) {
+            if (std::find(mergedInstances.begin(), mergedInstances.end(), instance) ==
+                mergedInstances.end())
+                mergedInstances.push_back(instance);
+        }
+        if (sameSelection(merged, mergedEdges, current.vertices, mergedPoints, mergedSegments,
+                          current.guides, mergedInstances))
             return false;
         current.faces = merged;
         current.edges = mergedEdges;
         current.points = mergedPoints;
         current.segments = mergedSegments;
+        current.instances = mergedInstances;
         return true;
     }
 
-    if (sameSelection(hits, edgeHits, {}, pointHits, segmentHits)) return false;
-    current = Selection{hits, edgeHits, {}, pointHits, segmentHits, {}, {}, {}};
+    if (sameSelection(hits, edgeHits, {}, pointHits, segmentHits, {}, instanceHits))
+        return false;
+    current = Selection{hits, edgeHits, {}, pointHits, segmentHits, {}, {}, {}, instanceHits};
     return true;
 }
 
@@ -2477,7 +2743,7 @@ Prompt SelectTool::prompt() const
     const std::size_t count = current.faces.size() + current.edges.size() +
                               current.vertices.size() + current.points.size() +
                               current.segments.size() + current.guides.size() +
-                              current.dimensions.size();
+                              current.dimensions.size() + current.instances.size();
     if (count == 0)
         return {"Select: click a face, edge, vertex, point, drawn line, guide or dimension, or "
                 "drag a box"};
@@ -2509,6 +2775,7 @@ void MoveTool::activate()
     hoveredEdge_ = -1;
     hoveredVertex_ = -1;
     hoveredPoint_ = -1;
+    hoveredInstance_ = -1;
     hoveredKind_ = SelectionKind::None;
     preview_.clear();
     boundary_.clear();
@@ -2516,6 +2783,8 @@ void MoveTool::activate()
     edges_.clear();
     vertexIndices_.clear();
     pointIndices_.clear();
+    segmentIndices_.clear();
+    instanceIds_.clear();
     movingVertexIndices_.clear();
     preDragValid_ = false;
     selectionLowestZ_ = 0.0;
@@ -2523,13 +2792,14 @@ void MoveTool::activate()
 
 void MoveTool::setSelection(const std::vector<int>& faces, const std::vector<int>& edges,
                             const std::vector<int>& vertices, const std::vector<int>& points,
-                            const std::vector<int>& segments)
+                            const std::vector<int>& segments, const std::vector<int>& instances)
 {
     faces_ = faces;
     edges_ = edges;
     vertexIndices_ = vertices;
     pointIndices_ = points;
     segmentIndices_ = segments;
+    instanceIds_ = instances;
     movingVertexIndices_.clear();
     boundary_.clear();
 
@@ -2592,8 +2862,17 @@ void MoveTool::setSelection(const std::vector<int>& faces, const std::vector<int
         if (!haveLowest || low < selectionLowestZ_) selectionLowestZ_ = low;
         haveLowest = true;
     }
+    if (!instanceIds_.empty()) {
+        std::vector<Vec3> corners;
+        appendInstanceBoundary(document_, instanceIds_, &boundary_, &corners);
+        for (const Vec3& corner : corners) {
+            if (!haveLowest || corner.z < selectionLowestZ_) selectionLowestZ_ = corner.z;
+            haveLowest = true;
+        }
+    }
 
-    mirrorSelection(document_, faces_, edges_, vertexIndices_, pointIndices_, segmentIndices_);
+    mirrorSelection(document_, faces_, edges_, vertexIndices_, pointIndices_, segmentIndices_,
+                    instanceIds_);
     preview_.clear();
 }
 
@@ -2741,12 +3020,31 @@ void MoveTool::hover(const InferQuery& query)
             hidden(closestPointOnSegment((*query.segments)[hoveredSegment_], *query.camera,
                                          query.screen)))
             hoveredSegment_ = -1;
+        hoveredInstance_ = -1;
         hoveredKind_ = hoveredPoint_ >= 0      ? SelectionKind::Point
                        : hoveredVertex_ >= 0   ? SelectionKind::Vertex
                        : hoveredEdge_ >= 0     ? SelectionKind::Edge
                        : hoveredSegment_ >= 0  ? SelectionKind::Segment
                        : hoveredFace_ >= 0     ? SelectionKind::Face
                                                : SelectionKind::None;
+        if (document_.activeComponent() < 0) {
+            const InstancePick instance =
+                pickComponentInstance(document_, *query.mesh, *query.camera, query.screen,
+                                      hoveredFace_);
+            if (instance.instanceId >= 0) {
+                hoveredFace_ = -1;
+                hoveredEdge_ = -1;
+                hoveredVertex_ = -1;
+                hoveredPoint_ = -1;
+                hoveredSegment_ = -1;
+                hoveredInstance_ = instance.instanceId;
+                hoveredKind_ = SelectionKind::Instance;
+                target_ = instance.point;
+                snap_ = SnapHit{};
+                snap_.valid = true;
+                snap_.point = instance.point;
+            }
+        }
     }
 
     updatePreview();
@@ -2774,7 +3072,7 @@ void MoveTool::beginDrag()
     // captured before the first step.
     preDrag_ = document_.mesh();
     preDragValid_ = true;
-    document_.beginMove(movingVertexIndices_, segmentIndices_, pointIndices_);
+    document_.beginMove(movingVertexIndices_, segmentIndices_, pointIndices_, instanceIds_);
 }
 
 void MoveTool::updatePreview()
@@ -2804,7 +3102,7 @@ bool MoveTool::click(const InferQuery& query)
     if (!hasBase_) {
         const bool hasSelection = !faces_.empty() || !edges_.empty() ||
                                   !vertexIndices_.empty() || !pointIndices_.empty() ||
-                                  !segmentIndices_.empty();
+                                  !segmentIndices_.empty() || !instanceIds_.empty();
         // Pressing a component that is not the one being moved picks it up
         // instead of dragging the old selection: a row of components can be
         // placed without a trip through the select tool between each one.
@@ -2817,6 +3115,10 @@ bool MoveTool::click(const InferQuery& query)
                 pressed = pickedGroupFacesForEdge(document_, hoveredEdge_);
             else if (hoveredKind_ == SelectionKind::Vertex)
                 pressed = pickedGroupFacesForVertex(document_, hoveredVertex_);
+            else if (hoveredKind_ == SelectionKind::Instance &&
+                     std::find(instanceIds_.begin(), instanceIds_.end(), hoveredInstance_) ==
+                         instanceIds_.end())
+                setSelection({}, {}, {}, {}, {}, {hoveredInstance_});
 
             if (!pressed.empty() &&
                 !std::all_of(pressed.begin(), pressed.end(), [this](int face) {
@@ -2826,7 +3128,7 @@ bool MoveTool::click(const InferQuery& query)
         }
 
         if (faces_.empty() && edges_.empty() && vertexIndices_.empty() &&
-            pointIndices_.empty() && segmentIndices_.empty()) {
+            pointIndices_.empty() && segmentIndices_.empty() && instanceIds_.empty()) {
             if (hoveredKind_ == SelectionKind::Face)
                 setSelection(pickedFaces(document_, hoveredFace_), {}, {});
             else if (hoveredKind_ == SelectionKind::Edge) {
@@ -2847,6 +3149,8 @@ bool MoveTool::click(const InferQuery& query)
                 setSelection({}, {}, {}, {hoveredPoint_});
             else if (hoveredKind_ == SelectionKind::Segment)
                 setSelection({}, {}, {}, {}, {hoveredSegment_});
+            else if (hoveredKind_ == SelectionKind::Instance)
+                setSelection({}, {}, {}, {}, {}, {hoveredInstance_});
             else
                 return false;
         }
@@ -2867,7 +3171,8 @@ bool MoveTool::click(const InferQuery& query)
 bool MoveTool::applyDistance(double distance)
 {
     if (!hasBase_ ||
-        (movingVertexIndices_.empty() && pointIndices_.empty() && segmentIndices_.empty()) ||
+        (movingVertexIndices_.empty() && pointIndices_.empty() && segmentIndices_.empty() &&
+         instanceIds_.empty()) ||
         !(distance > 0.0))
         return false;
 
@@ -2905,7 +3210,8 @@ bool MoveTool::commit(const Vec3& delta)
         if (copying())
             setSelection(document_.selection().faces);
         else
-            setSelection(faces_, edges_, vertexIndices_, pointIndices_, segmentIndices_);
+            setSelection(faces_, edges_, vertexIndices_, pointIndices_, segmentIndices_,
+                         instanceIds_);
     }
     return changed;
 }
@@ -2926,7 +3232,8 @@ bool MoveTool::previewDistance(double distance)
 Prompt MoveTool::prompt(Unit unit) const
 {
     const std::size_t count = faces_.size() + edges_.size() + vertexIndices_.size() +
-                              pointIndices_.size() + segmentIndices_.size();
+                              pointIndices_.size() + segmentIndices_.size() +
+                              instanceIds_.size();
     if (count == 0 && !hasBase_)
         return {"Move: click a face, edge, vertex, point, or drawn line"};
     if (!hasBase_)
@@ -4599,28 +4906,35 @@ void RotateTool::activate()
     hoveredFace_ = -1;
     hoveredEdge_ = -1;
     hoveredVertex_ = -1;
+    hoveredInstance_ = -1;
     hoveredKind_ = SelectionKind::None;
     preview_.clear();
     boundary_.clear();
     faces_.clear();
     edges_.clear();
     vertexIndices_.clear();
+    segmentIndices_.clear();
+    instanceIds_.clear();
     movingVertexIndices_.clear();
 }
 
 void RotateTool::setSelection(const std::vector<int>& faces, const std::vector<int>& edges,
                               const std::vector<int>& vertices,
-                              const std::vector<int>& segments)
+                              const std::vector<int>& segments,
+                              const std::vector<int>& instances)
 {
     faces_ = faces;
     edges_ = edges;
     vertexIndices_ = vertices;
     segmentIndices_ = segments;
+    instanceIds_ = instances;
     movingVertexIndices_.clear();
     boundary_.clear();
     collectSelection(document_, faces_, edges_, vertexIndices_, segmentIndices_,
                      &movingVertexIndices_, &boundary_);
-    mirrorSelection(document_, faces_, edges_, vertexIndices_, {}, segmentIndices_);
+    if (!instanceIds_.empty()) appendInstanceBoundary(document_, instanceIds_, &boundary_);
+    mirrorSelection(document_, faces_, edges_, vertexIndices_, {}, segmentIndices_,
+                    instanceIds_);
     preview_.clear();
 }
 
@@ -4653,11 +4967,26 @@ void RotateTool::hover(const InferQuery& query)
                                                     *query.camera, query.screen)))
             hoveredSegment_ = -1;
         hoveredFace_ = pickFace(*query.mesh, *query.camera, query.screen, query.cache);
+        hoveredInstance_ = -1;
         hoveredKind_ = hoveredVertex_ >= 0      ? SelectionKind::Vertex
                        : hoveredEdge_ >= 0      ? SelectionKind::Edge
                        : hoveredSegment_ >= 0   ? SelectionKind::Segment
                        : hoveredFace_ >= 0      ? SelectionKind::Face
                                                 : SelectionKind::None;
+        if (document_.activeComponent() < 0) {
+            const InstancePick instance =
+                pickComponentInstance(document_, *query.mesh, *query.camera, query.screen,
+                                      hoveredFace_);
+            if (instance.instanceId >= 0) {
+                hoveredFace_ = -1;
+                hoveredEdge_ = -1;
+                hoveredVertex_ = -1;
+                hoveredSegment_ = -1;
+                hoveredInstance_ = instance.instanceId;
+                hoveredKind_ = SelectionKind::Instance;
+                cursor_ = instance.point;
+            }
+        }
 
         // The pivot click also chooses the axis: the edge under the cursor, or
         // the face's normal, or the vertical axis in empty space. This is how
@@ -4736,7 +5065,8 @@ bool RotateTool::click(const InferQuery& query)
 
     if (!hasPivot_) {
         const bool hasSelection = !faces_.empty() || !edges_.empty() ||
-                                  !vertexIndices_.empty() || !segmentIndices_.empty();
+                                  !vertexIndices_.empty() || !segmentIndices_.empty() ||
+                                  !instanceIds_.empty();
         // Pressing a component that is not the one being transformed picks it
         // up instead, the same way Move does, so a run of them can be turned
         // or scaled without returning to the pointer tool.
@@ -4749,6 +5079,10 @@ bool RotateTool::click(const InferQuery& query)
                 pressed = pickedGroupFacesForEdge(document_, hoveredEdge_);
             else if (hoveredKind_ == SelectionKind::Vertex)
                 pressed = pickedGroupFacesForVertex(document_, hoveredVertex_);
+            else if (hoveredKind_ == SelectionKind::Instance &&
+                     std::find(instanceIds_.begin(), instanceIds_.end(), hoveredInstance_) ==
+                         instanceIds_.end())
+                setSelection({}, {}, {}, {}, {hoveredInstance_});
 
             if (!pressed.empty() &&
                 !std::all_of(pressed.begin(), pressed.end(), [this](int face) {
@@ -4758,7 +5092,7 @@ bool RotateTool::click(const InferQuery& query)
         }
 
         if (faces_.empty() && edges_.empty() && vertexIndices_.empty() &&
-            segmentIndices_.empty()) {
+            segmentIndices_.empty() && instanceIds_.empty()) {
             if (hoveredKind_ == SelectionKind::Face)
                 setSelection(pickedFaces(document_, hoveredFace_), {}, {});
             else if (hoveredKind_ == SelectionKind::Edge) {
@@ -4777,10 +5111,13 @@ bool RotateTool::click(const InferQuery& query)
                     setSelection(members, {}, {});
             } else if (hoveredKind_ == SelectionKind::Segment)
                 setSelection({}, {}, {}, {hoveredSegment_});
+            else if (hoveredKind_ == SelectionKind::Instance)
+                setSelection({}, {}, {}, {}, {hoveredInstance_});
             else
                 return false;
         }
-        if (movingVertexIndices_.empty() && segmentIndices_.empty()) return false;
+        if (movingVertexIndices_.empty() && segmentIndices_.empty() && instanceIds_.empty())
+            return false;
         pivot_ = cursor_;
         hasPivot_ = true;
         hasScreen_ = true;
@@ -4797,17 +5134,22 @@ bool RotateTool::click(const InferQuery& query)
 bool RotateTool::applyAngle(double radians)
 {
     if (!hasPivot_ ||
-        (movingVertexIndices_.empty() && segmentIndices_.empty()) ||
+        (movingVertexIndices_.empty() && segmentIndices_.empty() && instanceIds_.empty()) ||
         !std::isfinite(radians) || std::abs(radians) <= kGeometryEpsilon)
         return false;
 
-    const bool changed = document_.rotateVertices(movingVertexIndices_, pivot_, axis_, radians,
-                                                  segmentIndices_);
+    bool changed = false;
+    if (!instanceIds_.empty())
+        changed = document_.transformComponentInstances(
+            instanceIds_, rotationAbout(pivot_, axis_, radians));
+    else
+        changed = document_.rotateVertices(movingVertexIndices_, pivot_, axis_, radians,
+                                           segmentIndices_);
     hasPivot_ = false;
     hasScreen_ = false;
     angle_ = 0.0;
     preview_.clear();
-    if (changed) setSelection(faces_, edges_, vertexIndices_, segmentIndices_);
+    if (changed) setSelection(faces_, edges_, vertexIndices_, segmentIndices_, instanceIds_);
     return changed;
 }
 
@@ -4822,7 +5164,8 @@ bool RotateTool::previewAngle(double radians)
 Prompt RotateTool::prompt(Unit) const
 {
     const std::size_t count =
-        faces_.size() + edges_.size() + vertexIndices_.size() + segmentIndices_.size();
+        faces_.size() + edges_.size() + vertexIndices_.size() + segmentIndices_.size() +
+        instanceIds_.size();
     if (count == 0 && !hasPivot_) return {"Rotate: select something, then click the pivot"};
     if (!hasPivot_) return {"Rotate: click the pivot (an edge or face sets the axis)"};
     return {"Rotate: %1 - click a point to set the angle, or type degrees", nullptr,
@@ -4843,28 +5186,35 @@ void ScaleTool::activate()
     hoveredFace_ = -1;
     hoveredEdge_ = -1;
     hoveredVertex_ = -1;
+    hoveredInstance_ = -1;
     hoveredKind_ = SelectionKind::None;
     preview_.clear();
     boundary_.clear();
     faces_.clear();
     edges_.clear();
     vertexIndices_.clear();
+    segmentIndices_.clear();
+    instanceIds_.clear();
     movingVertexIndices_.clear();
 }
 
 void ScaleTool::setSelection(const std::vector<int>& faces, const std::vector<int>& edges,
                              const std::vector<int>& vertices,
-                             const std::vector<int>& segments)
+                             const std::vector<int>& segments,
+                             const std::vector<int>& instances)
 {
     faces_ = faces;
     edges_ = edges;
     vertexIndices_ = vertices;
     segmentIndices_ = segments;
+    instanceIds_ = instances;
     movingVertexIndices_.clear();
     boundary_.clear();
     collectSelection(document_, faces_, edges_, vertexIndices_, segmentIndices_,
                      &movingVertexIndices_, &boundary_);
-    mirrorSelection(document_, faces_, edges_, vertexIndices_, {}, segmentIndices_);
+    if (!instanceIds_.empty()) appendInstanceBoundary(document_, instanceIds_, &boundary_);
+    mirrorSelection(document_, faces_, edges_, vertexIndices_, {}, segmentIndices_,
+                    instanceIds_);
     preview_.clear();
 }
 
@@ -4897,11 +5247,26 @@ void ScaleTool::hover(const InferQuery& query)
                                                     *query.camera, query.screen)))
             hoveredSegment_ = -1;
         hoveredFace_ = pickFace(*query.mesh, *query.camera, query.screen, query.cache);
+        hoveredInstance_ = -1;
         hoveredKind_ = hoveredVertex_ >= 0      ? SelectionKind::Vertex
                        : hoveredEdge_ >= 0      ? SelectionKind::Edge
                        : hoveredSegment_ >= 0   ? SelectionKind::Segment
                        : hoveredFace_ >= 0      ? SelectionKind::Face
                                                 : SelectionKind::None;
+        if (document_.activeComponent() < 0) {
+            const InstancePick instance =
+                pickComponentInstance(document_, *query.mesh, *query.camera, query.screen,
+                                      hoveredFace_);
+            if (instance.instanceId >= 0) {
+                hoveredFace_ = -1;
+                hoveredEdge_ = -1;
+                hoveredVertex_ = -1;
+                hoveredSegment_ = -1;
+                hoveredInstance_ = instance.instanceId;
+                hoveredKind_ = SelectionKind::Instance;
+                cursor_ = instance.point;
+            }
+        }
         return;
     }
 
@@ -4936,7 +5301,8 @@ bool ScaleTool::click(const InferQuery& query)
 
     if (!hasPivot_) {
         const bool hasSelection = !faces_.empty() || !edges_.empty() ||
-                                  !vertexIndices_.empty() || !segmentIndices_.empty();
+                                  !vertexIndices_.empty() || !segmentIndices_.empty() ||
+                                  !instanceIds_.empty();
         // Pressing a component that is not the one being transformed picks it
         // up instead, the same way Move does, so a run of them can be turned
         // or scaled without returning to the pointer tool.
@@ -4949,6 +5315,10 @@ bool ScaleTool::click(const InferQuery& query)
                 pressed = pickedGroupFacesForEdge(document_, hoveredEdge_);
             else if (hoveredKind_ == SelectionKind::Vertex)
                 pressed = pickedGroupFacesForVertex(document_, hoveredVertex_);
+            else if (hoveredKind_ == SelectionKind::Instance &&
+                     std::find(instanceIds_.begin(), instanceIds_.end(), hoveredInstance_) ==
+                         instanceIds_.end())
+                setSelection({}, {}, {}, {}, {hoveredInstance_});
 
             if (!pressed.empty() &&
                 !std::all_of(pressed.begin(), pressed.end(), [this](int face) {
@@ -4958,7 +5328,7 @@ bool ScaleTool::click(const InferQuery& query)
         }
 
         if (faces_.empty() && edges_.empty() && vertexIndices_.empty() &&
-            segmentIndices_.empty()) {
+            segmentIndices_.empty() && instanceIds_.empty()) {
             if (hoveredKind_ == SelectionKind::Face)
                 setSelection(pickedFaces(document_, hoveredFace_), {}, {});
             else if (hoveredKind_ == SelectionKind::Edge) {
@@ -4977,10 +5347,13 @@ bool ScaleTool::click(const InferQuery& query)
                     setSelection(members, {}, {});
             } else if (hoveredKind_ == SelectionKind::Segment)
                 setSelection({}, {}, {}, {hoveredSegment_});
+            else if (hoveredKind_ == SelectionKind::Instance)
+                setSelection({}, {}, {}, {}, {hoveredInstance_});
             else
                 return false;
         }
-        if (movingVertexIndices_.empty() && segmentIndices_.empty()) return false;
+        if (movingVertexIndices_.empty() && segmentIndices_.empty() && instanceIds_.empty())
+            return false;
         pivot_ = cursor_;
         hasPivot_ = true;
         hasScreen_ = true;
@@ -5016,7 +5389,7 @@ bool ScaleTool::previewFactor(double factor)
 bool ScaleTool::applyFactors(const Vec3& factors)
 {
     if (!hasPivot_ ||
-        (movingVertexIndices_.empty() && segmentIndices_.empty()))
+        (movingVertexIndices_.empty() && segmentIndices_.empty() && instanceIds_.empty()))
         return false;
     for (int axis = 0; axis < 3; ++axis) {
         if (!std::isfinite(factors[axis]) ||
@@ -5030,8 +5403,13 @@ bool ScaleTool::applyFactors(const Vec3& factors)
     edgeIds.reserve(edges_.size());
     for (int edge : edges_) edgeIds.push_back(document_.mesh().edgeId(edge));
 
-    const bool changed = document_.scaleVertices(movingVertexIndices_, pivot_, factors,
-                                                 segmentIndices_);
+    bool changed = false;
+    if (!instanceIds_.empty())
+        changed = document_.transformComponentInstances(
+            instanceIds_, scalingAbout(pivot_, factors));
+    else
+        changed = document_.scaleVertices(movingVertexIndices_, pivot_, factors,
+                                          segmentIndices_);
     hasPivot_ = false;
     hasReference_ = false;
     hasScreen_ = false;
@@ -5039,12 +5417,16 @@ bool ScaleTool::applyFactors(const Vec3& factors)
     factors_ = Vec3(1.0, 1.0, 1.0);
     preview_.clear();
     if (changed) {
-        std::vector<int> edges;
-        for (int id : edgeIds) {
-            const int edge = document_.mesh().halfEdgeByEdgeId(id);
-            if (edge >= 0) edges.push_back(edge);
+        if (!instanceIds_.empty()) {
+            setSelection(faces_, edges_, vertexIndices_, segmentIndices_, instanceIds_);
+        } else {
+            std::vector<int> edges;
+            for (int id : edgeIds) {
+                const int edge = document_.mesh().halfEdgeByEdgeId(id);
+                if (edge >= 0) edges.push_back(edge);
+            }
+            setSelection(faces_, edges, vertexIndices_, segmentIndices_);
         }
-        setSelection(faces_, edges, vertexIndices_, segmentIndices_);
     }
     return changed;
 }
@@ -5064,7 +5446,8 @@ bool ScaleTool::previewFactors(const Vec3& factors)
 
 bool ScaleTool::beginHandle(const Vec3& pivot)
 {
-    if (movingVertexIndices_.empty() && segmentIndices_.empty()) return false;
+    if (movingVertexIndices_.empty() && segmentIndices_.empty() && instanceIds_.empty())
+        return false;
     pivot_ = pivot;
     hasPivot_ = true;
     hasReference_ = false;
@@ -5092,7 +5475,8 @@ bool ScaleTool::commitHandle()
 Prompt ScaleTool::prompt(Unit) const
 {
     const std::size_t count =
-        faces_.size() + edges_.size() + vertexIndices_.size() + segmentIndices_.size();
+        faces_.size() + edges_.size() + vertexIndices_.size() + segmentIndices_.size() +
+        instanceIds_.size();
     if (count == 0 && !hasPivot_) return {"Scale: select something, then click the pivot"};
     // The axis handles are on screen as soon as there is a selection, so the
     // prompt points at both ways in rather than only the click-pivot flow.

@@ -590,6 +590,25 @@ InstanceTransform InstanceTransform::translated(const Vec3& offset)
     return result;
 }
 
+InstanceTransform InstanceTransform::compose(const InstanceTransform& outer,
+                                             const InstanceTransform& inner)
+{
+    InstanceTransform result;
+    for (int row = 0; row < 3; ++row) {
+        for (int column = 0; column < 3; ++column) {
+            result.matrix[row * 4 + column] =
+                outer.matrix[row * 4] * inner.matrix[column] +
+                outer.matrix[row * 4 + 1] * inner.matrix[4 + column] +
+                outer.matrix[row * 4 + 2] * inner.matrix[8 + column];
+        }
+        result.matrix[row * 4 + 3] = outer.matrix[row * 4] * inner.matrix[3] +
+                                     outer.matrix[row * 4 + 1] * inner.matrix[7] +
+                                     outer.matrix[row * 4 + 2] * inner.matrix[11] +
+                                     outer.matrix[row * 4 + 3];
+    }
+    return result;
+}
+
 Vec3 InstanceTransform::applyPoint(const Vec3& point) const
 {
     const auto& m = matrix;
@@ -695,6 +714,7 @@ SelectionIds Document::selectionIds() const
     ids.texts = selection_.texts;
     ids.guides = selection_.guides;
     ids.dimensions = selection_.dimensions;
+    ids.instances = selection_.instances;
     return ids;
 }
 
@@ -726,6 +746,9 @@ void Document::reconcileEntities(const SelectionIds& ids)
         if (id >= 0 && id < static_cast<int>(dimensions_.size()))
             remapped.dimensions.push_back(id);
     }
+    for (int id : ids.instances) {
+        if (componentInstance(id)) remapped.instances.push_back(id);
+    }
     selection_ = remapped;
 
     // Group membership is by face id, so it survives the edit the same way. A
@@ -754,6 +777,10 @@ void Document::reconcileEntities(const SelectionIds& ids)
                                      }),
                       components_.end());
     dropOrphanComponentInstances();
+    selection_.instances.erase(
+        std::remove_if(selection_.instances.begin(), selection_.instances.end(),
+                       [this](int id) { return componentInstance(id) == nullptr; }),
+        selection_.instances.end());
 }
 
 void Document::dropOrphanComponentInstances()
@@ -1000,6 +1027,43 @@ bool Document::setComponentInstanceTransform(int instanceId, const InstanceTrans
     edit.commit();
     touch();
     return true;
+}
+
+bool Document::transformComponentInstances(const std::vector<int>& instanceIds,
+                                           const InstanceTransform& worldTransform)
+{
+    if (!validInstanceTransform(worldTransform) || instanceIds.empty()) return false;
+
+    ScopedEdit edit(*this, EditComponents);
+    bool changed = false;
+    for (int id : instanceIds) {
+        const auto it = std::find_if(componentInstances_.begin(), componentInstances_.end(),
+                                     [id](const ComponentInstance& instance) {
+                                         return instance.id == id;
+                                     });
+        if (it == componentInstances_.end()) continue;
+        const InstanceTransform next =
+            InstanceTransform::compose(worldTransform, it->transform);
+        if (!validInstanceTransform(next) || next == it->transform) continue;
+        it->transform = next;
+        changed = true;
+    }
+    if (!changed) {
+        edit.abort();
+        return false;
+    }
+    edit.commit();
+    touch();
+    return true;
+}
+
+const ComponentInstance* Document::componentInstance(int instanceId) const
+{
+    const auto it = std::find_if(componentInstances_.begin(), componentInstances_.end(),
+                                 [instanceId](const ComponentInstance& instance) {
+                                     return instance.id == instanceId;
+                                 });
+    return it == componentInstances_.end() ? nullptr : &*it;
 }
 
 bool Document::removeComponentInstance(int instanceId)
@@ -1803,17 +1867,20 @@ bool Document::moveVertices(const std::vector<int>& vertices, const Vec3& delta,
 }
 
 bool Document::beginMove(const std::vector<int>& vertices, const std::vector<int>& segments,
-                         const std::vector<int>& points)
+                         const std::vector<int>& points,
+                         const std::vector<int>& instances)
 {
     // A drag always starts from the committed model, never from one that was
     // left half-moved.
     cancelMove();
-    if (vertices.empty() && segments.empty() && points.empty()) return false;
+    if (vertices.empty() && segments.empty() && points.empty() && instances.empty())
+        return false;
 
     unsigned mask = 0;
     if (!vertices.empty()) mask |= EditMesh;
     if (!segments.empty()) mask |= EditLooseEdges;
     if (!points.empty()) mask |= EditPoints;
+    if (!instances.empty()) mask |= EditComponents;
     beginEdit(moveEntry_, mask);
     moveVertices_ = vertices;
     moveSegments_.clear();
@@ -1826,6 +1893,11 @@ bool Document::beginMove(const std::vector<int>& vertices, const std::vector<int
         if (index >= 0 && index < static_cast<int>(points_.size()) &&
             std::find(movePoints_.begin(), movePoints_.end(), index) == movePoints_.end())
             movePoints_.push_back(index);
+    moveInstances_.clear();
+    for (int id : instances)
+        if (componentInstance(id) &&
+            std::find(moveInstances_.begin(), moveInstances_.end(), id) == moveInstances_.end())
+            moveInstances_.push_back(id);
 
     moveApplied_ = Vec3(0.0);
     moveChanged_ = false;
@@ -1849,6 +1921,15 @@ bool Document::updateMove(const Vec3& totalDelta)
         looseEdges_[index].b += step;
     }
     for (int index : movePoints_) points_[index].position += step;
+    for (int id : moveInstances_) {
+        for (ComponentInstance& instance : componentInstances_) {
+            if (instance.id != id) continue;
+            instance.transform.matrix[3] += step.x;
+            instance.transform.matrix[7] += step.y;
+            instance.transform.matrix[11] += step.z;
+            break;
+        }
+    }
 
     moveApplied_ = totalDelta;
     moveChanged_ = true;
@@ -1870,6 +1951,7 @@ bool Document::endMove()
     moveVertices_.clear();
     moveSegments_.clear();
     movePoints_.clear();
+    moveInstances_.clear();
     moveEntry_ = UndoEntry{};
     moveApplied_ = Vec3(0.0);
     moveChanged_ = false;
@@ -1885,6 +1967,7 @@ void Document::cancelMove()
     moveVertices_.clear();
     moveSegments_.clear();
     movePoints_.clear();
+    moveInstances_.clear();
     moveEntry_ = UndoEntry{};
     moveApplied_ = Vec3(0.0);
     moveChanged_ = false;
@@ -2163,6 +2246,30 @@ bool Document::moveText(int index, const Vec3& position)
 bool Document::deleteSelection()
 {
     if (selection_.empty()) return false;
+
+    // A linked placement is deleted on its own: the definition and its other
+    // copies stay. Placements are selected on their own, so this is one edit
+    // and one undo step.
+    if (!selection_.instances.empty()) {
+        ScopedEdit edit(*this, EditComponents);
+        bool changed = false;
+        for (int instanceId : selection_.instances) {
+            const auto it = std::find_if(componentInstances_.begin(), componentInstances_.end(),
+                                         [instanceId](const ComponentInstance& instance) {
+                                             return instance.id == instanceId;
+                                         });
+            if (it == componentInstances_.end()) continue;
+            componentInstances_.erase(it);
+            changed = true;
+        }
+        if (!changed) {
+            edit.abort();
+            return false;
+        }
+        edit.commit();
+        touch();
+        return true;
+    }
 
     SelectionIds ids = selectionIds();
 

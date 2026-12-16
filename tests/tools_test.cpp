@@ -3921,6 +3921,99 @@ void componentInstancesShareTheDefinition()
     checkValid(document, "after linked placements are added and removed");
 }
 
+/// A linked placement is a pickable object of its own: Select, Move, Rotate and
+/// Scale act on that placement without changing the definition or its other
+/// copies, and Delete removes only the selected placement.
+void linkedPlacementsPickAndTransform()
+{
+    wb::Document document;
+    Camera camera = testCamera();
+    document.addFace({wb::Vec3(0.0, 0.0, 0.0), wb::Vec3(2.0, 0.0, 0.0),
+                      wb::Vec3(2.0, 1.0, 0.0), wb::Vec3(0.0, 1.0, 0.0)});
+    const int component = document.createComponent({0}, "Panel");
+    const int copy = document.addComponentInstance(component, wb::Vec3(3.0, 0.0, 0.0));
+    check(component > 0 && copy > 0, "a component and its linked placement exist");
+
+    const wb::RenderMesh render = wb::renderDocument(document);
+    int baseTriangles = 0;
+    int copyTriangles = 0;
+    for (std::size_t i = 0; i < render.triangleInstances.size(); ++i) {
+        if (render.triangleInstances[i] == 0) ++baseTriangles;
+        if (render.triangleInstances[i] == copy) ++copyTriangles;
+    }
+    check(baseTriangles == 2 && copyTriangles == 2,
+          "the renderer tags base and linked triangles separately");
+
+    wb::SelectTool select(document);
+    select.activate();
+    const wb::InferQuery copyQuery = queryAt(camera, document, wb::Vec3(4.0, 0.5, 0.0));
+    select.hover(copyQuery);
+    check(select.hoveredKind() == wb::SelectionKind::Instance,
+          "the pointer hovers a linked placement as one object");
+    check(select.hoveredInstance() == copy, "the hovered placement is the linked copy");
+    check(select.click(copyQuery, false), "clicking the placement selects it");
+    check(document.selection().instances.size() == 1 &&
+              document.selection().instances.front() == copy,
+          "the selection holds the placement id");
+    check(document.selection().faces.empty(),
+          "picking a placement does not select its definition faces");
+
+    // Move the placement by dragging its surface to another point on the ground.
+    wb::MoveTool move(document);
+    move.setSelection({}, {}, {}, {}, {}, {copy});
+    const wb::InferQuery moveBase = queryAt(camera, document, wb::Vec3(4.0, 0.5, 0.0));
+    check(!move.click(moveBase), "the first move click takes a base point");
+    const wb::InferQuery moveTarget = queryAt(camera, document, wb::Vec3(6.0, 0.5, 0.0));
+    check(move.click(moveTarget), "the second move click commits the placement move");
+    check(document.componentInstance(copy) != nullptr &&
+              near(document.componentInstance(copy)->transform.matrix[3], 5.0, 1e-4),
+          "moving the placement changes its transform, not the definition");
+    check(near(document.mesh().vertices()[0].position.x, 0.0),
+          "the definition geometry stays where it was");
+    check(document.undo(), "a placement move is one undo step");
+    check(near(document.componentInstance(copy)->transform.matrix[3], 3.0),
+          "undo restores the placement transform");
+    check(document.redo(), "redo reapplies the placement move");
+
+    // Rotate the placement about a world pivot on its surface; only its
+    // transform changes, and the definition stays put.
+    wb::RotateTool rotate(document);
+    rotate.setSelection({}, {}, {}, {}, {copy});
+    const wb::InferQuery pivotQuery = queryAt(camera, document, wb::Vec3(5.0, 0.5, 0.0));
+    check(!rotate.click(pivotQuery), "the rotate pivot click arms the tool");
+    check(rotate.hasPivot(), "rotate has the clicked pivot");
+    check(rotate.applyAngle(3.14159265358979323846 / 2.0),
+          "a typed rotation commits on the placement");
+    const wb::InstanceTransform afterRotate = document.componentInstance(copy)->transform;
+    check(!near(afterRotate.matrix[3], 5.0) || !near(afterRotate.matrix[7], 0.0),
+          "rotating the placement changes its transform");
+    check(document.undo(), "a placement rotation is one undo step");
+    check(near(document.componentInstance(copy)->transform.matrix[3], 5.0),
+          "undo restores the pre-rotation placement");
+
+    // Scale the placement about its own surface point.
+    wb::ScaleTool scale(document);
+    scale.setSelection({}, {}, {}, {}, {copy});
+    check(!scale.click(queryAt(camera, document, wb::Vec3(5.0, 0.5, 0.0))),
+          "the scale pivot click arms the tool");
+    check(scale.applyFactor(2.0), "a typed scale commits on the placement");
+    const wb::InstanceTransform afterScale = document.componentInstance(copy)->transform;
+    check(near(afterScale.matrix[0], 2.0, 1e-6) && near(afterScale.matrix[5], 2.0, 1e-6),
+          "scaling the placement scales its transform");
+    check(document.undo(), "a placement scale is one undo step");
+
+    // Delete removes only the linked placement; the definition and its base
+    // face stay and the whole placement is one undo step.
+    document.selection().instances = {copy};
+    check(document.deleteSelection(), "the selected placement is deleted");
+    check(document.componentInstances().empty(), "the linked placement is gone");
+    check(document.components().size() == 1 && document.mesh().faceCount() == 1,
+          "deleting a placement leaves the definition and its face");
+    check(document.undo() && document.componentInstances().size() == 1,
+          "undo restores the deleted placement");
+    checkValid(document, "after picking and transforming a linked placement");
+}
+
 /// Geometry drawn while a component is open joins that component, so leaving the
 /// edit leaves the component whole.
 void editingAComponentCapturesNewFaces()
@@ -4662,7 +4755,7 @@ void deletingAComponentMemberDeletesTheComponent()
         const int edge = edgeBetween(document, wb::Vec3(0.0, 0.0, 0.0),
                                     wb::Vec3(2.0, 0.0, 0.0));
         check(edge >= 0, "the component's edge is found");
-        document.selection() = wb::Selection{{}, {edge}, {}, {}, {}, {}, {}, {}};
+        document.selection() = wb::Selection{{}, {edge}, {}, {}, {}, {}, {}, {}, {}};
         check(document.deleteSelection(), "deleting an edge deletes the component");
         check(document.mesh().faceCount() == 1,
               "only the face outside the component is left, got " +
@@ -4689,7 +4782,7 @@ void deletingAComponentMemberDeletesTheComponent()
             if (near(p.x, 0.0) && near(p.y, 0.0) && near(p.z, 0.0)) vertex = v;
         }
         check(vertex >= 0, "the component's corner is found");
-        document.selection() = wb::Selection{{}, {}, {vertex}, {}, {}, {}, {}, {}};
+        document.selection() = wb::Selection{{}, {}, {vertex}, {}, {}, {}, {}, {}, {}};
         check(document.deleteSelection(), "deleting a vertex deletes the component");
         check(document.mesh().faceCount() == 1,
               "only the face outside the component is left after a vertex delete, got " +
@@ -6321,7 +6414,7 @@ void selectionBelowTheGroundIsMeasured()
 
     std::vector<int> faces;
     for (int face = 0; face < document.mesh().faceCount(); ++face) faces.push_back(face);
-    document.selection() = wb::Selection{faces, {}, {}, {}, {}, {}, {}, {}};
+    document.selection() = wb::Selection{faces, {}, {}, {}, {}, {}, {}, {}, {}};
     check(document.selectionLowestZ(&lowest) && near(lowest, 0.0, 1e-9),
           "a box standing on the ground is at z 0, got " + std::to_string(lowest));
 
@@ -6340,7 +6433,7 @@ void selectionBelowTheGroundIsMeasured()
     check(tool.snap().point.z < tool.base().z - 0.5, "Ctrl takes the box under the floor");
     check(tool.click(queryAtScreen(camera, document, below)), "the move down commits");
 
-    document.selection() = wb::Selection{faces, {}, {}, {}, {}, {}, {}, {}};
+    document.selection() = wb::Selection{faces, {}, {}, {}, {}, {}, {}, {}, {}};
     check(document.selectionLowestZ(&lowest) && lowest < -0.5,
           "the moved box is below the ground, z " + std::to_string(lowest));
 }
@@ -9686,6 +9779,7 @@ int main()
     pointsOnAnEdgeCanBeDeleted();
     editingAComponentCapturesNewFaces();
     componentInstancesShareTheDefinition();
+    linkedPlacementsPickAndTransform();
     lineSpansSeamsToTheFarEdge();
     redrawingADeletedEdgeRestoresBothFaces();
     lineAcrossAStackedSeamReachesTheTopEdge();
