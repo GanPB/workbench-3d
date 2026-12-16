@@ -17,7 +17,6 @@ before it ships.
 | 5 | A rectangle that crosses its face's edge is refused | kernel | L |
 | 10 | Sign the Windows builds | distribution | S–M |
 | 12 | Component instancing | product decision | L |
-| 13 | Undo deltas and picking acceleration | performance | L |
 
 ---
 
@@ -133,20 +132,6 @@ membership separate from groups, so the door was left open on purpose.
 does, this is a multi-session kernel and document change (definition, instances, transforms,
 selection through instances, save format) and should be planned as its own milestone rather than
 slipped into a session.
-
----
-
-## 13. Undo deltas and picking acceleration — performance debt
-
-**Why.** Already recorded in `docs/STATUS.md` as the deferred fix: undo keeps one deep copy of the whole
-model per edit, and picking scans every face. Both are fine at today's model sizes and both will
-bite once a model has a few thousand faces.
-
-**What.** Per-command undo deltas (the command already knows what it changed), and a picking
-acceleration structure (uniform grid or BVH over faces).
-
-**Verify.** The ceilings from task 3, tightened once the work lands. `perf_test` now measures the
-four costs on a 1,020-face model (session 235), so there is a baseline to tighten against.
 
 ---
 

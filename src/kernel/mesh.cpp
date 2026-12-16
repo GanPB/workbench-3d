@@ -265,6 +265,7 @@ void Mesh::rebuildDerivedIndices()
         slot[edge.origin < nextOrigin ? 0 : 1] = halfEdge;
     }
     rebuildSpatialHash();
+    invalidateFaceBvh();
 }
 
 // ---------------------------------------------------------------------------
@@ -287,6 +288,7 @@ int Mesh::addVertex(const Vec3& position)
     vertices_.push_back(Vertex{position, -1, nextVertexId_++});
     const int index = static_cast<int>(vertices_.size()) - 1;
     indexVertex(index);
+    invalidateFaceBvh();
     return index;
 }
 
@@ -397,12 +399,16 @@ int Mesh::addFace(const std::vector<int>& loop, const std::vector<std::vector<in
 
             std::array<int, 2>& slot = slotFor(a, b);
             slot[a < b ? 0 : 1] = halfEdge;
-            if (vertices_[a].halfEdge == -1) vertices_[a].halfEdge = halfEdge;
+            if (vertices_[a].halfEdge == -1) {
+                recordVertexBefore(a);
+                vertices_[a].halfEdge = halfEdge;
+            }
 
             // Sticky geometry: if the neighbour already owns the opposite
             // direction, the two faces are now stitched along this edge.
             const int opposite = slot[a < b ? 1 : 0];
             if (opposite != -1) {
+                recordHalfEdgeBefore(opposite);
                 halfEdges_[halfEdge].twin = opposite;
                 halfEdges_[opposite].twin = halfEdge;
                 halfEdges_[halfEdge].edgeId = halfEdges_[opposite].edgeId;
@@ -423,6 +429,7 @@ int Mesh::addFace(const std::vector<int>& loop, const std::vector<std::vector<in
     face.halfEdge = addCycle(loop);
     for (const std::vector<int>& hole : orientedHoles) face.holes.push_back(addCycle(hole));
     face.normal = normal;
+    invalidateFaceBvh();
     return faceIndex;
 }
 
@@ -539,12 +546,14 @@ Vec3 Mesh::faceNormal(int face) const
 void Mesh::setFaceColor(int face, const Vec3& color)
 {
     if (face < 0 || face >= faceCount()) return;
+    recordColorBefore(faces_[face].id);
     faceColors_[faces_[face].id] = color;
 }
 
 void Mesh::clearFaceColor(int face)
 {
     if (face < 0 || face >= faceCount()) return;
+    recordColorBefore(faces_[face].id);
     faceColors_.erase(faces_[face].id);
 }
 
@@ -564,6 +573,7 @@ Vec3 Mesh::faceColor(int face) const
 void Mesh::setFaceFinish(int face, FaceFinish finish)
 {
     if (face < 0 || face >= faceCount()) return;
+    recordFinishBefore(faces_[face].id);
     if (finish == FaceFinish::Plain)
         faceFinishes_.erase(faces_[face].id);
     else
@@ -581,6 +591,7 @@ void Mesh::setEdgeSmooth(int halfEdge, bool smooth)
 {
     const int id = edgeId(halfEdge);
     if (id < 0) return;
+    recordSmoothBefore(id);
     if (smooth)
         smoothEdges_[id] = true;
     else
@@ -853,6 +864,7 @@ bool Mesh::rebuildFromLoops(const std::vector<std::vector<int>>& loops,
         }
     }
 
+    promoteDeltaToFullFallback();
     vertices_ = std::move(rebuilt.vertices_);
     halfEdges_ = std::move(rebuilt.halfEdges_);
     faces_ = std::move(rebuilt.faces_);
@@ -861,6 +873,7 @@ bool Mesh::rebuildFromLoops(const std::vector<std::vector<int>>& loops,
     nextFaceId_ = rebuilt.nextFaceId_;
     nextEdgeId_ = rebuilt.nextEdgeId_;
     pruneUnusedVertices();
+    invalidateFaceBvh();
     return true;
 }
 
@@ -873,6 +886,7 @@ void Mesh::pruneUnusedVertices()
     }
     if (kept == static_cast<int>(vertices_.size())) return;
 
+    promoteDeltaToFullFallback();
     std::vector<Vertex> vertices;
     vertices.reserve(static_cast<std::size_t>(kept));
     for (std::size_t i = 0; i < vertices_.size(); ++i) {
@@ -890,6 +904,7 @@ void Mesh::pruneUnusedVertices()
     }
     edgeSlots_ = std::move(slots);
     rebuildSpatialHash();
+    invalidateFaceBvh();
 }
 
 int Mesh::insertVertexOnEdge(int from, int to, const Vec3& position)
@@ -1584,6 +1599,7 @@ int Mesh::fillRim(const std::vector<int>& rim)
         if (trial.addFace(reversed) >= 0) continue;
         return -1;
     }
+    promoteDeltaToFullFallback();
     *this = std::move(trial);
     return static_cast<int>(pieces.size());
 }
@@ -3632,6 +3648,7 @@ int Mesh::extrudeFaceMeet(int face, double distance)
 
     const int result = scratch.faceIndexById(pushedId);
     if (result < 0) return -1;
+    promoteDeltaToFullFallback();
     *this = std::move(scratch);
     return result;
 }
@@ -3799,6 +3816,7 @@ int Mesh::extrudeFacePastSingleWall(int face, double distance)
         }
     }
 
+    promoteDeltaToFullFallback();
     *this = std::move(scratch);
     return cap;
 }
@@ -4053,6 +4071,7 @@ int Mesh::extrudeFacePast(int face, double distance)
         }
     }
 
+    promoteDeltaToFullFallback();
     *this = std::move(scratch);
     return cap;
 }
@@ -4512,6 +4531,7 @@ int Mesh::extrudeFaceOpen(int face, double distance, const std::vector<int>& ope
 
     const int floor = scratch.faceIndexById(pushedId);
     if (floor < 0) return refuse(PushPullRefusal::RebuildFailed);
+    promoteDeltaToFullFallback();
     *this = std::move(scratch);
     return floor;
 }
@@ -4687,12 +4707,21 @@ bool Mesh::applyVertexTargets(const std::vector<int>& vertices, const std::vecto
     // edit; if one of those ends up facing backwards (or collapses to nothing),
     // the move would turn the surface inside out.
     std::vector<char> movedFlag(static_cast<std::size_t>(vertexCount()), 0);
-    for (int index : moved) movedFlag[index] = 1;
+    for (int index : moved) {
+        movedFlag[index] = 1;
+        recordVertexBefore(index);
+    }
 
     for (std::size_t i = 0; i < vertices.size(); ++i) vertices_[vertices[i]].position = targets[i];
 
     const auto recomputeNormals = [this] {
-        for (int f = 0; f < faceCount(); ++f) faces_[f].normal = loopNormal(vertices_, faceLoop(f));
+        for (int f = 0; f < faceCount(); ++f) {
+            const Vec3 nextNormal = loopNormal(vertices_, faceLoop(f));
+            if (nextNormal != faces_[f].normal) {
+                recordFaceBefore(f);
+                faces_[f].normal = nextNormal;
+            }
+        }
     };
     recomputeNormals();
 
@@ -4746,6 +4775,7 @@ bool Mesh::applyVertexTargets(const std::vector<int>& vertices, const std::vecto
     }
 
     rebuildSpatialHash();
+    invalidateFaceBvh();
     return true;
 }
 
@@ -4757,6 +4787,7 @@ void Mesh::rebuildSpatialHash()
 
 void Mesh::clear()
 {
+    promoteDeltaToFullFallback();
     vertices_.clear();
     halfEdges_.clear();
     faces_.clear();
@@ -4768,6 +4799,7 @@ void Mesh::clear()
     nextVertexId_ = 0;
     nextEdgeId_ = 0;
     nextFaceId_ = 0;
+    invalidateFaceBvh();
 }
 
 int Mesh::faceId(int face) const
@@ -4884,6 +4916,396 @@ bool Mesh::validate(std::string* error) const
     }
 
     return true;
+}
+
+void Mesh::ensureFaceBvh() const
+{
+    if (!faceBvh_.dirty) return;
+
+    faceBvh_.nodes.clear();
+    faceBvh_.faceIndices.clear();
+    faceBvh_.dirty = false;
+
+    if (faces_.empty()) return;
+
+    struct FaceEntry {
+        Vec3 min{0.0};
+        Vec3 max{0.0};
+        Vec3 centroid{0.0};
+        int face = -1;
+    };
+
+    std::vector<FaceEntry> entries;
+    entries.reserve(faces_.size());
+
+    for (int f = 0; f < faceCount(); ++f) {
+        const int start = faces_[f].halfEdge;
+        if (start < 0) continue;
+
+        Vec3 boxMin(std::numeric_limits<double>::max());
+        Vec3 boxMax(-std::numeric_limits<double>::max());
+        bool anyVertex = false;
+
+        int he = start;
+        int guard = 0;
+        do {
+            const int v = halfEdges_[he].origin;
+            if (v >= 0 && v < vertexCount()) {
+                const Vec3& p = vertices_[v].position;
+                boxMin = glm::min(boxMin, p);
+                boxMax = glm::max(boxMax, p);
+                anyVertex = true;
+            }
+            he = halfEdges_[he].next;
+            if (++guard > halfEdgeCount()) break;
+        } while (he >= 0 && he != start);
+
+        if (!anyVertex) continue;
+        // Pad slightly so axis-aligned planar faces have non-zero box thickness.
+        constexpr double kPad = 1e-9;
+        boxMin -= Vec3(kPad);
+        boxMax += Vec3(kPad);
+        entries.push_back(FaceEntry{boxMin, boxMax, (boxMin + boxMax) * 0.5, f});
+    }
+
+    if (entries.empty()) return;
+
+    faceBvh_.nodes.reserve(entries.size());
+    faceBvh_.faceIndices.reserve(entries.size());
+
+    const auto build = [&](auto& self, int begin, int end) -> int {
+        const int nodeIndex = static_cast<int>(faceBvh_.nodes.size());
+        faceBvh_.nodes.emplace_back();
+
+        Vec3 boxMin = entries[begin].min;
+        Vec3 boxMax = entries[begin].max;
+        Vec3 centMin = entries[begin].centroid;
+        Vec3 centMax = entries[begin].centroid;
+        for (int i = begin + 1; i < end; ++i) {
+            boxMin = glm::min(boxMin, entries[i].min);
+            boxMax = glm::max(boxMax, entries[i].max);
+            centMin = glm::min(centMin, entries[i].centroid);
+            centMax = glm::max(centMax, entries[i].centroid);
+        }
+
+        const int count = end - begin;
+        if (count <= 4) {
+            FaceBvhNode& node = faceBvh_.nodes[nodeIndex];
+            node.min = boxMin;
+            node.max = boxMax;
+            node.left = static_cast<int>(faceBvh_.faceIndices.size());
+            node.count = count;
+            for (int i = begin; i < end; ++i) faceBvh_.faceIndices.push_back(entries[i].face);
+            return nodeIndex;
+        }
+
+        const Vec3 span = centMax - centMin;
+        int axis = 0;
+        if (span.y > span.x) axis = 1;
+        if (span.z > span[axis]) axis = 2;
+
+        const int mid = begin + count / 2;
+        std::nth_element(entries.begin() + begin, entries.begin() + mid, entries.begin() + end,
+                         [axis](const FaceEntry& a, const FaceEntry& b) {
+                             return a.centroid[axis] < b.centroid[axis];
+                         });
+
+        const int leftChild = self(self, begin, mid);
+        const int rightChild = self(self, mid, end);
+        FaceBvhNode& node = faceBvh_.nodes[nodeIndex];
+        node.min = boxMin;
+        node.max = boxMax;
+        node.left = leftChild;
+        node.right = rightChild;
+        node.count = 0;
+        return nodeIndex;
+    };
+
+    build(build, 0, static_cast<int>(entries.size()));
+}
+
+bool Mesh::Delta::empty() const
+{
+    if (fullFallback) return false;
+    return tailVertices.empty() && modifiedVertices.empty() && tailHalfEdges.empty() &&
+           modifiedHalfEdges.empty() && tailFaces.empty() && modifiedFaces.empty() &&
+           modifiedColors.empty() && modifiedFinishes.empty() && modifiedSmoothEdges.empty();
+}
+
+std::size_t Mesh::Delta::memoryFootprint() const
+{
+    std::size_t bytes = sizeof(Delta);
+    bytes += altVertices.capacity() * sizeof(Vertex);
+    bytes += altHalfEdges.capacity() * sizeof(HalfEdge);
+    bytes += altFaces.capacity() * sizeof(Face);
+    bytes += modifiedVertices.capacity() * sizeof(std::pair<int, Vertex>);
+    bytes += tailVertices.capacity() * sizeof(Vertex);
+    bytes += modifiedHalfEdges.capacity() * sizeof(std::pair<int, HalfEdge>);
+    bytes += tailHalfEdges.capacity() * sizeof(HalfEdge);
+    bytes += modifiedFaces.capacity() * sizeof(std::pair<int, Face>);
+    bytes += tailFaces.capacity() * sizeof(Face);
+    bytes += modifiedColors.capacity() * sizeof(MapChange<Vec3>);
+    bytes += modifiedFinishes.capacity() * sizeof(MapChange<FaceFinish>);
+    bytes += modifiedSmoothEdges.capacity() * sizeof(MapChange<bool>);
+    return bytes;
+}
+
+void Mesh::beginDelta(Delta& target)
+{
+    target = Delta{};
+    target.altVertexCount = vertices_.size();
+    target.altHalfEdgeCount = halfEdges_.size();
+    target.altFaceCount = faces_.size();
+    target.altNextVertexId = nextVertexId_;
+    target.altNextEdgeId = nextEdgeId_;
+    target.altNextFaceId = nextFaceId_;
+
+    deltaJournal_.clear();
+    deltaJournal_.target = &target;
+}
+
+void Mesh::endDelta()
+{
+    deltaJournal_.clear();
+}
+
+void Mesh::recordVertexBefore(int index)
+{
+    Delta* delta = deltaJournal_.target;
+    if (!delta || delta->fullFallback) return;
+    if (index < 0 || static_cast<std::size_t>(index) >= delta->altVertexCount) return;
+    if (std::find(deltaJournal_.seenVertices.begin(), deltaJournal_.seenVertices.end(), index) !=
+        deltaJournal_.seenVertices.end())
+        return;
+    deltaJournal_.seenVertices.push_back(index);
+    delta->modifiedVertices.emplace_back(index, vertices_[index]);
+}
+
+void Mesh::recordHalfEdgeBefore(int index)
+{
+    Delta* delta = deltaJournal_.target;
+    if (!delta || delta->fullFallback) return;
+    if (index < 0 || static_cast<std::size_t>(index) >= delta->altHalfEdgeCount) return;
+    if (std::find(deltaJournal_.seenHalfEdges.begin(), deltaJournal_.seenHalfEdges.end(), index) !=
+        deltaJournal_.seenHalfEdges.end())
+        return;
+    deltaJournal_.seenHalfEdges.push_back(index);
+    delta->modifiedHalfEdges.emplace_back(index, halfEdges_[index]);
+}
+
+void Mesh::recordFaceBefore(int index)
+{
+    Delta* delta = deltaJournal_.target;
+    if (!delta || delta->fullFallback) return;
+    if (index < 0 || static_cast<std::size_t>(index) >= delta->altFaceCount) return;
+    if (std::find(deltaJournal_.seenFaces.begin(), deltaJournal_.seenFaces.end(), index) !=
+        deltaJournal_.seenFaces.end())
+        return;
+    deltaJournal_.seenFaces.push_back(index);
+    delta->modifiedFaces.emplace_back(index, faces_[index]);
+}
+
+void Mesh::recordColorBefore(int faceId)
+{
+    Delta* delta = deltaJournal_.target;
+    if (!delta || delta->fullFallback || faceId < 0) return;
+    if (std::find(deltaJournal_.seenColors.begin(), deltaJournal_.seenColors.end(), faceId) !=
+        deltaJournal_.seenColors.end())
+        return;
+    deltaJournal_.seenColors.push_back(faceId);
+    const auto it = faceColors_.find(faceId);
+    delta->modifiedColors.push_back(
+        {faceId, it != faceColors_.end(), it != faceColors_.end() ? it->second : Vec3(0.0)});
+}
+
+void Mesh::recordFinishBefore(int faceId)
+{
+    Delta* delta = deltaJournal_.target;
+    if (!delta || delta->fullFallback || faceId < 0) return;
+    if (std::find(deltaJournal_.seenFinishes.begin(), deltaJournal_.seenFinishes.end(), faceId) !=
+        deltaJournal_.seenFinishes.end())
+        return;
+    deltaJournal_.seenFinishes.push_back(faceId);
+    const auto it = faceFinishes_.find(faceId);
+    delta->modifiedFinishes.push_back(
+        {faceId, it != faceFinishes_.end(),
+         it != faceFinishes_.end() ? it->second : FaceFinish::Plain});
+}
+
+void Mesh::recordSmoothBefore(int edgeId)
+{
+    Delta* delta = deltaJournal_.target;
+    if (!delta || delta->fullFallback || edgeId < 0) return;
+    if (std::find(deltaJournal_.seenSmoothEdges.begin(), deltaJournal_.seenSmoothEdges.end(),
+                  edgeId) != deltaJournal_.seenSmoothEdges.end())
+        return;
+    deltaJournal_.seenSmoothEdges.push_back(edgeId);
+    const auto it = smoothEdges_.find(edgeId);
+    delta->modifiedSmoothEdges.push_back(
+        {edgeId, it != smoothEdges_.end(), it != smoothEdges_.end() ? it->second : false});
+}
+
+void Mesh::promoteDeltaToFullFallback()
+{
+    Delta* delta = deltaJournal_.target;
+    if (!delta || delta->fullFallback) return;
+
+    delta->fullFallback = true;
+    delta->altVertices = vertices_;
+    delta->altVertices.resize(delta->altVertexCount);
+    for (const auto& [index, oldVertex] : delta->modifiedVertices)
+        delta->altVertices[index] = oldVertex;
+
+    delta->altHalfEdges = halfEdges_;
+    delta->altHalfEdges.resize(delta->altHalfEdgeCount);
+    for (const auto& [index, oldEdge] : delta->modifiedHalfEdges)
+        delta->altHalfEdges[index] = oldEdge;
+
+    delta->altFaces = faces_;
+    delta->altFaces.resize(delta->altFaceCount);
+    for (const auto& [index, oldFace] : delta->modifiedFaces)
+        delta->altFaces[index] = oldFace;
+
+    delta->altColors = faceColors_;
+    for (const auto& change : delta->modifiedColors) {
+        if (change.hadValue)
+            delta->altColors[change.id] = change.value;
+        else
+            delta->altColors.erase(change.id);
+    }
+
+    delta->altFinishes = faceFinishes_;
+    for (const auto& change : delta->modifiedFinishes) {
+        if (change.hadValue)
+            delta->altFinishes[change.id] = change.value;
+        else
+            delta->altFinishes.erase(change.id);
+    }
+
+    delta->altSmoothEdges = smoothEdges_;
+    for (const auto& change : delta->modifiedSmoothEdges) {
+        if (change.hadValue)
+            delta->altSmoothEdges[change.id] = change.value;
+        else
+            delta->altSmoothEdges.erase(change.id);
+    }
+
+    delta->modifiedVertices.clear();
+    delta->tailVertices.clear();
+    delta->modifiedHalfEdges.clear();
+    delta->tailHalfEdges.clear();
+    delta->modifiedFaces.clear();
+    delta->tailFaces.clear();
+    delta->modifiedColors.clear();
+    delta->modifiedFinishes.clear();
+    delta->modifiedSmoothEdges.clear();
+}
+
+void Mesh::toggleDelta(Delta& delta)
+{
+    std::swap(nextVertexId_, delta.altNextVertexId);
+    std::swap(nextEdgeId_, delta.altNextEdgeId);
+    std::swap(nextFaceId_, delta.altNextFaceId);
+
+    if (delta.fullFallback) {
+        std::swap(vertices_, delta.altVertices);
+        std::swap(halfEdges_, delta.altHalfEdges);
+        std::swap(faces_, delta.altFaces);
+        std::swap(faceColors_, delta.altColors);
+        std::swap(faceFinishes_, delta.altFinishes);
+        std::swap(smoothEdges_, delta.altSmoothEdges);
+        rebuildDerivedIndices();
+        return;
+    }
+
+    bool positionsChanged = false;
+    for (auto& [index, alt] : delta.modifiedVertices) {
+        if (vertices_[index].position != alt.position) positionsChanged = true;
+        std::swap(vertices_[index], alt);
+    }
+
+    if (delta.tailVertices.empty() && vertices_.size() > delta.altVertexCount) {
+        for (int index = static_cast<int>(delta.altVertexCount); index < vertexCount(); ++index) {
+            const auto it = spatialHash_.find(cellOf(vertices_[index].position));
+            if (it != spatialHash_.end()) {
+                auto& bucket = it->second;
+                bucket.erase(std::remove(bucket.begin(), bucket.end(), index), bucket.end());
+                if (bucket.empty()) spatialHash_.erase(it);
+            }
+        }
+        delta.tailVertices.assign(std::make_move_iterator(vertices_.begin() + delta.altVertexCount),
+                                  std::make_move_iterator(vertices_.end()));
+        vertices_.resize(delta.altVertexCount);
+    } else if (!delta.tailVertices.empty()) {
+        const int firstNew = vertexCount();
+        vertices_.insert(vertices_.end(), std::make_move_iterator(delta.tailVertices.begin()),
+                         std::make_move_iterator(delta.tailVertices.end()));
+        delta.tailVertices.clear();
+        for (int index = firstNew; index < vertexCount(); ++index) indexVertex(index);
+    }
+    if (positionsChanged) rebuildSpatialHash();
+
+    if (delta.tailHalfEdges.empty() && halfEdges_.size() > delta.altHalfEdgeCount) {
+        for (int he = static_cast<int>(delta.altHalfEdgeCount); he < halfEdgeCount(); ++he) {
+            const HalfEdge& edge = halfEdges_[he];
+            if (edge.origin < 0 || edge.next < 0) continue;
+            const int nextOrigin = halfEdges_[edge.next].origin;
+            if (nextOrigin < 0) continue;
+            const auto key = std::minmax(edge.origin, nextOrigin);
+            const auto it = edgeSlots_.find(key);
+            if (it != edgeSlots_.end()) {
+                it->second[edge.origin < nextOrigin ? 0 : 1] = -1;
+                if (it->second[0] == -1 && it->second[1] == -1) edgeSlots_.erase(it);
+            }
+        }
+        delta.tailHalfEdges.assign(
+            std::make_move_iterator(halfEdges_.begin() + delta.altHalfEdgeCount),
+            std::make_move_iterator(halfEdges_.end()));
+        halfEdges_.resize(delta.altHalfEdgeCount);
+    } else if (!delta.tailHalfEdges.empty()) {
+        const int firstNew = halfEdgeCount();
+        halfEdges_.insert(halfEdges_.end(), std::make_move_iterator(delta.tailHalfEdges.begin()),
+                          std::make_move_iterator(delta.tailHalfEdges.end()));
+        delta.tailHalfEdges.clear();
+        for (int he = firstNew; he < halfEdgeCount(); ++he) {
+            const HalfEdge& edge = halfEdges_[he];
+            if (edge.origin < 0 || edge.next < 0) continue;
+            const int nextOrigin = halfEdges_[edge.next].origin;
+            if (nextOrigin < 0) continue;
+            slotFor(edge.origin, nextOrigin)[edge.origin < nextOrigin ? 0 : 1] = he;
+        }
+    }
+    for (auto& [index, alt] : delta.modifiedHalfEdges) std::swap(halfEdges_[index], alt);
+
+    if (delta.tailFaces.empty() && faces_.size() > delta.altFaceCount) {
+        delta.tailFaces.assign(std::make_move_iterator(faces_.begin() + delta.altFaceCount),
+                               std::make_move_iterator(faces_.end()));
+        faces_.resize(delta.altFaceCount);
+    } else if (!delta.tailFaces.empty()) {
+        faces_.insert(faces_.end(), std::make_move_iterator(delta.tailFaces.begin()),
+                      std::make_move_iterator(delta.tailFaces.end()));
+        delta.tailFaces.clear();
+    }
+    for (auto& [index, alt] : delta.modifiedFaces) std::swap(faces_[index], alt);
+
+    const auto toggleMap = [](auto& map, auto& changes) {
+        for (auto& change : changes) {
+            const auto it = map.find(change.id);
+            const bool curHas = (it != map.end());
+            auto curVal = curHas ? it->second : decltype(change.value){};
+            if (change.hadValue)
+                map[change.id] = change.value;
+            else
+                map.erase(change.id);
+            change.hadValue = curHas;
+            change.value = curVal;
+        }
+    };
+    toggleMap(faceColors_, delta.modifiedColors);
+    toggleMap(faceFinishes_, delta.modifiedFinishes);
+    toggleMap(smoothEdges_, delta.modifiedSmoothEdges);
+
+    invalidateFaceBvh();
 }
 
 }  // namespace wb

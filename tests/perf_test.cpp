@@ -1,7 +1,7 @@
 // A loose performance guard for the two costs that used to follow the whole
-// document instead of the screen: adding a face (which searched every face for
-// a coplanar container) and picking one (which scanned every face, allocating a
-// loop per face on the way).
+// document instead of the screen: adding a face (which searches the faces for
+// a coplanar container) and picking one (which now uses the mesh's face BVH),
+// plus the per-command undo delta on a larger model.
 //
 // The ceilings are several times the measured Debug figures on purpose. The
 // point is to notice a return to scanning the whole model per call, not to
@@ -98,14 +98,14 @@ int main()
         documentAddMs = elapsed;
         check(added == 600, "all 600 quads were added");
         check(document.mesh().faceCount() == 600, "the document holds 600 faces");
-        checkTime("600 faces added one at a time", elapsed, 15000.0);
+        checkTime("600 faces added one at a time", elapsed, 10000.0);
     }
 
     // The same quads welded straight into a mesh, with no document behind it.
-    // The gap between this and the run above is the whole-model undo snapshot
-    // taken for every edit, not the containment search: the search was the
-    // recorded explanation for `addFace` being quadratic, and it is not where
-    // the time goes.
+    // The gap between this and the run above is the document's per-edit work
+    // around the mesh (the coplanar overlap search and entity reconciliation),
+    // not the mesh construction itself. Undo is a per-command delta, so it no
+    // longer copies the whole model on every edit.
     {
         wb::Mesh mesh;
         const auto start = Clock::now();
@@ -121,15 +121,15 @@ int main()
         }
         const double elapsed = milliseconds(start, Clock::now());
         check(mesh.faceCount() == 600, "the bare mesh holds 600 faces");
-        checkTime("600 quads welded, no document", elapsed, 1000.0);
-        std::printf("perf_test: note - the document run spends %.0f%% of its time on the "
-                    "per-edit snapshot\n",
+        checkTime("600 quads welded, no document", elapsed, 500.0);
+        std::printf("perf_test: note - the document run spends %.0f%% of its time beyond the "
+                    "bare mesh (overlap search and edit bookkeeping)\n",
                     documentAddMs > 0.0 ? 100.0 * (1.0 - elapsed / documentAddMs) : 0.0);
     }
 
     // Picking: 4,000 quads, one screen point, 200 picks. The quads use their
     // own corners so the mesh stays a set of separate faces rather than one
-    // welded surface; picking has to visit every face either way.
+    // welded surface; the face BVH keeps the picks off a full-mesh scan.
     {
         wb::Mesh mesh;
         for (int row = 0; row < 50; ++row) {
@@ -158,14 +158,14 @@ int main()
             if (wb::pickFace(mesh, camera, screen) >= 0) ++hits;
         const double elapsed = milliseconds(start, Clock::now());
         check(hits == 200, "every pick found the face under the centre");
-        checkTime("200 picks over 4000 faces", elapsed, 6000.0);
+        checkTime("200 picks over 4000 faces", elapsed, 1000.0);
     }
 
     // A model the size a sketch reaches after an afternoon: a wall of quads.
-    // Every edit copies the whole model for undo and every pick walks every
-    // face, so these four costs are the ones that follow the document rather
-    // than the screen. The ceilings are loose and the numbers are printed, so a
-    // regression shows in the log before it is felt.
+    // Undo is a per-command delta and picking uses the face BVH; these costs
+    // used to follow the whole document rather than the edit. The ceilings are
+    // loose and the numbers are printed, so a regression shows in the log
+    // before it is felt.
     {
         wb::Document document;
         constexpr int kRows = 30;
@@ -185,14 +185,14 @@ int main()
         }
         const double built = milliseconds(buildStart, Clock::now());
         check(document.mesh().faceCount() == kFaces, "the large model holds its faces");
-        checkTime("1020 faces built one at a time", built, 30000.0);
+        checkTime("1020 faces built one at a time", built, 25000.0);
 
         const auto addStart = Clock::now();
         const bool added = document.addFace({wb::Vec3(0.0, 0.0, 0.02), wb::Vec3(0.04, 0.0, 0.02),
                                             wb::Vec3(0.04, 0.04, 0.02),
                                             wb::Vec3(0.0, 0.04, 0.02)});
         check(added, "a face can still be added to the large model");
-        checkTime("one face added to 1020", milliseconds(addStart, Clock::now()), 3000.0);
+        checkTime("one face added to 1020", milliseconds(addStart, Clock::now()), 500.0);
 
         Camera camera;
         camera.setViewport(1280, 800);
@@ -205,16 +205,16 @@ int main()
             if (wb::pickFace(document.mesh(), camera, screen) >= 0) ++hits;
         check(hits == 20, "every pick found a face of the large model");
         checkTime("one pick over 1020 faces",
-                  milliseconds(pickStart, Clock::now()) / 20.0, 200.0);
+                  milliseconds(pickStart, Clock::now()) / 20.0, 25.0);
 
         const auto pushStart = Clock::now();
         const int top = document.extrudeFace(0, 0.2);
         check(top >= 0, "a face of the large model pushes");
-        checkTime("one push/pull on 1020 faces", milliseconds(pushStart, Clock::now()), 3000.0);
+        checkTime("one push/pull on 1020 faces", milliseconds(pushStart, Clock::now()), 800.0);
 
         const auto undoStart = Clock::now();
         check(document.undo(), "the push is one undo step");
-        checkTime("one undo step on 1020 faces", milliseconds(undoStart, Clock::now()), 3000.0);
+        checkTime("one undo step on 1020 faces", milliseconds(undoStart, Clock::now()), 400.0);
     }
 
     if (g_failures == 0) {

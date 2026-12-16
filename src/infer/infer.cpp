@@ -1237,26 +1237,26 @@ int pickFace(const Mesh& mesh, const Camera& camera, const glm::dvec2& screen,
     int picked = -1;
     double closest = std::numeric_limits<double>::max();
 
-    for (int face = 0; face < mesh.faceCount(); ++face) {
+    mesh.raycastFaces(ray.origin, ray.dir, closest, [&](int face, double& maxT) {
         const Vec3 normal = mesh.faceNormal(face);
         const int start = mesh.faces()[face].halfEdge;
-        if (start < 0) continue;
+        if (start < 0) return;
         const int originVertex = mesh.halfEdges()[start].origin;
-        if (originVertex < 0) continue;
+        if (originVertex < 0) return;
 
         const double denom = glm::dot(ray.dir, normal);
-        if (std::abs(denom) < 1e-12) continue;
+        if (std::abs(denom) < 1e-12) return;
 
         const Vec3 origin = mesh.vertices()[originVertex].position;
         const double t = glm::dot(origin - ray.origin, normal) / denom;
-        if (!(t > 0.0) || t >= closest) continue;
+        if (!(t > 0.0) || t >= maxT) return;
 
         const Vec3 point = ray.origin + ray.dir * t;
-        if (!insidePolygon(mesh, face, normal, point)) continue;
+        if (!insidePolygon(mesh, face, normal, point)) return;
 
         picked = face;
-        closest = t;
-    }
+        maxT = t;
+    });
 
     if (cache) {
         cache->faceMesh = &mesh;
@@ -1311,19 +1311,22 @@ bool hiddenBehindFaces(const Mesh& mesh, const Camera& camera, const Vec3& point
     if (!(depth > 0.0)) return false;
     const double epsilon = std::max(1e-6, depth * 1e-6);
 
-    for (int face = 0; face < mesh.faceCount(); ++face) {
+    bool hidden = false;
+    double limit = depth - epsilon;
+    mesh.raycastFaces(ray.origin, ray.dir, limit, [&](int face, double& maxT) {
+        if (hidden) return;
         const Vec3 normal = mesh.faceNormal(face);
         const int start = mesh.faces()[face].halfEdge;
-        if (start < 0) continue;
+        if (start < 0) return;
         const int originVertex = mesh.halfEdges()[start].origin;
-        if (originVertex < 0) continue;
+        if (originVertex < 0) return;
 
         const double denom = glm::dot(ray.dir, normal);
-        if (std::abs(denom) < 1e-12) continue;
+        if (std::abs(denom) < 1e-12) return;
 
         const Vec3 origin = mesh.vertices()[originVertex].position;
         const double t = glm::dot(origin - ray.origin, normal) / denom;
-        if (!(t > 0.0) || t > depth - epsilon) continue;
+        if (!(t > 0.0) || t > maxT) return;
 
         // A face cannot hide a point that lies in its own plane: the two are
         // side by side, and a rounded projection can make the face look a hair
@@ -1331,13 +1334,14 @@ bool hiddenBehindFaces(const Mesh& mesh, const Camera& camera, const Vec3& point
         // as hidden, and a hidden corner's snap is then thrown away unless the
         // cursor is over nothing at all — which reads as the pointer failing to
         // find the point it is on.
-        if (std::abs(glm::dot(point - origin, normal)) <= kWeldTolerance) continue;
+        if (std::abs(glm::dot(point - origin, normal)) <= kWeldTolerance) return;
 
         const Vec3 hit = ray.origin + ray.dir * t;
-        if (!insidePolygon(mesh, face, normal, hit)) continue;
-        return true;
-    }
-    return false;
+        if (!insidePolygon(mesh, face, normal, hit)) return;
+        hidden = true;
+        maxT = 0.0;
+    });
+    return hidden;
 }
 
 Vec3 closestPointOnHalfEdge(const Mesh& mesh, const Camera& camera, int halfEdge,

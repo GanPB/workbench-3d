@@ -2,6 +2,41 @@
 
 Living handoff file. **Update this at the end of every work session.**
 
+## Session 335 — undo deltas and picking acceleration (roadmap item 13)
+
+**Asked.** Finish roadmap item 13: per-command undo deltas and a picking acceleration
+structure.
+
+**What changed.**
+
+- **Picking.** `Mesh` now keeps a lazy face BVH, invalidated whenever geometry changes and
+  deliberately left empty/dirty on copies so snapshots never pay to copy or build it.
+  `Mesh::raycastFaces` walks it, and `infer.cpp`'s `pickFace` and `hiddenBehindFaces` use it
+  instead of scanning every face.
+- **Undo.** `Mesh::Delta` records the mesh changes an edit actually makes (modified vertices,
+  half-edges, faces, colours, finishes, smooth edges and tail additions, with a promoted
+  full-array fallback for operations that rebuild or replace the mesh). `Document::UndoEntry`
+  stores a mesh delta plus copies of only the document fields the edit touches, selected by an
+  `EditMask`; `ScopedEdit` replaces the old whole-model snapshots at every mutator and
+  `applyUndoEntry` toggles the delta in place on undo/redo. `cutJoint` now rolls back with
+  `ScopedEdit::abort()`; newly captured component faces use the edit's first new face id
+  instead of looking up every id in a snapshot.
+- **Ceilings.** `perf_test` ceilings tightened to several times the measured Debug figures on
+  the current tests, and stale comments about whole-model snapshots and full-face picking
+  updated. Roadmap item 13 removed.
+
+**Verified.** Full Debug build clean. `ctest` passes 9/11: `render_smoke`, `camera_test`,
+`kernel_test`, `tools_test`, `io_test`, `language_test`, `units_test`, `perf_test` and
+`ui_test` all pass. `screenshot_check` and `screenshot_check_2x` fail only on the pre-existing
+`joint-labels` golden drift (`mean difference 1.98, 2.30%` and `1.95, 2.31%`). Current
+`perf_test` measurements: 600 faces added 2,951 ms; 600 quads welded 26 ms; 200 picks over
+4,000 faces 22 ms; 1,020 faces built 8,075 ms; one face added to 1,020 faces 12.7 ms; one
+pick over 1,020 faces 0.2 ms; one push/pull 31.7 ms; one undo step 13.6 ms. A live window was
+not exercised; changes are not committed.
+
+**Where.** `src/kernel/mesh.{h,cpp}`, `src/model/document.{h,cpp}`, `src/infer/infer.cpp`,
+`tests/perf_test.cpp`, `docs/{ROADMAP,STATUS}.md`.
+
 ## Session 334 — three new houses with front yards
 
 **Asked.** Model more complex things to test the app further: three houses with their respective

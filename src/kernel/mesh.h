@@ -1,6 +1,8 @@
 #pragma once
 
+#include <algorithm>
 #include <array>
+#include <limits>
 #include <map>
 #include <string>
 #include <unordered_map>
@@ -376,6 +378,52 @@ public:
     int faceCount() const { return static_cast<int>(faces_.size()); }
     int halfEdgeCount() const { return static_cast<int>(halfEdges_.size()); }
 
+    int nextFaceId() const { return nextFaceId_; }
+
+    struct Delta {
+        template <typename T>
+        struct MapChange {
+            int id = -1;
+            bool hadValue = false;
+            T value{};
+        };
+
+        bool fullFallback = false;
+        std::vector<Vertex> altVertices;
+        std::vector<HalfEdge> altHalfEdges;
+        std::vector<Face> altFaces;
+        std::unordered_map<int, Vec3> altColors;
+        std::unordered_map<int, FaceFinish> altFinishes;
+        std::unordered_map<int, bool> altSmoothEdges;
+
+        std::size_t altVertexCount = 0;
+        std::vector<std::pair<int, Vertex>> modifiedVertices;
+        std::vector<Vertex> tailVertices;
+
+        std::size_t altHalfEdgeCount = 0;
+        std::vector<std::pair<int, HalfEdge>> modifiedHalfEdges;
+        std::vector<HalfEdge> tailHalfEdges;
+
+        std::size_t altFaceCount = 0;
+        std::vector<std::pair<int, Face>> modifiedFaces;
+        std::vector<Face> tailFaces;
+
+        std::vector<MapChange<Vec3>> modifiedColors;
+        std::vector<MapChange<FaceFinish>> modifiedFinishes;
+        std::vector<MapChange<bool>> modifiedSmoothEdges;
+
+        int altNextVertexId = 0;
+        int altNextEdgeId = 0;
+        int altNextFaceId = 0;
+
+        bool empty() const;
+        std::size_t memoryFootprint() const;
+    };
+
+    void beginDelta(Delta& target);
+    void endDelta();
+    void toggleDelta(Delta& delta);
+
     /// Bytes of heap this mesh is holding, near enough to decide whether an undo
     /// snapshot is worth keeping. Counts the vertex, half-edge and face arrays,
     /// each face's openings, and the edge-slot and material maps.
@@ -420,6 +468,82 @@ public:
     Vec3 faceNormal(int face) const;
 
     void bounds(Vec3& min, Vec3& max) const;
+
+    /// Visits faces whose bounding boxes intersect the ray `rayOrigin + t * rayDir`
+    /// for `0 < t <= maxT`. `visitor(face, maxT)` may tighten `maxT` as closer
+    /// hits are found; setting `maxT <= 0` stops traversal.
+    template <typename Visitor>
+    void raycastFaces(const Vec3& rayOrigin, const Vec3& rayDir, double& maxT,
+                      Visitor&& visitor) const
+    {
+        if (faces_.empty() || !(maxT > 0.0)) return;
+        ensureFaceBvh();
+        if (faceBvh_.nodes.empty()) return;
+
+        const auto intersectBox = [&rayOrigin, &rayDir](const Vec3& boxMin, const Vec3& boxMax,
+                                                        double limit, double& tNear) -> bool {
+            double tMin = 0.0;
+            double tMax = limit;
+            for (int axis = 0; axis < 3; ++axis) {
+                const double dir = rayDir[axis];
+                if (dir == 0.0) {
+                    if (rayOrigin[axis] < boxMin[axis] || rayOrigin[axis] > boxMax[axis])
+                        return false;
+                    continue;
+                }
+                const double inv = 1.0 / dir;
+                double t0 = (boxMin[axis] - rayOrigin[axis]) * inv;
+                double t1 = (boxMax[axis] - rayOrigin[axis]) * inv;
+                if (t0 > t1) std::swap(t0, t1);
+                if (t0 > tMin) tMin = t0;
+                if (t1 < tMax) tMax = t1;
+                if (tMin > tMax) return false;
+            }
+            tNear = tMin;
+            return true;
+        };
+
+        double rootNear = 0.0;
+        if (!intersectBox(faceBvh_.nodes[0].min, faceBvh_.nodes[0].max, maxT, rootNear)) return;
+
+        std::array<int, 64> stack{};
+        int sp = 0;
+        stack[sp++] = 0;
+
+        while (sp > 0) {
+            const FaceBvhNode& node = faceBvh_.nodes[stack[--sp]];
+            if (node.count > 0) {
+                for (int i = 0; i < node.count; ++i) {
+                    visitor(faceBvh_.faceIndices[static_cast<std::size_t>(node.left + i)], maxT);
+                    if (!(maxT > 0.0)) return;
+                }
+                continue;
+            }
+
+            double leftNear = 0.0;
+            double rightNear = 0.0;
+            const bool hitLeft = node.left >= 0 && intersectBox(faceBvh_.nodes[node.left].min,
+                                                                faceBvh_.nodes[node.left].max,
+                                                                maxT, leftNear);
+            const bool hitRight = node.right >= 0 && intersectBox(faceBvh_.nodes[node.right].min,
+                                                                  faceBvh_.nodes[node.right].max,
+                                                                  maxT, rightNear);
+            if (hitLeft && hitRight) {
+                // Push the farther child first so the closer child is popped first.
+                if (leftNear < rightNear) {
+                    if (sp < static_cast<int>(stack.size())) stack[sp++] = node.right;
+                    if (sp < static_cast<int>(stack.size())) stack[sp++] = node.left;
+                } else {
+                    if (sp < static_cast<int>(stack.size())) stack[sp++] = node.left;
+                    if (sp < static_cast<int>(stack.size())) stack[sp++] = node.right;
+                }
+            } else if (hitLeft) {
+                if (sp < static_cast<int>(stack.size())) stack[sp++] = node.left;
+            } else if (hitRight) {
+                if (sp < static_cast<int>(stack.size())) stack[sp++] = node.right;
+            }
+        }
+    }
 
     /// Checks the structural invariants. Returns false and fills `error` when
     /// the mesh is corrupt. Used by the tests after every operation.
@@ -549,6 +673,79 @@ private:
     std::unordered_map<int, FaceFinish> faceFinishes_;
     /// Softened edges, by stable edge id. Hard edges are absent.
     std::unordered_map<int, bool> smoothEdges_;
+
+    struct FaceBvhNode {
+        Vec3 min{0.0};
+        Vec3 max{0.0};
+        int left = -1;
+        int right = -1;
+        int count = 0;
+    };
+
+    /// Derived acceleration structure for ray-face picking. Copies leave it
+    /// dirty so undo snapshots and scratch meshes never pay to copy or build it.
+    struct FaceBvhCache {
+        std::vector<FaceBvhNode> nodes;
+        std::vector<int> faceIndices;
+        bool dirty = true;
+
+        FaceBvhCache() = default;
+        FaceBvhCache(const FaceBvhCache&) {}
+        FaceBvhCache& operator=(const FaceBvhCache&)
+        {
+            nodes.clear();
+            faceIndices.clear();
+            dirty = true;
+            return *this;
+        }
+        FaceBvhCache(FaceBvhCache&&) noexcept = default;
+        FaceBvhCache& operator=(FaceBvhCache&&) noexcept = default;
+    };
+
+    void ensureFaceBvh() const;
+    void invalidateFaceBvh() { faceBvh_.dirty = true; }
+
+    void recordVertexBefore(int index);
+    void recordHalfEdgeBefore(int index);
+    void recordFaceBefore(int index);
+    void recordColorBefore(int faceId);
+    void recordFinishBefore(int faceId);
+    void recordSmoothBefore(int edgeId);
+    void promoteDeltaToFullFallback();
+
+    struct DeltaJournal {
+        Delta* target = nullptr;
+        std::vector<int> seenVertices;
+        std::vector<int> seenHalfEdges;
+        std::vector<int> seenFaces;
+        std::vector<int> seenColors;
+        std::vector<int> seenFinishes;
+        std::vector<int> seenSmoothEdges;
+
+        DeltaJournal() = default;
+        DeltaJournal(const DeltaJournal&) {}
+        DeltaJournal& operator=(const DeltaJournal&)
+        {
+            clear();
+            return *this;
+        }
+        DeltaJournal(DeltaJournal&&) noexcept = default;
+        DeltaJournal& operator=(DeltaJournal&&) noexcept = default;
+
+        void clear()
+        {
+            target = nullptr;
+            seenVertices.clear();
+            seenHalfEdges.clear();
+            seenFaces.clear();
+            seenColors.clear();
+            seenFinishes.clear();
+            seenSmoothEdges.clear();
+        }
+    };
+
+    mutable FaceBvhCache faceBvh_;
+    DeltaJournal deltaJournal_;
 };
 
 }  // namespace wb

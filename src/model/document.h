@@ -460,30 +460,77 @@ public:
     bool historySuspended() const { return historySuspended_; }
 
 private:
-    /// The whole model. Snapshots are cheap enough at sketch scale, and they are
-    /// the one representation that cannot drift out of sync with the mesh.
-    struct Snapshot {
-        Mesh mesh;
-        std::vector<Segment> looseEdges;
-        std::vector<Segment> guides;
-        std::vector<Dimension> dimensions;
-        std::vector<TextLabel> texts;
-        std::vector<PointMarker> points;
-        std::vector<Group> groups;
-        std::vector<Component> components;
-        Selection selection;
-        int nextGroupId = 1;
-        int nextComponentId = 1;
+    enum EditMask : unsigned {
+        EditMesh = 1u << 0,
+        EditLooseEdges = 1u << 1,
+        EditGuides = 1u << 2,
+        EditDimensions = 1u << 3,
+        EditTexts = 1u << 4,
+        EditPoints = 1u << 5,
+        EditGroups = 1u << 6,
+        EditComponents = 1u << 7,
+        EditSelection = 1u << 8,
+        EditAll = 0x1ffu,
     };
 
-    /// History is bounded by steps and by memory. Whole-model snapshots are
-    /// cheap at sketch scale, but at tens of thousands of faces one step is
-    /// tens of megabytes, so the oldest are dropped until the stack fits.
+    /// Per-command undo delta: records only the mesh changes and document fields
+    /// that an edit actually touched, and toggles in place on undo/redo.
+    struct UndoEntry {
+        bool hasMeshDelta = false;
+        Mesh::Delta meshDelta;
+        int firstNewFaceId = 0;
+
+        bool looseEdgesChanged = false;
+        std::vector<Segment> looseEdges;
+        bool guidesChanged = false;
+        std::vector<Segment> guides;
+        bool dimensionsChanged = false;
+        std::vector<Dimension> dimensions;
+        bool textsChanged = false;
+        std::vector<TextLabel> texts;
+        bool pointsChanged = false;
+        std::vector<PointMarker> points;
+        bool groupsChanged = false;
+        std::vector<Group> groups;
+        int nextGroupId = 1;
+        bool componentsChanged = false;
+        std::vector<Component> components;
+        int nextComponentId = 1;
+        bool selectionChanged = false;
+        Selection selection;
+    };
+
+    struct ScopedEdit {
+        Document& doc;
+        UndoEntry entry;
+        bool finished = false;
+
+        ScopedEdit(Document& document, unsigned mask) : doc(document)
+        {
+            doc.beginEdit(entry, mask);
+        }
+        ~ScopedEdit()
+        {
+            if (!finished) doc.cancelEdit(entry);
+        }
+        void commit()
+        {
+            doc.commitEdit(entry);
+            finished = true;
+        }
+        void abort()
+        {
+            doc.abortEdit(entry);
+            finished = true;
+        }
+    };
+
+    /// History is bounded by steps and by memory.
     static constexpr std::size_t kMaxUndo = 100;
     static constexpr std::size_t kMaxUndoBytes = 256u * 1024u * 1024u;
 
-    /// Heap the snapshot holds, near enough to decide what to drop.
-    static std::size_t snapshotBytes(const Snapshot& state);
+    /// Heap the delta holds, near enough to decide what to drop.
+    static std::size_t entryBytes(const UndoEntry& entry);
 
     SelectionIds selectionIds() const;
     /// Stores `direction` on the collection with `id`, normalised, or clears it
@@ -495,23 +542,9 @@ private:
     void reconcileEntities(const SelectionIds& ids);
 
     /// Adds the faces the edit just created to the open component, if any.
-    void captureIntoActiveComponent(const Snapshot& before);
+    void captureIntoActiveComponent(int firstNewFaceId);
 
     void touch() { ++revision_; }
-    Snapshot snapshot() const
-    {
-        // The mesh's edge-slot and spatial-hash maps are derived from the
-        // topology, so the snapshot leaves them out and `undo`/`redo` rebuild
-        // them. At 20k faces the maps were most of the copy, and every edit
-        // pays for that copy.
-        return Snapshot{mesh_.copyWithoutIndices(), looseEdges_,     guides_,
-                        dimensions_,               texts_,          points_,
-                        groups_,                   components_,     selection_,
-                        nextGroupId_,              nextComponentId_};
-    }
-    /// The state to record before an edit, or an empty state while history is
-    /// suspended (the loader rebuilds a whole file without per-face undo steps).
-    Snapshot capture() const { return historySuspended_ ? Snapshot{} : snapshot(); }
     /// Softens the mesh edges that run between consecutive points of a just
     /// drawn curve. Matching by position is what lets a shape that was welded
     /// onto existing geometry take the edges it actually got, wherever its
@@ -519,16 +552,15 @@ private:
     /// the first, which a circle has and an arc does not.
     void softenCurveEdges(const std::vector<Vec3>& points, bool closed);
 
-    /// Records the state before an edit. Call only once the edit is committed,
-    /// so a refused operation never leaves an undo step behind.
-    void record(const Snapshot& before);
+    void beginEdit(UndoEntry& entry, unsigned mask);
+    void commitEdit(UndoEntry& entry);
+    void abortEdit(UndoEntry& entry);
+    void cancelEdit(UndoEntry& entry);
+    void applyUndoEntry(UndoEntry& entry);
 
-    /// Puts a snapshot back over the model, as undo and an abandoned drag do.
-    void applyState(Snapshot state);
-
-    /// The drag in progress, if any: the state before it began, what it moves,
+    /// The drag in progress, if any: the delta since it began, what it moves,
     /// and how far it has moved so far.
-    Snapshot moveBefore_;
+    UndoEntry moveEntry_;
     std::vector<int> moveVertices_;
     std::vector<int> moveSegments_;
     std::vector<int> movePoints_;
@@ -622,8 +654,8 @@ private:
     int nextComponentId_ = 1;
     int activeComponent_ = -1;
     std::uint64_t revision_ = 1;
-    std::vector<Snapshot> undo_;
-    std::vector<Snapshot> redo_;
+    std::vector<UndoEntry> undo_;
+    std::vector<UndoEntry> redo_;
     bool historySuspended_ = false;
 };
 
