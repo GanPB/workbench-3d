@@ -2,6 +2,67 @@
 
 Living handoff file. **Update this at the end of every work session.**
 
+## Session 341 — roadmap item 5 in progress: non-manifold edges and opening unions
+
+**Asked.** Implement the full roadmap item 5 (shapes crossing or touching a face/opening rim)
+instead of leaving the refusal in place. Then document what is done and what remains.
+
+**State.** Work in progress, not ready to commit; kernel/tools compile but existing tests that
+encode the old cut-at-edge and refuse-beside-opening contracts now fail and have not yet been
+updated or replaced with the item 5 assertions. No final full-suite verification yet.
+
+**What is implemented so far.**
+
+- **Third face on an edge (non-manifold edge support, first pass).** `Mesh::addFace` remains
+  strict for public calls (the existing refused-third-face test still passes), while an internal
+  `addFaceImpl`/`rebuildFromLoops(..., allowNonManifold)` path lets `splitFaceByPolygon` rebuild
+  cells that put a third face on an edge. Extra half-edges keep their own loops and have no twin;
+  `edgeSlots_` keeps a twinned representative when rebuilding derived indices.
+- **No more clipping an overhang off a solid.** `splitFaceByPolygon` now keeps cells that lie
+  inside the drawn polygon outside the original face even when the crossed edge already carries
+  two faces. Crossing a box top now creates 8 faces and a surface area of 24.5 m² (the 24 m² box
+  plus the 0.5 m² overhang) with `validate` clean; crossing a wall likewise creates the overhang.
+  The extra open-boundary half-edges are currently reported as unpaired twins, so old watertight
+  assertions need to be rewritten to distinguish the closed solid part from the new open sheet.
+- **Shape beside an opening (single holed face).** New `Mesh::splitFaceBesideOpening`, called from
+  `splitFaceByPolygon` for holed faces, merges the touched opening and the drawn shape into one
+  union outline (directed-boundary cancellation after splitting collinear overlaps), replaces the
+  old hole with that outline, and adds the shape as its own face. Probe checks pass for two
+  adjacent rectangles on one wall (7 -> 8 faces, one added face, `validate` clean, no free edges)
+  and for a rectangle beside a recess mouth (the Session 339 refusal test now reaches the success
+  path instead of refusing).
+
+**Known current test state.** `kernel_test` and `tools_test` build but fail only on stale
+assertions: `testPolygonTouchingAnOpeningRimIsRefused` (the split now succeeds, area preserved at
+12 m², 2 faces), `testShapeOverASolidEdgeIsCutAtTheEdge` / `shapeOverASolidEdgeKeepsTheSolidClosed`
+(now 8 faces with an overhang and free half-edges), and
+`rectangleBesideARecessMouthIsRefusedCleanly` (the rectangle now succeeds). The other failing
+message in the top crossing test is the old box-only surface/volume expectation.
+
+**Still to do for item 5.**
+
+1. **Recess mouth split across a seam / multiple coplanar faces.** A probe splitting the front wall
+   with a vertical seam, drawing the recess mouth across it, pushing the recess and filling it still
+   gives stacked/non-manifold faces and free half-edges (14 faces, 6 free, `validate` clean but the
+   geometry is wrong). The coplanar wall pieces around the split opening need to be dissolved or
+   treated as one region so a shape covering/meeting the mouth across the seam adds exactly one
+   face and keeps the opening rim coherent.
+2. **Finish the non-manifold edge contract.** Decide and test how extra incident half-edges are
+   represented/reported (currently `twin == -1`), and check undo/redo, save/load, erase, push/pull
+   and picking on a model with an overhang. The split path already uses full undo fallback through
+   `rebuildFromLoops`.
+3. **Replace the stale tests with item 5 tests.** Update/add `tools_test` and `kernel_test` cases
+   from the roadmap: crossing shape succeeds and coplanar face areas add up; two adjacent
+   rectangles on one wall; rectangle beside a recess mouth; recess mouth on a seam — each asserts
+   success, one added face and clean `validate`; keep the existing strict `addFace` third-face
+   refusal test. Update `shapeOverASolidEdge...` watertight checks to mean the closed part stays
+   closed plus the expected open overhang sheet.
+4. **Docs and cleanup.** Update user/project guide wording for overhangs and edge behavior, remove
+   roadmap item 5 when verified, run full `ctest --output-on-failure` with `DISPLAY=:1`, and commit
+   everything together when done (user asked to commit at the end of all current work).
+
+**Where (uncommitted so far).** `src/kernel/mesh.h`, `src/kernel/mesh.cpp`, `docs/STATUS.md`.
+
 ## Session 340 — per-face grain direction override (roadmap item 20)
 
 **Asked.** Continue with the best contained next task after Session 339, and clarify how far item 5

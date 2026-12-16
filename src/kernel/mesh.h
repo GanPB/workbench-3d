@@ -127,7 +127,8 @@ public:
     /// inner boundary loops in the same plane; their winding is normalised to
     /// run opposite to the outer loop. Returns -1 when a loop is degenerate, when
     /// it would put a third face on an edge (non-manifold), or when it reuses an
-    /// edge in the same direction.
+    /// edge in the same direction. Internal rebuilds may allow a third face on
+    /// an edge after a drawn shape crosses a solid's edge.
     int addFace(const std::vector<int>& loop,
                 const std::vector<std::vector<int>>& holes = {});
 
@@ -154,6 +155,20 @@ public:
     /// stack. Returns a new face index, or -1 when the polygon is not on the
     /// face's plane or the arrangement fails.
     int splitFaceByPolygon(int face, const std::vector<Vec3>& polygon);
+
+    /// Splits a holed face beside one of its openings: the drawn polygon lies
+    /// in the face region and along the rim of one or more openings, so the
+    /// opening becomes the union outline of itself and the shape while the
+    /// shape becomes its own face. Returns the new face, -2 when the case does
+    /// not apply, or -1 when it applies but cannot be built.
+    int splitFaceBesideOpening(int face, const std::vector<Vec3>& polygon);
+
+    /// Adds a face for a rebuild, permitting an edge that already carries two
+    /// faces to carry this one too (a non-manifold edge). Twin links still form
+    /// for the first two faces; the extra half-edge keeps its own cycle and
+    /// simply has no twin.
+    int addFaceImpl(const std::vector<int>& loop, const std::vector<std::vector<int>>& holes,
+                    bool allowNonManifold);
 
     /// Closes the `hole`-th opening of `face` (0-based, as in `faceLoops`
     /// without its outer loop) by turning that boundary into a face. The opening
@@ -583,7 +598,8 @@ private:
     /// from silently filling existing openings.
     bool rebuildFromLoops(const std::vector<std::vector<int>>& loops,
                           const std::vector<int>& faceIds,
-                          const std::vector<std::vector<std::vector<int>>>* holes = nullptr);
+                          const std::vector<std::vector<std::vector<int>>>* holes = nullptr,
+                          bool allowNonManifold = false);
     /// Inserts `position` between two connected vertices in every loop that uses
     /// that edge, and returns the new vertex.
     int insertVertexOnEdge(int from, int to, const Vec3& position);
