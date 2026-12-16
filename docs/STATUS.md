@@ -2,6 +2,47 @@
 
 Living handoff file. **Update this at the end of every work session.**
 
+## Session 349 — local font check green; current item-12 state and next steps
+
+**Asked.** Install Liberation Sans locally, document what is done, what is left and what is next,
+and commit everything uncommitted.
+
+**What changed.**
+
+- Installed `ttf-liberation` on this Arch Linux machine (`fc-match 'Liberation Sans'` now resolves
+  to `LiberationSans-Regular.ttf`). Full `ctest` now passes **11/11**, including both screenshot
+  checks; the old local `joint-labels` drift was the missing font, not a source regression.
+- Committed the untracked empty project `projects/Untitled.wb` left by manual testing.
+- Added this handoff summary; no application source changed in this session.
+
+**Done for component instancing (roadmap item 12).**
+
+- Definitions and linked placements: `InstanceTransform`, `ComponentInstance`,
+  `renderDocument`, `.wb` v16 round-trip, bounds over copies, edit-through definition updates.
+- Viewport: picking/hovering a placement as one object, per-copy highlight, Move/Rotate/Scale
+  transforms and Delete of a single placement as one undo step, placement context menu with Edit
+  Component through a copy.
+- Groups & Components panel: total placement count, indented `Linked copy N` rows, click to select
+  a placement, ✕ to remove one placement, placement-row selection mirroring.
+- SketchUp interoperability: `.skp` import with top-level linked definitions; `.skp` export writes
+  definitions and placements.
+
+**Left for item 12 / what is next.**
+
+1. **Placement scale handles and eraser support** — selected linked placements currently scale via
+   pivot/reference clicks and delete via Delete/context menu, but do not show bounding-box scale
+   handles or erase from the Eraser tool.
+2. **Performance coverage with many placements** — extend `perf_test` to build a model with many
+   linked copies and check edit/pick/render/undo costs stay bounded.
+3. **Nested SketchUp definitions** — only if users need them; current contract is flat linked copies
+   and nested `.skp` definitions still flatten.
+4. **Real SketchUp smoke tests** — open exports from SketchUp 2017–2026 and import real sample
+   models on target platforms; `.skp` tests still rely on OpenSKP-written fixtures.
+5. **Signing (roadmap item 10)** — deferred until there is a user base / Windows feedback.
+
+**Verified.** `cmake --build build` clean; `ctest` 11/11 after installing `ttf-liberation`.
+`git diff --check` clean.
+
 ## Session 348 — Groups & Components panel lists placements; edit through a copy
 
 **Asked.** Continue roadmap item 12 with the next bounded slice.
