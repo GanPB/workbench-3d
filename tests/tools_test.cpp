@@ -3111,10 +3111,12 @@ void theFaceUnderTheCursorBeatsHiddenGeometry()
     checkValid(document, "after a circle drawn at the middle of a face");
 }
 
-/// A shape drawn across the edge of a solid is cut at the edge: hanging the
-/// overhang off the wall would need a third face on that edge, which the
-/// half-edge mesh cannot hold, so the box used to be left open by the draw.
-void shapeOverASolidEdgeKeepsTheSolidClosed()
+/// A shape drawn across the edge of a solid keeps its overhang. The box part
+/// stays closed, the overhang is an open sheet with three free border edges,
+/// and the edge under the join carries a third face. Undo/redo, pushing both
+/// new faces, erasing the overhang's border edge and picking the overhang all
+/// keep the mesh valid.
+void shapeOverASolidEdgeKeepsTheOverhang()
 {
     wb::Document document;
     const Camera camera = testCamera();
@@ -3133,15 +3135,97 @@ void shapeOverASolidEdgeKeepsTheSolidClosed()
     rectangle.click(queryAt(camera, document, {0.5, 0.5, 2}));
     check(rectangle.click(queryAt(camera, document, {1.5, 2.5, 2})),
           "a rectangle drawn over the edge commits");
-    check(document.mesh().faceCount() == 7, "the top is cut in two, got " +
+    check(document.mesh().faceCount() == 8, "the top gains a patch and an overhang, got " +
                                                std::to_string(document.mesh().faceCount()));
-    check(freeHalfEdges() == 0, "the box is still closed, " +
-                                    std::to_string(freeHalfEdges()) + " free half-edges");
+    check(near(area(document), 24.5, 1e-6),
+          "the surface is the box plus the overhang, got " + std::to_string(area(document)));
+
+    int borderFree = 0;
+    int extraFree = 0;
+    int solidFree = 0;
+    for (int h = 0; h < document.mesh().halfEdgeCount(); ++h) {
+        const wb::HalfEdge& edge = document.mesh().halfEdges()[h];
+        if (edge.twin >= 0) continue;
+        const int faces = document.mesh().edgeFaceCount(h);
+        if (document.mesh().faceCenter(edge.face).y <= 2.0 + 1e-9) ++solidFree;
+        if (faces == 1) ++borderFree;
+        else if (faces > 2) ++extraFree;
+    }
+    check(solidFree == 0, "the closed solid part has no free half-edges, got " +
+                              std::to_string(solidFree));
+    check(borderFree == 3, "the overhang has three open border edges, got " +
+                               std::to_string(borderFree));
+    check(extraFree == 1, "the join edge has one extra unpaired half-edge, got " +
+                              std::to_string(extraFree));
+    check(freeHalfEdges() == 4, "the box reports four free half-edges, got " +
+                                    std::to_string(freeHalfEdges()));
     checkValid(document, "after a rectangle drawn over the box's edge");
+
+    const auto faceWithCentre = [&](const wb::Vec3& centre) {
+        for (int face = 0; face < document.mesh().faceCount(); ++face)
+            if (glm::distance(document.mesh().faceCenter(face), centre) < 1e-6) return face;
+        return -1;
+    };
+    const int patch = faceWithCentre({1.0, 1.25, 2.0});
+    const int flap = faceWithCentre({1.0, 2.25, 2.0});
+    check(patch >= 0, "the drawn patch on the top is its own face");
+    check(flap >= 0, "the overhang past the edge is its own face");
+
+    Camera pickCamera = camera;
+    glm::dvec2 screen{0.0};
+    check(pickCamera.project({1.0, 2.25, 2.0}, screen), "the overhang projects on screen");
+    check(wb::pickFace(document.mesh(), pickCamera, screen) == flap,
+          "picking over the overhang finds its face");
 
     check(document.undo(), "the draw is one step");
     check(document.mesh().faceCount() == 6 && freeHalfEdges() == 0,
           "one undo puts the box back");
+    check(document.redo(), "the draw can be redone");
+    check(document.mesh().faceCount() == 8 && freeHalfEdges() == 4,
+          "redo restores the overhang");
+    checkValid(document, "after undo and redo of the overhang");
+
+    const int patchAgain = faceWithCentre({1.0, 1.25, 2.0});
+    const int flapAgain = faceWithCentre({1.0, 2.25, 2.0});
+    check(patchAgain >= 0, "the patch face is found before pushing");
+    check(flapAgain >= 0, "the overhang face is found before pushing");
+    if (patchAgain >= 0) {
+        check(document.extrudeFace(patchAgain, 0.5) < 0,
+              "pushing the patch beside a non-manifold edge is refused");
+        check(document.mesh().faceCount() == 8 && freeHalfEdges() == 4 &&
+                  near(area(document), 24.5, 1e-6),
+              "the refused patch push changes nothing");
+        checkValid(document, "after a refused push on the patch");
+    }
+    if (flapAgain >= 0) {
+        check(document.extrudeFace(flapAgain, 0.5) < 0,
+              "pushing the open overhang is refused");
+        check(document.mesh().faceCount() == 8 && freeHalfEdges() == 4 &&
+                  near(area(document), 24.5, 1e-6),
+              "the refused overhang push changes nothing");
+        checkValid(document, "after a refused push on the overhang");
+    }
+
+    int borderEdge = -1;
+    for (int h = 0; h < document.mesh().halfEdgeCount(); ++h) {
+        const wb::HalfEdge& edge = document.mesh().halfEdges()[h];
+        if (edge.face == faceWithCentre({1.0, 2.25, 2.0}) &&
+            document.mesh().edgeFaceCount(h) == 1) {
+            borderEdge = h;
+            break;
+        }
+    }
+    check(borderEdge >= 0, "the overhang has a border edge to erase");
+    if (borderEdge >= 0) {
+        check(document.eraseEdge(borderEdge), "erasing the overhang's border edge removes it");
+        check(document.mesh().faceCount() == 7,
+              "the overhang face is gone, got " + std::to_string(document.mesh().faceCount()));
+        check(freeHalfEdges() == 0, "the remaining solid is closed, got " +
+                                        std::to_string(freeHalfEdges()) + " free half-edges");
+        check(near(area(document), 24.0, 1e-6),
+              "the box surface is whole again, got " + std::to_string(area(document)));
+        checkValid(document, "after erasing the overhang's border edge");
+    }
 }
 
 void pushPullOnHalfADividedTop()
@@ -7553,11 +7637,11 @@ void typedBoxRefusalClearsWhenAFlatRectangleReplacesIt()
           "one undo removes the flat rectangle and leaves the block");
 }
 
-/// A rectangle drawn on a wall beside a recess mouth touches the rim, where the
-/// wall ring and the recess side already meet. Until a seam can take a third
-/// face, the click must be refused without changing the box, and the kept
-/// corner must still be able to place a rectangle clear of the rim.
-void rectangleBesideARecessMouthIsRefusedCleanly()
+/// A rectangle drawn on a wall beside a recess mouth touches the rim. The wall
+/// ring's opening absorbs the shape into its union outline and the rectangle
+/// becomes a face of its own, so the wall still covers its area once and the
+/// box stays closed.
+void rectangleBesideARecessMouthAddsAFace()
 {
     wb::Document document;
     const Camera camera = testCamera();
@@ -7585,36 +7669,121 @@ void rectangleBesideARecessMouthIsRefusedCleanly()
     tool.activate();
     check(!tool.click(queryAt(camera, document, wb::Vec3(1.5, 0.0, 0.25))),
           "the first corner is placed on the wall beside the mouth");
-    check(!tool.click(queryAt(camera, document, wb::Vec3(1.9, 0.0, 1.75))),
-          "a rectangle touching the recess rim is refused");
-    check(tool.refused(), "the recess-side refusal is reported");
-    check(tool.hasCorner(), "the refused rectangle keeps its corner");
-    const wb::Prompt refused = tool.prompt(wb::Unit::Meter);
-    check(refused.alert && std::string(refused.text).find("refused") != std::string::npos,
-          "the status line explains the refusal, got: " + std::string(refused.text));
-    check(static_cast<std::size_t>(document.mesh().faceCount()) == facesBefore,
-          "the refused rectangle adds no face");
-    check(near(area(document), areaBefore, 1e-9), "the refused rectangle changes no area");
-    check(document.revision() == revision, "the refused rectangle records no revision");
+    check(tool.click(queryAt(camera, document, wb::Vec3(1.9, 0.0, 1.75))),
+          "a rectangle touching the recess rim commits");
+    check(!tool.refused(), "the rectangle beside the rim is not refused");
+    check(static_cast<std::size_t>(document.mesh().faceCount()) == facesBefore + 1,
+          "the rectangle adds one face, got " +
+              std::to_string(document.mesh().faceCount() - facesBefore));
+    check(near(area(document), areaBefore, 1e-6),
+          "the wall still covers the same area, got " + std::to_string(area(document)));
+    check(document.revision() != revision, "the rectangle records a revision");
     int freeHalfEdges = 0;
     for (const wb::HalfEdge& edge : document.mesh().halfEdges())
         if (edge.twin < 0) ++freeHalfEdges;
-    check(freeHalfEdges == 0, "the refused rectangle leaves the box closed, got " +
+    check(freeHalfEdges == 0, "the rectangle leaves the box closed, got " +
                                   std::to_string(freeHalfEdges) + " free half-edges");
-    checkValid(document, "after a rectangle refused beside a recess mouth");
+    checkValid(document, "after a rectangle beside a recess mouth");
 
-    check(tool.applySize(0.4, 0.2),
-          "the kept corner still places a typed rectangle clear of the rim");
-    check(!tool.refused(), "the clear rectangle is not refused");
-    check(static_cast<std::size_t>(document.mesh().faceCount()) == facesBefore + 1,
-          "the clear rectangle splits the wall with one added face");
-    check(near(area(document), areaBefore, 1e-9), "the wall still covers the same area");
-    checkValid(document, "after the recovered rectangle beside the recess");
     check(document.undo() &&
               static_cast<std::size_t>(document.mesh().faceCount()) == facesBefore,
-          "one undo merges the wall back together");
+          "one undo removes the rectangle and restores the wall");
     check(near(area(document), areaBefore, 1e-9), "the undo restores the wall's area");
-    checkValid(document, "after undoing the wall split beside the recess");
+    checkValid(document, "after undoing the rectangle beside the recess");
+}
+
+/// Two rectangles drawn side by side on one wall: the second shares an edge
+/// with the first, so the wall ring's opening grows to their union while the
+/// second rectangle becomes one face of its own.
+void adjacentRectanglesOnAWallEachAddOneFace()
+{
+    wb::Document document;
+    check(document.addFace({wb::Vec3(0.0, 0.0, 0.0), wb::Vec3(2.0, 0.0, 0.0),
+                            wb::Vec3(2.0, 2.0, 0.0), wb::Vec3(0.0, 2.0, 0.0)}),
+          "the plate is built");
+    check(document.extrudeFace(0, 2.0) >= 0, "the box is built");
+    const double boxArea = area(document);
+
+    check(document.addFace({wb::Vec3(0.5, 0.0, 0.5), wb::Vec3(1.0, 0.0, 0.5),
+                            wb::Vec3(1.0, 0.0, 1.5), wb::Vec3(0.5, 0.0, 1.5)}),
+          "the first rectangle on the wall is drawn");
+    check(document.mesh().faceCount() == 7, "the first rectangle adds one face, got " +
+                                               std::to_string(document.mesh().faceCount()));
+    const std::size_t before = static_cast<std::size_t>(document.mesh().faceCount());
+    check(document.addFace({wb::Vec3(1.0, 0.0, 0.5), wb::Vec3(1.5, 0.0, 0.5),
+                            wb::Vec3(1.5, 0.0, 1.5), wb::Vec3(1.0, 0.0, 1.5)}),
+          "the second rectangle beside the first is drawn");
+    check(static_cast<std::size_t>(document.mesh().faceCount()) == before + 1,
+          "the second rectangle adds one face, got " +
+              std::to_string(document.mesh().faceCount() - before));
+    check(near(area(document), boxArea, 1e-6),
+          "the wall is still covered once, got " + std::to_string(area(document)));
+    checkValid(document, "after two adjacent rectangles on one wall");
+    check(document.undo() &&
+              static_cast<std::size_t>(document.mesh().faceCount()) == before,
+          "one undo removes the second rectangle");
+    check(near(area(document), boxArea, 1e-6), "the undo keeps the wall's area");
+    checkValid(document, "after undoing the second rectangle");
+}
+
+/// A recess mouth drawn across a seam between two coplanar wall faces becomes
+/// one face: the seam inside the shape is dissolved into the wall region, the
+/// wall keeps its seam vertices on its boundary, and pushing the mouth into a
+/// recess and filling it again keeps the opening rim coherent and the solid
+/// closed.
+void recessMouthAcrossASeamAddsOneFace()
+{
+    wb::Document document;
+    check(document.addFace({wb::Vec3(0.0, 0.0, 0.0), wb::Vec3(2.0, 0.0, 0.0),
+                            wb::Vec3(2.0, 2.0, 0.0), wb::Vec3(0.0, 2.0, 0.0)}),
+          "the plate is built");
+    check(document.extrudeFace(0, 2.0) >= 0, "the box is built");
+    check(document.addEdge({1.0, 0.0, 0.0}, {1.0, 0.0, 2.0}),
+          "a vertical seam splits the front wall");
+    check(document.mesh().faceCount() == 7, "the wall seam adds a face");
+
+    const wb::Vec3 corners[4] = {{0.5, 0.0, 0.5}, {1.5, 0.0, 0.5}, {1.5, 0.0, 1.5},
+                                 {0.5, 0.0, 1.5}};
+    check(document.addFace({corners[0], corners[1], corners[2], corners[3]}),
+          "the recess mouth across the seam is drawn");
+    int mouth = -1;
+    for (int face = 0; face < document.mesh().faceCount(); ++face) {
+        if (document.mesh().faceNormal(face).y > -0.9) continue;
+        if (document.mesh().faceLoop(face).size() != 4 || document.mesh().faceHasHoles(face))
+            continue;
+        if (glm::distance(document.mesh().faceCenter(face), wb::Vec3(1.0, 0.0, 1.0)) < 1e-6)
+            mouth = face;
+    }
+    check(mouth >= 0, "the mouth is one four-cornered face, not one per wall piece");
+    check(document.mesh().faceCount() == 7,
+          "the seam inside the mouth is dissolved and the mouth replaces it, got " +
+              std::to_string(document.mesh().faceCount()) + " faces");
+    check(near(area(document), 24.0, 1e-6),
+          "the box still covers its surface once, got " + std::to_string(area(document)));
+    checkValid(document, "after drawing a recess mouth across a seam");
+
+    if (mouth >= 0) {
+        check(document.extrudeFace(mouth, -0.5) >= 0, "the mouth pushes in as a recess");
+        int freeHalfEdges = 0;
+        for (const wb::HalfEdge& edge : document.mesh().halfEdges())
+            if (edge.twin < 0) ++freeHalfEdges;
+        check(freeHalfEdges == 0, "the recess stays closed, got " +
+                                      std::to_string(freeHalfEdges) + " free half-edges");
+        checkValid(document, "after pushing the seam mouth into a recess");
+
+        const std::size_t before = static_cast<std::size_t>(document.mesh().faceCount());
+        check(document.addFace({corners[0], corners[1], corners[2], corners[3]}),
+              "the mouth is filled again");
+        check(static_cast<std::size_t>(document.mesh().faceCount()) == before + 1,
+              "filling the opening adds one face, got " +
+                  std::to_string(document.mesh().faceCount() - before));
+        freeHalfEdges = 0;
+        for (const wb::HalfEdge& edge : document.mesh().halfEdges())
+            if (edge.twin < 0) ++freeHalfEdges;
+        check(freeHalfEdges == 0, "the filled box is closed, got " +
+                                      std::to_string(freeHalfEdges) + " free half-edges");
+        checkValid(document, "after filling the recess mouth across the seam");
+    }
 }
 
 /// Two segments eyedropped to the same length come out exactly equal. A picked
@@ -7886,9 +8055,9 @@ void closedLoopAcrossASeamCoversThePlaneOnce()
               std::to_string(document.looseEdges().size()) + " loose edges");
     check(near(area(document), before, 1e-6),
           "the top is still covered once, got " + std::to_string(area(document)));
-    check(document.mesh().faceCount() > 7, "the groove is new geometry, got " +
-                                               std::to_string(document.mesh().faceCount()) +
-                                               " faces");
+    check(document.mesh().faceCount() == 7,
+          "the seam is dissolved and the groove adds one face, got " +
+              std::to_string(document.mesh().faceCount()) + " faces");
     checkValid(document, "after closing a groove across a seam");
 }
 
@@ -9399,7 +9568,7 @@ int main()
     lineReferenceLinesShowThePerpendicular();
     lineSplitsTheTopOfABox();
     theFaceUnderTheCursorBeatsHiddenGeometry();
-    shapeOverASolidEdgeKeepsTheSolidClosed();
+    shapeOverASolidEdgeKeepsTheOverhang();
     hiddenGeometryIsNotPicked();
     xraySnapsThroughTheGlass();
     toolsAbandonAHalfFinishedAction();
@@ -9449,7 +9618,9 @@ int main()
     addFaceReportsOnlyWhatItAdds();
     rectangleRecoversFromARefusedClick();
     typedBoxRefusalClearsWhenAFlatRectangleReplacesIt();
-    rectangleBesideARecessMouthIsRefusedCleanly();
+    rectangleBesideARecessMouthAddsAFace();
+    adjacentRectanglesOnAWallEachAddOneFace();
+    recessMouthAcrossASeamAddsOneFace();
     faceGrainOverrideWinsOverCollectionGrain();
     typedRectangleMakesABox();
     pushThroughAnotherSolidIsRefused();

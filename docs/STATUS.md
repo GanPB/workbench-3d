@@ -2,6 +2,49 @@
 
 Living handoff file. **Update this at the end of every work session.**
 
+## Session 342 — roadmap item 5 finished: shapes across seams and solid edges
+
+**Asked.** Continue the work in progress on roadmap item 5 from Session 341: seam-crossed recess
+mouths, the non-manifold edge contract, replacing the stale tests, and docs/cleanup.
+
+**What changed.**
+
+- **Seam-crossed shapes are one face.** `Document::addFaceInternal` finds the coplanar faces the
+drawn polygon's interior spans and dissolves them into one region through a new
+`Mesh::mergeCoplanarFaces(faces)` subset overload before splitting. A recess mouth drawn across a
+wall seam is now one four-cornered face; the seam inside it is dissolved, the push into a recess
+and the refill stay closed, valid, with no free half-edges. The existing groove-across-a-seam test
+now ends with seven faces (box plus one groove face).
+- **Non-manifold edges keep the solid closed.** Stitch insertion in `splitFaceByPolygon` now passes
+`allowNonManifold` to `insertVertexOnEdge`, so the wall gets the existing vertex instead of a
+duplicate one. The box edge under an overhang therefore reaches three faces with the wall/top
+joined and the overhang's extra half-edge unpaired (`twin == -1`, as before). New
+`Mesh::edgeFaceCount` / `isNonManifoldEdge` distinguish a three-face edge from an open border; a
+1-face edge is a sheet border, a 2-face edge is ordinary, an overhang's border has 3 such edges and
+1 extra unpaired half-edge on the join edge. Loading a version-15 file with a third face on an edge
+falls back to `addFaceImpl(..., allowNonManifold=true)` so overhang models round-trip.
+- **Tests replaced/added.** `kernel_test`: `testPolygonTouchingAnOpeningRimSucceeds` (area preserved,
+one added face, free rim unchanged); `testShapeOverASolidEdgeKeepsTheOverhang` (8 faces, 24.5 m²,
+solid part free of unpaired edges, 3 border edges, 1 extra join half-edge). `tools_test`:
+`shapeOverASolidEdgeKeepsTheOverhang` covers drawing across the edge, probing the join edge,
+overhang picking, undo/redo, clean refusal of pushing the patch or open overhang, and erasing the
+overhang border edge back to a closed 7-face box; `rectangleBesideARecessMouthAddsAFace` replaces
+the old refusal test; `adjacentRectanglesOnAWallEachAddOneFace` and
+`recessMouthAcrossASeamAddsOneFace` cover the roadmap cases. `io_test::overhangRoundTrips` checks a
+saved and reloaded overhang keeps its faces, non-manifold join and free solid closure.
+- **Docs.** User guide describes seam absorption, overhang sheets and the clean push refusal
+beside a non-manifold edge; project guide notes the subset merge and non-manifold representation;
+roadmap item 5 removed.
+
+**Verified.** Debug build clean; `ctest` passes 9/11 (`render_smoke`, `camera_test`, `kernel_test`,
+`tools_test`, `io_test`, `language_test`, `units_test`, `perf_test`, `ui_test`). `screenshot_check`
+and `screenshot_check_2x` still fail only on the known `joint-labels` golden drift (`mean
+difference 1.98, 2.30%` and `1.96, 2.31%`) because this machine has no Liberation Sans installed;
+no application source changed for it. `git diff --check` clean.
+
+**Where.** `src/kernel/mesh.{h,cpp}`, `src/model/document.cpp`, `tests/kernel_test.cpp`,
+`tests/tools_test.cpp`, `tests/io_test.cpp`, `docs/{USER_GUIDE,PROJECT_GUIDE,ROADMAP,STATUS}.md`.
+
 ## Session 341 — roadmap item 5 in progress: non-manifold edges and opening unions
 
 **Asked.** Implement the full roadmap item 5 (shapes crossing or touching a face/opening rim)

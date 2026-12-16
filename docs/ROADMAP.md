@@ -14,65 +14,8 @@ before it ships.
 
 | # | Task | Kind | Effort |
 |---|---|---|---|
-| 5 | A rectangle that crosses its face's edge is refused | kernel | L |
 | 10 | Sign the Windows builds | distribution | S–M |
 | 12 | Component instancing | product decision | L |
-
----
-
-## 5. A rectangle that crosses its face's edge is refused — P1
-
-**Why.** Session 213 made the refusal honest and session 236 widened the test for it, but the shape
-is still not created. Drawing a rectangle past the edge of the face it started on is an ordinary
-modelling move: today `addFace` says so and leaves the model alone.
-
-**Also refused, same machinery.** A shape that only *touches* geometry is refused too, and session
-245's probes show it is the same missing piece: a rectangle drawn beside a face, beside a recess
-mouth, or a recess whose mouth's rim is split between two coplanar faces (a seam crossing the drawn
-shape leaves each face owning part of the rim as a notch). In each case a seam already carries two
-faces, and there is no step that gives the new face its own side by dissolving the coplanar pieces
-around it.
-
-**What (measured, session 249).** The crossing case already reaches `splitFaceByPolygon`, and its
-arrangement does build the union — but the cell policy throws the overhang away: a cell that hangs
-off an edge which already carries two faces is dropped (`liesOnAFullEdge`), because a third face on
-that edge cannot be stored. So the wall is split where the shape crossed it, the part outside the
-solid is lost, and `addFace` still reports success because the mesh did change. A probe over the
-box from `addFaceReportsOnlyWhatItAdds` shows it: six faces become seven, the wall is two faces
-covering only its old area, and the drawn rectangle's outside part is simply absent.
-
-Creating the shape is therefore a decision before it is code. Either the new face is a **flap**: it
-meets the solid along that line with its own copies of the boundary vertices, which is the pinch
-push/pull has accepted since session 248 and which saves and reloads unchanged; or the half-edge
-structure learns edges with more than two faces, which is a much larger change.
-
-**The flap was built and measured in session 288, and it was not kept.** Keeping the outside cell and
-building it from unwelded vertices does produce the overhang, and it costs more than it gives:
-
-- The drawn rectangle becomes **two faces**, the part on the solid and the flap, so selecting "the
-  rectangle" and pushing it is no longer one operation. SketchUp can leave it as one face only
-  because an edge there may border any number of faces.
-- The flap is an open sheet lying against the solid, so the box reports four free half-edges. Every
-test that means "this solid is watertight" by counting free half-edges then fails, or has to be
-  rewritten to mean "the closed part is closed".
-
-The refusal that session 213 made honest is therefore the better answer for now: nothing is added
-silently and the prompt says so. The item stays open for the half-edge change, and the measured
-attempt is the reason not to reach for the flap again without deciding those two trades first.
-
-For the touching cases the face's opening first has to absorb the shape: the ring's hole becomes the
-union outline of opening and shape, and the shape becomes a face of its own. `splitFaceByPolygon`
-cannot do that today because the opening's loop is a disconnected component of its planar graph,
-which is why it refuses the case outright.
-
-**Where.** `src/kernel/mesh.cpp`, `src/model/document.cpp`, `src/tools/tools.cpp`
-(`RectangleTool`).
-
-**Verify.** `tools_test`'s `addFaceReportsOnlyWhatItAdds` already feeds the crossing shape and checks
-that refusal is reported as refusal; the new case asserts the call succeeds, the two coplanar faces'
-areas add up, and `validate` stays clean. For the touching cases: two adjacent rectangles on one
-wall, a rectangle beside a recess mouth, and a recess mouth on a seam each assert success, exactly
-one added face, and `validate` clean.
 
 ---
 

@@ -1159,7 +1159,19 @@ bool Document::addFaceInternal(const std::vector<Vec3>& polygon)
     // on the same plane. Split the containing face into a ring around the new
     // face instead; that keeps the plane covered exactly once and gives the
     // inner shape real edges to select and push/pull.
-    const int container = containingFaceForPolygon(mesh_, cleaned);
+    int container = containingFaceForPolygon(mesh_, cleaned);
+    if (container < 0) {
+        // A shape drawn across a seam between coplanar faces spans several of
+        // them. Dissolve the coplanar faces it covers into one region first, so
+        // the shape becomes a single face and the seam inside it is absorbed,
+        // instead of one piece per face stacked along the old edge.
+        std::vector<int> spanned;
+        for (int face = 0; face < mesh_.faceCount(); ++face) {
+            if (faceInteriorOverlapsPolygon(mesh_, face, cleaned)) spanned.push_back(face);
+        }
+        if (spanned.size() > 1 && mesh_.mergeCoplanarFaces(spanned) > 0)
+            container = containingFaceForPolygon(mesh_, cleaned);
+    }
     if (container >= 0) {
         if (mesh_.splitFaceByInnerLoop(container, cleaned) >= 0) return true;
         // The shape is the face's own boundary: drawing a rectangle over a face
@@ -1405,7 +1417,13 @@ bool Document::addFaceFromVertices(const std::vector<int>& loop,
 
     ScopedEdit edit(*this, EditMesh | EditLooseEdges | EditGroups | EditComponents | EditSelection);
     const SelectionIds selected = selectionIds();
-    if (mesh_.addFace(loop, holes) < 0) return false;
+    int added = mesh_.addFace(loop, holes);
+    if (added < 0) {
+        // A saved model may hold a shape overhanging a solid's edge: the edge
+        // then carries a third face. Loading it has to rebuild that face too.
+        added = mesh_.addFaceImpl(loop, holes, true);
+    }
+    if (added < 0) return false;
     consumeLooseEdgesUnderFaces();
     reconcileEntities(selected);
     edit.commit();

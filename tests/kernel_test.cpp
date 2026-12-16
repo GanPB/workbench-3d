@@ -1464,11 +1464,11 @@ void testPolygonCrossingAFaceBoundary()
           "the refused crossing split changes nothing");
 }
 
-/// A polygon that touches an opening's rim cannot be kept as a separate coplanar
-/// cell: the rim already carries the face and the geometry behind the opening,
-/// and rebuilding the ring from its outer boundary would drop the opening and
-/// double the covered area. The split is refused and the ring stays intact.
-void testPolygonTouchingAnOpeningRimIsRefused()
+/// A polygon that touches an opening's rim becomes a face of its own and the
+/// ring's hole becomes the union outline of the opening and the shape, so the
+/// sheet stays covered once. The shape touches the opening's rim, where the rim
+/// already carries the ring and nothing behind it here.
+void testPolygonTouchingAnOpeningRimSucceeds()
 {
     wb::Mesh ring;
     check(ring.addFaceWelded(
@@ -1484,15 +1484,16 @@ void testPolygonTouchingAnOpeningRimIsRefused()
     const int split = ring.splitFaceByPolygon(
         0, {wb::Vec3(3.0, 0.5, 0.0), wb::Vec3(3.8, 0.5, 0.0),
             wb::Vec3(3.8, 3.5, 0.0), wb::Vec3(3.0, 3.5, 0.0)});
-    check(split < 0, "a polygon touching the opening rim is refused");
-    check(ring.faceCount() == 1 && ring.faceHasHoles(0),
-          "the refused split leaves the ring as one holed face, got " + topology(ring));
+    check(split >= 0, "a polygon touching the opening rim succeeds");
+    check(ring.faceCount() == 2, "the split adds one face, got " + topology(ring));
+    check(ring.faceHasHoles(0), "the ring keeps an opening around the shape");
     check(near(areaOf(wb::triangulate(ring)), 12.0, 1e-9),
-          "the refused split changes no area, got " +
+          "the split covers the same area once, got " +
               std::to_string(areaOf(wb::triangulate(ring))));
     check(freeHalfEdges(ring) == freeBefore,
-          "the refused split adds no free half-edges");
-    checkValid(ring, "after a refused polygon touching an opening rim");
+          "the split keeps the sheet's free rim, got " +
+              std::to_string(freeHalfEdges(ring)) + " free half-edges");
+    checkValid(ring, "after a polygon touching an opening rim");
 }
 
 /// A cut across a holed face keeps each opening on the half that contains it,
@@ -1749,11 +1750,11 @@ void testShapeTouchingAFaceBoundaryStaysWatertight()
     checkValid(box, "after a rectangle touching a face boundary");
 }
 
-/// A shape drawn across the edge of a solid cannot hang off it: the wall's edge
-/// already has two faces, so an overhanging cell would need a third and the
-/// half-edge structure cannot hold one. Such a cell used to be kept, leaving
-/// the solid torn open at the wall; the shape is cut at the edge instead.
-void testShapeOverASolidEdgeIsCutAtTheEdge()
+/// A shape drawn across the edge of a solid keeps its overhang: the drawn
+/// rectangle becomes a patch on the top and an open overhang sheet past the
+/// edge, and the box edge under the join carries a third face. The closed solid
+/// part stays closed; only the overhang has a free border.
+void testShapeOverASolidEdgeKeepsTheOverhang()
 {
     wb::Mesh box = wb::makeBox(wb::Vec3(0.0, 0.0, 0.0), wb::Vec3(2.0, 2.0, 2.0));
     int top = -1;
@@ -1766,23 +1767,54 @@ void testShapeOverASolidEdgeIsCutAtTheEdge()
         top, {wb::Vec3(0.5, 0.5, 2.0), wb::Vec3(1.5, 0.5, 2.0), wb::Vec3(1.5, 2.5, 2.0),
               wb::Vec3(0.5, 2.5, 2.0)});
     check(first >= 0, "a rectangle over the edge splits the top face");
-    check(box.faceCount() == 7, "the top is cut in two and the overhang is dropped, got " +
+    check(box.faceCount() == 8, "the top is split into a patch and an overhang, got " +
                                     topology(box));
-    check(freeHalfEdges(box) == 0, "the solid is watertight, " +
-                                       std::to_string(freeHalfEdges(box)) + " free half-edges");
-    check(near(areaOf(wb::triangulate(box)), 24.0, 1e-9),
-          "the surface is the box's own, got " +
+    check(near(areaOf(wb::triangulate(box)), 24.5, 1e-9),
+          "the surface is the box plus the 0.5 m2 overhang, got " +
               std::to_string(areaOf(wb::triangulate(box))));
-    check(near(volumeOf(wb::triangulate(box)), 8.0, 1e-9),
-          "the solid keeps its volume, got " +
-              std::to_string(volumeOf(wb::triangulate(box))));
+
+    int borderFree = 0;
+    int extraFree = 0;
+    int solidFree = 0;
+    int nonManifoldHalfEdges = 0;
+    for (int h = 0; h < box.halfEdgeCount(); ++h) {
+        const wb::HalfEdge& edge = box.halfEdges()[h];
+        const int faces = box.edgeFaceCount(h);
+        if (faces > 2) ++nonManifoldHalfEdges;
+        if (edge.twin >= 0) continue;
+        if (box.faceCenter(edge.face).y <= 2.0 + 1e-9) ++solidFree;
+        if (faces == 1) ++borderFree;
+        else if (faces > 2) ++extraFree;
+    }
+    check(solidFree == 0, "the closed solid part has no free half-edges, got " +
+                              std::to_string(solidFree));
+    check(borderFree == 3, "the overhang has three open border edges, got " +
+                               std::to_string(borderFree));
+    check(extraFree == 1, "the join edge has one extra unpaired half-edge, got " +
+                              std::to_string(extraFree));
+    check(nonManifoldHalfEdges == 3, "the join edge carries three faces, got " +
+                                         std::to_string(nonManifoldHalfEdges) + " half-edges");
+    check(freeHalfEdges(box) == 4, "the overhang reports four free half-edges, got " +
+                                       std::to_string(freeHalfEdges(box)));
     checkValid(box, "after a rectangle across a solid's edge");
 
-    // What is left of the drawn shape is its own face, so it can be pushed.
+    // The part on the top and the overhang are separate faces of their own.
     int patch = -1;
-    for (int face = 0; face < box.faceCount(); ++face)
-        if (box.faceNormal(face).z > 0.99 && box.faceLoop(face).size() == 4) patch = face;
-    check(patch >= 0, "the drawn patch is its own face");
+    int overhang = -1;
+    for (int face = 0; face < box.faceCount(); ++face) {
+        if (box.faceNormal(face).z < 0.99 || box.faceLoop(face).size() != 4) continue;
+        const wb::Vec3 centre = box.faceCenter(face);
+        if (centre.y < 2.0 - 1e-9) patch = face;
+        if (centre.y > 2.0 + 1e-9) overhang = face;
+    }
+    check(patch >= 0, "the drawn patch on the top is its own face");
+    check(overhang >= 0, "the overhang past the edge is its own face");
+    bool joinNonManifold = false;
+    for (int h = 0; h < box.halfEdgeCount(); ++h) {
+        if (box.halfEdges()[h].face != overhang || !box.isNonManifoldEdge(h)) continue;
+        joinNonManifold = true;
+    }
+    check(joinNonManifold, "the overhang joins the box along a non-manifold edge");
 }
 
 }  // namespace
@@ -2367,14 +2399,14 @@ int main()
     testOffsetAndPushOnAHoledFace();
     testOffsetWithAFilledOpening();
     testPolygonCrossingAFaceBoundary();
-    testPolygonTouchingAnOpeningRimIsRefused();
+    testPolygonTouchingAnOpeningRimSucceeds();
     testSplittingAndErasingHoleBoundaries();
     testFilletingAHoledFace();
     testErasingASplitVertex();
     testMergingCoplanarFacesWithHoles();
     testPushingAFaceDrawnInsideAnother();
     testShapeTouchingAFaceBoundaryStaysWatertight();
-    testShapeOverASolidEdgeIsCutAtTheEdge();
+    testShapeOverASolidEdgeKeepsTheOverhang();
     testRecessIntoASolid();
     testPushPastAStep();
     testPushPastTheWallsAroundARecess();

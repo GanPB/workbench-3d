@@ -234,6 +234,15 @@ Face splitting, offsetting, and overlapping-face resolution are 2D problems in t
 Project into that plane with an orthonormal basis, run a 2D boolean, lift back. Doing this in 3D
 is where floating-point crack bugs come from.
 
+A shape drawn across a seam between coplanar faces merges the coplanar faces it covers into one
+region before the split (`Mesh::mergeCoplanarFaces(subset)`), so it becomes a single face and the
+seam inside it is dissolved instead of leaving one piece per face. A shape drawn across a solid's
+edge keeps its overhang: the half-edge mesh permits an edge with more than two faces in that
+rebuild path. The first two faces keep their twin pair; extra half-edges keep their own cycle with
+`twin == -1`, and `Mesh::edgeFaceCount` / `isNonManifoldEdge` distinguish them from an open sheet's
+border. The closed solid part stays watertight and the overhang is an open sheet joined along the
+shared edge.
+
 ### 7.4 Circles and arcs are polylines
 
 24 segments by default, shaded smooth so they look round. This removes curve-surface intersection,

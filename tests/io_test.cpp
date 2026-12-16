@@ -720,6 +720,56 @@ void softenedEdgeRoundTrips()
           "the reloaded edge is still not drawn");
 }
 
+/// A shape drawn across a solid's edge leaves an overhang on a non-manifold
+/// edge. Saving and loading must rebuild that third face instead of refusing
+/// the file, and keep the closed solid part closed.
+void overhangRoundTrips()
+{
+    wb::Document original;
+    check(original.addFace({wb::Vec3(0.0, 0.0, 0.0), wb::Vec3(2.0, 0.0, 0.0),
+                            wb::Vec3(2.0, 2.0, 0.0), wb::Vec3(0.0, 2.0, 0.0)}),
+          "the plate is built");
+    check(original.extrudeFace(0, 2.0) >= 0, "the box is built");
+    check(original.addFace({wb::Vec3(0.5, 0.5, 2.0), wb::Vec3(1.5, 0.5, 2.0),
+                            wb::Vec3(1.5, 2.5, 2.0), wb::Vec3(0.5, 2.5, 2.0)}),
+          "the crossing shape is built");
+    check(original.mesh().faceCount() == 8, "the overhang model has eight faces");
+    original.clearHistory();
+
+    std::stringstream stream;
+    std::string error;
+    check(wb::saveDocument(original, stream, &error), "saving an overhang: " + error);
+
+    wb::Document loaded;
+    check(wb::loadDocument(loaded, stream, &error), "loading an overhang: " + error);
+    check(loaded.mesh().faceCount() == original.mesh().faceCount(),
+          "the overhang faces come back, got " +
+              std::to_string(loaded.mesh().faceCount()));
+    check(loaded.mesh().vertexCount() == original.mesh().vertexCount(),
+          "the overhang vertices come back, got " +
+              std::to_string(loaded.mesh().vertexCount()));
+
+    int freeEdges = 0;
+    int nonManifoldHalfEdges = 0;
+    int solidFree = 0;
+    for (int h = 0; h < loaded.mesh().halfEdgeCount(); ++h) {
+        const wb::HalfEdge& edge = loaded.mesh().halfEdges()[h];
+        const int faces = loaded.mesh().edgeFaceCount(h);
+        if (faces > 2) ++nonManifoldHalfEdges;
+        if (edge.twin >= 0) continue;
+        ++freeEdges;
+        if (loaded.mesh().faceCenter(edge.face).y <= 2.0 + 1e-9) ++solidFree;
+    }
+    check(nonManifoldHalfEdges == 3, "the loaded join edge carries three faces, got " +
+                                         std::to_string(nonManifoldHalfEdges) + " half-edges");
+    check(freeEdges == 4, "the overhang comes back with four free half-edges, got " +
+                              std::to_string(freeEdges));
+    check(solidFree == 0, "the loaded closed solid part stays closed, got " +
+                              std::to_string(solidFree) + " free half-edges");
+    std::string validation;
+    check(loaded.mesh().validate(&validation), "the loaded overhang validates: " + validation);
+}
+
 int main()
 {
     roundTrip();
@@ -734,6 +784,7 @@ int main()
     aFailedSaveKeepsTheOldFile();
     exportRoundTrips();
     softenedEdgeRoundTrips();
+    overhangRoundTrips();
 
     if (g_failures == 0) {
         std::printf("io_test: all checks passed\n");

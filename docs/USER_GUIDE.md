@@ -1036,7 +1036,10 @@ ground instead of letting it drop out around the model.
   is, so only the opposite corner moves. A vertex, edge, midpoint or guide is a point rather than a
   surface and does not turn it, so the corners of the face being drawn on keep snapping. A shape drawn entirely inside a face becomes an inner face with a real
   opening around it. A shape that crosses the face boundary is cut into the face, so the plane is
-  covered by the union instead of two stacked coplanar faces.
+  covered by the union instead of two stacked coplanar faces. Drawn across a seam between coplanar
+  faces, the shape absorbs the seam into the wall region and becomes one face. Drawn past the edge
+  of a solid, it keeps the overhang as its own open face joined along that edge: the closed solid
+  stays closed, and the join edge carries three faces.
 - A line across the seam between two coplanar walls cuts every wall it crosses, including the
   bands of stacked Ctrl-pulled volumes; a line that stops short of a face stays a loose line.
 - Loose lines are inferable and can close into faces, but are not yet part of edge/vertex selection.
@@ -1057,8 +1060,9 @@ group-level transform.
   is refused. When a fillet is refused, the status line says which limit it hit.
 - Export writes triangles only: drawn lines, guides and labels are not part of an STL or OBJ, and
 there is no way to import one back.
-- A rectangle that reaches past the edge of the face it is drawn on is refused rather than splitting
-that face and extending beyond it.
+- A shape drawn past the edge of a solid keeps its overhang as an open sheet joined along that
+  edge. Pushing a face beside such a non-manifold edge (the patch on the solid or the overhang
+  itself) is refused cleanly and leaves the model unchanged.
 - There is no SketchUp file compatibility, parametric history, material library, or web stack.
 
 For architecture and design constraints, see [PROJECT_GUIDE.md](PROJECT_GUIDE.md). For the current

@@ -709,8 +709,22 @@ std::vector<std::vector<int>> Mesh::boundaryCyclesOf(const std::vector<int>& mem
 
 int Mesh::mergeCoplanarFaces()
 {
+    return mergeCoplanarFaces(std::vector<int>());
+}
+
+int Mesh::mergeCoplanarFaces(const std::vector<int>& only)
+{
     const int total = faceCount();
     if (total < 2) return 0;
+
+    std::vector<char> allowed;
+    const bool restricted = !only.empty();
+    if (restricted) {
+        allowed.assign(static_cast<std::size_t>(total), 0);
+        for (int face : only) {
+            if (face >= 0 && face < total) allowed[static_cast<std::size_t>(face)] = 1;
+        }
+    }
 
     std::vector<int> parent(total);
     std::iota(parent.begin(), parent.end(), 0);
@@ -728,6 +742,9 @@ int Mesh::mergeCoplanarFaces()
         const int left = edge.face;
         const int right = halfEdges_[edge.twin].face;
         if (left < 0 || right < 0 || left == right) continue;
+        if (restricted && (!allowed[static_cast<std::size_t>(left)] ||
+                           !allowed[static_cast<std::size_t>(right)]))
+            continue;
         if (glm::dot(faces_[left].normal, faces_[right].normal) < 1.0 - 1e-12) continue;
 
         const int a = findRoot(left);
@@ -924,7 +941,7 @@ void Mesh::pruneUnusedVertices()
     invalidateFaceBvh();
 }
 
-int Mesh::insertVertexOnEdge(int from, int to, const Vec3& position)
+int Mesh::insertVertexOnEdge(int from, int to, const Vec3& position, bool allowNonManifold)
 {
     if (from < 0 || to < 0 || from >= vertexCount() || to >= vertexCount()) return -1;
 
@@ -991,7 +1008,7 @@ int Mesh::insertVertexOnEdge(int from, int to, const Vec3& position)
         for (std::vector<std::vector<int>>& faceHoles : attemptHoles)
             for (std::vector<int>& hole : faceHoles) replacePlaceholder(hole);
 
-        if (!rebuildFromLoops(attemptLoops, faceIds, &attemptHoles)) return -1;
+        if (!rebuildFromLoops(attemptLoops, faceIds, &attemptHoles, allowNonManifold)) return -1;
         return vertex;
     };
 
@@ -2406,7 +2423,7 @@ int Mesh::splitFaceByPolygon(int face, const std::vector<Vec3>& polygon)
         });
 
         for (const Vec3& point : edgePoints) {
-            const int inserted = insertVertexOnEdge(from, to, point);
+            const int inserted = insertVertexOnEdge(from, to, point, true);
             if (inserted < 0 || inserted == to) break;
             // The split rebuilds the mesh, so re-find the new vertex by id.
             from = vertexIndexById(vertexId(inserted));
@@ -5262,6 +5279,28 @@ int Mesh::halfEdgeByEdgeId(int id) const
 // ---------------------------------------------------------------------------
 // Validation
 // ---------------------------------------------------------------------------
+
+int Mesh::edgeFaceCount(int halfEdge) const
+{
+    if (halfEdge < 0 || halfEdge >= halfEdgeCount()) return 0;
+    const HalfEdge& edge = halfEdges_[halfEdge];
+    if (edge.next < 0 || edge.next >= halfEdgeCount()) return 0;
+    const int a = edge.origin;
+    const int b = halfEdges_[edge.next].origin;
+    int count = 0;
+    for (const HalfEdge& other : halfEdges_) {
+        if (other.next < 0 || other.next >= halfEdgeCount()) continue;
+        const int oa = other.origin;
+        const int ob = halfEdges_[other.next].origin;
+        if ((oa == a && ob == b) || (oa == b && ob == a)) ++count;
+    }
+    return count;
+}
+
+bool Mesh::isNonManifoldEdge(int halfEdge) const
+{
+    return edgeFaceCount(halfEdge) > 2;
+}
 
 bool Mesh::validate(std::string* error) const
 {

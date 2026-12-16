@@ -89,7 +89,9 @@ struct Vertex {
 };
 
 /// A directed edge. Every undirected edge has two half-edges once both of its
-/// faces exist; solid boundaries and open meshes leave `twin` at -1.
+/// faces exist. `twin` is -1 on an open boundary, and also on the extra
+/// half-edges of an edge where a third face meets the first two; use
+/// `Mesh::edgeFaceCount` to tell those apart.
 struct HalfEdge {
     int origin = -1;  // vertex this half-edge leaves from
     int twin = -1;
@@ -141,6 +143,11 @@ public:
     /// heal step after an edit. Returns the number of merges performed.
     int mergeCoplanarFaces();
 
+    /// The same, but only among `faces`: faces outside the list keep their
+    /// boundaries. Used when a drawn shape spans a seam between coplanar
+    /// faces, so the shape is built as one face instead of one piece per face.
+    int mergeCoplanarFaces(const std::vector<int>& faces);
+
     /// Draws a smaller polygon entirely inside `face`, in the same plane. The
     /// outer face gains an inner boundary (a hole) and the polygon becomes a
     /// new face filling that hole, so the plane stays covered exactly once and
@@ -166,9 +173,17 @@ public:
     /// Adds a face for a rebuild, permitting an edge that already carries two
     /// faces to carry this one too (a non-manifold edge). Twin links still form
     /// for the first two faces; the extra half-edge keeps its own cycle and
-    /// simply has no twin.
+    /// simply has no twin. `edgeFaceCount` reports how many faces meet there.
     int addFaceImpl(const std::vector<int>& loop, const std::vector<std::vector<int>>& holes,
                     bool allowNonManifold);
+
+    /// How many face half-edges run along the undirected edge this half-edge
+    /// belongs to: 1 on an open sheet's border, 2 on an ordinary manifold edge,
+    /// and 3 or more where a drawn shape overhangs a solid's edge.
+    int edgeFaceCount(int halfEdge) const;
+
+    /// True when more than two faces meet along this half-edge's edge.
+    bool isNonManifoldEdge(int halfEdge) const;
 
     /// Closes the `hole`-th opening of `face` (0-based, as in `faceLoops`
     /// without its outer loop) by turning that boundary into a face. The opening
@@ -601,8 +616,11 @@ private:
                           const std::vector<std::vector<std::vector<int>>>* holes = nullptr,
                           bool allowNonManifold = false);
     /// Inserts `position` between two connected vertices in every loop that uses
-    /// that edge, and returns the new vertex.
-    int insertVertexOnEdge(int from, int to, const Vec3& position);
+    /// that edge, and returns the new vertex. `allowNonManifold` lets the weld
+    /// split an edge that already carries a third face, as a shape overhanging a
+    /// solid's edge does; without it a fresh duplicate vertex is made instead.
+    int insertVertexOnEdge(int from, int to, const Vec3& position,
+                           bool allowNonManifold = false);
 
     /// Moves a fully stitched face's vertices along its normal, dragging the
     /// neighbours with it. Rolls back if any face would stop being planar.
