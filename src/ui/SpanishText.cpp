@@ -135,6 +135,7 @@ const Entry kSpanish[] = {
     {"Name:", "Nombre:", nullptr},
     {"Group · %1 — %n face(s)", "Grupo · %1 — %n cara", "Grupo · %1 — %n caras"},
     {"Component · %1 — %n face(s)", "Componente · %1 — %n cara", "Componente · %1 — %n caras"},
+    {"Add a linked copy", "Añadir una copia vinculada", nullptr},
 
     // --- The shell: menus, actions and messages ----------------------------
     {"The 3D viewport could not start.\n\n%1\n\nUpdate your graphics driver, or run on a machine "

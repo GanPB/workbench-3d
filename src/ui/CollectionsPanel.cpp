@@ -12,6 +12,7 @@
 #include <QVBoxLayout>
 
 #include <algorithm>
+#include <cmath>
 #include <string>
 #include <unordered_set>
 
@@ -155,6 +156,48 @@ void CollectionsPanel::refresh()
         auto* label = new QLabel(text, row);
         label->setObjectName(QStringLiteral("collectionRow"));
         rowLayout->addWidget(label, 1);
+
+        // A component can be placed again as a linked copy: the copy shares the
+        // definition's faces, so any later edit to the definition shows in both.
+        if (component) {
+            auto* copy = new QToolButton(row);
+            copy->setText(QStringLiteral("\u29c9"));
+            copy->setToolTip(tr("Add a linked copy"));
+            copy->setAccessibleName(tr("Add a linked copy"));
+            copy->setCursor(Qt::PointingHandCursor);
+            rowLayout->addWidget(copy);
+            connect(copy, &QToolButton::clicked, this, [this, id] {
+                if (!document_) return;
+                bool any = false;
+                wb::Vec3 low(0.0);
+                wb::Vec3 high(0.0);
+                const wb::Mesh& mesh = document_->mesh();
+                for (int face : document_->componentFaces(id)) {
+                    for (const std::vector<int>& loop : mesh.faceLoops(face)) {
+                        for (int vertex : loop) {
+                            if (vertex < 0 || vertex >= mesh.vertexCount()) continue;
+                            const wb::Vec3& position = mesh.vertices()[vertex].position;
+                            if (!any) {
+                                low = high = position;
+                                any = true;
+                            } else {
+                                low = glm::min(low, position);
+                                high = glm::max(high, position);
+                            }
+                        }
+                    }
+                }
+                double width = any ? high.x - low.x : 1.0;
+                if (!(width > 1e-3)) width = 1.0;
+                const double gap = std::max(width * 0.25, 0.1);
+                const int placed = std::max(1, document_->componentInstanceCount(id));
+                if (document_->addComponentInstance(
+                        id, wb::Vec3(placed * (width + gap), 0.0, 0.0)) < 0)
+                    return;
+                refresh();
+                emit documentEdited();
+            });
+        }
 
         auto* remove = new QToolButton(row);
         remove->setText(QStringLiteral("✕"));

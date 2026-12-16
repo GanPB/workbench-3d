@@ -1,5 +1,6 @@
 #pragma once
 
+#include <array>
 #include <cstdint>
 #include <map>
 #include <string>
@@ -81,9 +82,38 @@ struct Group {
     Vec3 grain{0.0};
 };
 
-/// A named component instance. Reusable copies are not implemented yet, but
-/// component membership is kept separate from ordinary groups.
+/// A component definition: one named face set in the shared mesh, which is the
+/// definition's own geometry. Extra placements are `ComponentInstance` entries
+/// below; they render and export through the definition, so editing any face of
+/// the definition updates every placement.
 using Component = Group;
+
+/// A rigid/affine placement of a component definition. The 3x4 matrix is
+/// row-major: three rows of (linear part x, y, z, translation). Keeping doubles
+/// here means the same transform can feed the renderer, picking and the saved
+/// file without a float round trip in the model.
+struct InstanceTransform {
+    std::array<double, 12> matrix{1.0, 0.0, 0.0, 0.0,
+                                  0.0, 1.0, 0.0, 0.0,
+                                  0.0, 0.0, 1.0, 0.0};
+
+    static InstanceTransform identity() { return {}; }
+    static InstanceTransform translated(const Vec3& offset);
+
+    Vec3 applyPoint(const Vec3& point) const;
+    Vec3 applyDirection(const Vec3& direction) const;
+    bool operator==(const InstanceTransform& other) const { return matrix == other.matrix; }
+    bool operator!=(const InstanceTransform& other) const { return !(*this == other); }
+};
+
+/// One extra placement of a component definition. The definition's own faces
+/// in the mesh are the base placement at identity; entries here are the linked
+/// copies (id is stable and never reused, so undo can restore one exactly).
+struct ComponentInstance {
+    int id = -1;
+    int componentId = -1;
+    InstanceTransform transform;
+};
 
 /// What the paint tool puts on a face: a flat colour, one of the procedural
 /// finishes, or nothing at all. A face carries one of them, never both, so the
@@ -429,6 +459,24 @@ public:
     bool renameComponent(int id, const std::string& name);
     bool removeComponent(int id);
     const std::vector<Component>& components() const { return components_; }
+
+    /// Linked copies: an extra transformed placement of a component definition.
+    /// The definition's own faces remain the base placement; an instance only
+    /// stores the transform, so edits to the definition appear in every copy and
+    /// deleting a placement leaves the definition and its other copies alone.
+    /// Returns the new instance id, or -1 for an unknown/empty component or a
+    /// non-finite or singular transform.
+    int addComponentInstance(int componentId, const InstanceTransform& transform);
+    int addComponentInstance(int componentId, const Vec3& offset);
+    bool setComponentInstanceTransform(int instanceId, const InstanceTransform& transform);
+    bool removeComponentInstance(int instanceId);
+    const std::vector<ComponentInstance>& componentInstances() const
+    {
+        return componentInstances_;
+    }
+    /// Total placements of a component, including its base definition geometry:
+    /// 1 when it has no linked copies, 0 for an unknown component.
+    int componentInstanceCount(int componentId) const;
     /// Faces of the component with this id, as current indices. Empty when it no
     /// longer exists (for example after undo removed it).
     std::vector<int> componentFaces(int id) const;
@@ -513,6 +561,9 @@ private:
         bool componentsChanged = false;
         std::vector<Component> components;
         int nextComponentId = 1;
+        bool instancesChanged = false;
+        std::vector<ComponentInstance> instances;
+        int nextInstanceId = 1;
         bool selectionChanged = false;
         Selection selection;
         bool faceGrainChanged = false;
@@ -562,6 +613,9 @@ private:
 
     /// Adds the faces the edit just created to the open component, if any.
     void captureIntoActiveComponent(int firstNewFaceId);
+    /// Drops placements whose component no longer exists (a component left
+    /// empty by reconcile or moved to another collection).
+    void dropOrphanComponentInstances();
 
     void touch() { ++revision_; }
     /// Softens the mesh edges that run between consecutive points of a just
@@ -665,6 +719,7 @@ private:
     std::vector<PointMarker> points_;
     std::vector<Group> groups_;
     std::vector<Component> components_;
+    std::vector<ComponentInstance> componentInstances_;
     /// Per-face grain overrides by stable face id. A zero direction is never
     /// stored; absent means the face inherits its object's direction.
     std::map<int, Vec3> faceGrains_;
@@ -674,6 +729,7 @@ private:
     std::vector<ClipboardFace> clipboard_;
     int nextGroupId_ = 1;
     int nextComponentId_ = 1;
+    int nextInstanceId_ = 1;
     int activeComponent_ = -1;
     std::uint64_t revision_ = 1;
     std::vector<UndoEntry> undo_;

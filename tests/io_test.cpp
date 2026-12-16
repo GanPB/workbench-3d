@@ -288,6 +288,42 @@ void componentsRoundTrip()
     }
 }
 
+/// Linked component placements survive a save with their transform and still
+/// belong to the rebuilt component definition.
+void componentInstancesRoundTrip()
+{
+    wb::Document original;
+    original.addFace({wb::Vec3(0.0, 0.0, 0.0), wb::Vec3(2.0, 0.0, 0.0),
+                      wb::Vec3(2.0, 1.0, 0.0), wb::Vec3(0.0, 1.0, 0.0)});
+    const int component = original.createComponent({0}, "Panel");
+    wb::InstanceTransform placement;
+    placement.matrix = {0.0, -2.0, 0.0, 5.0,
+                        2.0, 0.0, 0.0, 7.0,
+                        0.0, 0.0, 2.0, 9.0};
+    check(original.addComponentInstance(component, placement) > 0,
+          "the linked placement is added");
+    original.clearHistory();
+
+    std::stringstream stream;
+    std::string error;
+    check(wb::saveDocument(original, stream, &error),
+          "saving linked placements succeeds: " + error);
+
+    wb::Document loaded;
+    check(wb::loadDocument(loaded, stream, &error),
+          "loading linked placements succeeds: " + error);
+    check(loaded.components().size() == 1, "the component definition comes back");
+    check(loaded.componentInstances().size() == 1, "the linked placement comes back");
+    if (!loaded.components().empty() && !loaded.componentInstances().empty()) {
+        check(loaded.componentInstances().front().componentId == loaded.components().front().id,
+              "the placement points at the rebuilt component");
+        check(loaded.componentInstances().front().transform == placement,
+              "the placement transform survives exactly");
+        check(loaded.componentInstanceCount(loaded.components().front().id) == 2,
+              "the loaded component counts its base and its linked copy");
+    }
+}
+
 // A per-face grain override is stored on the stable face id, so it survives a
 // save separately from the object's direction. One face carries the override
 // while its neighbour keeps the collection's axis.
@@ -322,8 +358,8 @@ void faceGrainRoundTrips()
     std::stringstream stream;
     std::string error;
     check(wb::saveDocument(original, stream, &error), "saving face grain succeeds: " + error);
-    check(stream.str().find("workbench 15") != std::string::npos,
-          "the face grain bumps the format to version 15");
+    check(stream.str().find("workbench 16") != std::string::npos,
+          "the face grain format is written at the current version 16");
     check(stream.str().find("facegrain ") != std::string::npos,
           "the face override is written beside the face data");
 
@@ -869,6 +905,7 @@ int main()
     holesRoundTrip();
     malformedFilesAreRefused();
     componentsRoundTrip();
+    componentInstancesRoundTrip();
     grainRoundTrips();
     faceGrainRoundTrips();
     volumeStandingOnAFaceRoundTrips();

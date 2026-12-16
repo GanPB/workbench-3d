@@ -22,6 +22,7 @@
 #include "kernel/triangulate.h"
 #include "io/document_io.h"
 #include "model/document.h"
+#include "model/document_render.h"
 #include "render/Camera.h"
 #include "render/MeshRenderer.h"
 
@@ -126,8 +127,7 @@ QImage renderPreview(const QString& projectPath)
                 if (!renderer.initialize(&gl)) {
                     qWarning() << "ProjectLibrary: preview shaders failed to build";
                 } else {
-                    wb::RenderMesh mesh =
-                        wb::triangulate(document.mesh(), document.faceGrainAxes());
+                    wb::RenderMesh mesh = wb::renderDocument(document);
                     for (const wb::Segment& segment : document.looseEdges()) {
                         for (const wb::Vec3& point : {segment.a, segment.b}) {
                             mesh.linePositions.push_back(point.x);

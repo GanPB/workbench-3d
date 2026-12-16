@@ -2,6 +2,52 @@
 
 Living handoff file. **Update this at the end of every work session.**
 
+## Session 345 — first component-instancing slice: linked placements
+
+**Asked.** Start component instancing as promised in roadmap item 12, committing after each item.
+The first bounded slice is one definition with extra transformed placements, rendered everywhere and
+round-tripped in `.wb`; picking a copy in the viewport is the next slice.
+
+**What changed.**
+
+- **Model (`src/model/document.h/.cpp`).** Added `InstanceTransform` (row-major 3x4 affine, `f64`,
+  identity/translation/point+direction helpers, singular/non-finite rejected) and
+  `ComponentInstance {id, componentId, transform}` stored in `Document::componentInstances_`.
+  API: `addComponentInstance(componentId, transform|offset)`, `setComponentInstanceTransform`,
+  `removeComponentInstance`, `componentInstanceCount` (base definition + extras). Every mutator is
+  one undo step; `EditComponents` snapshots placements too; undo/redo swaps them; `clear()` resets
+  them; removing/emptying/regrouping a component drops its placements. `Document::bounds` includes
+  transformed copy corners so Zoom Extents and Properties size cover every placement.
+- **Render/export (`src/model/document_render.{h,cpp}`).** New `wb::renderDocument(document)` calls
+  `triangulate` then appends transformed copies of component triangles and non-softened edges for
+  each placement, keeping the definition face index for highlighting, rotating grain axes and
+  keeping the same finish sample space. Wired into Viewport rebuild, STL/OBJ export and project
+  thumbnails. Editing the definition (including component edit mode, Move/Rotate/Scale of the
+  definition) automatically updates every copy because placements store only the transform.
+- **Persistence (`src/io/document_io.cpp`).** Format version 16 writes
+  `instance <componentOrdinal> <12 matrix values>` after component lines; loading rebuilds them
+  against the created component ids and rejects bad ordinals/matrices. Older files still load.
+- **UI (`src/ui/CollectionsPanel.cpp`, `src/ui/SpanishText.cpp`).** Each component row has a
+  linked-copy button that adds a placement offset one component width + 25% gap along X (undone as
+  one step); Spanish entry added. Panel still lists definitions (not individual placements yet).
+- **Tests.** `tools_test::componentInstancesShareTheDefinition` covers count, render copy count,
+  offset, bounds, undo/redo, definition move updating all copies, rotation/translation transform,
+  transform undo, placement removal/undo, regroup/removal cleanup and mesh validity.
+  `io_test::componentInstancesRoundTrip` covers save/load of the component and exact transform;
+  format-version assertion updated to 16.
+- **Docs.** `PROJECT_GUIDE.md` §7.11 and §10, `USER_GUIDE.md` groups/components and Files,
+  `ROADMAP.md` item 12 status, this handoff.
+
+**Verified.** Debug build succeeded; full `ctest` passes 9/11 (`tools_test`, `io_test`,
+`language_test`, `kernel_test`, `camera_test`, `render_smoke`, `units_test`, `perf_test`,
+`ui_test`). `screenshot_check` and `screenshot_check_2x` fail only on the existing local
+`joint-labels` font-golden drift (no Liberation Sans installed); no rendering look changed apart
+from linked-placement expansion verified by `tools_test`. `git diff --check` clean.
+
+**Remaining for item 12.** Pick/select a linked copy in the viewport; move/rotate/scale/explode a
+placement through the existing tools; list/delete individual placements and show instance count in
+Groups & Components; then keep SketchUp definitions/instances in the `.skp` importer and export.
+
 ## Session 344 — validate `.skp` import against OpenSKP's fixture corpus
 
 **Asked.** Validate the new `.skp` importer against real fixtures and fix any geometry issues

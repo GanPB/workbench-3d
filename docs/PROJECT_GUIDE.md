@@ -357,7 +357,7 @@ instances in the importer once component instancing exists. The imported model r
 
 ### 7.11 The saved file carries the mesh's vertex table
 
-The `.wb` format (version 15) writes every referenced vertex once and each face lists vertex indices,
+The `.wb` format (version 16) writes every referenced vertex once and each face lists vertex indices,
 instead of writing face corners as bare coordinates. Loading therefore restores the topology the
 model actually has; nothing is welded by position. That matters because coincident-but-separate
 corners are deliberate geometry: a Ctrl push stands a volume on the face it was pulled from, and the
@@ -380,9 +380,12 @@ it belongs to, so the entry means "the object just written" and the name stays f
 14 the measured dimension (`dimension <ax> <ay> <az> <bx> <by> <bz> <ox> <oy> <oz>`: the two anchors
 and the vector that lifts the dimension line clear of them), and version 15 the per-face grain
 override (`facegrain <face> <x> <y> <z>`, written by face ordinal beside `facefinish` and winning
-over the object's stored direction on that face). A file without a line simply has a plain face, a
-hard edge, a solid guide, a shape-guessed grain, no dimension or no face override there, so every
-older version still loads.
+over the object's stored direction on that face), and version 16 the linked component placements
+(`instance <componentOrdinal> <12 matrix values>`, a row-major 3x4 transform on the line after the
+components; the ordinal names the component in file order because component ids are reassigned on
+load). A file without a line simply has a plain face, a hard edge, a solid guide, a shape-guessed
+grain, no dimension, no face override or no linked placement there, so every older version still
+loads.
 
 ## 8. Rendering plan
 
@@ -440,10 +443,17 @@ Identity and grouping:
 - `Vertex`, `Face` and every undirected edge carry a **stable id** that is never reused, so a
   selection, a group's membership or a face's colour and finish follow their geometry through the
   topology rebuilds a split or a merge performs (`faceIndexById`, `halfEdgeByEdgeId`).
-- `Group` and `Component` are flat named sets of face ids. Faces stay in the shared mesh, so sticky
-  geometry still works across a group boundary; neither carries a transform of its own, and for
-  now a component is a named selection rather than an instanced definition (item 12 adopts linked
-  copies as the next milestone; imported `.skp` groups and components use this same flat form).
+- `Group` is a flat named set of face ids. `Component` is the definition: the named face set stays
+  in the shared mesh, so sticky geometry still works across a group boundary. Linked placements
+  live in `Document::componentInstances_` as `{id, componentId, InstanceTransform}` (row-major 3x4
+  doubles). The definition's own faces are the base placement; extra placements render, export and
+  count in bounds through `src/model/document_render.cpp` (`renderDocument`), which all consumers
+  (viewport, thumbnail, STL/OBJ export) call instead of `triangulate` directly. Triangles of a copy
+  keep their definition face index so highlighting matches all placements. Editing the definition
+  (including component edit mode) therefore updates every copy without any synchronisation code.
+  First slice still to grow: picking/selecting a copy in the viewport, moving a placement with the
+  Move/Rotate/Scale tools, and preserving SketchUp definitions instead of flattening them.
+  Imported `.skp` groups and components still use the flat definition form.
 - Undo as command deltas is **not** what was built: `Document` keeps whole-model snapshots,
   recorded after each successful mutation, bounded by step count (100) and by heap bytes (256 MB).
   Deltas would need an inverse per operation (including splits and merges); snapshots need none,

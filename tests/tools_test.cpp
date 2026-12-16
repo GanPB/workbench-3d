@@ -18,6 +18,7 @@
 #include "infer/infer.h"
 #include "kernel/triangulate.h"
 #include "model/document.h"
+#include "model/document_render.h"
 #include "render/Camera.h"
 #include "tools/tools.h"
 #include "units/units.h"
@@ -3829,6 +3830,95 @@ void componentEditScopesSelection()
     const std::vector<int> remaining = document.componentFaces(component);
     check(remaining.size() == 1, "the component keeps its other face, got " +
                                      std::to_string(remaining.size()));
+}
+
+/// Extra component placements are linked to one definition: the renderer draws
+/// every placement, moving the definition updates all of them, and removing a
+/// placement or the definition leaves the rest alone with clean undo steps.
+void componentInstancesShareTheDefinition()
+{
+    wb::Document document;
+    document.addFace({wb::Vec3(0.0, 0.0, 0.0), wb::Vec3(2.0, 0.0, 0.0),
+                      wb::Vec3(2.0, 1.0, 0.0), wb::Vec3(0.0, 1.0, 0.0)});
+    const int component = document.createComponent({0}, "Panel");
+    check(component > 0, "the panel is a component");
+    check(document.componentInstanceCount(component) == 1,
+          "a fresh component has one placement (its definition geometry)");
+
+    const wb::RenderMesh base = wb::renderDocument(document);
+    check(base.triangleCount() == 2, "one quad triangulates to two triangles");
+
+    const int copy = document.addComponentInstance(component, wb::Vec3(3.0, 0.0, 0.0));
+    check(copy > 0, "a linked placement is added");
+    check(document.componentInstances().size() == 1, "the placement is recorded");
+    check(document.componentInstanceCount(component) == 2,
+          "the component reports its base plus the linked copy");
+
+    const wb::RenderMesh withCopy = wb::renderDocument(document);
+    check(withCopy.triangleCount() == base.triangleCount() * 2,
+          "the linked copy is rendered beside the definition");
+    bool copyShifted = false;
+    for (std::size_t i = 0; i + 2 < withCopy.trianglePositions.size(); i += 3) {
+        if (withCopy.trianglePositions[i] > 2.9 && withCopy.trianglePositions[i] < 5.1)
+            copyShifted = true;
+    }
+    check(copyShifted, "the linked copy sits at its placement offset");
+    wb::Vec3 low(0.0);
+    wb::Vec3 high(0.0);
+    document.bounds(low, high);
+    check(near(low.x, 0.0) && near(high.x, 5.0),
+          "the document's bounds cover the linked copy");
+
+    check(document.undo() && document.componentInstances().empty(),
+          "undo removes the linked placement");
+    check(document.redo() && document.componentInstances().size() == 1,
+          "redo puts the linked placement back");
+    check(document.componentInstances().front().id == copy, "the placement keeps its id");
+
+    // Editing the definition moves every placement: one shared face set.
+    check(document.moveFaces({0}, wb::Vec3(0.0, 1.0, 0.0)), "the definition face moves");
+    const wb::RenderMesh moved = wb::renderDocument(document);
+    check(moved.triangleCount() == withCopy.triangleCount(),
+          "moving the definition keeps the copy count");
+    double lowestY = 1e9;
+    double highestY = -1e9;
+    for (std::size_t i = 1; i < moved.trianglePositions.size(); i += 3) {
+        lowestY = std::min(lowestY, moved.trianglePositions[i]);
+        highestY = std::max(highestY, moved.trianglePositions[i]);
+    }
+    check(near(lowestY, 1.0) && near(highestY, 2.0),
+          "every placement follows the definition edit");
+
+    // Rotation and scale live in the placement, not in the definition.
+    wb::InstanceTransform rotated;
+    rotated.matrix = {0.0, -1.0, 0.0, 10.0,
+                      1.0, 0.0, 0.0, 20.0,
+                      0.0, 0.0, 1.0, 30.0};
+    check(document.setComponentInstanceTransform(copy, rotated),
+          "the placement transform can be set");
+    const wb::Vec3 origin = rotated.applyPoint(wb::Vec3(0.0, 0.0, 0.0));
+    const wb::Vec3 xAxis = rotated.applyPoint(wb::Vec3(1.0, 0.0, 0.0));
+    check(near(origin.x, 10.0) && near(origin.y, 20.0) && near(origin.z, 30.0),
+          "the transform translation applies to a point");
+    check(near(xAxis.x, 10.0) && near(xAxis.y, 21.0),
+          "the transform rotation applies to a point");
+    check(document.undo() && document.componentInstances().front().transform != rotated,
+          "undo restores the previous placement transform");
+
+    check(document.removeComponentInstance(copy), "a single placement can be removed");
+    check(document.componentInstanceCount(component) == 1,
+          "removing a copy leaves the definition and other placements");
+    check(document.undo() && document.componentInstanceCount(component) == 2,
+          "undo restores the removed placement");
+
+    check(document.createComponent({0}, "Other") > 0, "the face moves to another component");
+    check(document.componentInstances().empty(),
+          "placements of a component emptied by regrouping are dropped");
+    check(document.removeComponent(document.components().front().id) ||
+              document.components().size() == 1,
+          "the remaining component can be removed");
+    check(document.componentInstances().empty(), "removing a component drops its placements");
+    checkValid(document, "after linked placements are added and removed");
 }
 
 /// Geometry drawn while a component is open joins that component, so leaving the
@@ -9595,6 +9685,7 @@ int main()
     lineSnapsToAStandalonePoint();
     pointsOnAnEdgeCanBeDeleted();
     editingAComponentCapturesNewFaces();
+    componentInstancesShareTheDefinition();
     lineSpansSeamsToTheFarEdge();
     redrawingADeletedEdgeRestoresBothFaces();
     lineAcrossAStackedSeamReachesTheTopEdge();

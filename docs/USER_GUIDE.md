@@ -531,8 +531,12 @@ highlights its row in the panel, and clearing the selection clears the highlight
 icon rail on the right, from
 View -> Groups & Components, or from Edit -> Groups & Components; it stays open beside the
 Properties panel and each can be minimized back to its icon. Renaming and membership changes are
-undoable. A component is currently a named selection/transform unit stored in the document;
-reusable copies and independent component definitions are not implemented yet.
+undoable. A component's row also has a linked-copy button: it adds another placement of the same
+definition beside the original. Linked copies share their faces, so editing the definition (or
+moving/rotating/scaling it in the viewport) updates every copy, while each placement can be
+removed or undone on its own. This first step stores placements and draws them; picking, moving or
+deleting a linked copy directly in the viewport is still to come. Groups remain flat named sets of
+faces and cannot be instanced.
 
 The right-click menu offers Make Group and Make Component… when faces are selected. Making a
 component asks for its name. Right-clicking a face that already belongs to a component offers
@@ -758,9 +762,9 @@ File -> New starts an empty document, Open and Save use Workbench 3D's own `.wb`
 As picks a new path. A project started with New project in the start window already has its name and
 folder chosen. Saving and opening a project add it to the start window's recent list, and the
 preview there is refreshed from the viewport when the project is saved and when the window closes
-without unsaved changes. The file stores faces, loose edges, guide lines, text labels, groups, and
-components; undo history is not saved. Opening a malformed file leaves the current document
-untouched.
+without unsaved changes. The file stores faces, loose edges, guide lines, text labels, groups,
+components, and linked component placements (`.wb` format version 16); undo history is not saved.
+Opening a malformed file leaves the current document untouched.
 
 **File -> Open also accepts SketchUp `.skp` files.** A SketchUp model opens as an unsaved Workbench
 document, converted from SketchUp's inches to metres; Save then asks for a `.wb` name and the

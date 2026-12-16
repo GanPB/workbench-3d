@@ -29,8 +29,10 @@ namespace {
 // grain direction, written as `grain <x> <y> <z>` on the line after the group or
 // component it belongs to; 14 adds a measured dimension, written as
 // `dimension <a> <b> <offset>` with both anchors and the lift of its line; 15
-// adds a per-face grain override, written as `facegrain <face> <x> <y> <z>`.
-constexpr int kFormatVersion = 15;
+// adds a per-face grain override, written as `facegrain <face> <x> <y> <z>`; 16
+// adds linked component placements, written as `instance <componentOrdinal> <12>
+// matrix values` (a row-major 3x4 placement of a component definition).
+constexpr int kFormatVersion = 16;
 
 /// The path handed in is UTF-8, which is what QString::toStdString() produces.
 /// Building the filesystem path from char8_t keeps that meaning on Windows too,
@@ -273,8 +275,28 @@ bool saveDocument(const Document& document, std::ostream& out, std::string* erro
         out << "grain " << grain.x << ' ' << grain.y << ' ' << grain.z << "\n";
     };
     for (const Group& group : document.groups()) writeCollection("group", group);
-    for (const Component& component : document.components())
+    std::vector<int> writtenComponents;
+    for (const Component& component : document.components()) {
+        if (component.faceIds.empty()) continue;
         writeCollection("component", component);
+        writtenComponents.push_back(component.id);
+    }
+    // Each linked placement names the component by its ordinal in the file
+    // (the order the `component` lines were written), because component ids
+    // are reassigned on load just like face ids.
+    for (const ComponentInstance& instance : document.componentInstances()) {
+        int ordinal = -1;
+        for (std::size_t i = 0; i < writtenComponents.size(); ++i) {
+            if (writtenComponents[i] == instance.componentId) {
+                ordinal = static_cast<int>(i);
+                break;
+            }
+        }
+        if (ordinal < 0) continue;
+        out << "instance " << ordinal;
+        for (double value : instance.transform.matrix) out << ' ' << value;
+        out << "\n";
+    }
 
     if (!out) return fail("Could not write the document.");
     return true;
@@ -311,7 +333,12 @@ bool loadDocument(Document& document, std::istream& in, std::string* error)
         std::string name;
         Vec3 grain{0.0};
     };
+    struct PendingInstance {
+        int componentOrdinal = -1;
+        InstanceTransform transform;
+    };
     std::vector<PendingCollection> pendingCollections;
+    std::vector<PendingInstance> pendingInstances;
     std::vector<std::pair<int, Vec3>> pendingFaceColors;
     std::vector<std::pair<int, FaceFinish>> pendingFaceFinishes;
     std::vector<std::pair<int, Vec3>> pendingFaceGrains;
@@ -526,6 +553,16 @@ bool loadDocument(Document& document, std::istream& in, std::string* error)
                 start = comma + 1;
             }
             pendingCollections.push_back(std::move(collection));
+        } else if (kind == "instance") {
+            if (version < 16) return bad("a linked placement in an older file.");
+            PendingInstance pending;
+            if (!(stream >> pending.componentOrdinal))
+                return bad("malformed linked placement.");
+            for (double& value : pending.transform.matrix) {
+                if (!(stream >> value)) return bad("malformed linked placement.");
+            }
+            if (!atEnd(stream)) return bad("malformed linked placement.");
+            pendingInstances.push_back(pending);
         } else {
             return bad("unknown entry \"" + kind + "\".");
         }
@@ -563,6 +600,7 @@ bool loadDocument(Document& document, std::istream& in, std::string* error)
 
     // Groups and components are attached after all faces exist, mapping file
     // ordinals to the face indices of the rebuilt mesh.
+    std::vector<int> createdComponents;
     for (const PendingCollection& pending : pendingCollections) {
         std::vector<int> faces;
         for (int ordinal : pending.ordinals) {
@@ -576,12 +614,23 @@ bool loadDocument(Document& document, std::istream& in, std::string* error)
         if (created < 0)
             return fail(pending.component ? "A component could not be rebuilt."
                                           : "A group could not be rebuilt.");
+        if (pending.component) createdComponents.push_back(created);
         if (glm::length(pending.grain) > kGeometryEpsilon) {
             if (pending.component)
                 loaded.setComponentGrain(created, pending.grain);
             else
                 loaded.setGroupGrain(created, pending.grain);
         }
+    }
+
+    for (const PendingInstance& pending : pendingInstances) {
+        if (pending.componentOrdinal < 0 ||
+            pending.componentOrdinal >= static_cast<int>(createdComponents.size()))
+            return fail("A linked placement refers to a component that does not exist.");
+        if (loaded.addComponentInstance(createdComponents[static_cast<std::size_t>(
+                                           pending.componentOrdinal)],
+                                       pending.transform) < 0)
+            return fail("A linked placement could not be rebuilt.");
     }
 
     loaded.setHistorySuspended(false);

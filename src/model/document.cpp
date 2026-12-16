@@ -567,7 +567,44 @@ OpeningMatch openingForPolygon(const Mesh& mesh, const std::vector<Vec3>& polygo
     return {};
 }
 
+bool validInstanceTransform(const InstanceTransform& transform)
+{
+    for (double value : transform.matrix) {
+        if (!std::isfinite(value)) return false;
+    }
+    const auto& m = transform.matrix;
+    const double determinant =
+        m[0] * (m[5] * m[10] - m[6] * m[9]) - m[1] * (m[4] * m[10] - m[6] * m[8]) +
+        m[2] * (m[4] * m[9] - m[5] * m[8]);
+    return std::abs(determinant) > kGeometryEpsilon;
+}
+
 }  // namespace
+
+InstanceTransform InstanceTransform::translated(const Vec3& offset)
+{
+    InstanceTransform result;
+    result.matrix[3] = offset.x;
+    result.matrix[7] = offset.y;
+    result.matrix[11] = offset.z;
+    return result;
+}
+
+Vec3 InstanceTransform::applyPoint(const Vec3& point) const
+{
+    const auto& m = matrix;
+    return Vec3(m[0] * point.x + m[1] * point.y + m[2] * point.z + m[3],
+                m[4] * point.x + m[5] * point.y + m[6] * point.z + m[7],
+                m[8] * point.x + m[9] * point.y + m[10] * point.z + m[11]);
+}
+
+Vec3 InstanceTransform::applyDirection(const Vec3& direction) const
+{
+    const auto& m = matrix;
+    return Vec3(m[0] * direction.x + m[1] * direction.y + m[2] * direction.z,
+                m[4] * direction.x + m[5] * direction.y + m[6] * direction.z,
+                m[8] * direction.x + m[9] * direction.y + m[10] * direction.z);
+}
 
 Vec3 Document::snap(const Vec3& point) const
 {
@@ -716,6 +753,20 @@ void Document::reconcileEntities(const SelectionIds& ids)
                                          return component.faceIds.empty();
                                      }),
                       components_.end());
+    dropOrphanComponentInstances();
+}
+
+void Document::dropOrphanComponentInstances()
+{
+    componentInstances_.erase(
+        std::remove_if(componentInstances_.begin(), componentInstances_.end(),
+                       [this](const ComponentInstance& instance) {
+                           return std::none_of(components_.begin(), components_.end(),
+                                               [&instance](const Component& component) {
+                                                   return component.id == instance.componentId;
+                                               });
+                       }),
+        componentInstances_.end());
 }
 
 int Document::createGroup(const std::vector<int>& faces, const std::string& name)
@@ -753,6 +804,7 @@ int Document::createGroup(const std::vector<int>& faces, const std::string& name
                                          return existing.faceIds.empty();
                                      }),
                       components_.end());
+    dropOrphanComponentInstances();
 
     Group group;
     group.id = nextGroupId_++;
@@ -862,6 +914,7 @@ int Document::createComponent(const std::vector<int>& faces, const std::string& 
                                          return existing.faceIds.empty();
                                      }),
                       components_.end());
+    dropOrphanComponentInstances();
 
     Component component;
     component.id = nextComponentId_++;
@@ -902,9 +955,79 @@ bool Document::removeComponent(int id)
     if (it == components_.end()) return false;
     ScopedEdit edit(*this, EditComponents);
     components_.erase(it);
+    dropOrphanComponentInstances();
     edit.commit();
     touch();
     return true;
+}
+
+int Document::addComponentInstance(int componentId, const InstanceTransform& transform)
+{
+    const bool known = std::any_of(components_.begin(), components_.end(),
+                                   [componentId](const Component& component) {
+                                       return component.id == componentId &&
+                                              !component.faceIds.empty();
+                                   });
+    if (!known || !validInstanceTransform(transform)) return -1;
+
+    ScopedEdit edit(*this, EditComponents);
+    ComponentInstance instance;
+    instance.id = nextInstanceId_++;
+    instance.componentId = componentId;
+    instance.transform = transform;
+    componentInstances_.push_back(instance);
+    edit.commit();
+    touch();
+    return instance.id;
+}
+
+int Document::addComponentInstance(int componentId, const Vec3& offset)
+{
+    return addComponentInstance(componentId, InstanceTransform::translated(offset));
+}
+
+bool Document::setComponentInstanceTransform(int instanceId, const InstanceTransform& transform)
+{
+    if (!validInstanceTransform(transform)) return false;
+    const auto it = std::find_if(componentInstances_.begin(), componentInstances_.end(),
+                                 [instanceId](const ComponentInstance& instance) {
+                                     return instance.id == instanceId;
+                                 });
+    if (it == componentInstances_.end() || it->transform == transform) return false;
+
+    ScopedEdit edit(*this, EditComponents);
+    it->transform = transform;
+    edit.commit();
+    touch();
+    return true;
+}
+
+bool Document::removeComponentInstance(int instanceId)
+{
+    const auto it = std::find_if(componentInstances_.begin(), componentInstances_.end(),
+                                 [instanceId](const ComponentInstance& instance) {
+                                     return instance.id == instanceId;
+                                 });
+    if (it == componentInstances_.end()) return false;
+
+    ScopedEdit edit(*this, EditComponents);
+    componentInstances_.erase(it);
+    edit.commit();
+    touch();
+    return true;
+}
+
+int Document::componentInstanceCount(int componentId) const
+{
+    const bool known = std::any_of(components_.begin(), components_.end(),
+                                   [componentId](const Component& component) {
+                                       return component.id == componentId;
+                                   });
+    if (!known) return 0;
+    int count = 1;  // the definition's own faces in the mesh are the base placement
+    for (const ComponentInstance& instance : componentInstances_)
+        if (instance.componentId == componentId) ++count;
+    return count;
 }
 
 std::vector<int> Document::componentFaces(int id) const
@@ -3386,10 +3509,12 @@ void Document::clear()
     points_.clear();
     groups_.clear();
     components_.clear();
+    componentInstances_.clear();
     faceGrains_.clear();
     selection_.clear();
     nextGroupId_ = 1;
     nextComponentId_ = 1;
+    nextInstanceId_ = 1;
     activeComponent_ = -1;
     edit.commit();
     touch();
@@ -3432,6 +3557,8 @@ std::size_t Document::entryBytes(const UndoEntry& entry)
     if (entry.pointsChanged) bytes += entry.points.capacity() * sizeof(PointMarker);
     if (entry.groupsChanged) bytes += entry.groups.capacity() * sizeof(Group);
     if (entry.componentsChanged) bytes += entry.components.capacity() * sizeof(Component);
+    if (entry.instancesChanged)
+        bytes += entry.instances.capacity() * sizeof(ComponentInstance);
     if (entry.faceGrainChanged)
         bytes += entry.faceGrain.size() * (sizeof(int) + sizeof(Vec3));
     return bytes;
@@ -3476,6 +3603,9 @@ void Document::beginEdit(UndoEntry& entry, unsigned mask)
         entry.componentsChanged = true;
         entry.components = components_;
         entry.nextComponentId = nextComponentId_;
+        entry.instancesChanged = true;
+        entry.instances = componentInstances_;
+        entry.nextInstanceId = nextInstanceId_;
     }
     if (mask & EditSelection) {
         entry.selectionChanged = true;
@@ -3544,6 +3674,10 @@ void Document::applyUndoEntry(UndoEntry& entry, bool touchRevision)
         std::swap(components_, entry.components);
         std::swap(nextComponentId_, entry.nextComponentId);
     }
+    if (entry.instancesChanged) {
+        std::swap(componentInstances_, entry.instances);
+        std::swap(nextInstanceId_, entry.nextInstanceId);
+    }
     if (entry.selectionChanged) std::swap(selection_, entry.selection);
     if (entry.faceGrainChanged) std::swap(faceGrains_, entry.faceGrain);
     if (touchRevision) touch();
@@ -3591,6 +3725,32 @@ void Document::bounds(Vec3& min, Vec3& max) const
         } else {
             min = glm::min(min, vertex.position);
             max = glm::max(max, vertex.position);
+        }
+    }
+    // Linked copies live outside the mesh, so their transformed corners are
+    // what keeps Zoom Extents and the Properties size covering every placement.
+    for (const ComponentInstance& instance : componentInstances_) {
+        const auto component = std::find_if(
+            components_.begin(), components_.end(),
+            [&instance](const Component& entry) { return entry.id == instance.componentId; });
+        if (component == components_.end()) continue;
+        for (int member : component->faceIds) {
+            const int face = mesh_.faceIndexById(member);
+            if (face < 0) continue;
+            for (const std::vector<int>& loop : mesh_.faceLoops(face)) {
+                for (int vertex : loop) {
+                    if (vertex < 0 || vertex >= mesh_.vertexCount()) continue;
+                    const Vec3 point =
+                        instance.transform.applyPoint(mesh_.vertices()[vertex].position);
+                    if (!any) {
+                        min = max = point;
+                        any = true;
+                    } else {
+                        min = glm::min(min, point);
+                        max = glm::max(max, point);
+                    }
+                }
+            }
         }
     }
     for (const Segment& segment : looseEdges_) {

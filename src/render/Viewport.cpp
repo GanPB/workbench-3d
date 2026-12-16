@@ -21,6 +21,7 @@
 
 #include "infer/infer.h"
 #include "kernel/triangulate.h"
+#include "model/document_render.h"
 #include "render/JointLabels.h"
 #include "render/Overlay.h"
 
@@ -1040,7 +1041,7 @@ void Viewport::rebuildModel()
 
     // The grain direction a group or component carries goes with the mesh: the
     // renderer guesses one from the shape only where the model has none.
-    wb::RenderMesh render = wb::triangulate(document_.mesh(), document_.faceGrainAxes());
+    wb::RenderMesh render = wb::renderDocument(document_);
     for (const wb::Segment& segment : document_.looseEdges()) {
         const wb::Vec3 points[2] = {segment.a, segment.b};
         for (const wb::Vec3& point : points) {
