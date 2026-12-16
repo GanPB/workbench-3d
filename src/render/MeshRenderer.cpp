@@ -784,7 +784,8 @@ void MeshRenderer::setFaceMarks(QOpenGLFunctions_3_3_Core* gl,
                                 const std::vector<int>& hoveredFaces,
                                 const std::vector<int>& dangerFaces,
                                 const std::vector<int>& selectedInstances,
-                                const std::vector<int>& hoveredInstances)
+                                const std::vector<int>& hoveredInstances,
+                                const std::vector<int>& dangerInstances)
 {
     if (solidVertexCount_ <= 0) return;
 
@@ -809,6 +810,8 @@ void MeshRenderer::setFaceMarks(QOpenGLFunctions_3_3_Core* gl,
         if (id > 0 && id < instanceSlots) instanceMark[id] = 1;
     for (int id : selectedInstances)
         if (id > 0 && id < instanceSlots) instanceMark[id] = 2;
+    for (int id : dangerInstances)
+        if (id > 0 && id < instanceSlots) instanceMark[id] = 3;
 
     std::vector<float> marks(static_cast<std::size_t>(solidVertexCount_), 0.0f);
     for (int i = 0; i < solidVertexCount_; ++i) {
@@ -821,7 +824,8 @@ void MeshRenderer::setFaceMarks(QOpenGLFunctions_3_3_Core* gl,
                                    : 0;
         if (instanceId > 0 && instanceId < instanceSlots) {
             const unsigned char placementMark = instanceMark[instanceId];
-            if (mark == 0 && placementMark != 0) mark = placementMark;
+            if (placementMark == 3) mark = 3;
+            else if (mark == 0 && placementMark != 0) mark = placementMark;
             else if (mark == 1 && placementMark == 2) mark = 2;
         }
         marks[static_cast<std::size_t>(i)] = static_cast<float>(mark);

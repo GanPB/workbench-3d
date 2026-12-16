@@ -2,6 +2,54 @@
 
 Living handoff file. **Update this at the end of every work session.**
 
+## Session 350 — placement scale handles and eraser support
+
+**Asked.** Continue roadmap item 12 with the next slice: scale handles and eraser support for
+selected linked component placements.
+
+**What changed.**
+
+- **Scale handles (`src/tools/tools.h`, `src/render/Viewport.cpp`).** `ScaleTool` already
+  transformed placement ids and built their outline, but the viewport computed its six axis
+  handles only from moving mesh vertices and drawn lines, so a placement selection showed none.
+  `ScaleTool::boundary()` now exposes the outline, and `Viewport::buildScaleHandles()` includes
+  the transformed placement boundary in the selection box. Dragging a handle previews and commits
+  a one-axis world-space scale of the placement about the opposite side of its box, one undo step,
+  definition untouched.
+- **Eraser (`src/tools/tools.h/.cpp`, `src/model/document.cpp`).** `EraserTool` now hovers a
+  linked placement as one object (`hoveredInstance()`, `markedInstances()`) before mesh edges or
+  faces, marks it during a stroke with its transformed outline as the crimson preview, and passes
+  the marked placement ids into `Document::deleteEntities`, which removes those placements in the
+  same edit/undo step as any other stroke marks and leaves the shared definition and other copies.
+  Placements are not eraser targets while a component is open for editing.
+- **Rendering (`src/render/MeshRenderer.*`, `src/render/Viewport.*`).** `setFaceMarks` gained an
+  optional `dangerInstances` list (mark `3`, erase-marked crimson wins over hover/selection), and
+  the viewport feeds it the eraser's marked placements and its hovered placement through the
+  existing hover cue. `render_smoke` now renders an erase-marked linked placement and checks the
+  copy is crimson while the base is not.
+- **Tests (`tests/tools_test.cpp`).** New `linkedPlacementHandlesAndEraser` checks the placement
+  outline box, a one-axis handle drag preview/commit/undo on a placement with the definition
+  unchanged, eraser hover/begin-stroke mark/preview/no-early-delete/release/undo, the open
+  component edit exclusion, and a drag across two adjacent placements removing both in one undo
+  step with valid meshes.
+- **Docs.** `PROJECT_GUIDE.md` §10, `ROADMAP.md` item 12, `USER_GUIDE.md` eraser and Groups &
+  Components sections, this handoff.
+
+**Left for item 12 / what is next.**
+
+1. **Performance coverage with many placements** — extend `perf_test` to build a model with many
+   linked copies and check edit/pick/render/undo costs stay bounded.
+2. **Nested SketchUp definitions** — only if users need them; current contract is flat linked
+   copies and nested `.skp` definitions still flatten.
+3. **Real SketchUp smoke tests** — open exports from SketchUp 2017–2026 and import real sample
+   models on target platforms.
+4. **Signing (roadmap item 10)** — deferred until there is a user base / Windows feedback.
+5. **Optional placement panel controls** — explode/rename placement controls if wanted.
+
+**Verified.** `cmake --build build` clean; full `ctest --output-on-failure` passes **11/11**
+(including `render_smoke` with the new erase-marked placement check and both screenshot checks);
+`git diff --check` clean.
+
 ## Session 349 — local font check green; current item-12 state and next steps
 
 **Asked.** Install Liberation Sans locally, document what is done, what is left and what is next,

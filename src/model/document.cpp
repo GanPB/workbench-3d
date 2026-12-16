@@ -2501,6 +2501,18 @@ bool Document::deleteEntities(const SelectionIds& ids, bool keepBorders)
         changed = true;
     }
 
+    // Linked placements are removed whole: the shared definition and its other
+    // copies stay, and the whole eraser stroke is still one undo step.
+    for (int instanceId : ids.instances) {
+        const auto it = std::find_if(componentInstances_.begin(), componentInstances_.end(),
+                                     [instanceId](const ComponentInstance& instance) {
+                                         return instance.id == instanceId;
+                                     });
+        if (it == componentInstances_.end()) continue;
+        componentInstances_.erase(it);
+        changed = true;
+    }
+
     if (!changed) return false;
 
     // Points and drawn lines are gone by now, so they are not part of the remap:

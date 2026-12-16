@@ -23,6 +23,7 @@
 #include "kernel/shapes.h"
 #include "kernel/triangulate.h"
 #include "model/document.h"
+#include "model/document_render.h"
 #include "render/Camera.h"
 #include "render/Grid.h"
 #include "render/MeshRenderer.h"
@@ -1532,6 +1533,51 @@ int main(int argc, char** argv)
                 ok = false;
             }
         }
+    }
+
+    // --- An erase-marked linked placement tints that copy, not the base ------
+    {
+        wb::Document placed;
+        placed.addFace({wb::Vec3(0.0, 0.0, 0.0), wb::Vec3(2.0, 0.0, 0.0),
+                        wb::Vec3(2.0, 2.0, 0.0), wb::Vec3(0.0, 2.0, 0.0)});
+        const int component = placed.createComponent({0}, "Panel");
+        const int copy = placed.addComponentInstance(component, wb::Vec3(4.0, 0.0, 0.0));
+
+        Camera placedCamera;
+        placedCamera.setViewport(kWidth, kHeight);
+        placedCamera.setTarget({3.0, 1.0, 0.0});
+        placedCamera.setDistance(12.0);
+
+        meshRenderer.setMesh(&gl, wb::renderDocument(placed));
+        meshRenderer.setFaceMarks(&gl, {}, {}, {}, {}, {}, {copy});
+        meshRenderer.setOverlay(&gl, {});
+        renderFrame(gl, grid, placedCamera, &meshRenderer);
+        const QImage placedFrame = fbo.toImage().convertToFormat(QImage::Format_RGB32);
+        placedFrame.save(QStringLiteral("render_erase_placement.png"));
+
+        int copyX = 0;
+        int copyY = 0;
+        int baseX = 0;
+        int baseY = 0;
+        const glm::mat4 placedViewProjection = placedCamera.viewProjection();
+        if (component <= 0 || copy <= 0 ||
+            !projectToPixel(placedViewProjection, {5.0, 1.0, 0.0}, copyX, copyY) ||
+            !projectToPixel(placedViewProjection, {1.0, 1.0, 0.0}, baseX, baseY)) {
+            std::printf("render_smoke: placement probes failed\n");
+            ok = false;
+        } else {
+            const QRgb copyPixel = placedFrame.pixel(copyX, copyY);
+            const QRgb basePixel = placedFrame.pixel(baseX, baseY);
+            const int copyBias = qRed(copyPixel) - qBlue(copyPixel);
+            const int baseBias = qRed(basePixel) - qBlue(basePixel);
+            std::printf("render_smoke: erase-marked placement red bias %d, base %d\n", copyBias,
+                        baseBias);
+            if (copyBias < baseBias + 20 || copyBias < 20) {
+                std::printf("render_smoke: the erase-marked placement is not tinted crimson\n");
+                ok = false;
+            }
+        }
+        meshRenderer.setFaceMarks(&gl, {}, {}, {});
     }
 
     // --- A wood finish: warm, and a figure rather than a flat colour --------

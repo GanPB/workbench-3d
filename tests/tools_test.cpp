@@ -4014,6 +4014,95 @@ void linkedPlacementsPickAndTransform()
     checkValid(document, "after picking and transforming a linked placement");
 }
 
+/// Linked placements scale from the same axis handles as ordinary geometry, with
+/// the opposite side of their world box as the pivot, and the eraser removes a
+/// placement as one whole object without touching the shared definition.
+void linkedPlacementHandlesAndEraser()
+{
+    wb::Document document;
+    Camera camera = testCamera();
+    document.addFace({wb::Vec3(0.0, 0.0, 0.0), wb::Vec3(2.0, 0.0, 0.0),
+                      wb::Vec3(2.0, 1.0, 0.0), wb::Vec3(0.0, 1.0, 0.0)});
+    const int component = document.createComponent({0}, "Panel");
+    const int copy = document.addComponentInstance(component, wb::Vec3(3.0, 0.0, 0.0));
+    check(component > 0 && copy > 0, "a component and its linked placement exist");
+
+    // The handle box comes from the transformed definition outline.
+    wb::ScaleTool scale(document);
+    scale.activate();
+    scale.setSelection({}, {}, {}, {}, {copy});
+    check(scale.boundary().size() == 8,
+          "the placement outline has four edge pairs, got " +
+              std::to_string(scale.boundary().size()));
+    check(scale.beginHandle(wb::Vec3(3.0, 0.0, 0.0)),
+          "a scale handle drag starts on the linked placement");
+    check(scale.previewHandleFactor(0, 2.0), "dragging the X handle previews the placement");
+    check(scale.commitHandle(), "the one-axis placement handle scale commits");
+    const wb::InstanceTransform afterScale = document.componentInstance(copy)->transform;
+    check(near(afterScale.matrix[0], 2.0, 1e-6) && near(afterScale.matrix[5], 1.0, 1e-6) &&
+              near(afterScale.matrix[10], 1.0, 1e-6),
+          "the handle scales the placement along one world axis");
+    check(near(afterScale.matrix[3], 3.0, 1e-6),
+          "the opposite side of the placement box stays fixed");
+    check(near(document.mesh().vertices()[0].position.x, 0.0),
+          "scaling the placement leaves the definition alone");
+    check(document.undo(), "a placement handle drag is one undo step");
+    check(near(document.componentInstance(copy)->transform.matrix[0], 1.0),
+          "undo restores the placement scale");
+    checkValid(document, "after a placement handle drag");
+
+    // A hover marks nothing; the press marks and the release deletes, the same
+    // stroke contract as faces and edges.
+    wb::EraserTool eraser(document);
+    eraser.activate();
+    const wb::InferQuery over = queryAt(camera, document, wb::Vec3(4.0, 0.5, 0.0));
+    eraser.hover(over);
+    check(eraser.hoveredInstance() == copy,
+          "the eraser hovers the linked placement as one object, got " +
+              std::to_string(eraser.hoveredInstance()));
+    check(eraser.highlightFace() < 0, "a hovered placement is not a face target");
+    check(eraser.markedCount() == 0, "hovering a placement marks nothing");
+    eraser.beginStroke(over);
+    check(eraser.markedInstances().size() == 1 && eraser.markedInstances().front() == copy,
+          "the eraser stroke marks the placement");
+    check(eraser.markedCount() == 1, "the placement counts as one marked object");
+    check(!eraser.previewLines().empty(), "the marked placement has an outline preview");
+    check(document.componentInstances().size() == 1,
+          "the placement is not removed until the stroke ends");
+    check(eraser.endStroke(), "releasing the eraser removes the placement");
+    check(document.componentInstances().empty(), "the linked placement is gone");
+    check(document.components().size() == 1 && document.mesh().faceCount() == 1,
+          "the shared definition and its base face stay");
+    checkValid(document, "after erasing a linked placement");
+    check(document.undo() && document.componentInstances().size() == 1,
+          "erasing a placement is one undo step");
+
+    // While a component is open for editing a placement is not a target, the
+    // same rule picking and the transform tools follow there.
+    document.setActiveComponent(component);
+    eraser.activate();
+    eraser.hover(over);
+    check(eraser.hoveredInstance() < 0,
+          "a placement is not an eraser target inside a component edit");
+    document.setActiveComponent(-1);
+
+    // One drag across two adjacent placements removes both in one undo step and
+    // still leaves the shared definition.
+    check(document.addComponentInstance(component, wb::Vec3(5.0, 0.0, 0.0)) > 0,
+          "a second linked placement is added");
+    eraser.activate();
+    eraser.beginStroke(queryAt(camera, document, wb::Vec3(4.0, 0.5, 0.0)));
+    eraser.strokeTo(queryAt(camera, document, wb::Vec3(6.0, 0.5, 0.0)));
+    check(eraser.markedInstances().size() == 2, "one drag marks both linked placements");
+    check(eraser.endStroke(), "the drag removes both placements");
+    check(document.componentInstances().empty(), "both linked placements are gone");
+    check(document.components().size() == 1 && document.mesh().faceCount() == 1,
+          "the shared definition survives the drag");
+    check(document.undo() && document.componentInstances().size() == 2,
+          "undo restores both placements in one step");
+    checkValid(document, "after a drag across linked placements");
+}
+
 /// Geometry drawn while a component is open joins that component, so leaving the
 /// edit leaves the component whole.
 void editingAComponentCapturesNewFaces()
@@ -9780,6 +9869,7 @@ int main()
     editingAComponentCapturesNewFaces();
     componentInstancesShareTheDefinition();
     linkedPlacementsPickAndTransform();
+    linkedPlacementHandlesAndEraser();
     lineSpansSeamsToTheFarEdge();
     redrawingADeletedEdgeRestoresBothFaces();
     lineAcrossAStackedSeamReachesTheTopEdge();

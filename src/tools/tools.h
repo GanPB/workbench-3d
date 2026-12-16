@@ -914,6 +914,9 @@ public:
     bool hasPivot() const { return hasPivot_; }
     bool hasReference() const { return hasReference_; }
     const std::vector<int>& movingVertices() const { return movingVertexIndices_; }
+    /// The selection outline as paired endpoints, including transformed copies
+    /// of linked placements. Used to place the scale handles around it.
+    const std::vector<Vec3>& boundary() const { return boundary_; }
     const Vec3& pivot() const { return pivot_; }
     /// X multiplier; the mouse path scales uniformly, typed input can set all
     /// three axes.
@@ -1169,6 +1172,8 @@ private:
 
 /// Eraser: click a face or a line drawn in empty space to remove it. Faces lose
 /// the edges only they used, so a surface is left open rather than corrupted.
+/// A linked placement is one object and is removed as a placement, leaving its
+/// shared definition and other copies alone.
 class EraserTool {
 public:
     explicit EraserTool(Document& document) : document_(document) {}
@@ -1193,7 +1198,8 @@ public:
     /// face behind it. During a stroke every marked face is tinted.
     int highlightFace() const {
         return hoveredMeshEdge_ >= 0 || hoveredLooseEdge_ >= 0 || hoveredGuide_ >= 0 ||
-                       hoveredText_ >= 0 || hoveredDimension_ >= 0 || hoveredPoint_ >= 0
+                       hoveredText_ >= 0 || hoveredDimension_ >= 0 || hoveredPoint_ >= 0 ||
+                       hoveredInstance_ >= 0
                    ? -1
                    : hoveredFace_;
     }
@@ -1206,19 +1212,22 @@ public:
     int hoveredText() const { return hoveredText_; }
     int hoveredDimension() const { return hoveredDimension_; }
     int hoveredPoint() const { return hoveredPoint_; }
+    int hoveredInstance() const { return hoveredInstance_; }
     bool faceMarked(int face) const;
     bool meshEdgeMarked(int edge) const;
     bool guideMarked(int guide) const;
+    bool instanceMarked(int instance) const;
     const std::vector<int>& markedFaces() const { return markedFaces_; }
     const std::vector<int>& markedPoints() const { return markedPoints_; }
     const std::vector<int>& markedTexts() const { return markedTexts_; }
     const std::vector<int>& markedGuides() const { return markedGuides_; }
     const std::vector<int>& markedDimensions() const { return markedDimensions_; }
+    const std::vector<int>& markedInstances() const { return markedInstances_; }
     int markedCount() const {
         return static_cast<int>(markedFaces_.size() + markedMeshEdges_.size() +
                                 markedLooseEdges_.size() + markedGuides_.size() +
                                 markedTexts_.size() + markedDimensions_.size() +
-                                markedPoints_.size());
+                                markedPoints_.size() + markedInstances_.size());
     }
     /// The edges, lines and guides the eraser has marked, drawn like a tool
     /// preview so the user can see what is about to go before letting go.
@@ -1241,6 +1250,7 @@ private:
     int hoveredText_ = -1;
     int hoveredDimension_ = -1;
     int hoveredPoint_ = -1;
+    int hoveredInstance_ = -1;
     bool stroking_ = false;
     bool hasStrokeScreen_ = false;
     glm::dvec2 lastStrokeScreen_{0.0};
@@ -1251,6 +1261,7 @@ private:
     std::vector<int> markedTexts_;
     std::vector<int> markedDimensions_;
     std::vector<int> markedPoints_;
+    std::vector<int> markedInstances_;
     std::vector<Vec3> markedPreview_;
     std::vector<Vec3> hoverPreview_;
     std::vector<Vec3> preview_;

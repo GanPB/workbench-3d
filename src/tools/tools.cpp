@@ -3279,6 +3279,7 @@ void EraserTool::activate()
     hoveredText_ = -1;
     hoveredDimension_ = -1;
     hoveredPoint_ = -1;
+    hoveredInstance_ = -1;
     stroking_ = false;
     hasStrokeScreen_ = false;
     clearMarks();
@@ -3297,7 +3298,14 @@ void EraserTool::clearMarks()
     markedTexts_.clear();
     markedDimensions_.clear();
     markedPoints_.clear();
+    markedInstances_.clear();
     markedPreview_.clear();
+}
+
+bool EraserTool::instanceMarked(int instance) const
+{
+    return std::find(markedInstances_.begin(), markedInstances_.end(), instance) !=
+           markedInstances_.end();
 }
 
 bool EraserTool::faceMarked(int face) const
@@ -3339,6 +3347,7 @@ void EraserTool::findTarget(const InferQuery& query)
     hoveredGuide_ = -1;
     hoveredText_ = -1;
     hoveredPoint_ = -1;
+    hoveredInstance_ = -1;
     hoverPreview_.clear();
     if (!query.camera || !query.mesh) return;
 
@@ -3348,6 +3357,21 @@ void EraserTool::findTarget(const InferQuery& query)
     // click next to it takes the edge underneath instead.
     hoveredPoint_ = pickPointMarker(document_, query, query.tolerancePixels);
     if (hoveredPoint_ >= 0) return;
+
+    const int baseFace = pickFace(*query.mesh, *query.camera, query.screen, query.cache);
+    // A linked placement is one object, so the eraser removes that copy whole
+    // rather than editing the definition every copy shares. Placements are not
+    // targets while a component is open for editing, the same rule picking and
+    // the transform tools follow.
+    if (document_.activeComponent() < 0) {
+        const InstancePick instance =
+            pickComponentInstance(document_, *query.mesh, *query.camera, query.screen, baseFace);
+        if (instance.instanceId >= 0) {
+            hoveredInstance_ = instance.instanceId;
+            appendInstanceBoundary(document_, {hoveredInstance_}, &hoverPreview_);
+            return;
+        }
+    }
 
     // Edges are picked before the faces they bound. Without that, the only way
     // to remove the line that split a face would be to erase the whole face, so
@@ -3440,11 +3464,19 @@ void EraserTool::findTarget(const InferQuery& query)
     }
     if (hoveredLooseEdge_ >= 0) return;
 
-    hoveredFace_ = pickFace(*query.mesh, *query.camera, query.screen, query.cache);
+    hoveredFace_ = baseFace;
 }
 
 void EraserTool::markCurrent()
 {
+    if (hoveredInstance_ >= 0) {
+        if (!instanceMarked(hoveredInstance_)) {
+            markedInstances_.push_back(hoveredInstance_);
+            markedPreview_.insert(markedPreview_.end(), hoverPreview_.begin(),
+                                  hoverPreview_.end());
+        }
+        return;
+    }
     if (hoveredFace_ >= 0) {
         if (!faceMarked(hoveredFace_)) markedFaces_.push_back(hoveredFace_);
         return;
@@ -3559,6 +3591,7 @@ bool EraserTool::endStroke()
     ids.texts = markedTexts_;
     ids.guides = markedGuides_;
     ids.dimensions = markedDimensions_;
+    ids.instances = markedInstances_;
 
     stroking_ = false;
     hasStrokeScreen_ = false;

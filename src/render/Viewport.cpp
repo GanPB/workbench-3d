@@ -1085,7 +1085,8 @@ void Viewport::rebuildModel()
 
     meshRenderer_.setMesh(this, render, highlightedFaces_, hoveredFaces_, renderReference_);
     meshRenderer_.setFaceMarks(this, highlightedFaces_, hoveredFaces_, dangerFaces_,
-                               document_.selection().instances, hoveredInstances_);
+                               document_.selection().instances, hoveredInstances_,
+                               dangerInstances_);
     if (borrowed) doneCurrent();
 
     emit documentChanged();
@@ -1127,6 +1128,7 @@ void Viewport::reloadDocument()
     highlightedFaces_.clear();
     hoveredFaces_.clear();
     dangerFaces_.clear();
+    dangerInstances_.clear();
     rebuildModel();
     zoomExtents();
     updateOverlay();
@@ -1267,6 +1269,12 @@ std::vector<int> Viewport::dangerFaces() const
     return eraserTool_.markedFaces();
 }
 
+std::vector<int> Viewport::dangerInstances() const
+{
+    if (tool_ != ToolKind::Eraser) return {};
+    return eraserTool_.markedInstances();
+}
+
 std::vector<int> Viewport::hoveredInstances() const
 {
     int id = -1;
@@ -1287,6 +1295,7 @@ std::vector<int> Viewport::hoveredInstances() const
             if (scaleTool_.hoveredKind() == wb::SelectionKind::Instance)
                 id = scaleTool_.hoveredInstance();
             break;
+        case ToolKind::Eraser: id = eraserTool_.hoveredInstance(); break;
         default: break;
     }
     return id > 0 ? std::vector<int>{id} : std::vector<int>{};
@@ -1302,19 +1311,22 @@ void Viewport::updateHighlight()
     const std::vector<int> hovered = hoverFaces();
     const std::vector<int> danger = dangerFaces();
     const std::vector<int> hoveredPlacements = hoveredInstances();
+    const std::vector<int> dangerousPlacements = dangerInstances();
     if (selected == highlightedFaces_ && hovered == hoveredFaces_ && danger == dangerFaces_ &&
-        hoveredPlacements == hoveredInstances_)
+        hoveredPlacements == hoveredInstances_ && dangerousPlacements == dangerInstances_)
         return;
     highlightedFaces_ = selected;
     hoveredFaces_ = hovered;
     dangerFaces_ = danger;
     hoveredInstances_ = hoveredPlacements;
+    dangerInstances_ = dangerousPlacements;
     if (!ready_) return;
 
     const bool borrowed = QOpenGLContext::currentContext() != context();
     if (borrowed) makeCurrent();
     meshRenderer_.setFaceMarks(this, highlightedFaces_, hoveredFaces_, dangerFaces_,
-                               document_.selection().instances, hoveredInstances_);
+                               document_.selection().instances, hoveredInstances_,
+                               dangerInstances_);
     if (borrowed) doneCurrent();
     update();
 }
@@ -1351,6 +1363,7 @@ void Viewport::setTool(ToolKind tool)
     hoveredFaces_.clear();
     dangerFaces_.clear();
     hoveredInstances_.clear();
+    dangerInstances_.clear();
     applyToolCursor();
     rebuildModel();
     updateOverlay();
@@ -3857,7 +3870,8 @@ std::vector<Viewport::ScaleHandle> Viewport::buildScaleHandles() const
 
     const std::vector<int>& moving = scaleTool_.movingVertices();
     const std::vector<int>& lines = scaleTool_.segments();
-    if (moving.empty() && lines.empty()) return handles;
+    const std::vector<int>& instances = scaleTool_.instances();
+    if (moving.empty() && lines.empty() && instances.empty()) return handles;
 
     wb::Vec3 minimum(std::numeric_limits<double>::max());
     wb::Vec3 maximum(-std::numeric_limits<double>::max());
@@ -3875,6 +3889,12 @@ std::vector<Viewport::ScaleHandle> Viewport::buildScaleHandles() const
         if (index < 0 || index >= static_cast<int>(document_.looseEdges().size())) continue;
         include(document_.looseEdges()[index].a);
         include(document_.looseEdges()[index].b);
+    }
+    // Linked placements have no moving mesh vertices: their box is the world
+    // extent of the transformed definition outline.
+    if (!instances.empty()) {
+        const std::vector<wb::Vec3>& boundary = scaleTool_.boundary();
+        for (const wb::Vec3& point : boundary) include(point);
     }
 
     const wb::Vec3 centre = (minimum + maximum) * 0.5;

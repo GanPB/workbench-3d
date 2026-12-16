@@ -90,13 +90,16 @@ browsers in the first pass. Full milestones after that, in order:
    `renderDocument` expands copies for viewport/export/thumbnails, format v16 round-trips, bounds
    cover copies, the Groups & Components panel adds a linked copy, and linked placements are picked,
    hover-highlighted per copy, moved/rotated/scaled and deleted as one object from the viewport
-   tools (one undo step each; definition geometry untouched).
+   tools (one undo step each; definition geometry untouched). Placement scale handles and eraser
+   support landed in session 350: the Scale tool shows the six world-axis handles around a
+   selected placement's transformed box, and the Eraser hovers, marks and deletes a placement as
+   one object without touching the definition (one undo step per stroke).
 2. Components panel/list showing definition name and instance count; create/rename/explode; list
    and remove individual placements; SketchUp's component edit through a copy — **landed (session
    348)**: components show total placement counts, each linked placement has an indented row with
    select/remove, viewport selection mirrors to the placement row, and right-clicking a placement
    offers Edit Component on the shared definition. Remaining in this step: explode/rename
-   placement controls if wanted, and scale handles on selected placements.
+   placement controls if wanted.
 3. `.skp` importer keeps OpenSKP definitions and instances instead of flattening them — **top-level
 already lands** (repeated top-level definitions become linked placements); **still open:** nested
 definitions. `.skp` export already reuses the same definitions/placements.
@@ -109,10 +112,10 @@ components are independent copies. New code and tests must keep the definition/i
 (do not bake a second notion of component membership into unrelated tools).
 
 **Verify.** `kernel_test`/`tools_test` should cover edit-through updating every instance, picking and
-transforms under rotation/scale, undo/redo of definition edits and placement moves, independent
-placement deletion, and `.wb` round-trip; `io_test` should cover a reuse-count fixture and an
-`.skp` fixture with repeated definitions; `perf_test` should keep edit/pick costs bounded with many
-instances.
+transforms under rotation/scale, placement scale handles and eraser deletion, undo/redo of
+definition edits and placement moves, independent placement deletion, and `.wb` round-trip;
+`io_test` should cover a reuse-count fixture and an `.skp` fixture with repeated definitions;
+`perf_test` should keep edit/pick costs bounded with many instances.
 
 ---
 

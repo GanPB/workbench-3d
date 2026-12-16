@@ -379,7 +379,10 @@ faces: each one's remaining boundary is a closed loop still in the mesh, and the
 it again. A face removed on its own leaves its border behind as drawn lines, so the outline stays
 visible and can be drawn on again; the redrawn face takes those lines back instead of leaving a
 second copy. A tape-measure guide is drawn over the model, so the eraser takes a guide before the
-face it crosses, and clicking it removes the guide only. Every erase is one undo step.
+face it crosses, and clicking it removes the guide only. A linked component placement is removed as
+one object: hover highlights that whole copy and erasing it deletes only the placement, leaving the
+shared definition and the other copies in place; inside Edit Component a placement is not an eraser
+target. Every erase is one undo step.
 
 ### Softened edges
 
@@ -536,8 +539,9 @@ definition beside the original. Linked copies share their faces, so editing the 
 moving/rotating/scaling it in the viewport) updates every copy, while each placement can be
 removed or undone on its own. Click a linked copy in the viewport to select that placement by
 itself (hovering highlights only that copy); Move, Rotate and Scale then transform the selected
-placement about the pivot or drag without changing the definition, and Delete removes just that
-placement. The definition's own faces at the original position remain the base placement.
+placement about the pivot or drag without changing the definition, Scale shows the same coloured
+axis handles around the copy's box, and Delete or the Eraser removes just that placement. The
+definition's own faces at the original position remain the base placement.
 
 A component row shows its total placement count when it has linked copies, and each linked copy
 is listed beneath it as its own indented row. Clicking a placement row selects that copy in the

@@ -53,7 +53,8 @@ public:
                       const std::vector<int>& hoveredFaces,
                       const std::vector<int>& dangerFaces = {},
                       const std::vector<int>& selectedInstances = {},
-                      const std::vector<int>& hoveredInstances = {});
+                      const std::vector<int>& hoveredInstances = {},
+                      const std::vector<int>& dangerInstances = {});
 
     void draw(QOpenGLFunctions_3_3_Core* gl, const glm::mat4& viewProjection);
 

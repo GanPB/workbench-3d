@@ -467,12 +467,16 @@ Identity and grouping:
   `Selection::instances` holds stable placement ids (the selection and delete paths treat them
   separately from faces), the viewport/screen pick compares the placement's transformed faces
   with the base face depth, and Move/Rotate/Scale transform only the selected placements through
-  `Document::beginMove`/`transformComponentInstances` (one undo step each). The Groups &
-  Components panel shows a component's total placement count, lists each linked placement as an
-  indented row with select/remove actions, mirrors a selected placement to its row, and offers
-  Edit Component through a copy from the viewport context menu. Still to grow: handles on selected
-  placements and nested SketchUp definitions. Top-level repeated SketchUp definitions now import
-  as linked placements and `.skp` export writes them back as SketchUp definitions/instances.
+  `Document::beginMove`/`transformComponentInstances` (one undo step each). Scale's axis handles
+  are boxed from the transformed definition boundary (instances have no moving mesh vertices), and
+  the eraser treats a placement as one object: `Document::deleteEntities` drops marked placement
+  ids in the same undo step, leaving the definition and other copies alone, and marks that copy
+  crimson through `MeshRenderer::setFaceMarks`'s danger-instance list. The Groups & Components
+  panel shows a component's total placement count, lists each linked placement as an indented row
+  with select/remove actions, mirrors a selected placement to its row, and offers Edit Component
+  through a copy from the viewport context menu. Still to grow: nested SketchUp definitions, and
+  performance coverage with many placements. Top-level repeated SketchUp definitions now import as
+  linked placements and `.skp` export writes them back as SketchUp definitions/instances.
 - Undo as command deltas is **not** what was built: `Document` keeps whole-model snapshots,
   recorded after each successful mutation, bounded by step count (100) and by heap bytes (256 MB).
   Deltas would need an inverse per operation (including splits and merges); snapshots need none,
