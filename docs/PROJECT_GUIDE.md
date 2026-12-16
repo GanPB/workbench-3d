@@ -474,9 +474,11 @@ Identity and grouping:
   crimson through `MeshRenderer::setFaceMarks`'s danger-instance list. The Groups & Components
   panel shows a component's total placement count, lists each linked placement as an indented row
   with select/remove actions, mirrors a selected placement to its row, and offers Edit Component
-  through a copy from the viewport context menu. Still to grow: nested SketchUp definitions, and
-  performance coverage with many placements. Top-level repeated SketchUp definitions now import as
-  linked placements and `.skp` export writes them back as SketchUp definitions/instances.
+  through a copy from the viewport context menu. `perf_test` builds 400 linked box placements and
+  guards the build, `renderDocument` expansion, 100 linked-placement picks, a face edit beside the
+  copies, and one placement move/delete plus undo. Still to grow: nested SketchUp definitions.
+  Top-level repeated SketchUp definitions now import as linked placements and `.skp` export writes
+  them back as SketchUp definitions/instances.
 - Undo as command deltas is **not** what was built: `Document` keeps whole-model snapshots,
   recorded after each successful mutation, bounded by step count (100) and by heap bytes (256 MB).
   Deltas would need an inverse per operation (including splits and merges); snapshots need none,

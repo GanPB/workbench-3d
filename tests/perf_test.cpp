@@ -1,7 +1,8 @@
 // A loose performance guard for the two costs that used to follow the whole
 // document instead of the screen: adding a face (which searches the faces for
 // a coplanar container) and picking one (which now uses the mesh's face BVH),
-// plus the per-command undo delta on a larger model.
+// plus the per-command undo delta on a larger model and the cost of many linked
+// component placements (build, render, pick, edit and undo).
 //
 // The ceilings are several times the measured Debug figures on purpose. The
 // point is to notice a return to scanning the whole model per call, not to
@@ -19,7 +20,9 @@
 #include "infer/infer.h"
 #include "kernel/mesh.h"
 #include "model/document.h"
+#include "model/document_render.h"
 #include "render/Camera.h"
+#include "tools/tools.h"
 
 namespace {
 
@@ -215,6 +218,99 @@ int main()
         const auto undoStart = Clock::now();
         check(document.undo(), "the push is one undo step");
         checkTime("one undo step on 1020 faces", milliseconds(undoStart, Clock::now()), 400.0);
+    }
+
+    // Many linked placements: adding copies is one edit apiece, rendering
+    // expands the definition once per copy, picking tests each placement against
+    // the base face only, and a definition edit or one placement move undoes as
+    // one step without walking into a quadratic scan of all copies.
+    {
+        wb::Document document;
+        document.addFace({wb::Vec3(0.0, 0.0, 0.0), wb::Vec3(1.0, 0.0, 0.0),
+                          wb::Vec3(1.0, 1.0, 0.0), wb::Vec3(0.0, 1.0, 0.0)});
+        check(document.extrudeFace(0, 1.0) >= 0, "the placement definition is a box");
+        std::vector<int> definitionFaces;
+        for (int face = 0; face < document.mesh().faceCount(); ++face)
+            definitionFaces.push_back(face);
+        const int component = document.createComponent(definitionFaces, "Post");
+        check(component > 0, "the linked placement definition is created");
+
+        constexpr int kColumns = 20;
+        constexpr int kRows = 20;
+        constexpr int kPlacements = kColumns * kRows;
+        constexpr int kTrianglesPerBox = 12;
+
+        const auto placementStart = Clock::now();
+        std::vector<int> instanceIds;
+        for (int row = 0; row < kRows; ++row) {
+            for (int column = 0; column < kColumns; ++column) {
+                const int id = document.addComponentInstance(
+                    component, wb::Vec3((column + 1) * 2.0, row * 2.0, 0.0));
+                if (id > 0) instanceIds.push_back(id);
+            }
+        }
+        const double placementElapsed = milliseconds(placementStart, Clock::now());
+        check(static_cast<int>(instanceIds.size()) == kPlacements,
+              "all 400 linked placements were added");
+        check(document.componentInstances().size() == static_cast<std::size_t>(kPlacements),
+              "the document holds 400 linked placements");
+        checkTime("400 linked placements added", placementElapsed, 500.0);
+
+        const auto renderStart = Clock::now();
+        const wb::RenderMesh render = wb::renderDocument(document);
+        const double renderElapsed = milliseconds(renderStart, Clock::now());
+        check(render.triangleCount() == kTrianglesPerBox * (kPlacements + 1),
+              "the render mesh expands every placement");
+        checkTime("render with 400 placements", renderElapsed, 500.0);
+
+        Camera camera;
+        camera.setViewport(1280, 800);
+        camera.frame(glm::dvec3(20.0, 19.0, 0.5), 30.0);
+        glm::dvec2 screen(0.0);
+        check(camera.project(glm::dvec3(20.5, 18.5, 0.5), screen),
+              "a linked placement projects onto the screen");
+        const int middleInstance = instanceIds[9 * kColumns + 9];
+        const auto pickStart = Clock::now();
+        int hits = 0;
+        for (int i = 0; i < 100; ++i)
+            if (wb::pickLinkedInstanceAt(document, document.mesh(), camera, screen, -1) ==
+                middleInstance)
+                ++hits;
+        const double pickElapsed = milliseconds(pickStart, Clock::now());
+        check(hits == 100, "every pick found the middle linked placement");
+        checkTime("100 linked placement picks", pickElapsed, 2000.0);
+
+        const auto editStart = Clock::now();
+        const bool added = document.addFace({wb::Vec3(-3.0, 0.0, 5.0), wb::Vec3(-2.0, 0.0, 5.0),
+                                             wb::Vec3(-2.0, 1.0, 5.0),
+                                             wb::Vec3(-3.0, 1.0, 5.0)});
+        check(added, "a face can be added beside 400 placements");
+        checkTime("one face added beside 400 copies", milliseconds(editStart, Clock::now()), 100.0);
+
+        const auto moveStart = Clock::now();
+        check(document.transformComponentInstances(
+                  {middleInstance}, wb::InstanceTransform::translated(wb::Vec3(0.0, 0.0, 1.0))),
+              "one linked placement moves");
+        checkTime("one placement moved among 400", milliseconds(moveStart, Clock::now()), 100.0);
+
+        const auto moveUndoStart = Clock::now();
+        check(document.undo(), "the placement move is one undo step");
+        checkTime("one placement move undone", milliseconds(moveUndoStart, Clock::now()), 100.0);
+
+        const auto deleteStart = Clock::now();
+        check(document.removeComponentInstance(instanceIds.front()),
+              "one linked placement is removed");
+        const double deleteElapsed = milliseconds(deleteStart, Clock::now());
+        check(document.componentInstances().size() == kPlacements - 1,
+              "the other placements stay after deleting one");
+        checkTime("one placement removed among 400", deleteElapsed, 100.0);
+
+        const auto deleteUndoStart = Clock::now();
+        check(document.undo(), "removing a placement is one undo step");
+        checkTime("one placement deletion undone", milliseconds(deleteUndoStart, Clock::now()),
+                  100.0);
+        check(document.componentInstances().size() == static_cast<std::size_t>(kPlacements),
+              "undo restores the removed placement");
     }
 
     if (g_failures == 0) {

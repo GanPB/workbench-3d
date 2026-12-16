@@ -2,6 +2,34 @@
 
 Living handoff file. **Update this at the end of every work session.**
 
+## Session 351 — perf coverage for many linked placements
+
+**Asked.** Continue roadmap item 12: extend `perf_test` to many linked copies and bound edit, pick,
+render and undo costs.
+
+**What changed.**
+
+- **`tests/perf_test.cpp`.** New block builds a 6-face box component, adds 400 linked placements in
+  a 20×20 grid, and prints/guards (Debug ceilings, loose multiples of the measured figures): 400
+  placements added (53 ms, ceiling 500), `renderDocument` expansion with 400 copies (9 ms, ceiling
+  500, checks 12 × 401 triangles), 100 linked-placement picks with `pickLinkedInstanceAt` on a
+  middle copy (413 ms, ceiling 2000), one face added beside the copies (0.3 ms, ceiling 100), one
+  placement moved and undone (0.2 ms / 0.0 ms, ceiling 100 each), and one placement removed and
+  undone (0.0 ms each, ceiling 100).
+- **Docs.** `PROJECT_GUIDE.md` §10 and `ROADMAP.md` item 12 record the coverage; this handoff.
+
+**Left for item 12 / what is next.**
+
+1. **Nested SketchUp definitions** — only if users need them; current contract is flat linked
+   copies and nested `.skp` definitions still flatten.
+2. **Real SketchUp smoke tests** — open exports in SketchUp 2017–2026 and import real sample models
+   on target platforms.
+3. **Optional placement panel controls** — explode/rename placement controls if wanted.
+4. **Signing (roadmap item 10)** — deferred until there is a user base / Windows feedback.
+
+**Verified.** `cmake --build build` clean; `./build/perf_test` PASS with all new checks;
+`ctest --output-on-failure` passes **11/11**; `git diff --check` clean.
+
 ## Session 350 — placement scale handles and eraser support
 
 **Asked.** Continue roadmap item 12 with the next slice: scale handles and eraser support for

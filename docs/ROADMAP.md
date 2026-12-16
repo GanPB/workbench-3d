@@ -75,9 +75,9 @@ reputation builds slowly.
 **Why.** Reusable instancing is the single biggest productivity jump available: repeated objects,
 edited once. The first slice landed in session 345: a component definition can carry linked
 transformed placements, rendered/exported everywhere and saved in `.wb` v16; repeated top-level
-SketchUp definitions now import as linked placements and `.skp` export writes them back. What
-remains is making those placements first-class in the viewport tools and completing the panel and
-nested-definition work.
+SketchUp definitions now import as linked placements and `.skp` export writes them back. The
+placements are first-class in the viewport tools and covered by the bounded performance check;
+what remains is nested-definition work, real SketchUp smoke tests and optional panel controls.
 
 **Decision (December 2026): adopted.** Workbench 3D will support reusable component instancing.
 The first bounded step is **linked copies of groups**: one shared face set with multiple
