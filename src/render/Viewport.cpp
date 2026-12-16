@@ -1911,7 +1911,28 @@ void Viewport::selectFaces(const std::vector<int>& faces)
     const wb::Selection before = document_.selection();
     selectTool_.setSelection(faces);
     if (before.faces != document_.selection().faces || !before.edges.empty() ||
-        !before.vertices.empty() || !before.points.empty() || !before.segments.empty())
+        !before.vertices.empty() || !before.points.empty() || !before.segments.empty() ||
+        !before.instances.empty())
+        emit selectionChanged();
+    updateHighlight();
+    updateOverlay();
+    emitToolStatus();
+    update();
+}
+
+void Viewport::selectInstances(const std::vector<int>& instances)
+{
+    const wb::Selection before = document_.selection();
+    document_.selection().clear();
+    for (int id : instances) {
+        if (document_.componentInstance(id)) document_.selection().instances.push_back(id);
+    }
+    const wb::Selection& after = document_.selection();
+    if (before.faces != after.faces || before.edges != after.edges ||
+        before.vertices != after.vertices || before.points != after.points ||
+        before.segments != after.segments || before.texts != after.texts ||
+        before.guides != after.guides || before.dimensions != after.dimensions ||
+        before.instances != after.instances)
         emit selectionChanged();
     updateHighlight();
     updateOverlay();
@@ -3948,6 +3969,8 @@ void Viewport::contextMenuEvent(QContextMenuEvent* event)
                                  ? selectTool_.hoveredPoint()
                              : hoveredKind == wb::SelectionKind::Segment
                                  ? selectTool_.hoveredSegment()
+                             : hoveredKind == wb::SelectionKind::Instance
+                                 ? selectTool_.hoveredInstance()
                                  : selectTool_.hoveredVertex();
     // A point is a dot drawn on top of everything, so a point already in the
     // selection wins over the edge or vertex underneath it. Without this, Delete
@@ -3972,10 +3995,15 @@ void Viewport::contextMenuEvent(QContextMenuEvent* event)
         index = hoveredIndex;
     }
     // A face inside a component offers to open that component for editing,
-    // instead of offering to make a new one out of it.
-    const int componentHere = kind == wb::SelectionKind::Face && index >= 0
-                                  ? document_.componentIdForFace(index)
-                                  : -1;
+    // instead of offering to make a new one out of it; a linked placement
+    // offers the same edit through its copy, which edits the shared definition.
+    int componentHere = -1;
+    if (kind == wb::SelectionKind::Face && index >= 0)
+        componentHere = document_.componentIdForFace(index);
+    else if (kind == wb::SelectionKind::Instance && index >= 0) {
+        const wb::ComponentInstance* instance = document_.componentInstance(index);
+        if (instance) componentHere = instance->componentId;
+    }
     const bool hasTarget = kind != wb::SelectionKind::None && index >= 0;
     const bool targetSelected = hasTarget &&
                                 ((kind == wb::SelectionKind::Face &&
@@ -3987,7 +4015,9 @@ void Viewport::contextMenuEvent(QContextMenuEvent* event)
                                  (kind == wb::SelectionKind::Point &&
                                   contains(current.points, index)) ||
                                  (kind == wb::SelectionKind::Segment &&
-                                  contains(current.segments, index)));
+                                  contains(current.segments, index)) ||
+                                 (kind == wb::SelectionKind::Instance &&
+                                  contains(current.instances, index)));
     if (hasTarget) {
         if (!targetSelected) {
             if (selectTool_.click(query, false)) emit selectionChanged();
@@ -4029,6 +4059,7 @@ void Viewport::contextMenuEvent(QContextMenuEvent* event)
                                       : kind == wb::SelectionKind::Edge ? current.edges.size()
                                       : kind == wb::SelectionKind::Point ? current.points.size()
                                       : kind == wb::SelectionKind::Segment ? current.segments.size()
+                                      : kind == wb::SelectionKind::Instance ? current.instances.size()
                                                                          : current.vertices.size();
         const QString label =
             kind == wb::SelectionKind::Face
@@ -4042,6 +4073,9 @@ void Viewport::contextMenuEvent(QContextMenuEvent* event)
                 : kind == wb::SelectionKind::Segment
                       ? (count > 1 ? tr("%1 drawn lines selected").arg(count)
                                    : tr("Drawn line selected"))
+                : kind == wb::SelectionKind::Instance
+                      ? (count > 1 ? tr("%1 linked placements selected").arg(count)
+                                   : tr("Linked placement selected"))
                       : (count > 1 ? tr("%1 vertices selected").arg(count)
                                    : tr("Vertex selected"));
         QAction* target = menu.addAction(label);

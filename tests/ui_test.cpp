@@ -2083,6 +2083,81 @@ int main(int argc, char** argv)
         }
     }
 
+    // --- Groups & Components lists individual linked placements ----------
+    {
+        CollectionsPanel placementPanel;
+        wb::Document placementModel;
+        placementModel.addFace({wb::Vec3(0.0, 0.0, 0.0), wb::Vec3(1.0, 0.0, 0.0),
+                                wb::Vec3(1.0, 1.0, 0.0), wb::Vec3(0.0, 1.0, 0.0)});
+        const int component = placementModel.createComponent({0}, "Panel");
+        const int firstCopy = placementModel.addComponentInstance(component, wb::Vec3(2.0, 0.0, 0.0));
+        const int secondCopy = placementModel.addComponentInstance(component, wb::Vec3(4.0, 0.0, 0.0));
+        check(component > 0 && firstCopy > 0 && secondCopy > 0,
+              "a component with two linked placements exists for the panel");
+        placementPanel.setDocument(&placementModel);
+        auto* list = placementPanel.findChild<QListWidget*>();
+        check(list != nullptr, "the Groups & Components panel has its list");
+        if (list) {
+            check(list->count() == 3,
+                  "the panel lists the component and both linked placements");
+            const auto rowText = [list](int row) {
+                QWidget* widget = list->itemWidget(list->item(row));
+                QLabel* label = widget ? widget->findChild<QLabel*>() : nullptr;
+                return label ? label->text() : QString();
+            };
+            const auto rowContaining = [&rowText, list](const QString& text) {
+                for (int row = 0; row < list->count(); ++row)
+                    if (rowText(row).contains(text)) return row;
+                return -1;
+            };
+            const int componentRow = rowContaining(QStringLiteral("Component"));
+            const int copyRow = rowContaining(QStringLiteral("Linked copy 1"));
+            check(placementModel.componentInstanceCount(component) == 3,
+                  "the component reports its total placement count");
+            check(componentRow >= 0, "the component row is listed");
+            check(componentRow >= 0 && rowText(componentRow).contains(QStringLiteral("3 placement")),
+                  "the component row shows its total placement count");
+            check(copyRow >= 0, "the first linked placement has its own row");
+            check(rowContaining(QStringLiteral("Linked copy 2")) >= 0,
+                  "the second linked placement has its own row");
+
+            std::vector<int> chosen;
+            QObject::connect(&placementPanel, &CollectionsPanel::instancesSelected,
+                             [&chosen](const std::vector<int>& instances) { chosen = instances; });
+            if (copyRow >= 0) {
+                QMetaObject::invokeMethod(list, "itemClicked", Qt::DirectConnection,
+                                          Q_ARG(QListWidgetItem*, list->item(copyRow)));
+                check(chosen.size() == 1 && chosen.front() == firstCopy,
+                      "clicking a placement row asks to select that placement id");
+            }
+
+            placementModel.selection().clear();
+            placementModel.selection().instances = {secondCopy};
+            placementPanel.refresh();
+            const int secondRow = rowContaining(QStringLiteral("Linked copy 2"));
+            check(secondRow >= 0 && list->currentRow() == secondRow,
+                  "a placement selected in the viewport highlights its row");
+
+            if (copyRow >= 0) {
+                QWidget* rowWidget = list->itemWidget(list->item(copyRow));
+                QToolButton* remove = nullptr;
+                for (QToolButton* button : rowWidget->findChildren<QToolButton*>())
+                    if (button->text() == QStringLiteral("✕")) remove = button;
+                check(remove != nullptr, "a linked placement row has its own remove control");
+                if (remove) {
+                    remove->click();
+                    check(placementModel.componentInstances().size() == 1,
+                          "removing a placement leaves the other copy alone");
+                    check(placementModel.components().size() == 1 &&
+                              placementModel.mesh().faceCount() == 1,
+                          "removing a placement leaves the definition and its face");
+                    check(list->count() == 2,
+                          "the panel drops the removed placement row");
+                }
+            }
+        }
+    }
+
     // --- Help -> Tool Guide cards -----------------------------------------
     // The guide is reached from the Help menu, carries a card for every tool
     // and camera mode, and each card pairs a playable animated demo with a

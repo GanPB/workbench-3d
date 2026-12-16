@@ -36,6 +36,8 @@ signals:
     void documentEdited();
     /// The user asked to select a collection: mesh face indices.
     void facesSelected(const std::vector<int>& faces);
+    /// The user asked to select linked placements: stable instance ids.
+    void instancesSelected(const std::vector<int>& instances);
 
 private:
     void applyStyle();

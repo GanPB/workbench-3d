@@ -123,6 +123,9 @@ public:
     /// Replaces the selection with these faces, as the group inspector does.
     /// Does not change the active tool.
     void selectFaces(const std::vector<int>& faces);
+    /// Replaces the selection with these linked component placements, as the
+    /// Groups & Components panel does. Does not change the active tool.
+    void selectInstances(const std::vector<int>& instances);
 
     /// Unit used for typed input, prompts and readouts. Geometry is always in
     /// metres, so changing this never moves anything.

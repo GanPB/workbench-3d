@@ -2,6 +2,36 @@
 
 Living handoff file. **Update this at the end of every work session.**
 
+## Session 348 — Groups & Components panel lists placements; edit through a copy
+
+**Asked.** Continue roadmap item 12 with the next bounded slice.
+
+**What changed.**
+
+- **Panel (`src/ui/CollectionsPanel.*`).** Component rows now append the total placement count
+  (`%n placement(s)`) when they have linked copies. Each linked placement is listed beneath its
+  component as an indented `Linked copy N` row; clicking it emits `instancesSelected({id})`, its ✕
+  removes only that placement and clears it from `Selection::instances`, and selection mirroring
+  highlights the placement row when a single placement is selected. Placement rows do not rename
+  on double-click (the definition row owns the name).
+- **Shell/viewport (`src/ui/MainWindow.cpp`, `src/render/Viewport.*`).** Added
+  `Viewport::selectInstances` and wired `CollectionsPanel::instancesSelected` to it, so panel rows
+  select linked placements in the viewport. The context menu now treats a linked placement as a
+  target: shows a placement-selection label, and offers Edit Component through the copy's shared
+  definition via `componentHere`.
+- **Translations (`src/ui/SpanishText.cpp`).** Spanish entries for placement counts, linked-copy
+  rows, placement tooltips, selection labels and Remove %1.
+- **Tests (`tests/ui_test.cpp`).** New panel block checks component placement count, indented
+  rows, row click emitting the placement id, selection mirroring to the placement row, and removing
+  one placement leaves the other copy and definition intact.
+- **Docs.** `PROJECT_GUIDE.md` §10, `ROADMAP.md` item 12 step 2, `USER_GUIDE.md` groups/components,
+  this handoff.
+
+**Verified.** Debug build succeeds with no new warnings; full `ctest` passes 9/11 (`ui_test` with
+new placement-panel checks, `language_test`, `tools_test`, `io_test`, `kernel_test`,
+`camera_test`, `render_smoke`, `units_test`, `perf_test`). The two screenshot checks fail only on
+the pre-existing local `joint-labels` font-golden drift. `git diff --check` clean.
+
 ## Session 347 — pick and transform linked placements in the viewport
 
 **Asked.** Make the linked placements added in session 345 first-class in the viewport: picking,

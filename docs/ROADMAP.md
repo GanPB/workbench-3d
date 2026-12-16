@@ -92,7 +92,11 @@ browsers in the first pass. Full milestones after that, in order:
    hover-highlighted per copy, moved/rotated/scaled and deleted as one object from the viewport
    tools (one undo step each; definition geometry untouched).
 2. Components panel/list showing definition name and instance count; create/rename/explode; list
-   and remove individual placements; SketchUp's component edit through a copy.
+   and remove individual placements; SketchUp's component edit through a copy — **landed (session
+   348)**: components show total placement counts, each linked placement has an indented row with
+   select/remove, viewport selection mirrors to the placement row, and right-clicking a placement
+   offers Edit Component on the shared definition. Remaining in this step: explode/rename
+   placement controls if wanted, and scale handles on selected placements.
 3. `.skp` importer keeps OpenSKP definitions and instances instead of flattening them — **top-level
 already lands** (repeated top-level definitions become linked placements); **still open:** nested
 definitions. `.skp` export already reuses the same definitions/placements.

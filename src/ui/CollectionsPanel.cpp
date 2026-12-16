@@ -24,6 +24,10 @@ namespace {
 constexpr int kIdRole = Qt::UserRole;
 constexpr int kComponentRole = Qt::UserRole + 1;
 constexpr int kNameRole = Qt::UserRole + 2;
+constexpr int kKindRole = Qt::UserRole + 3;
+constexpr int kGroupKind = 0;
+constexpr int kComponentKind = 1;
+constexpr int kPlacementKind = 2;
 
 }  // namespace
 
@@ -88,15 +92,21 @@ CollectionsPanel::CollectionsPanel(QWidget* parent)
     connect(list_, &QListWidget::itemClicked, this, [this](QListWidgetItem* item) {
         if (!document_ || !item) return;
 
-        std::vector<int> faces;
         const int id = item->data(kIdRole).toInt();
+        const int kind = item->data(kKindRole).toInt();
+        if (kind == kPlacementKind) {
+            emit instancesSelected({id});
+            return;
+        }
+
+        std::vector<int> faces;
         const auto addFaces = [this, &faces](const std::vector<int>& faceIds) {
             for (int faceId : faceIds) {
                 const int face = document_->mesh().faceIndexById(faceId);
                 if (face >= 0) faces.push_back(face);
             }
         };
-        if (item->data(kComponentRole).toBool()) {
+        if (kind == kComponentKind) {
             for (const wb::Component& entry : document_->components())
                 if (entry.id == id) addFaces(entry.faceIds);
         } else {
@@ -108,6 +118,9 @@ CollectionsPanel::CollectionsPanel(QWidget* parent)
 
     connect(list_, &QListWidget::itemDoubleClicked, this, [this](QListWidgetItem* item) {
         if (!document_ || !item) return;
+        // A placement is a copy of a definition, not a nameable object of its
+        // own; renaming it changes the definition, which the component row owns.
+        if (item->data(kKindRole).toInt() == kPlacementKind) return;
 
         const int id = item->data(kIdRole).toInt();
         const bool component = item->data(kComponentRole).toBool();
@@ -142,16 +155,19 @@ void CollectionsPanel::refresh()
     list_->clear();
     if (!document_) return;
 
-    const auto addRow = [this](const QString& text, const QString& name, int id, bool component) {
+    const auto addRow = [this](const QString& text, const QString& name, int id, int kind) {
         auto* item = new QListWidgetItem(list_);
         item->setData(kIdRole, id);
-        item->setData(kComponentRole, component);
+        item->setData(kComponentRole, kind == kComponentKind);
         item->setData(kNameRole, name);
-        item->setToolTip(tr("Click to select, double-click to rename."));
+        item->setData(kKindRole, kind);
+        item->setToolTip(kind == kPlacementKind
+                             ? tr("Click to select this placement; use × to remove it.")
+                             : tr("Click to select, double-click to rename."));
 
         auto* row = new QWidget(list_);
         auto* rowLayout = new QHBoxLayout(row);
-        rowLayout->setContentsMargins(6, 2, 4, 2);
+        rowLayout->setContentsMargins(kind == kPlacementKind ? 20 : 6, 2, 4, 2);
         rowLayout->setSpacing(4);
         auto* label = new QLabel(text, row);
         label->setObjectName(QStringLiteral("collectionRow"));
@@ -159,7 +175,7 @@ void CollectionsPanel::refresh()
 
         // A component can be placed again as a linked copy: the copy shares the
         // definition's faces, so any later edit to the definition shows in both.
-        if (component) {
+        if (kind == kComponentKind) {
             auto* copy = new QToolButton(row);
             copy->setText(QStringLiteral("\u29c9"));
             copy->setToolTip(tr("Add a linked copy"));
@@ -201,16 +217,22 @@ void CollectionsPanel::refresh()
 
         auto* remove = new QToolButton(row);
         remove->setText(QStringLiteral("✕"));
-        remove->setToolTip(tr("Remove %1").arg(name));
-        remove->setAccessibleName(tr("Remove %1").arg(name));
+        const QString removeName = kind == kPlacementKind ? text : name;
+        remove->setToolTip(tr("Remove %1").arg(removeName));
+        remove->setAccessibleName(tr("Remove %1").arg(removeName));
         remove->setCursor(Qt::PointingHandCursor);
         rowLayout->addWidget(remove);
-        connect(remove, &QToolButton::clicked, this, [this, id, component] {
+        connect(remove, &QToolButton::clicked, this, [this, id, kind] {
             if (!document_) return;
-            if (component)
+            if (kind == kPlacementKind) {
+                if (!document_->removeComponentInstance(id)) return;
+                std::vector<int>& selected = document_->selection().instances;
+                selected.erase(std::remove(selected.begin(), selected.end(), id), selected.end());
+            } else if (kind == kComponentKind) {
                 document_->removeComponent(id);
-            else
+            } else {
                 document_->removeGroup(id);
+            }
             refresh();
             emit documentEdited();
         });
@@ -222,14 +244,24 @@ void CollectionsPanel::refresh()
         const QString name = QString::fromStdString(group.name);
         addRow(tr("Group · %1 — %n face(s)", nullptr, static_cast<int>(group.faceIds.size()))
                    .arg(name),
-               name, group.id, false);
+               name, group.id, kGroupKind);
     }
     for (const wb::Component& component : document_->components()) {
         const QString name = QString::fromStdString(component.name);
-        addRow(tr("Component · %1 — %n face(s)", nullptr,
-                  static_cast<int>(component.faceIds.size()))
-                   .arg(name),
-               name, component.id, true);
+        QString label = tr("Component · %1 — %n face(s)", nullptr,
+                           static_cast<int>(component.faceIds.size()))
+                            .arg(name);
+        const int placements = document_->componentInstanceCount(component.id);
+        if (placements > 1)
+            label += QStringLiteral(" · ") + tr("%n placement(s)", nullptr, placements);
+        addRow(label, name, component.id, kComponentKind);
+
+        int copyNumber = 1;
+        for (const wb::ComponentInstance& instance : document_->componentInstances()) {
+            if (instance.componentId != component.id) continue;
+            addRow(tr("Linked copy %1").arg(copyNumber++), name, instance.id,
+                   kPlacementKind);
+        }
     }
 
     if (list_->count() == 0) return;
@@ -275,11 +307,31 @@ void CollectionsPanel::refresh()
         }
     }
 
+    // A single selected linked placement highlights its own row instead of the
+    // definition's row, so a copy picked in the viewport is easy to find.
+    int selectedInstanceId = -1;
+    const wb::Selection& selection = document_->selection();
+    if (selection.instances.size() == 1 && selection.faces.empty() &&
+        selection.edges.empty() && selection.vertices.empty() && selection.points.empty() &&
+        selection.segments.empty() && selection.texts.empty() && selection.guides.empty() &&
+        selection.dimensions.empty())
+        selectedInstanceId = selection.instances.front();
+
     int selectedRow = -1;
-    if (selectedId >= 0) {
+    if (selectedInstanceId >= 0) {
         for (int row = 0; row < list_->count(); ++row) {
             const QListWidgetItem* item = list_->item(row);
-            if (item->data(kIdRole).toInt() == selectedId &&
+            if (item->data(kKindRole).toInt() == kPlacementKind &&
+                item->data(kIdRole).toInt() == selectedInstanceId) {
+                selectedRow = row;
+                break;
+            }
+        }
+    } else if (selectedId >= 0) {
+        for (int row = 0; row < list_->count(); ++row) {
+            const QListWidgetItem* item = list_->item(row);
+            if (item->data(kKindRole).toInt() != kPlacementKind &&
+                item->data(kIdRole).toInt() == selectedId &&
                 item->data(kComponentRole).toBool() == selectedComponent) {
                 selectedRow = row;
                 break;

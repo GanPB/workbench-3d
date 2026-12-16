@@ -1994,6 +1994,10 @@ void MainWindow::createSidePanels()
     });
     connect(collectionsPanel_, &CollectionsPanel::facesSelected, this,
             [this](const std::vector<int>& faces) { viewport_->selectFaces(faces); });
+    connect(collectionsPanel_, &CollectionsPanel::instancesSelected, this,
+            [this](const std::vector<int>& instances) {
+                viewport_->selectInstances(instances);
+            });
 
     // The materials card fills whatever is being held, so it belongs beside the
     // panels that say what that is. The three side cards are mutually exclusive:

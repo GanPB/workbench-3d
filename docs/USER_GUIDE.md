@@ -537,8 +537,13 @@ moving/rotating/scaling it in the viewport) updates every copy, while each place
 removed or undone on its own. Click a linked copy in the viewport to select that placement by
 itself (hovering highlights only that copy); Move, Rotate and Scale then transform the selected
 placement about the pivot or drag without changing the definition, and Delete removes just that
-placement. The definition's own faces at the original position remain the base placement. Groups
-remain flat named sets of faces and cannot be instanced.
+placement. The definition's own faces at the original position remain the base placement.
+
+A component row shows its total placement count when it has linked copies, and each linked copy
+is listed beneath it as its own indented row. Clicking a placement row selects that copy in the
+viewport, and its ✕ button removes that placement alone. Selecting a placement in the viewport
+highlights its row. Right-clicking a linked placement offers Edit Component through the shared
+definition. Groups remain flat named sets of faces and cannot be instanced.
 
 The right-click menu offers Make Group and Make Component… when faces are selected. Making a
 component asks for its name. Right-clicking a face that already belongs to a component offers
