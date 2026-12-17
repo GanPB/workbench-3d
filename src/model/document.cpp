@@ -17,6 +17,42 @@ namespace {
 /// double-precision noise, not click slop.
 constexpr double kOnEdgeTolerance = 1e-7;
 
+Vec3 rotatePointAround(const Vec3& point, const Vec3& pivot, const Vec3& normal, double angle)
+{
+    const Vec3 relative = point - pivot;
+    const double cosine = std::cos(angle);
+    const double sine = std::sin(angle);
+    return pivot + relative * cosine + glm::cross(normal, relative) * sine +
+           normal * (glm::dot(normal, relative) * (1.0 - cosine));
+}
+
+InstanceTransform rotationTransformAbout(const Vec3& pivot, const Vec3& axis, double radians)
+{
+    const Vec3 normal = glm::normalize(axis);
+    const double cosine = std::cos(radians);
+    const double sine = std::sin(radians);
+    const double oneMinus = 1.0 - cosine;
+    InstanceTransform result;
+    result.matrix = {cosine + normal.x * normal.x * oneMinus,
+                     normal.x * normal.y * oneMinus - normal.z * sine,
+                     normal.x * normal.z * oneMinus + normal.y * sine,
+                     0.0,
+                     normal.y * normal.x * oneMinus + normal.z * sine,
+                     cosine + normal.y * normal.y * oneMinus,
+                     normal.y * normal.z * oneMinus - normal.x * sine,
+                     0.0,
+                     normal.z * normal.x * oneMinus - normal.y * sine,
+                     normal.z * normal.y * oneMinus + normal.x * sine,
+                     cosine + normal.z * normal.z * oneMinus,
+                     0.0};
+    const Vec3 rotatedPivot = result.applyPoint(pivot);
+    const Vec3 shift = pivot - rotatedPivot;
+    result.matrix[3] = shift.x;
+    result.matrix[7] = shift.y;
+    result.matrix[11] = shift.z;
+    return result;
+}
+
 glm::dvec2 dropAxis(const Vec3& point, int axis)
 {
     if (axis == 0) return {point.y, point.z};
@@ -3034,6 +3070,245 @@ bool Document::arrayComponentInstances(const std::vector<int>& instanceIds, cons
     selectionIds.insert(selectionIds.end(), newIds.begin(), newIds.end());
     selection_.clear();
     selection_.instances = std::move(selectionIds);
+    edit.commit();
+    touch();
+    return true;
+}
+
+bool Document::arrayFacesRotated(const std::vector<int>& faces, const Vec3& pivot, const Vec3& axis,
+                                 double step, int totalCount)
+{
+    if (faces.empty() || totalCount < 2 || !std::isfinite(step) ||
+        std::abs(step) <= kGeometryEpsilon || glm::length(axis) <= kGeometryEpsilon)
+        return false;
+    const Vec3 normal = glm::normalize(axis);
+
+    std::vector<int> uniqueFaces;
+    std::set<int> seen;
+    for (int face : faces) {
+        if (face < 0 || face >= mesh_.faceCount()) continue;
+        if (!seen.insert(face).second) continue;
+        const std::vector<std::vector<int>> loops = mesh_.faceLoops(face);
+        if (loops.empty() || loops.front().size() < 3) return false;
+        uniqueFaces.push_back(face);
+    }
+    if (uniqueFaces.empty()) return false;
+
+    ScopedEdit edit(*this, EditMesh | EditSelection | EditFaceGrain);
+    Mesh copied = mesh_;
+    std::vector<int> selectionFaces = uniqueFaces;
+    std::vector<std::pair<int, Vec3>> copiedGrain;
+
+    for (int copy = 1; copy < totalCount; ++copy) {
+        std::vector<int> vertexMap(static_cast<std::size_t>(mesh_.vertexCount()), -1);
+        const double angle = step * static_cast<double>(copy);
+        for (int face : uniqueFaces) {
+            std::vector<std::vector<int>> loops = mesh_.faceLoops(face);
+            for (std::vector<int>& loop : loops) {
+                for (int& vertex : loop) {
+                    if (vertex < 0 || vertex >= mesh_.vertexCount()) {
+                        edit.abort();
+                        return false;
+                    }
+                    int& duplicate = vertexMap[static_cast<std::size_t>(vertex)];
+                    if (duplicate < 0)
+                        duplicate = copied.addVertex(rotatePointAround(
+                            mesh_.vertices()[vertex].position, pivot, normal, angle));
+                    vertex = duplicate;
+                }
+            }
+            const int duplicateFace = copied.addFace(
+                loops.front(),
+                std::vector<std::vector<int>>(loops.begin() + 1, loops.end()));
+            if (duplicateFace < 0) {
+                edit.abort();
+                return false;
+            }
+            if (mesh_.hasFaceColor(face))
+                copied.setFaceColor(duplicateFace, mesh_.faceColor(face));
+            if (mesh_.faceFinish(face) != FaceFinish::Plain)
+                copied.setFaceFinish(duplicateFace, mesh_.faceFinish(face));
+            const Vec3 grain = faceGrainOverride(face);
+            if (glm::length(grain) > kGeometryEpsilon) {
+                const double cosine = std::cos(angle);
+                const double sine = std::sin(angle);
+                const Vec3 turned = grain * cosine + glm::cross(normal, grain) * sine +
+                                    normal * (glm::dot(normal, grain) * (1.0 - cosine));
+                if (glm::length(turned) > kGeometryEpsilon)
+                    copiedGrain.emplace_back(duplicateFace, glm::normalize(turned));
+            }
+            selectionFaces.push_back(duplicateFace);
+        }
+    }
+
+    mesh_.clear();
+    mesh_ = std::move(copied);
+    for (const auto& [face, grain] : copiedGrain) {
+        const int id = mesh_.faceId(face);
+        if (id >= 0) faceGrains_[id] = grain;
+    }
+    selection_.clear();
+    selection_.faces = std::move(selectionFaces);
+    edit.commit();
+    touch();
+    return true;
+}
+
+bool Document::arrayComponentInstancesRotated(const std::vector<int>& instanceIds, const Vec3& pivot,
+                                              const Vec3& axis, double step, int totalCount)
+{
+    if (instanceIds.empty() || totalCount < 2 || !std::isfinite(step) ||
+        std::abs(step) <= kGeometryEpsilon || glm::length(axis) <= kGeometryEpsilon)
+        return false;
+
+    struct Source {
+        int id = -1;
+        int componentId = -1;
+        int parentId = -1;
+        std::string name;
+        InstanceTransform transform;
+    };
+    std::vector<Source> sources;
+    std::set<int> seen;
+    for (int id : instanceIds) {
+        if (!seen.insert(id).second) continue;
+        const auto it = std::find_if(componentInstances_.begin(), componentInstances_.end(),
+                                     [id](const ComponentInstance& instance) {
+                                         return instance.id == id;
+                                     });
+        if (it == componentInstances_.end() || it->baseOccurrence) continue;
+        sources.push_back(Source{it->id, it->componentId, it->parentId, it->name, it->transform});
+    }
+    if (sources.empty()) return false;
+
+    ScopedEdit edit(*this, EditComponents | EditSelection);
+    std::vector<int> selectionIds;
+    for (const Source& source : sources) selectionIds.push_back(source.id);
+    std::vector<int> newIds;
+    for (int copy = 1; copy < totalCount; ++copy) {
+        const InstanceTransform offset =
+            rotationTransformAbout(pivot, axis, step * static_cast<double>(copy));
+        for (const Source& source : sources) {
+            ComponentInstance instance;
+            instance.componentId = source.componentId;
+            instance.parentId = source.parentId;
+            instance.name = source.name;
+            instance.transform = InstanceTransform::compose(offset, source.transform);
+            if (!validInstanceTransform(instance.transform)) continue;
+            instance.id = nextInstanceId_++;
+            componentInstances_.push_back(std::move(instance));
+            newIds.push_back(componentInstances_.back().id);
+        }
+    }
+    if (newIds.empty()) {
+        edit.abort();
+        return false;
+    }
+    selectionIds.insert(selectionIds.end(), newIds.begin(), newIds.end());
+    selection_.clear();
+    selection_.instances = std::move(selectionIds);
+    edit.commit();
+    touch();
+    return true;
+}
+
+bool Document::copyFacesRotated(const std::vector<int>& faces, const Vec3& pivot, const Vec3& axis,
+                                double radians)
+{
+    if (faces.empty() || !std::isfinite(radians) || std::abs(radians) <= kGeometryEpsilon ||
+        glm::length(axis) <= kGeometryEpsilon)
+        return false;
+    const Vec3 normal = glm::normalize(axis);
+
+    ScopedEdit edit(*this, EditMesh | EditSelection | EditFaceGrain);
+    Mesh copied = mesh_;
+    std::vector<int> newFaces;
+    std::vector<std::pair<int, Vec3>> copiedGrain;
+    for (int face : faces) {
+        if (face < 0 || face >= mesh_.faceCount()) continue;
+        std::vector<std::vector<int>> loops = mesh_.faceLoops(face);
+        if (loops.empty() || loops.front().size() < 3) return false;
+
+        std::map<int, int> vertexMap;
+        for (std::vector<int>& loop : loops) {
+            for (int& vertex : loop) {
+                if (vertex < 0 || vertex >= mesh_.vertexCount()) return false;
+                const auto existing = vertexMap.find(vertex);
+                if (existing != vertexMap.end()) {
+                    vertex = existing->second;
+                    continue;
+                }
+                const int duplicate = copied.addVertex(rotatePointAround(
+                    mesh_.vertices()[vertex].position, pivot, normal, radians));
+                vertexMap.emplace(vertex, duplicate);
+                vertex = duplicate;
+            }
+        }
+
+        const int duplicateFace = copied.addFace(
+            loops.front(), std::vector<std::vector<int>>(loops.begin() + 1, loops.end()));
+        if (duplicateFace < 0) return false;
+        if (mesh_.hasFaceColor(face)) copied.setFaceColor(duplicateFace, mesh_.faceColor(face));
+        if (mesh_.faceFinish(face) != FaceFinish::Plain)
+            copied.setFaceFinish(duplicateFace, mesh_.faceFinish(face));
+        const Vec3 grain = faceGrainOverride(face);
+        if (glm::length(grain) > kGeometryEpsilon) {
+            const double cosine = std::cos(radians);
+            const double sine = std::sin(radians);
+            const Vec3 turned = grain * cosine + glm::cross(normal, grain) * sine +
+                                normal * (glm::dot(normal, grain) * (1.0 - cosine));
+            if (glm::length(turned) > kGeometryEpsilon)
+                copiedGrain.emplace_back(duplicateFace, glm::normalize(turned));
+        }
+        newFaces.push_back(duplicateFace);
+    }
+    if (newFaces.empty()) return false;
+
+    mesh_.clear();
+    mesh_ = std::move(copied);
+    for (const auto& [face, grain] : copiedGrain) {
+        const int id = mesh_.faceId(face);
+        if (id >= 0) faceGrains_[id] = grain;
+    }
+    selection_.clear();
+    selection_.faces = std::move(newFaces);
+    edit.commit();
+    touch();
+    return true;
+}
+
+bool Document::copyComponentInstancesRotated(const std::vector<int>& instanceIds, const Vec3& pivot,
+                                             const Vec3& axis, double radians)
+{
+    if (instanceIds.empty() || !std::isfinite(radians) || std::abs(radians) <= kGeometryEpsilon ||
+        glm::length(axis) <= kGeometryEpsilon)
+        return false;
+
+    ScopedEdit edit(*this, EditComponents | EditSelection);
+    const InstanceTransform outer = rotationTransformAbout(pivot, axis, radians);
+    std::vector<int> newIds;
+    std::set<int> seen;
+    for (int id : instanceIds) {
+        if (!seen.insert(id).second) continue;
+        const auto it = std::find_if(componentInstances_.begin(), componentInstances_.end(),
+                                     [id](const ComponentInstance& instance) {
+                                         return instance.id == id;
+                                     });
+        if (it == componentInstances_.end() || it->baseOccurrence) continue;
+        ComponentInstance copy = *it;
+        copy.transform = InstanceTransform::compose(outer, it->transform);
+        if (!validInstanceTransform(copy.transform)) continue;
+        copy.id = nextInstanceId_++;
+        copy.baseOccurrence = false;
+        componentInstances_.push_back(copy);
+        newIds.push_back(copy.id);
+    }
+    if (newIds.empty()) {
+        edit.abort();
+        return false;
+    }
+    selection_.clear();
+    selection_.instances = std::move(newIds);
     edit.commit();
     touch();
     return true;

@@ -411,15 +411,19 @@ empty face-less group is refused. A file without a line simply has a plain face,
 solid guide, a shape-guessed grain, no dimension, no face override or no linked placement there,
 so every older version still loads.
 
-### 7.12 Linear arrays are repeated copies
+### 7.12 Linear and polar arrays are repeated copies
 
-After Alt-copying faces or linked placements, typing `*N` in the measurements box repeats that
-first copy at 2×, 3×, … its delta up to N copies in total (`*5` gives five copies including the one
-already placed). It is a document command (`arrayFaces`, `arrayComponentInstances`), not a separate
+After Alt-copying faces or linked placements with Move, typing `*N` in the measurements box
+repeats that first copy at 2×, 3×, … its delta up to N copies in total (`*5` gives five copies
+including the one already placed). After Alt-rotating a copy with Rotate, the same `*N` makes a
+polar array around the pivot and axis at multiples of the rotation step. Both are document
+commands (`arrayFaces`/`arrayComponentInstances` and their `Rotated` counterparts), not a separate
 entity: every arrayed copy is ordinary independent geometry or a linked placement of the same
-definition, and the whole repeat is one undo step. Spacing comes from the first copy's delta; the
-count is bounded at 1000 to catch typos. The tool keeps the copy delta only until the next
-gesture or selection change.
+definition, and the whole repeat is one undo step. Spacing comes from the first copy's delta,
+rotation for polar arrays; the count is bounded at 1000 to catch typos. While `*N` is typed, the
+active tool draws ghost outlines of the copies the array would add; clearing or changing the text
+removes them. The tool keeps the copy delta or rotation only until the next gesture or selection
+change.
 
 ## 8. Rendering plan
 

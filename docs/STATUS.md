@@ -2,6 +2,37 @@
 
 Living handoff file. **Update this at the end of every work session.**
 
+## Session 359 — polar arrays and live *N preview
+
+**Asked.** Continue roadmap-adjacent arrays work: polar/radial arrays and a live count preview.
+
+**What changed.**
+
+- **Model polar arrays (`src/model/document.{h,cpp}`).** New `copyFacesRotated`,
+  `copyComponentInstancesRotated`, `arrayFacesRotated` and `arrayComponentInstancesRotated`.
+  Rotated face copies keep colour/finish and rotate grain overrides; placement copies compose the
+  rotation about the pivot/axis with the source transform, sharing definition/name/parent. Arrays
+  repeat the first copy at multiples of the step in one `ScopedEdit` undo step; source plus copies
+  become the selection.
+- **Rotate tool copy and array (`src/tools/tools.{h,cpp}`).** `RotateTool` gained an Alt copy
+  modifier (prompt says Rotate copy), arms the array gesture after a rotated copy, stores pivot,
+  axis and step, and exposes `applyArray`, `previewArray` and `clearArrayPreview`. Its preview
+  draws ghost outlines for the pending polar array. `MoveTool` gained matching
+  `previewArray`/`clearArrayPreview` for linear ghosts.
+- **Viewport/UI (`src/render/Viewport.cpp`, `src/ui/SpanishText.cpp`).** Alt is routed to Rotate
+  on press/release/move; typing `*N` for Move or Rotate previews the array outlines live in
+  `previewMeasurement`, and `submitMeasurement` applies the polar or linear array with the same
+  2..1000 bound. Spanish entries added for the Rotate copy prompts and rotated array prompt.
+- **Tests (`tests/tools_test.cpp`).** Extended `arraysRepeatFacesAndPlacements` with linear
+  preview checks; new `rotatedArraysRepeatAroundPivot` covers direct rotated face arrays
+  (colour/radius/undo/redo), rotated placement arrays (placement positions/names/undo/redo), and
+  the Rotate-tool Alt-copy plus preview and `*N` array flow.
+- **Docs.** `PROJECT_GUIDE.md` §7.12, `USER_GUIDE.md` copy/array section, this handoff.
+
+**Verified.** Debug, Release and ASan/UBSan (`ASAN_OPTIONS=detect_leaks=0`) builds clean and
+pass **12/12** CTest each, including GL and screenshot checks on `DISPLAY=:1`; no project-source
+warnings; `git diff --check` clean.
+
 ## Session 358 — full project integrity pass
 
 **Asked.** Verify the whole project is in good shape before further feature work, with nothing

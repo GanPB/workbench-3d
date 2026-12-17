@@ -515,8 +515,15 @@ putting an object somewhere else without touching the source.
 Right after placing an Alt-drag copy, type `*N` in the measurements box and press Enter to turn it
 into a linear array: `*5` repeats the copy at twice, three times and four times the copy distance,
 for five copies in total including the first. The first copy sets both the direction and the
-spacing, and the array works for faces and linked placements alike. Undo steps back over the
-array in one step, leaving the first copy where it was; an array takes between 2 and 1000 copies.
+spacing, and the array works for faces and linked placements alike. While you type `*N`, the
+viewport draws ghost outlines of the copies that will be added; editing or clearing the box clears
+the preview. Undo steps back over the array in one step, leaving the first copy where it was; an
+array takes between 2 and 1000 copies.
+
+Rotate works the same way for a **polar array**. Hold **Alt** while rotating to leave a rotated
+copy (the status line says Rotate copy), then type `*N` and press Enter: `*6` places six copies in
+total around the pivot, evenly spaced by the rotation you set. The pivot and axis chosen for the
+first rotation set the center of the ring.
 
 Ctrl+C and Ctrl+V act on geometry while the canvas has the keyboard. Inside the measurements box
 they do what they do everywhere else: copy and paste the text being typed.

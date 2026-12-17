@@ -10643,6 +10643,10 @@ void arraysRepeatFacesAndPlacements()
     check(tool.canArray(), "a completed copy arms the array gesture");
     check(std::string(tool.prompt(wb::Unit::Meter).text).find("*N") != std::string::npos,
           "the prompt offers *N after a copy");
+    check(tool.previewArray(4), "typing *N previews the array copies");
+    check(!tool.previewLines().empty(), "the array preview has outline lines");
+    tool.clearArrayPreview();
+    check(tool.previewLines().empty(), "clearing the text clears the array preview");
     const int firstFaceCopy = moving.selection().faces.empty()
                                   ? -1
                                   : moving.selection().faces.front();
@@ -10670,6 +10674,139 @@ void arraysRepeatFacesAndPlacements()
     check(moving.redo() && moving.redo() && moving.mesh().faceCount() == 5,
           "redo restores the copy and its array");
     checkValid(moving, "after a Move-tool array");
+}
+
+/// Polar arrays: Alt-rotating a copy around a pivot, then *N repeats it at
+/// even angular spacing for faces and linked placements.
+void rotatedArraysRepeatAroundPivot()
+{
+    const double pi = 3.14159265358979323846;
+
+    wb::Document document;
+    document.addFace({{1, 0, 0}, {2, 0, 0}, {2, 1, 0}, {1, 1, 0}});
+    check(document.setFaceColors({0}, wb::Vec3(1.0, 0.0, 0.0)),
+          "the rotated array source takes a colour");
+    document.clearHistory();
+    check(document.copyFacesRotated({0}, wb::Vec3(0.0), wb::Vec3(0.0, 0.0, 1.0), pi / 2.0),
+          "the first rotated face copy is placed");
+    const int firstCopy = document.selection().faces.empty() ? -1
+                                                               : document.selection().faces.front();
+    check(firstCopy >= 0 && document.mesh().faceCount() == 2,
+          "the rotated face copy exists before arraying");
+    check(!document.arrayFacesRotated({firstCopy}, wb::Vec3(0.0), wb::Vec3(0.0, 0.0, 1.0),
+                                      pi / 2.0, 1),
+          "a polar array needs at least two copies in total");
+    check(document.arrayFacesRotated({firstCopy}, wb::Vec3(0.0), wb::Vec3(0.0, 0.0, 1.0),
+                                     pi / 2.0, 3),
+          "three rotated face copies are arrayed from the first copy");
+    check(document.mesh().faceCount() == 4,
+          "the polar array adds two more faces, got " +
+              std::to_string(document.mesh().faceCount()));
+    check(document.selection().faces.size() == 3,
+          "the whole rotated array becomes the selection");
+    bool coloursKept = true;
+    for (int face : document.selection().faces) {
+        if (face < 0 || face >= document.mesh().faceCount() ||
+            !document.mesh().hasFaceColor(face)) {
+            coloursKept = false;
+            continue;
+        }
+        const wb::Vec3 centre = document.mesh().faceCenter(face);
+        if (!near(centre.x * centre.x + centre.y * centre.y, 2.5, 1e-6)) coloursKept = false;
+    }
+    check(coloursKept, "rotated array copies keep their colour and radius");
+    check(document.undo() && document.mesh().faceCount() == 2,
+          "the polar face array is one undo step");
+    check(document.redo() && document.mesh().faceCount() == 4,
+          "redo restores the polar face array");
+    checkValid(document, "after a polar face array");
+
+    wb::Document placed;
+    placed.addFace({{0, 0, 0}, {1, 0, 0}, {1, 1, 0}, {0, 1, 0}});
+    const int component = placed.createComponent({0}, "Spoke");
+    const int first = placed.addComponentInstance(component, wb::Vec3(2.0, 0.0, 0.0));
+    check(placed.renameComponentInstance(first, "Spoke 1"),
+          "the rotated placement source is named");
+    placed.clearHistory();
+    check(placed.copyComponentInstancesRotated({first}, wb::Vec3(0.0), wb::Vec3(0.0, 0.0, 1.0),
+                                               pi / 2.0),
+          "the first rotated placement copy is placed");
+    const int copied = placed.selection().instances.empty()
+                           ? -1
+                           : placed.selection().instances.front();
+    check(copied >= 0 && placed.componentInstances().size() == 2,
+          "the rotated placement copy exists before arraying");
+    if (copied >= 0) {
+        const wb::ComponentInstance* copy = placed.componentInstance(copied);
+        check(copy != nullptr && near(copy->transform.matrix[3], 0.0, 1e-6) &&
+                  near(copy->transform.matrix[7], 2.0, 1e-6),
+              "the rotated placement copy sits a quarter turn around the pivot");
+    }
+    check(placed.arrayComponentInstancesRotated({copied}, wb::Vec3(0.0), wb::Vec3(0.0, 0.0, 1.0),
+                                                pi / 2.0, 3),
+          "three rotated placement copies are arrayed");
+    check(placed.componentInstances().size() == 4,
+          "the polar placement array adds two copies, got " +
+              std::to_string(placed.componentInstances().size()));
+    check(placed.selection().instances.size() == 3,
+          "the polar placement array becomes the selection");
+    std::vector<std::pair<double, double>> positions;
+    bool namesKept = true;
+    for (int id : placed.selection().instances) {
+        const wb::ComponentInstance* instance = placed.componentInstance(id);
+        if (!instance || instance->componentId != component || instance->name != "Spoke 1")
+            namesKept = false;
+        if (instance) positions.emplace_back(instance->transform.matrix[3],
+                                             instance->transform.matrix[7]);
+    }
+    std::sort(positions.begin(), positions.end());
+    check(namesKept, "polar placement copies share the definition and keep their name");
+    check(positions.size() == 3 && near(positions[0].first, -2.0, 1e-6) &&
+              near(positions[0].second, 0.0, 1e-6) && near(positions[2].first, 0.0, 1e-6) &&
+              near(positions[2].second, 2.0, 1e-6),
+          "the polar placement array spaces copies around the pivot");
+    check(placed.undo() && placed.componentInstances().size() == 2,
+          "the polar placement array is one undo step");
+    check(placed.redo() && placed.componentInstances().size() == 4,
+          "redo restores the polar placement array");
+
+    // Rotate-tool flow: Alt + quarter turn places the first copy, then *N.
+    wb::Document rotated;
+    rotated.addFace({{1, 0, 0}, {2, 0, 0}, {2, 1, 0}, {1, 1, 0}});
+    const Camera camera = testCamera();
+    wb::RotateTool rotate(rotated);
+    rotate.activate();
+    rotate.setSelection({0}, {}, {});
+    check(!rotate.click(queryAt(camera, rotated, wb::Vec3(0.0, 0.0, 0.0))),
+          "the rotate pivot click only sets the pivot");
+    rotate.setCopyModifier(true);
+    check(rotate.copying(), "Alt turns Rotate into a rotated copy");
+    check(std::string(rotate.prompt(wb::Unit::Meter).text).find("Rotate copy") !=
+              std::string::npos,
+          "the rotate prompt names the copy verb");
+    check(rotate.applyAngle(pi / 2.0), "the copied face rotates a quarter turn");
+    check(rotated.mesh().faceCount() == 2,
+          "the source face stays and a rotated copy is added");
+    check(rotate.canArray(), "a completed rotated copy arms the array gesture");
+    check(std::string(rotate.prompt(wb::Unit::Meter).text).find("*N") != std::string::npos,
+          "the rotate prompt offers *N after a copy");
+    check(rotate.previewArray(4), "typing *N previews the polar array");
+    check(!rotate.previewLines().empty(), "the polar preview has outline lines");
+    rotate.clearArrayPreview();
+    check(rotate.previewLines().empty(), "clearing the text clears the polar preview");
+    check(rotate.applyArray(4), "the Rotate tool arrays the last rotated copy");
+    check(rotated.mesh().faceCount() == 5,
+          "the polar tool array totals five faces including the source");
+    check(rotated.selection().faces.size() == 4,
+          "the polar array copies become the selection");
+    check(!rotate.canArray(), "the polar array gesture is consumed");
+    check(rotated.undo() && rotated.mesh().faceCount() == 2,
+          "undoing the polar array leaves the first rotated copy");
+    check(rotated.undo() && rotated.mesh().faceCount() == 1,
+          "undoing again removes the first rotated copy");
+    check(rotated.redo() && rotated.redo() && rotated.mesh().faceCount() == 5,
+          "redo restores the rotated copy and its polar array");
+    checkValid(rotated, "after a Rotate-tool polar array");
 }
 
 int main()
@@ -10765,6 +10902,7 @@ int main()
     placementsCanBeRenamedAndExploded();
     placementsCanBeCopied();
     arraysRepeatFacesAndPlacements();
+    rotatedArraysRepeatAroundPivot();
     nestedComponentTreeRendersAndPicks();
     nestedPlacementsCopyExplodeAndPrune();
     facelessAssemblyLifecycle();

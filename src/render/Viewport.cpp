@@ -2718,8 +2718,43 @@ bool Viewport::previewMeasurement(const QString& text)
     if (tool_ == ToolKind::None) return false;
     if (text.trimmed().isEmpty()) {
         rectangleMeasurementPreview_ = false;
+        if (tool_ == ToolKind::Move) moveTool_.clearArrayPreview();
+        if (tool_ == ToolKind::Rotate) rotateTool_.clearArrayPreview();
         refreshHoverAtCursor();
         return false;
+    }
+
+    // While typing "*N" after a copy, show ghost outlines of the copies the
+    // array would add. Any other text clears that preview first.
+    if (tool_ == ToolKind::Move || tool_ == ToolKind::Rotate) {
+        const QString trimmed = text.trimmed();
+        if (trimmed.startsWith('*')) {
+            bool ok = false;
+            const int count = trimmed.mid(1).toInt(&ok);
+            const int maxCopies = tool_ == ToolKind::Move ? wb::MoveTool::kMaxArrayCount
+                                                          : wb::RotateTool::kMaxArrayCount;
+            const bool previewed =
+                ok && count >= 2 && count <= maxCopies &&
+                (tool_ == ToolKind::Move ? moveTool_.previewArray(count)
+                                         : rotateTool_.previewArray(count));
+            if (!previewed) {
+                if (tool_ == ToolKind::Move)
+                    moveTool_.clearArrayPreview();
+                else
+                    rotateTool_.clearArrayPreview();
+                updateOverlay();
+                update();
+                return false;
+            }
+            updateOverlay();
+            emitToolStatus();
+            update();
+            return true;
+        }
+        if (tool_ == ToolKind::Move)
+            moveTool_.clearArrayPreview();
+        else
+            rotateTool_.clearArrayPreview();
     }
 
     // Angles and scale factors are plain numbers, not project lengths, so they
@@ -2863,20 +2898,25 @@ bool Viewport::submitMeasurement(const QString& text, QString* error)
 
     if (tool_ == ToolKind::None) return fail(tr("No drawing tool is active."));
 
-    // SketchUp-style linear array: after a copy is placed, "*5" repeats it
-    // into five evenly spaced copies in total.
-    if (tool_ == ToolKind::Move) {
+    // SketchUp-style arrays: after a copy is placed, "*5" repeats it into five
+    // evenly spaced copies in total (linear for Move, polar for Rotate).
+    if (tool_ == ToolKind::Move || tool_ == ToolKind::Rotate) {
         const QString trimmed = text.trimmed();
         if (trimmed.startsWith('*')) {
             bool ok = false;
             const int count = trimmed.mid(1).toInt(&ok);
             if (!ok || count < 2)
                 return fail(tr("Type *N with a whole number of at least 2, for example *5."));
-            if (count > wb::MoveTool::kMaxArrayCount)
+            if (tool_ == ToolKind::Move && count > wb::MoveTool::kMaxArrayCount)
                 return fail(tr("An array can have at most %1 copies.")
                                 .arg(wb::MoveTool::kMaxArrayCount));
-            if (!moveTool_.applyArray(count))
-                return fail(tr("Place a copy with Alt-drag first, then type *N to array it."));
+            if (tool_ == ToolKind::Rotate && count > wb::RotateTool::kMaxArrayCount)
+                return fail(tr("An array can have at most %1 copies.")
+                                .arg(wb::RotateTool::kMaxArrayCount));
+            const bool applied = tool_ == ToolKind::Move ? moveTool_.applyArray(count)
+                                                          : rotateTool_.applyArray(count);
+            if (!applied)
+                return fail(tr("Place a copy with Alt first, then type *N to array it."));
             rebuildModel();
             updateHighlight();
             updateOverlay();
@@ -3327,6 +3367,8 @@ void Viewport::mousePressEvent(QMouseEvent* event)
             moveTool_.setAllowBelowGround(event->modifiers().testFlag(Qt::ControlModifier));
             moveTool_.setCopyModifier(event->modifiers().testFlag(Qt::AltModifier));
         }
+        if (tool_ == ToolKind::Rotate)
+            rotateTool_.setCopyModifier(event->modifiers().testFlag(Qt::AltModifier));
         if (tool_ == ToolKind::Line)
             lineTool_.setDirectionLock(event->modifiers().testFlag(Qt::ShiftModifier));
         const wb::Selection selectionBefore = document_.selection();
@@ -3565,6 +3607,8 @@ void Viewport::mouseMoveEvent(QMouseEvent* event)
             emitToolStatus();
         }
     }
+    if (tool_ == ToolKind::Rotate)
+        rotateTool_.setCopyModifier(event->modifiers().testFlag(Qt::AltModifier));
     // Shift holds the line on the direction it was already following.
     if (tool_ == ToolKind::Line)
         lineTool_.setDirectionLock(event->modifiers().testFlag(Qt::ShiftModifier));
@@ -4472,9 +4516,13 @@ void Viewport::wheelEvent(QWheelEvent* event)
 void Viewport::keyPressEvent(QKeyEvent* event)
 {
     // Alt is read on the move itself, but pressing it without moving the mouse
-    // still has to change the prompt's verb from Move to Copy.
-    if (tool_ == ToolKind::Move && event->key() == Qt::Key_Alt) {
-        moveTool_.setCopyModifier(true);
+    // still has to change the prompt's verb from Move to Copy (and for Rotate).
+    if ((tool_ == ToolKind::Move || tool_ == ToolKind::Rotate) &&
+        event->key() == Qt::Key_Alt) {
+        if (tool_ == ToolKind::Move)
+            moveTool_.setCopyModifier(true);
+        else
+            rotateTool_.setCopyModifier(true);
         emitToolStatus();
         event->accept();
         return;
@@ -4602,8 +4650,12 @@ void Viewport::keyPressEvent(QKeyEvent* event)
 
 void Viewport::keyReleaseEvent(QKeyEvent* event)
 {
-    if (tool_ == ToolKind::Move && event->key() == Qt::Key_Alt) {
-        moveTool_.setCopyModifier(false);
+    if ((tool_ == ToolKind::Move || tool_ == ToolKind::Rotate) &&
+        event->key() == Qt::Key_Alt) {
+        if (tool_ == ToolKind::Move)
+            moveTool_.setCopyModifier(false);
+        else
+            rotateTool_.setCopyModifier(false);
         emitToolStatus();
         event->accept();
         return;

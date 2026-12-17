@@ -382,6 +382,21 @@ public:
     bool arrayComponentInstances(const std::vector<int>& instanceIds, const Vec3& delta,
                                  int totalCount);
 
+    /// Polar counterparts: repeats the already-placed first copy by rotating it
+    /// around `pivot`/`axis` at multiples of `step` radians up to `totalCount`
+    /// copies in one undoable edit.
+    bool arrayFacesRotated(const std::vector<int>& faces, const Vec3& pivot, const Vec3& axis,
+                           double step, int totalCount);
+    bool arrayComponentInstancesRotated(const std::vector<int>& instanceIds, const Vec3& pivot,
+                                        const Vec3& axis, double step, int totalCount);
+
+    /// Rotated copy of the selected faces or placements by `radians` about
+    /// `pivot`/`axis`, one undo step; the copies become the selection.
+    bool copyFacesRotated(const std::vector<int>& faces, const Vec3& pivot, const Vec3& axis,
+                          double radians);
+    bool copyComponentInstancesRotated(const std::vector<int>& instanceIds, const Vec3& pivot,
+                                       const Vec3& axis, double radians);
+
     /// One face held on the clipboard: its boundary loops as world positions,
     /// plus the colour and finish a pasted copy should keep. Positions rather
     /// than vertex indices, so a copy survives edits and undo between the copy

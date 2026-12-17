@@ -538,6 +538,10 @@ public:
     /// it) as one undo step. Returns false if no copy is pending or the count is
     /// outside 2..kMaxArrayCount.
     bool applyArray(int totalCount);
+    /// Shows (or with a count below 2 clears) ghost outlines for the pending
+    /// array while the measurements box is being typed.
+    bool previewArray(int totalCount);
+    void clearArrayPreview();
     /// The point the selection would land on, following the cursor in plan
     /// and in height.
     const SnapHit& snap() const { return snap_; }
@@ -598,6 +602,7 @@ private:
     bool allowBelowGround_ = false;
     bool copyModifier_ = false;
     bool arrayAvailable_ = false;
+    int arrayPreviewCount_ = 0;
     std::vector<int> arrayFaces_;
     std::vector<int> arrayInstances_;
     Vec3 arrayDelta_{0.0};
@@ -872,11 +877,28 @@ public:
     bool applyAngle(double radians);
     bool previewAngle(double radians);
 
+    /// Alt leaves the source where it is and places a rotated copy. The tool
+    /// has no Qt, so the viewport hands the modifier state over.
+    void setCopyModifier(bool on) { copyModifier_ = on; }
+    bool copying() const { return copyModifier_ && (!faces_.empty() || !instanceIds_.empty()); }
+    /// True right after a rotated copy was committed, while typing `*N` can
+    /// repeat it into a polar array around the same pivot and axis.
+    bool canArray() const { return arrayAvailable_; }
+    static constexpr int kMaxArrayCount = 1000;
+    /// Repeats the last rotated copy into `totalCount` evenly spaced copies
+    /// (including it) as one undo step.
+    bool applyArray(int totalCount);
+    /// Shows (or with a count below 2 clears) ghost outlines for the pending
+    /// array while the measurements box is being typed.
+    bool previewArray(int totalCount);
+    void clearArrayPreview();
+
     const std::vector<Vec3>& previewLines() const { return preview_; }
     Prompt prompt(Unit unit) const;
 
 private:
     void updatePreview();
+    void clearArrayState();
 
     Document& document_;
     std::vector<int> faces_;
@@ -901,6 +923,14 @@ private:
     /// pointer reaches a new screen point keeps a live angle from jumping.
     bool hasScreen_ = false;
     glm::dvec2 lastScreen_{0.0};
+    bool copyModifier_ = false;
+    bool arrayAvailable_ = false;
+    int arrayPreviewCount_ = 0;
+    std::vector<int> arrayFaces_;
+    std::vector<int> arrayInstances_;
+    Vec3 arrayPivot_{0.0};
+    Vec3 arrayAxis_{0.0, 0.0, 1.0};
+    double arrayStep_ = 0.0;
     std::vector<Vec3> preview_;
 };
 

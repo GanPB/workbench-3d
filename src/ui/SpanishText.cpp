@@ -811,9 +811,17 @@ const Entry kSpanish[] = {
      "Escribe *N con un número entero de al menos 2, por ejemplo *5.", nullptr},
     {"An array can have at most %1 copies.", "Una matriz puede tener como máximo %1 copias.",
      nullptr},
-    {"Place a copy with Alt-drag first, then type *N to array it.",
-     "Coloca primero una copia con Alt y arrastrando, luego escribe *N para repetirla en matriz.",
+    {"Place a copy with Alt first, then type *N to array it.",
+     "Coloca primero una copia con Alt, luego escribe *N para repetirla en matriz.", nullptr},
+    {"Array: type *N to repeat the last rotated copy (for example *5), or click a pivot to "
+     "rotate",
+     "Matriz: escribe *N para repetir la última copia girada (por ejemplo *5) o haz clic en un "
+     "pivote para girar",
      nullptr},
+    {"Rotate copy: click the pivot (an edge or face sets the axis)",
+     "Girar copia: haz clic en el pivote (una arista o una cara fija el eje)", nullptr},
+    {"Rotate copy: %1 - click a point to set the angle, or type degrees",
+     "Girar copia: %1 - haz clic en un punto para fijar el ángulo o escribe grados", nullptr},
     {"Copy %1 freely, below the ground included - click the target point, or type a distance",
      "Copiar %1 libremente, incluso bajo el suelo - haz clic en el punto de destino o escribe "
      "una distancia",
