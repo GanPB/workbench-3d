@@ -312,8 +312,8 @@ void componentInstancesRoundTrip()
     std::string error;
     check(wb::saveDocument(original, stream, &error),
           "saving linked placements succeeds: " + error);
-    check(stream.str().find("workbench 19") != std::string::npos,
-          "linked placement names are written at format version 19");
+    check(stream.str().find("workbench 20") != std::string::npos,
+          "linked placement names are written at format version 20");
     check(stream.str().find("Left panel") != std::string::npos,
           "the placement name is written on its instance line");
 
@@ -371,8 +371,8 @@ void nestedComponentsRoundTrip()
     std::string error;
     check(wb::saveDocument(original, stream, &error),
           "saving nested components succeeds: " + error);
-    check(stream.str().find("workbench 19") != std::string::npos,
-          "nested components are written at format version 19");
+    check(stream.str().find("workbench 20") != std::string::npos,
+          "nested components are written at format version 20");
     check(stream.str().find("component - Assembly") != std::string::npos,
           "the face-less assembly is written with a dash membership");
     const std::string text = stream.str();
@@ -511,8 +511,8 @@ void faceGrainRoundTrips()
     std::stringstream stream;
     std::string error;
     check(wb::saveDocument(original, stream, &error), "saving face grain succeeds: " + error);
-    check(stream.str().find("workbench 19") != std::string::npos,
-          "the face grain format is written at the current version 19");
+    check(stream.str().find("workbench 20") != std::string::npos,
+          "the face grain format is written at the current version 20");
     check(stream.str().find("facegrain ") != std::string::npos,
           "the face override is written beside the face data");
 
@@ -1478,13 +1478,19 @@ void overhangRoundTrips()
     check(loaded.mesh().validate(&validation), "the loaded overhang validates: " + validation);
 }
 
-/// Saved scenes (named camera views) round-trip at format version 19, and an
+/// Saved scenes (named camera views) round-trip at format version 20, and an
 /// older document with no scene lines still loads with none.
 void scenesRoundTrip()
 {
     wb::Document original;
     original.addFace({wb::Vec3(0.0, 0.0, 0.0), wb::Vec3(2.0, 0.0, 0.0),
                       wb::Vec3(2.0, 3.0, 0.0), wb::Vec3(0.0, 3.0, 0.0)});
+    original.addFace({wb::Vec3(5.0, 0.0, 0.0), wb::Vec3(6.0, 0.0, 0.0),
+                      wb::Vec3(6.0, 1.0, 0.0), wb::Vec3(5.0, 1.0, 0.0)});
+    const int panel = original.createComponent({1}, "Panel");
+    const int linked = original.addComponentInstance(panel, wb::Vec3(2.0, 0.0, 0.0));
+    check(linked > 0, "a linked placement exists for hiding");
+    check(original.hideComponentInstances({linked}), "a linked placement can be hidden");
     CameraView front;
     front.target = wb::Vec3(1.25, -2.5, 0.75);
     front.distance = 6.5;
@@ -1502,10 +1508,14 @@ void scenesRoundTrip()
     std::stringstream stream;
     std::string error;
     check(wb::saveDocument(original, stream, &error), "saving scenes succeeds: " + error);
-    check(stream.str().find("workbench 19") != std::string::npos,
-          "scenes are written at format version 19");
+    check(stream.str().find("workbench 20") != std::string::npos,
+          "scenes are written at format version 20");
     check(stream.str().find("scene ") != std::string::npos,
           "a scene is written as its own line");
+    check(stream.str().find("scenehidden ") != std::string::npos,
+          "the scene's hidden placement is written");
+    check(stream.str().find("\nhidden ") != std::string::npos,
+          "the document's hidden placement is written");
 
     wb::Document loaded;
     check(wb::loadDocument(loaded, stream, &error), "the scenes reopen: " + error);
@@ -1526,7 +1536,14 @@ void scenesRoundTrip()
                   !loaded.scenes()[1].view.orthographic &&
                   near(loaded.scenes()[1].view.distance, back.distance),
               "the second scene keeps its own view");
+        check(loaded.scenes()[0].hiddenInstances.size() == 1,
+              "the scene keeps its hidden placement");
     }
+    check(loaded.hiddenComponentInstances().size() == 1,
+          "the document's hidden placement comes back");
+    if (!loaded.hiddenComponentInstances().empty() && loaded.scenes().size() == 2)
+        check(loaded.scenes()[0].hiddenInstances == loaded.hiddenComponentInstances(),
+              "the scene's hidden placement matches the loaded placement");
 
     // A version 18 document has no scene lines and still loads with none.
     std::stringstream legacy("workbench 18\nvertex 0 0 0\nvertex 1 0 0\nvertex 1 1 0\n"
@@ -1543,10 +1560,14 @@ void scenesRoundTrip()
 
     // Malformed scene lines are refused rather than loaded half-read.
     const char* badScenes[] = {
-        "workbench 19\nscene 0 0 0 2 0 0\n",
-        "workbench 19\nscene 0 0 0 2 0 0 1 2 Front\n",
-        "workbench 19\nscene 0 0 0 2 0 0 1 0\n",
-        "workbench 19\nscene 0 0 nan 2 0 0 1 0 Front\n",
+        "workbench 20\nscene 0 0 0 2 0 0\n",
+        "workbench 20\nscene 0 0 0 2 0 0 1 2 Front\n",
+        "workbench 20\nscene 0 0 0 2 0 0 1 0\n",
+        "workbench 20\nscene 0 0 nan 2 0 0 1 0 Front\n",
+        "workbench 20\nscenehidden 0\n",
+        "workbench 19\nscenehidden 0\n",
+        "workbench 20\nscene 0 0 0 2 0 0 1 0 Front\nscenehidden -1\n",
+        "workbench 20\nhidden 0\n",
     };
     for (const char* text : badScenes) {
         std::stringstream input(text);

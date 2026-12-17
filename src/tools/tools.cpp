@@ -729,6 +729,7 @@ InstancePick pickComponentInstance(const Document& document, const Mesh& mesh,
     forEachRenderedComponentOccurrence(
         document,
         [&](const Component& component, int instanceId, const InstanceTransform& world) {
+            if (document.isInstanceHidden(instanceId)) return;
             for (int faceId : component.faceIds) {
                 const int face = mesh.faceIndexById(faceId);
                 if (face < 0) continue;

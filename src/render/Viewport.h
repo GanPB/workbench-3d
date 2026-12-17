@@ -88,6 +88,16 @@ public:
     /// the viewport (projection switch, Reset View) and repaints.
     void refreshView();
 
+    /// Rebuilds the model buffers after a visibility change made outside the
+    /// viewport (Hide, Unhide All, restoring a scene) and repaints.
+    void refreshModel()
+    {
+        rebuildModel();
+        updateOverlay();
+        emitToolStatus();
+        update();
+    }
+
     /// Rebuilds every buffer after the document was replaced (New, Open), and
     /// frames the new contents.
     void reloadDocument();

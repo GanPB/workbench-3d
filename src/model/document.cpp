@@ -1032,6 +1032,7 @@ int Document::addScene(const std::string& name, const CameraView& view)
     Scene scene;
     scene.id = nextSceneId_++;
     scene.view = view;
+    scene.hiddenInstances = hiddenComponentInstances();
     const std::string wanted =
         name.empty() ? "Scene " + std::to_string(scene.id) : name;
     const auto taken = [this](const std::string& candidate) {
@@ -1109,6 +1110,62 @@ const Scene* Document::scene(int id) const
     for (const Scene& scene : scenes_)
         if (scene.id == id) return &scene;
     return nullptr;
+}
+
+bool Document::isInstanceHidden(int instanceId) const
+{
+    return std::find(hiddenInstances_.begin(), hiddenInstances_.end(), instanceId) !=
+           hiddenInstances_.end();
+}
+
+std::vector<int> Document::hiddenComponentInstances() const
+{
+    std::vector<int> hidden;
+    for (int id : hiddenInstances_) {
+        const ComponentInstance* instance = componentInstance(id);
+        if (instance && !instance->baseOccurrence) hidden.push_back(id);
+    }
+    return hidden;
+}
+
+bool Document::setHiddenInstances(const std::vector<int>& instanceIds)
+{
+    std::vector<int> normalized;
+    for (int id : instanceIds) {
+        const ComponentInstance* instance = componentInstance(id);
+        if (!instance || instance->baseOccurrence) continue;
+        if (std::find(normalized.begin(), normalized.end(), id) == normalized.end())
+            normalized.push_back(id);
+    }
+    if (normalized == hiddenInstances_) return false;
+
+    ScopedEdit edit(*this, EditHidden | EditSelection);
+    hiddenInstances_ = std::move(normalized);
+    selection_.instances.erase(
+        std::remove_if(selection_.instances.begin(), selection_.instances.end(),
+                       [this](int id) { return isInstanceHidden(id); }),
+        selection_.instances.end());
+    edit.commit();
+    touch();
+    return true;
+}
+
+bool Document::hideComponentInstances(const std::vector<int>& instanceIds)
+{
+    std::vector<int> combined = hiddenInstances_;
+    for (int id : instanceIds) {
+        const ComponentInstance* instance = componentInstance(id);
+        if (!instance || instance->baseOccurrence) continue;
+        if (std::find(combined.begin(), combined.end(), id) == combined.end())
+            combined.push_back(id);
+    }
+    return setHiddenInstances(combined);
+}
+
+bool Document::unhideAll()
+{
+    if (hiddenInstances_.empty()) return false;
+    return setHiddenInstances({});
 }
 
 std::string Document::uniqueCollectionName(const std::string& wanted, int ignoreGroupId,
@@ -4597,6 +4654,7 @@ void Document::clear()
     components_.clear();
     componentInstances_.clear();
     scenes_.clear();
+    hiddenInstances_.clear();
     faceGrains_.clear();
     selection_.clear();
     nextGroupId_ = 1;
@@ -4650,6 +4708,7 @@ std::size_t Document::entryBytes(const UndoEntry& entry)
     if (entry.faceGrainChanged)
         bytes += entry.faceGrain.size() * (sizeof(int) + sizeof(Vec3));
     if (entry.scenesChanged) bytes += entry.scenes.capacity() * sizeof(Scene);
+    if (entry.hiddenChanged) bytes += entry.hiddenInstances.capacity() * sizeof(int);
     return bytes;
 }
 
@@ -4708,6 +4767,10 @@ void Document::beginEdit(UndoEntry& entry, unsigned mask)
         entry.scenesChanged = true;
         entry.scenes = scenes_;
         entry.nextSceneId = nextSceneId_;
+    }
+    if (mask & EditHidden) {
+        entry.hiddenChanged = true;
+        entry.hiddenInstances = hiddenInstances_;
     }
 }
 
@@ -4773,6 +4836,7 @@ void Document::applyUndoEntry(UndoEntry& entry, bool touchRevision)
         std::swap(scenes_, entry.scenes);
         std::swap(nextSceneId_, entry.nextSceneId);
     }
+    if (entry.hiddenChanged) std::swap(hiddenInstances_, entry.hiddenInstances);
     if (touchRevision) touch();
 }
 

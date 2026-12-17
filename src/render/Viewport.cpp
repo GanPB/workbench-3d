@@ -4273,6 +4273,18 @@ void Viewport::contextMenuEvent(QContextMenuEvent* event)
             });
         }
 
+        if (!document_.selection().instances.empty()) {
+            QAction* hideAction = menu.addAction(tr("Hide"));
+            connect(hideAction, &QAction::triggered, this, [this] {
+                if (!document_.hideComponentInstances(document_.selection().instances)) return;
+                document_.selection().clear();
+                rebuildModel();
+                updateOverlay();
+                emitToolStatus();
+                update();
+            });
+        }
+
         if (kind == wb::SelectionKind::Instance && index >= 0) {
             QAction* uniqueAction = menu.addAction(tr("Make Unique"));
             connect(uniqueAction, &QAction::triggered, this, [this, index] {
@@ -4323,6 +4335,14 @@ void Viewport::appendCanvasCommands(QMenu* menu)
     connect(resetAction, &QAction::triggered, this, [this] {
         camera_.reset();
         refreshView();
+    });
+    QAction* unhideAction = menu->addAction(tr("Unhide All"));
+    connect(unhideAction, &QAction::triggered, this, [this] {
+        if (!document_.unhideAll()) return;
+        rebuildModel();
+        updateOverlay();
+        emitToolStatus();
+        update();
     });
     QAction* collectionsAction = menu->addAction(tr("Groups & Components…"));
     connect(collectionsAction, &QAction::triggered, this, &Viewport::collectionsRequested);

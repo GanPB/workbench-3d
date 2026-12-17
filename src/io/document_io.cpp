@@ -37,8 +37,11 @@ namespace {
 // -1> <base 0|1> <12 matrix values> [name...]`, and lets an assembly definition
 // with no faces of its own be written as `component - <name>`; 19 adds saved
 // scenes, written as `scene <x> <y> <z> <distance> <yaw> <pitch> <orthoHeight>
-// <ortho 0|1> <name>`.
-constexpr int kFormatVersion = 19;
+// <ortho 0|1> <name>`; 20 adds hidden placements, written as
+// `scenehidden <instance line>` after a scene and `hidden <instance line>` for
+// the document, where the ordinal is the 0-based index of the written instance
+// line.
+constexpr int kFormatVersion = 20;
 
 /// The path handed in is UTF-8, which is what QString::toStdString() produces.
 /// Building the filesystem path from char8_t keeps that meaning on Windows too,
@@ -297,6 +300,8 @@ bool saveDocument(const Document& document, std::ostream& out, std::string* erro
     // (the order the `component` lines were written), because component ids
     // are reassigned on load just like face ids. A nested placement also names
     // its containing definition's ordinal; -1 means a top-level placement.
+    std::map<int, int> instanceLineOrdinal;
+    int instanceLine = 0;
     for (const ComponentInstance& instance : document.componentInstances()) {
         const int ordinal = componentOrdinal(instance.componentId);
         if (ordinal < 0) continue;
@@ -310,15 +315,27 @@ bool saveDocument(const Document& document, std::ostream& out, std::string* erro
         for (double value : instance.transform.matrix) out << ' ' << value;
         if (!instance.name.empty()) out << ' ' << cleanText(instance.name);
         out << "\n";
+        instanceLineOrdinal[instance.id] = instanceLine++;
     }
 
     // A scene is its camera view plus a free-form name, so the nine numbers
-    // come first and the name runs to the end of the line.
+    // come first and the name runs to the end of the line. Hidden placements
+    // follow on their own lines, and the document's own hidden set is written
+    // after the scenes.
     for (const Scene& scene : document.scenes()) {
         const CameraView& view = scene.view;
         out << "scene " << view.target.x << ' ' << view.target.y << ' ' << view.target.z << ' '
             << view.distance << ' ' << view.yaw << ' ' << view.pitch << ' ' << view.orthoHeight
             << ' ' << (view.orthographic ? 1 : 0) << ' ' << cleanText(scene.name) << "\n";
+        for (int hiddenId : scene.hiddenInstances) {
+            const auto found = instanceLineOrdinal.find(hiddenId);
+            if (found != instanceLineOrdinal.end())
+                out << "scenehidden " << found->second << "\n";
+        }
+    }
+    for (int hiddenId : document.hiddenComponentInstances()) {
+        const auto found = instanceLineOrdinal.find(hiddenId);
+        if (found != instanceLineOrdinal.end()) out << "hidden " << found->second << "\n";
     }
 
     if (!out) return fail("Could not write the document.");
@@ -373,6 +390,7 @@ bool loadDocument(Document& document, std::istream& in, std::string* error)
     std::vector<std::pair<int, Vec3>> pendingFaceGrains;
     std::vector<std::pair<int, int>> pendingSmoothEdges;
     std::vector<Scene> pendingScenes;
+    std::vector<int> pendingHidden;
 
     std::string line;
     int lineNumber = 1;
@@ -630,6 +648,19 @@ bool loadDocument(Document& document, std::istream& in, std::string* error)
             scene.name = trimLeft(scene.name);
             if (scene.name.empty()) return bad("a scene has no name.");
             pendingScenes.push_back(std::move(scene));
+        } else if (kind == "scenehidden") {
+            if (version < 20) return bad("a hidden placement in an older file.");
+            int ordinal = -1;
+            if (!(stream >> ordinal) || ordinal < 0 || !atEnd(stream))
+                return bad("malformed hidden placement.");
+            if (pendingScenes.empty()) return bad("a hidden placement with no scene.");
+            pendingScenes.back().hiddenInstances.push_back(ordinal);
+        } else if (kind == "hidden") {
+            if (version < 20) return bad("a hidden placement in an older file.");
+            int ordinal = -1;
+            if (!(stream >> ordinal) || ordinal < 0 || !atEnd(stream))
+                return bad("malformed hidden placement.");
+            pendingHidden.push_back(ordinal);
         } else {
             return bad("unknown entry \"" + kind + "\".");
         }
@@ -703,6 +734,7 @@ bool loadDocument(Document& document, std::istream& in, std::string* error)
             loaded.setComponentGrain(created, pending.grain);
     }
 
+    std::vector<int> createdInstanceIds;
     for (const PendingInstance& pending : pendingInstances) {
         if (pending.componentOrdinal < 0 || pending.parentOrdinal < -1 ||
             pending.componentOrdinal >= static_cast<int>(createdComponents.size()) ||
@@ -715,26 +747,47 @@ bool loadDocument(Document& document, std::istream& in, std::string* error)
         const int componentId =
             createdComponents[static_cast<std::size_t>(pending.componentOrdinal)];
         if (componentId < 0) return fail("A linked placement refers to a component that does not exist.");
+        int created = -1;
         if (pending.parentOrdinal >= 0) {
             const int parentId =
                 createdComponents[static_cast<std::size_t>(pending.parentOrdinal)];
             if (parentId < 0)
                 return fail("A linked placement refers to a component that does not exist.");
-            const int created = loaded.addNestedComponentInstance(
+            created = loaded.addNestedComponentInstance(
                 parentId, componentId, pending.transform, pending.baseOccurrence);
-            if (created < 0) return fail("A linked placement could not be rebuilt.");
-            if (!pending.name.empty()) loaded.renameComponentInstance(created, pending.name);
         } else {
-            const int created = loaded.addComponentInstance(componentId, pending.transform);
-            if (created < 0) return fail("A linked placement could not be rebuilt.");
-            if (!pending.name.empty()) loaded.renameComponentInstance(created, pending.name);
+            created = loaded.addComponentInstance(componentId, pending.transform);
         }
+        if (created < 0) return fail("A linked placement could not be rebuilt.");
+        if (!pending.name.empty()) loaded.renameComponentInstance(created, pending.name);
+        createdInstanceIds.push_back(created);
     }
 
+    const auto instanceIdForOrdinal = [&createdInstanceIds](int ordinal) -> int {
+        if (ordinal < 0 || ordinal >= static_cast<int>(createdInstanceIds.size())) return -1;
+        return createdInstanceIds[static_cast<std::size_t>(ordinal)];
+    };
+    std::vector<int> documentHidden;
+    for (int ordinal : pendingHidden) {
+        const int id = instanceIdForOrdinal(ordinal);
+        if (id < 0) return fail("A hidden placement refers to a placement that does not exist.");
+        documentHidden.push_back(id);
+    }
     for (const Scene& scene : pendingScenes) {
+        std::vector<int> hidden;
+        for (int ordinal : scene.hiddenInstances) {
+            const int id = instanceIdForOrdinal(ordinal);
+            if (id < 0)
+                return fail("A hidden placement refers to a placement that does not exist.");
+            hidden.push_back(id);
+        }
+        // Add the scene with its own visibility snapshot, then restore the
+        // document's own hidden set below.
+        loaded.setHiddenInstances(hidden);
         if (loaded.addScene(scene.name, scene.view) < 0)
             return fail("A scene could not be rebuilt.");
     }
+    loaded.setHiddenInstances(documentHidden);
 
     loaded.setHistorySuspended(false);
     loaded.clearHistory();

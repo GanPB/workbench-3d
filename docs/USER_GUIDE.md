@@ -206,6 +206,13 @@ colours, so a dark interface does not change what the model looks like. Unlike t
 language, a theme is applied as soon as it is chosen, and a window that follows the system changes
 with the system while it is open.
 
+### Hiding placements
+
+Right-click a linked placement and choose **Hide** to remove it from the view without deleting
+it. Hidden placements are not drawn or picked. **View -> Unhide All** (also in the viewport
+context menu) brings them all back. Hiding and unhiding are undoable, and a scene saved while
+placements are hidden restores that visibility when you click it.
+
 ## The command bar
 
 Directly under the menu bar sits a row of icons for the commands used most often: Save and Save

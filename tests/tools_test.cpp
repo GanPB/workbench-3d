@@ -10855,6 +10855,40 @@ void makingAPlacementUniqueLeavesTheOriginalAlone()
           "redo makes the placement unique again");
 }
 
+/// Hiding placements is one undo step, scenes capture the hidden set, and
+/// restoring a hidden set from a scene is an undoable document change.
+void hidingPlacementsIsUndoableAndScenesCaptureIt()
+{
+    wb::Document document;
+    document.addFace({wb::Vec3(0.0, 0.0, 0.0), wb::Vec3(1.0, 0.0, 0.0),
+                      wb::Vec3(1.0, 1.0, 0.0), wb::Vec3(0.0, 1.0, 0.0)});
+    const int definition = document.createComponent({0}, "Box");
+    const int first = document.addComponentInstance(definition, wb::Vec3(2.0, 0.0, 0.0));
+    const int second = document.addComponentInstance(definition, wb::Vec3(4.0, 0.0, 0.0));
+    check(first > 0 && second > 0, "two linked copies exist for hiding");
+    document.clearHistory();
+
+    check(document.hideComponentInstances({first, second}), "placements can be hidden");
+    check(document.isInstanceHidden(first) && document.isInstanceHidden(second),
+          "both placements read as hidden");
+    check(document.hiddenComponentInstances().size() == 2,
+          "the hidden set holds both placements");
+
+    CameraView view;
+    const int scene = document.addScene("Hidden", view);
+    check(scene > 0 && document.scene(scene)->hiddenInstances.size() == 2,
+          "a new scene captures the hidden placements");
+
+    check(document.unhideAll() && !document.isInstanceHidden(first),
+          "Unhide All shows every placement");
+    check(document.undo() && document.isInstanceHidden(first) &&
+              document.isInstanceHidden(second),
+          "undoing Unhide All brings the hidden set back");
+    check(document.setHiddenInstances({second}) && !document.isInstanceHidden(first) &&
+              document.isInstanceHidden(second),
+          "setting a hidden set replaces the old one");
+}
+
 /// Scenes are named camera views stored in the document: adding, renaming and
 /// removing are each one undo step, and defaults and duplicates get unique
 /// labels.
@@ -11006,6 +11040,7 @@ int main()
     rotatedArraysRepeatAroundPivot();
     scenesAreSavedRenamedAndRemovedWithUndo();
     makingAPlacementUniqueLeavesTheOriginalAlone();
+    hidingPlacementsIsUndoableAndScenesCaptureIt();
     nestedComponentTreeRendersAndPicks();
     nestedPlacementsCopyExplodeAndPrune();
     facelessAssemblyLifecycle();

@@ -1,5 +1,23 @@
 # Workbench — Status
 
+## Session 363 — Hidden placements and scene visibility
+
+- **Model**: `Document::hideComponentInstances`, `unhideAll`, `setHiddenInstances`,
+  `isInstanceHidden`, `hiddenComponentInstances`; hidden set stored as stable instance ids,
+  undoable via `EditHidden` (one step), clears hidden placements from selection. `Scene` now
+  captures `hiddenInstances` when added.
+- **Render/pick**: `document_render.cpp` drops visits whose instance is hidden (covers nested
+  trees); `tools.cpp` instance picking skips hidden placements.
+- **UI**: viewport context menu **Hide** for placement selections and **Unhide All**; **View ->
+  Unhide All** menu action; restoring a scene applies its hidden set and refreshes the model;
+  Spanish entries added.
+- **IO**: `.wb` format version **20** adds `scenehidden <instance line>` and `hidden <instance
+  line>`; older versions load with nothing hidden; malformed/pre-20 hidden lines refused.
+- **Tests**: `hidingPlacementsIsUndoableAndScenesCaptureIt` in `tools_test`; `scenesRoundTrip`
+  and malformed cases extended in `io_test`; version assertions updated to 20.
+- **Verified**: Debug build and 12/12 CTest passed; Release and ASan/UBSan run in this session
+  before commit.
+
 Living handoff file. **Update this at the end of every work session.**
 
 

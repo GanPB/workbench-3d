@@ -986,6 +986,14 @@ void MainWindow::createMenus()
     viewMenu->addSeparator();
     viewMenu->addAction(zoomExtentsAct_);
     viewMenu->addAction(resetViewAct_);
+    QAction* unhideAct = viewMenu->addAction(tr("Unhide All"));
+    connect(unhideAct, &QAction::triggered, this, [this] {
+        if (!viewport_->document().unhideAll()) return;
+        viewport_->refreshModel();
+        refreshProperties();
+        updateWindowTitle();
+        showStatusMessage(tr("Showing all hidden placements."), 2000);
+    });
     viewMenu->addSeparator();
     // Materials and Joints are tools on the command bar, and the cards open
     // with them; their panel toggles are not repeated here.
@@ -2067,20 +2075,27 @@ void MainWindow::createSidePanels()
         showStatusMessage(tr("Scene added."), 2000);
     });
     connect(scenesPanel_, &ScenesPanel::sceneChosen, this, [this](int id) {
-        const wb::Document& document = viewport_->document();
+        wb::Document& document = viewport_->document();
         const wb::Scene* scene = document.scene(id);
         if (!scene) return;
-        if (!viewport_->camera().setView(scene->view)) return;
+        const CameraView view = scene->view;
+        const std::vector<int> hidden = scene->hiddenInstances;
+        const std::string name = scene->name;
+        if (!viewport_->camera().setView(view)) return;
         if (parallelAct_ && perspectiveAct_) {
-            if (scene->view.orthographic)
+            if (view.orthographic)
                 parallelAct_->setChecked(true);
             else
                 perspectiveAct_->setChecked(true);
         }
-        viewport_->refreshView();
+        if (document.setHiddenInstances(hidden)) {
+            viewport_->refreshModel();
+            updateWindowTitle();
+        } else {
+            viewport_->refreshView();
+        }
         refreshStatus();
-        showStatusMessage(tr("Restored scene “%1”.").arg(QString::fromStdString(scene->name)),
-                          2000);
+        showStatusMessage(tr("Restored scene “%1”.").arg(QString::fromStdString(name)), 2000);
     });
     connect(scenesPanel_, &ScenesPanel::documentEdited, this, [this] {
         refreshProperties();

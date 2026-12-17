@@ -460,6 +460,22 @@ height into the same turntable limits the mouse gestures use, so a damaged file 
 camera at a NaN pose. The Scenes card on the right rail (View -> Scenes) captures the current
 view, restores a clicked row, renames on double-click and removes with ×.
 
+### 7.16 Hidden placements and scene visibility
+
+Component placements can be hidden from the viewport context menu (**Hide**) and shown again
+with **View -> Unhide All** or the viewport context menu. Hiding is a document edit in the
+`EditHidden` mask (one undo step), clears hidden placements from the selection, and is stored as
+a list of stable instance ids. Hidden placements are skipped when building render visits and
+when picking, so they are neither drawn nor selectable; hiding a top-level placement hides its
+nested tree with it.
+
+A scene captures the document's hidden placement set alongside its camera view, and restoring a
+scene restores both. `.wb` format version 20 writes `scenehidden <instance line>` after a scene
+and `hidden <instance line>` for the document's own set, using the 0-based index of the written
+`instance` line so ids need not be stable across saves. Older files load with nothing hidden; a
+hidden line in a pre-20 file or one naming a missing placement is refused. Face-level
+visibility and layers/tags remain out of scope.
+
 ## 8. Rendering plan
 
 Passes, in order:

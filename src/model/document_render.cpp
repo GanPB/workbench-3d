@@ -163,6 +163,13 @@ RenderMesh renderDocument(const Document& document)
         [&visits](const Component& component, int instanceId, const InstanceTransform& world) {
             visits.push_back(Visit{component.id, instanceId, world});
         });
+    // A hidden placement is not drawn at all; hiding a top-level placement
+    // removes its whole nested tree because its visits carry its own id.
+    visits.erase(std::remove_if(visits.begin(), visits.end(),
+                                [&document](const Visit& visit) {
+                                    return document.isInstanceHidden(visit.instanceId);
+                                }),
+                 visits.end());
 
     // Count the copies first so every output buffer is reserved once instead of
     // reallocating its way through a long instance list.
