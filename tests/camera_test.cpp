@@ -11,7 +11,7 @@
 
 #include <glm/glm.hpp>
 
-#include "render/Camera.h"
+#include "model/camera.h"
 
 namespace {
 

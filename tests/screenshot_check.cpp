@@ -33,7 +33,7 @@
 #include <cstdio>
 
 #include "model/document.h"
-#include "render/Camera.h"
+#include "model/camera.h"
 #include "render/JointLabels.h"
 #include "ui/AppStyle.h"
 #include "ui/JointsPanel.h"

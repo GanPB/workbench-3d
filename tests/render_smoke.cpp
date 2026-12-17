@@ -24,7 +24,7 @@
 #include "kernel/triangulate.h"
 #include "model/document.h"
 #include "model/document_render.h"
-#include "render/Camera.h"
+#include "model/camera.h"
 #include "render/Grid.h"
 #include "render/MeshRenderer.h"
 #include "render/Overlay.h"

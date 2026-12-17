@@ -12,7 +12,7 @@
 class QContextMenuEvent;
 class QMenu;
 
-#include "Camera.h"
+#include "model/camera.h"
 #include "Grid.h"
 #include "MeshRenderer.h"
 #include "model/document.h"

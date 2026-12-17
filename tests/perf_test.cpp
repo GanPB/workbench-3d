@@ -21,7 +21,7 @@
 #include "kernel/mesh.h"
 #include "model/document.h"
 #include "model/document_render.h"
-#include "render/Camera.h"
+#include "model/camera.h"
 #include "tools/tools.h"
 
 namespace {

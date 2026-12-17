@@ -47,7 +47,7 @@ error C2065: 'M_PI': undeclared identifier
 ```
 
 Fixed: both sites use `std::numbers::pi` now, with `#include <numbers>`, the way
-`src/render/Camera.cpp:11` already did. These two were the only uses of `M_PI` in the tree. The
+`src/model/camera.cpp:11` already did. These two were the only uses of `M_PI` in the tree. The
 kernel stays Qt-free and GPU-free. The change builds and passes on Linux; MSVC has not seen it.
 
 Why it went unnoticed: glibc defines `M_PI` from `<cmath>` under its default feature macros, so GCC

@@ -633,7 +633,7 @@ private:
         }
         ~ScopedEdit()
         {
-            if (!finished) doc.cancelEdit(entry);
+            if (!finished) doc.abortEdit(entry);
         }
         void commit()
         {
@@ -680,7 +680,6 @@ private:
     void beginEdit(UndoEntry& entry, unsigned mask);
     void commitEdit(UndoEntry& entry);
     void abortEdit(UndoEntry& entry);
-    void cancelEdit(UndoEntry& entry);
     void applyUndoEntry(UndoEntry& entry, bool touchRevision = true);
 
     /// The drag in progress, if any: the delta since it began, what it moves,

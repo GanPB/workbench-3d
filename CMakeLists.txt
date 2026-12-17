@@ -56,6 +56,8 @@ set(WORKBENCH_KERNEL_SOURCES
 set(WORKBENCH_MODEL_SOURCES
     src/units/units.h
     src/units/units.cpp
+    src/model/camera.h
+    src/model/camera.cpp
     src/model/document.h
     src/model/document.cpp
     src/model/document_render.h
@@ -141,6 +143,29 @@ target_include_directories(OpenSkp PRIVATE
     "${MINIZ_DIR}"
 )
 
+# The kernel and the model are static libraries built once and linked into the
+# program and every check. Before this, each target listed the same sources, so
+# a clean build compiled the kernel and the model eight times over.
+add_library(wb_kernel STATIC ${WORKBENCH_KERNEL_SOURCES})
+add_library(wb::kernel ALIAS wb_kernel)
+target_include_directories(wb_kernel PUBLIC src)
+workbench_warnings(wb_kernel)
+
+# `kernel/types.h` includes glm, so the include path has to be public: every
+# consumer of a kernel header needs it.
+if (glm_FOUND)
+    target_link_libraries(wb_kernel PUBLIC glm::glm)
+else()
+    find_path(GLM_INCLUDE_DIR glm/glm.hpp REQUIRED)
+    target_include_directories(wb_kernel PUBLIC ${GLM_INCLUDE_DIR})
+endif()
+
+add_library(wb_model STATIC ${WORKBENCH_MODEL_SOURCES})
+add_library(wb::model ALIAS wb_model)
+target_include_directories(wb_model PUBLIC src)
+target_link_libraries(wb_model PUBLIC wb_kernel PRIVATE OpenSkp)
+workbench_warnings(wb_model)
+
 set(WORKBENCH_SOURCES
     src/main.cpp
     src/ui/MainWindow.h
@@ -168,8 +193,6 @@ set(WORKBENCH_SOURCES
     src/ui/AppStyle.cpp
     src/ui/LucideIcons.h
     src/ui/LucideIcons.cpp
-    src/render/Camera.h
-    src/render/Camera.cpp
     src/render/Overlay.h
     src/render/JointLabels.h
     src/render/JointLabels.cpp
@@ -179,8 +202,6 @@ set(WORKBENCH_SOURCES
     src/render/MeshRenderer.cpp
     src/render/Viewport.h
     src/render/Viewport.cpp
-    ${WORKBENCH_KERNEL_SOURCES}
-    ${WORKBENCH_MODEL_SOURCES}
 )
 
 qt_add_executable(workbench ${WORKBENCH_SOURCES})
@@ -251,15 +272,8 @@ target_link_libraries(workbench PRIVATE
     Qt6::OpenGL
     Qt6::OpenGLWidgets
     OpenGL::GL
-    OpenSkp
+    wb_model
 )
-
-if (glm_FOUND)
-    target_link_libraries(workbench PRIVATE glm::glm)
-else()
-    find_path(GLM_INCLUDE_DIR glm/glm.hpp REQUIRED)
-    target_include_directories(workbench PRIVATE ${GLM_INCLUDE_DIR})
-endif()
 
 # ---------------------------------------------------------------------------
 # Release surface: `cmake --install build` puts the program and its documents
@@ -396,25 +410,15 @@ include(CTest)
 if (BUILD_TESTING)
     add_executable(render_smoke
         tests/render_smoke.cpp
-        src/render/Camera.h
-        src/render/Camera.cpp
         src/render/Overlay.h
         src/render/Grid.h
         src/render/Grid.cpp
         src/render/MeshRenderer.h
         src/render/MeshRenderer.cpp
-        ${WORKBENCH_KERNEL_SOURCES}
-        ${WORKBENCH_MODEL_SOURCES}
     )
-    target_include_directories(render_smoke PRIVATE src)
-    target_link_libraries(render_smoke PRIVATE Qt6::Gui Qt6::OpenGL OpenGL::GL OpenSkp)
+    target_link_libraries(render_smoke PRIVATE
+        Qt6::Gui Qt6::OpenGL OpenGL::GL wb_model)
     workbench_warnings(render_smoke)
-
-    if (glm_FOUND)
-        target_link_libraries(render_smoke PRIVATE glm::glm)
-    else()
-        target_include_directories(render_smoke PRIVATE ${GLM_INCLUDE_DIR})
-    endif()
 
     add_test(NAME render_smoke COMMAND render_smoke)
     set_tests_properties(render_smoke PROPERTIES
@@ -423,75 +427,30 @@ if (BUILD_TESTING)
     )
 
     # Camera maths needs no window and no GL context at all.
-    add_executable(camera_test
-        tests/camera_test.cpp
-        src/render/Camera.h
-        src/render/Camera.cpp
-    )
-    target_include_directories(camera_test PRIVATE src)
+    add_executable(camera_test tests/camera_test.cpp)
+    target_link_libraries(camera_test PRIVATE wb_model)
     workbench_warnings(camera_test)
-
-    if (glm_FOUND)
-        target_link_libraries(camera_test PRIVATE glm::glm)
-    else()
-        target_include_directories(camera_test PRIVATE ${GLM_INCLUDE_DIR})
-    endif()
 
     add_test(NAME camera_test COMMAND camera_test)
 
     # Geometry kernel: no Qt, no GL, no window.
-    add_executable(kernel_test
-        tests/kernel_test.cpp
-        ${WORKBENCH_KERNEL_SOURCES}
-    )
-    target_include_directories(kernel_test PRIVATE src)
+    add_executable(kernel_test tests/kernel_test.cpp)
+    target_link_libraries(kernel_test PRIVATE wb_kernel)
     workbench_warnings(kernel_test)
-
-    if (glm_FOUND)
-        target_link_libraries(kernel_test PRIVATE glm::glm)
-    else()
-        target_include_directories(kernel_test PRIVATE ${GLM_INCLUDE_DIR})
-    endif()
 
     add_test(NAME kernel_test COMMAND kernel_test)
 
     # Drawing tools and inference: state machines and snapping, still no window.
-    add_executable(tools_test
-        tests/tools_test.cpp
-        src/render/Camera.h
-        src/render/Camera.cpp
-        ${WORKBENCH_KERNEL_SOURCES}
-        ${WORKBENCH_MODEL_SOURCES}
-    )
-    target_include_directories(tools_test PRIVATE src)
-    target_link_libraries(tools_test PRIVATE OpenSkp)
+    add_executable(tools_test tests/tools_test.cpp)
+    target_link_libraries(tools_test PRIVATE wb_model)
     workbench_warnings(tools_test)
-
-    if (glm_FOUND)
-        target_link_libraries(tools_test PRIVATE glm::glm)
-    else()
-        target_include_directories(tools_test PRIVATE ${GLM_INCLUDE_DIR})
-    endif()
 
     add_test(NAME tools_test COMMAND tools_test)
 
     # Document save/load: plain text in, plain text out, no Qt or GL.
-    add_executable(io_test
-        tests/io_test.cpp
-        src/render/Camera.h
-        src/render/Camera.cpp
-        ${WORKBENCH_KERNEL_SOURCES}
-        ${WORKBENCH_MODEL_SOURCES}
-    )
-    target_include_directories(io_test PRIVATE src)
-    target_link_libraries(io_test PRIVATE OpenSkp)
+    add_executable(io_test tests/io_test.cpp)
+    target_link_libraries(io_test PRIVATE wb_model OpenSkp)
     workbench_warnings(io_test)
-
-    if (glm_FOUND)
-        target_link_libraries(io_test PRIVATE glm::glm)
-    else()
-        target_include_directories(io_test PRIVATE ${GLM_INCLUDE_DIR})
-    endif()
 
     add_test(NAME io_test COMMAND io_test)
 
@@ -522,24 +481,19 @@ if (BUILD_TESTING)
     # The two costs that used to follow the whole document rather than the
     # screen: adding a face and picking one. Loose ceilings, so a slow machine
     # passes and a return to scanning everything per call does not.
-    add_executable(perf_test
-        tests/perf_test.cpp
-        src/render/Camera.h
-        src/render/Camera.cpp
-        ${WORKBENCH_MODEL_SOURCES}
-        ${WORKBENCH_KERNEL_SOURCES}
-    )
-    target_include_directories(perf_test PRIVATE src)
-    target_link_libraries(perf_test PRIVATE OpenSkp)
+    add_executable(perf_test tests/perf_test.cpp)
+    target_link_libraries(perf_test PRIVATE wb_model)
     workbench_warnings(perf_test)
 
-    if (glm_FOUND)
-        target_link_libraries(perf_test PRIVATE glm::glm)
-    else()
-        target_include_directories(perf_test PRIVATE ${GLM_INCLUDE_DIR})
-    endif()
-
     add_test(NAME perf_test COMMAND perf_test)
+
+    # Seeded randomized modelling sequences: draw, split, push/pull, erase,
+    # heal, undo and redo, validating the mesh and the render mesh at each step.
+    add_executable(fuzz_test tests/fuzz_test.cpp)
+    target_link_libraries(fuzz_test PRIVATE wb_model)
+    workbench_warnings(fuzz_test)
+
+    add_test(NAME fuzz_test COMMAND fuzz_test)
 
     # The shell itself: building MainWindow and opening a document. The viewport
     # only makes its GL context when the window is shown, so this needs no
@@ -564,14 +518,9 @@ if (BUILD_TESTING)
         Qt6::OpenGL
         Qt6::OpenGLWidgets
         OpenGL::GL
-        OpenSkp
+        wb_model
     )
     workbench_warnings(ui_test)
-    if (glm_FOUND)
-        target_link_libraries(ui_test PRIVATE glm::glm)
-    else()
-        target_include_directories(ui_test PRIVATE ${GLM_INCLUDE_DIR})
-    endif()
 
     add_test(NAME ui_test COMMAND ui_test)
     set_tests_properties(ui_test PROPERTIES
@@ -601,14 +550,9 @@ if (BUILD_TESTING)
         Qt6::OpenGL
         Qt6::OpenGLWidgets
         OpenGL::GL
-        OpenSkp
+        wb_model
     )
     workbench_warnings(screenshot_check)
-    if (glm_FOUND)
-        target_link_libraries(screenshot_check PRIVATE glm::glm)
-    else()
-        target_include_directories(screenshot_check PRIVATE ${GLM_INCLUDE_DIR})
-    endif()
 
     add_test(NAME screenshot_check COMMAND screenshot_check)
     set_tests_properties(screenshot_check PROPERTIES
@@ -633,7 +577,7 @@ if (BUILD_TESTING)
     # checks cost nine minutes instead of thirty.
     foreach(_test
             render_smoke camera_test kernel_test tools_test io_test language_test
-            units_test perf_test ui_test screenshot_check screenshot_check_2x)
+            units_test perf_test fuzz_test ui_test screenshot_check screenshot_check_2x)
         if(TEST ${_test})
             set_tests_properties(${_test} PROPERTIES TIMEOUT 180)
         endif()

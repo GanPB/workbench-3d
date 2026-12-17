@@ -23,7 +23,7 @@
 #include "io/document_io.h"
 #include "model/document.h"
 #include "model/document_render.h"
-#include "render/Camera.h"
+#include "model/camera.h"
 #include "render/MeshRenderer.h"
 
 namespace {

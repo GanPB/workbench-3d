@@ -5,7 +5,7 @@
 #include <vector>
 
 #include "kernel/mesh.h"
-#include "render/Camera.h"
+#include "model/camera.h"
 
 namespace wb {
 

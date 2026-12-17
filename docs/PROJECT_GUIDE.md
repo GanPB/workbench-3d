@@ -107,11 +107,11 @@ Everything else is decoration.
 src/
   main.cpp              entry point; GL surface format must be set before QApplication
   kernel/               half-edge mesh, weld, split, coplanar merge, triangulation
-  model/                document: owns the mesh, loose edges, revision counter
+  model/                document, shared camera maths (no Qt, no GL)
   infer/                inference: pure function, no Qt widgets
   units/                Unit enum, length parsing and formatting (no Qt)
   tools/                Line, Rectangle, Circle/polygon, Push/Pull, Eraser state machines (no Qt, no GL)
-  render/               Camera, Grid, Viewport, solid/edge/overlay passes
+  render/               Grid, Viewport, solid/edge/overlay passes
   ui/                   MainWindow and panels
   io/                   (M6) save/load
 tests/
@@ -119,6 +119,7 @@ tests/
   camera_test.cpp       camera maths
   kernel_test.cpp       mesh topology and operations
   tools_test.cpp        inference, tools, face splitting, typed dimensions
+  fuzz_test.cpp         seeded randomized modelling sequences
   units_test.cpp        length parsing/formatting, display round trips
 ```
 
@@ -438,7 +439,7 @@ tool's frame (length, dimensions, count, angle). The model must **preview** the 
 Enter commits them (`previewMeasurement` → `previewSize` / `previewLength` / `previewRadius` /
 `previewDistance`), and a tool action boundary resets the box so values never leak between actions.
 
-## 10. Data model (M3 state)
+## 10. Data model
 
 Implemented now:
 
@@ -461,14 +462,17 @@ Identity and grouping:
   doubles) with an optional per-placement `name`. The definition's own faces are the base placement;
   extra placements render, export and
   count in bounds through `src/model/document_render.cpp` (`renderDocument`), which all consumers
-  (viewport, thumbnail, STL/OBJ export) call instead of `triangulate` directly. Triangles of a copy
-  keep their definition face index, and a parallel `triangleInstances` array lets selection/hover
-  cues target an individual placement (`RenderMesh::triangleInstances`; 0 is base geometry) rather
-  than lighting every copy. Editing the definition (including component edit mode) therefore
-  updates every copy without any synchronisation code. A linked placement is picked as one object:
-  `Selection::instances` holds stable placement ids (the selection and delete paths treat them
-  separately from faces), the viewport/screen pick compares the placement's transformed faces
-  with the base face depth, and Move/Rotate/Scale transform only the selected placements through
+  (viewport, thumbnail, STL/OBJ export) call instead of `triangulate` directly. `renderDocument`
+  pre-indexes each definition's triangles and deduplicated drawn edges once per call, so a large
+  placement count walks only its own geometry per copy, and reserves the output buffers up front.
+  Triangles of a copy keep their definition face index, and a parallel `triangleInstances` array
+  lets selection/hover cues target an individual placement (`RenderMesh::triangleInstances`; 0 is
+  base geometry) rather than lighting every copy. Editing the definition (including component
+  edit mode) therefore updates every copy without any synchronisation code. A linked placement is
+  picked as one object: `Selection::instances` holds stable placement ids (the selection and delete
+  paths treat them separately from faces), the viewport/screen pick compares the placement's
+  transformed faces with the base face depth, and Move/Rotate/Scale transform only the selected
+  placements through
   `Document::beginMove`/`transformComponentInstances` (one undo step each). Placements duplicate
   through `Document::copyComponentInstances` (the Move tool's Alt-copy gesture) and through the
   internal clipboard alongside faces (`copySelectionToClipboard`/`pasteClipboard` copy the
@@ -489,11 +493,14 @@ Identity and grouping:
   picks, a face edit beside the copies, and one placement move/delete plus undo. Still to grow:
   nested SketchUp definitions. Top-level repeated SketchUp definitions import as linked placements
   and `.skp` export writes them back as SketchUp definitions/instances.
-- Undo as command deltas is **not** what was built: `Document` keeps whole-model snapshots,
-  recorded after each successful mutation, bounded by step count (100) and by heap bytes (256 MB).
-  Deltas would need an inverse per operation (including splits and merges); snapshots need none,
-  and sketch-scale models are small. `record` keeps a running byte total instead of re-measuring
-  the whole history after every edit.
+- Undo is a **per-command delta**, not a whole-model snapshot. Each mutation runs inside a
+  `ScopedEdit` that declares an `EditMask` of the fields it touches; the entry records a
+  `Mesh::Delta` (new, removed and modified vertices, half-edges and faces, plus face colour,
+  finish and smooth-edge changes, toggled in place on undo/redo) and a snapshot of only the
+  non-mesh fields the mask names (loose edges, guides, dimensions, texts, points, groups,
+  components and their instances, selection, face grain). The history keeps at most `kMaxUndo`
+  steps (100) and is trimmed oldest-first to keep the total under `kMaxUndoBytes` (256 MB), always
+  keeping the latest step; `commitEdit` sums `entryBytes` after each command to enforce the cap.
 
 ## 11. Verification strategy
 
@@ -503,7 +510,9 @@ Identity and grouping:
   connection: Qt's offscreen plugin creates the context through GLX on a desktop build, so CI runs
   the suite under `xvfb-run`.
 - **Kernel unit tests** (M2): every topology operation gets a test; `split` then `heal` must be an
-  identity on a closed box. Randomized/property-style tests once the kernel exists.
+  identity on a closed box. `tests/fuzz_test.cpp` drives deterministic seeded sequences of draw,
+  split, push/pull, erase, heal and undo/redo through `Document`, validating both the half-edge
+  mesh and `renderDocument` at every step.
 - **Manual**: the app needs a display server; visual polish (feel of orbit/zoom, inference
   responsiveness) is judged by hand.
 

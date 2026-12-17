@@ -2,6 +2,51 @@
 
 Living handoff file. **Update this at the end of every work session.**
 
+## Session 354 — audit follow-up: build hygiene, render indexing, seeded fuzz
+
+**Asked.** Work through the appropriate improvements from the external audit (stale docs, CMake
+repeated compilation and Release test coverage, `renderDocument` scaling and normal guard, seeded
+property tests, Camera layer inversion).
+
+**What changed.**
+
+- **Docs.** `PROJECT_GUIDE.md` §10 no longer says “(M3 state)” or that undo keeps whole-model
+  snapshots; it describes the current `Mesh::Delta` + `EditMask` per-field undo. The code layout
+  moves `Camera` to `model/` and lists `fuzz_test`. §11 notes the seeded randomized coverage.
+  `AGENTS.md` now lists twelve checks including `fuzz_test`.
+- **CMake (`CMakeLists.txt`).** The kernel and model are built once as `wb_kernel` and `wb_model`
+  static libraries and linked into the app and every test, instead of each target compiling the
+  same sources again. `wb_model` links `OpenSkp` privately; `io_test` links it directly because it
+  includes the OpenSKP create headers. glm is attached publicly to `wb_kernel`.
+- **Camera layer.** Moved `src/render/Camera.{h,cpp}` to `src/model/camera.{h,cpp}` and updated
+  includes so `infer.h` and `tools` no longer depend on `render/`.
+- **Release CI (`.github/workflows/ci.yml`).** New `linux-release` job builds and runs the whole
+  suite with `-DCMAKE_BUILD_TYPE=Release` (the package jobs build Release but never test it).
+- **`renderDocument` (`src/model/document_render.cpp`).** Pre-indexes each definition's triangles
+  and deduplicated non-smooth drawn edges once per call, reserves output buffers from the expected
+  copy count, and reads source triangles from the output buffer instead of copying the whole base
+  `RenderMesh`. Normalization is guarded against zero-length cross products. `perf_test`'s 400-
+  placement render measured ~5.2 ms (previously ~9 ms in this environment).
+- **Seeded fuzz test (`tests/fuzz_test.cpp`, ctest `fuzz_test`).** Twelve deterministic seeds ×
+  80 steps of draw (rectangle/triangle/solid), line split/heal, push/pull, erase face/edge and
+  undo/redo, validating `Mesh::validate`, finite vertices/bounds, and `renderDocument` buffer
+  consistency at every step; then undo and redo the whole history and compare topology entry by
+  entry. The test immediately found a real rollback bug: `ScopedEdit`'s destructor only ended the
+  delta journal (`cancelEdit`), so a mutator failing after partial mutation (e.g.
+  `addFaceAndExtrude` adding the face and finding no shape centre) left unrecorded geometry and
+  corrupt undo. `ScopedEdit` now aborts uncommitted edits through `abortEdit`, and `endMove`'s
+  unchanged path uses `abortEdit`; `cancelEdit` is removed.
+- **Tests (`tests/tools_test.cpp`).** Added `linkedPlacementsCopyAppearance` (colour, finish,
+  finish sample points/params and rotated grain axis on a linked placement), plus checks that a
+  zero-determinant placement transform is refused and a small valid scale renders finite normals.
+- **Verification of the audit claims.** Item-12 scale/eraser/copy/rename/explode and the ASan/UBSan
+  CI job were already present; audit notes about them were stale. Unused OpenSKP exporters were not
+  removed in this session (vendored dependency check still to do if desired).
+
+**Verified.** Debug `cmake --build build` clean; full `ctest --output-on-failure` passes **12/12**
+(including new `fuzz_test`); Release configure/build and full `ctest` in a scratch build dir pass
+**12/12**; ASan/UBSan build of `fuzz_test` passes; `git diff --check` clean.
+
 ## Session 353 — duplicate linked placements
 
 **Asked.** Continue roadmap item 12: let linked placements be copied.

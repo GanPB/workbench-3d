@@ -5,7 +5,7 @@
 #include <QString>
 #include <QVector>
 
-#include "render/Camera.h"
+#include "model/camera.h"
 #include "ui/AppStyle.h"
 
 class QCheckBox;

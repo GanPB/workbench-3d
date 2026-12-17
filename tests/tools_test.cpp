@@ -19,7 +19,7 @@
 #include "kernel/triangulate.h"
 #include "model/document.h"
 #include "model/document_render.h"
-#include "render/Camera.h"
+#include "model/camera.h"
 #include "tools/tools.h"
 #include "units/units.h"
 
@@ -3906,6 +3906,29 @@ void componentInstancesShareTheDefinition()
     check(document.undo() && document.componentInstances().front().transform != rotated,
           "undo restores the previous placement transform");
 
+    // A zero-scale placement is not invertible, so the document refuses it; the
+    // renderer's zero-normal guard is defensive. A small but valid scale still
+    // renders finite normals.
+    wb::InstanceTransform collapsed;
+    collapsed.matrix = {0.0, 0.0, 0.0, 0.0,
+                        0.0, 0.0, 0.0, 0.0,
+                        0.0, 0.0, 0.0, 0.0};
+    check(!document.setComponentInstanceTransform(copy, collapsed),
+          "a zero-scale placement transform is refused");
+    wb::InstanceTransform small;
+    small.matrix = {0.01, 0.0, 0.0, 0.0,
+                    0.0, 0.01, 0.0, 0.0,
+                    0.0, 0.0, 0.01, 0.0};
+    check(document.setComponentInstanceTransform(copy, small),
+          "a small but valid placement transform is accepted");
+    const wb::RenderMesh smallRender = wb::renderDocument(document);
+    bool finiteNormals = true;
+    for (float value : smallRender.triangleNormals) {
+        if (!std::isfinite(value)) finiteNormals = false;
+    }
+    check(finiteNormals, "a small placement still renders finite normals");
+    check(document.undo(), "undo restores the placement after the small scale");
+
     check(document.removeComponentInstance(copy), "a single placement can be removed");
     check(document.componentInstanceCount(component) == 1,
           "removing a copy leaves the definition and other placements");
@@ -4102,6 +4125,77 @@ void linkedPlacementHandlesAndEraser()
     check(document.undo() && document.componentInstances().size() == 2,
           "undo restores both placements in one step");
     checkValid(document, "after a drag across linked placements");
+}
+
+/// Linked copies carry the definition's colour, finish and grain, with the
+/// grain axis rotated by the placement transform.
+void linkedPlacementsCopyAppearance()
+{
+    wb::Document document;
+    document.addFace({wb::Vec3(0.0, 0.0, 0.0), wb::Vec3(2.0, 0.0, 0.0),
+                      wb::Vec3(2.0, 1.0, 0.0), wb::Vec3(0.0, 1.0, 0.0)});
+    check(document.setFaceColors({0}, wb::Vec3(0.2, 0.4, 0.6)),
+          "the definition face gets a colour");
+    check(document.setFaceFinishes({0}, wb::FaceFinish::Oak),
+          "the definition face gets a finish");
+    check(document.setFaceGrain(0, wb::Vec3(1.0, 0.0, 0.0)),
+          "the definition face gets a grain axis");
+    const int component = document.createComponent({0}, "Panel");
+
+    wb::InstanceTransform rotated;
+    rotated.matrix = {0.0, -1.0, 0.0, 5.0,
+                      1.0, 0.0, 0.0, 0.0,
+                      0.0, 0.0, 1.0, 0.0};
+    const int copy = document.addComponentInstance(component, rotated);
+    check(component > 0 && copy > 0, "the component and its rotated placement exist");
+
+    const wb::RenderMesh render = wb::renderDocument(document);
+    const std::size_t triangles = static_cast<std::size_t>(render.triangleCount());
+    check(triangles == 4, "the base and its placement each render two triangles");
+    check(render.triangleColors.size() == triangles * 12,
+          "every rendered triangle carries its colours");
+    check(render.triangleFinishes.size() == triangles * 3,
+          "every rendered triangle carries its finish");
+    check(render.triangleFinishPoints.size() == triangles * 9,
+          "every rendered triangle carries its finish sample points");
+    check(render.triangleFinishParams.size() == triangles * 12,
+          "every rendered triangle carries its grain axis");
+
+    bool coloursMatch = true;
+    bool finishesMatch = true;
+    bool baseGrain = true;
+    bool copyGrain = true;
+    for (std::size_t triangle = 0; triangle < triangles; ++triangle) {
+        const std::size_t vertexStart = triangle * 3;
+        for (int corner = 0; corner < 3; ++corner) {
+            const std::size_t c = (vertexStart + static_cast<std::size_t>(corner)) * 4;
+            if (std::abs(render.triangleColors[c + 0] - 0.2f) > 1e-5f ||
+                std::abs(render.triangleColors[c + 1] - 0.4f) > 1e-5f ||
+                std::abs(render.triangleColors[c + 2] - 0.6f) > 1e-5f)
+                coloursMatch = false;
+            if (render.triangleFinishes[vertexStart + static_cast<std::size_t>(corner)] !=
+                static_cast<float>(static_cast<int>(wb::FaceFinish::Oak)))
+                finishesMatch = false;
+        }
+        const std::size_t p = vertexStart * 4;
+        const float ax = render.triangleFinishParams[p + 0];
+        const float ay = render.triangleFinishParams[p + 1];
+        const float az = render.triangleFinishParams[p + 2];
+        const int instance = render.triangleInstances[triangle];
+        if (instance == 0) {
+            if (std::abs(ax - 1.0f) > 1e-5f || std::abs(ay) > 1e-5f || std::abs(az) > 1e-5f)
+                baseGrain = false;
+        } else if (instance == copy) {
+            if (std::abs(ax) > 1e-5f || std::abs(ay - 1.0f) > 1e-5f || std::abs(az) > 1e-5f)
+                copyGrain = false;
+        } else {
+            baseGrain = copyGrain = false;
+        }
+    }
+    check(coloursMatch, "linked copies keep the definition colour");
+    check(finishesMatch, "linked copies keep the definition finish");
+    check(baseGrain, "the base keeps the definition grain axis");
+    check(copyGrain, "the placement rotates the definition grain axis");
 }
 
 /// A placement can be renamed on its own (the definition keeps its name) and
@@ -10149,6 +10243,7 @@ int main()
     pointsOnAnEdgeCanBeDeleted();
     editingAComponentCapturesNewFaces();
     componentInstancesShareTheDefinition();
+    linkedPlacementsCopyAppearance();
     linkedPlacementsPickAndTransform();
     linkedPlacementHandlesAndEraser();
     placementsCanBeRenamedAndExploded();

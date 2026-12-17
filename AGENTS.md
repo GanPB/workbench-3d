@@ -26,19 +26,21 @@ cmake --build build
 cd build && ctest --output-on-failure   # headless render check
 ```
 
-`ctest` runs eleven checks: `render_smoke` (real GL context on an offscreen surface, draws the grid
+`ctest` runs twelve checks: `render_smoke` (real GL context on an offscreen surface, draws the grid
 and axes into an FBO and samples the projected pixels), `camera_test`, `kernel_test`, `tools_test`,
 `io_test`, `language_test`, `units_test`, `perf_test` (loose ceilings on the cost of adding a face
 and picking one, and on a 1,020-face model's edit, pick, push/pull and undo, printed so a trend
-shows), `ui_test` (builds the main window and opens a document; needs no display, but it is the only
-check that runs the shell's own wiring), `screenshot_check` (renders the start window, the main
-window and a preferences page offscreen into `build/screenshots`, and compares them with a golden
-when one is committed under `tests/screenshots`) and `screenshot_check_2x` (the same render at a
-device pixel ratio of 2, writing `*@2x.png`). Everything works with no display server except
-`render_smoke`: Qt's offscreen plugin creates its GL context through GLX on a desktop build, so it
-needs an X connection, which CI supplies with `xvfb-run -a`. Extend `render_smoke` whenever you
-add rendering. `language_test` holds the interface's Spanish table to the
-things it must keep: a missing entry falls back to English, counts inflect, and placeholders survive.
+shows), `fuzz_test` (seeded randomized draw/push/pull/erase/heal/undo sequences validating the mesh
+and render output at every step), `ui_test` (builds the main window and opens a document; needs no
+display, but it is the only check that runs the shell's own wiring), `screenshot_check` (renders the
+start window, the main window and a preferences page offscreen into `build/screenshots`, and
+compares them with a golden when one is committed under `tests/screenshots`) and
+`screenshot_check_2x` (the same render at a device pixel ratio of 2, writing `*@2x.png`). Everything
+works with no display server except `render_smoke`: Qt's offscreen plugin creates its GL context
+through GLX on a desktop build, so it needs an X connection, which CI supplies with `xvfb-run -a`.
+Extend `render_smoke` whenever you add rendering. `language_test` holds the interface's Spanish
+table to the things it must keep: a missing entry falls back to English, counts inflect, and
+placeholders survive.
 
 ## Rules that keep this project coherent
 

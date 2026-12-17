@@ -2089,7 +2089,7 @@ bool Document::endMove()
     if (changed)
         commitEdit(moveEntry_);
     else
-        cancelEdit(moveEntry_);
+        abortEdit(moveEntry_);
 
     moveInProgress_ = false;
     moveVertices_.clear();
@@ -4009,11 +4009,6 @@ void Document::abortEdit(UndoEntry& entry)
     // Put the state back without touching the revision: the edit is abandoned,
     // so nothing changed as far as the document is concerned.
     applyUndoEntry(entry, false);
-}
-
-void Document::cancelEdit(UndoEntry& entry)
-{
-    if (entry.hasMeshDelta) mesh_.endDelta();
 }
 
 void Document::applyUndoEntry(UndoEntry& entry, bool touchRevision)
