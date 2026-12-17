@@ -66,8 +66,10 @@ void appendTransformedTriangle(RenderMesh& out, int triangle,
 
     if (!out.triangleFinishPoints.empty() &&
         out.triangleFinishPoints.size() >= positionStart + 9) {
-        for (std::size_t i = 0; i < 9; ++i)
-            out.triangleFinishPoints.push_back(out.triangleFinishPoints[positionStart + i]);
+        for (std::size_t i = 0; i < 9; ++i) {
+            const float value = out.triangleFinishPoints[positionStart + i];
+            out.triangleFinishPoints.push_back(value);
+        }
     }
 
     if (!out.triangleFinishParams.empty() &&
@@ -79,10 +81,11 @@ void appendTransformedTriangle(RenderMesh& out, int triangle,
                 Vec3(out.triangleFinishParams[p], out.triangleFinishParams[p + 1],
                      out.triangleFinishParams[p + 2]));
             if (glm::length(axis) > 1e-12) axis = glm::normalize(axis);
+            const float param = out.triangleFinishParams[p + 3];
             out.triangleFinishParams.push_back(static_cast<float>(axis.x));
             out.triangleFinishParams.push_back(static_cast<float>(axis.y));
             out.triangleFinishParams.push_back(static_cast<float>(axis.z));
-            out.triangleFinishParams.push_back(out.triangleFinishParams[p + 3]);
+            out.triangleFinishParams.push_back(param);
         }
     }
 

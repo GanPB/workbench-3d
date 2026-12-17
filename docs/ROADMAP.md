@@ -78,7 +78,10 @@ transformed placements, rendered/exported everywhere and saved in `.wb` v16; rep
 SketchUp definitions now import as linked placements and `.skp` export writes them back. The
 placements are first-class in the viewport tools and covered by the bounded performance check;
 nested definitions and face-less assemblies landed in session 355 with `.wb` v18 and nested
-SketchUp import/export. What remains is real SketchUp smoke tests.
+SketchUp import/export. The fixture sweep against OpenSKP's 131 files was re-run against the
+nested importer (session 356): 130 exact expanded face-count matches, 0 load failures, 0 invalid
+meshes (only the known 2-face loss in `coedge_orientation_regression.skp`). What remains is real
+SketchUp smoke tests.
 
 **Decision (December 2026): adopted.** Workbench 3D will support reusable component instancing.
 The first bounded step is **linked copies of groups**: one shared face set with multiple

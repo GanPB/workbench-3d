@@ -369,8 +369,10 @@ struct Importer {
             const auto seen = componentsByDefinition.find(*instance.ref_idx);
             if (seen == componentsByDefinition.end()) {
                 const Transform childBase = compose(base, local);
-                std::string childName = childIt->second.name;
-                if (childName.empty()) childName = instance.name;
+                // Keep the definition name independent of the placement name:
+                // an unnamed definition lets createComponent assign its default
+                // label instead of taking the first instance's name too.
+                const std::string childName = childIt->second.name;
                 if (!importComponentDefinition(*instance.ref_idx, childBase, childName))
                     continue;
                 // The child's base geometry was baked at this occurrence, so

@@ -2,6 +2,40 @@
 
 Living handoff file. **Update this at the end of every work session.**
 
+## Session 356 — fixture sweep revalidated against nested import; full local suite
+
+**Asked.** Continue the remaining roadmap item 12 work that can be done without SketchUp on this
+machine; item 10 (Windows signing) stays deferred; check whether the housekeeping checks can run
+locally.
+
+**What changed.**
+
+- **OpenSKP fixture sweep re-run.** A local probe in `build/` (not committed) imported all 131
+  fixtures from `build/openskp-src/packages/cpp/tests/fixtures` through `wb::loadSkpFile` and
+  compared OpenSKP's flattened face count with the expanded rendered count (mesh face count plus
+  every occurrence visited by `forEachRenderedComponentOccurrence`), validating each mesh.
+  Result: **131 files, 130 exact matches, 0 load failures, 0 invalid meshes**; the only mismatch is
+  the known 2-face skip in `coedge_orientation_regression.skp` (expected 127,444, mesh 58,787,
+  expanded 127,442). `vff_doubling_chain.skp` remains excluded and refused by the face ceiling.
+- **Review fixes (`src/model/document_render.cpp`, `src/io/import_skp.cpp`).**
+  `appendTransformedTriangle` now reads the finish-point and finish-parameter source elements
+  into locals before pushing, so it no longer passes a reference into the same vector being
+  appended to (no reliance on reserve preventing reallocation). Nested SketchUp imports no longer
+  fall back to the instance name for an unnamed child definition: the definition keeps its own
+  name (or gets Workbench's default label) while the placement keeps the SketchUp instance name.
+- **Docs.** `PROJECT_GUIDE.md` §7.10 validation paragraph now records the expanded-count method
+  and the session-356 result; `ROADMAP.md` item 12 records the sweep result and keeps real
+  SketchUp smoke tests as the remaining work.
+
+**Verified.** Debug `cmake --build build -j 8` clean; full `ctest --output-on-failure` on this
+machine passes **12/12**, including `render_smoke`, `screenshot_check` and `screenshot_check_2x`
+(`DISPLAY=:1`, Liberation Sans installed; `xvfb-run` is not installed here but Xwayland is
+available). `git diff --check` clean.
+
+**Left for item 12.** Only real SketchUp smoke tests remain (import real `.skp` samples and open
+`.skp` exports in SketchUp 2017–2026 on Linux/Windows); no SketchUp installation is available on
+this machine, so that remains a manual/platform task. Item 10 stays deferred.
+
 ## Session 355 — nested component definitions and empty assemblies
 
 **Asked.** Continue roadmap item 12: implement nested component definitions (the remaining flat

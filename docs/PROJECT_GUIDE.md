@@ -354,15 +354,15 @@ update is its own reviewable change (update both licence files, rerun `io_test` 
 
 **Validation.** The importer is swept against OpenSKP's own 131-file C++ fixture set in
 `build/openskp-src/packages/cpp/tests/fixtures` by a local probe (not shipped): it checks load
-success, `Mesh::validate`, and that imported face count matches OpenSKP's parsed geometry. The
-sweep covers classic v3–2020 and modern VFF 2021+ files, nested components and real sample
+success, `Mesh::validate`, and that the expanded rendered face count (mesh face count plus every
+occurrence visited by `forEachRenderedComponentOccurrence`) matches OpenSKP's flattened geometry.
+The sweep covers classic v3–2020 and modern VFF 2021+ files, nested components and real sample
 models; 130/131 match exactly and all validate. The one mismatch is two faces skipped out of
 127,444 in `coedge_orientation_regression.skp`; the fixture `vff_doubling_chain.skp` expands to
-4,194,304 faces and is refused cleanly by the one-million-face ceiling rather than hanging. That
-sweep predates linked placements and preserved nested definitions: a nested model now imports one
-mesh face set per definition plus placements, so a future sweep should compare the expanded
-`renderDocument` face count (or mesh faces + placements) against OpenSKP's flattened count rather
-than raw mesh faces. Importer construction writes vertices, faces and colours straight into the
+4,194,304 faces and is refused cleanly by the one-million-face ceiling rather than hanging. The
+latest sweep (session 356) ran after nested definitions and face-less assemblies landed, so
+nested models now import one mesh face set per definition plus placements and the expanded count
+accounts for that. Importer construction writes vertices, faces and colours straight into the
 temporary mesh (history is suspended) so models in the 40k-face range import in under a second;
 never go back to per-face `Document::setFaceColors`/`addFaceFromVertices` calls there, whose
 reverse-id lookups are linear scans.
