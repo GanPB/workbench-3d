@@ -28,7 +28,7 @@ push a face and the side walls follow; erase an edge and two coplanar faces heal
 
 | Group | Tools |
 |---|---|
-| Navigation | orbit, pan, zoom-to-cursor, perspective ⇄ parallel |
+| Navigation | orbit, pan, zoom-to-cursor, perspective ⇄ parallel, display styles (sketchy edges, sun and shadows) |
 | Draw | Line, Rectangle, Circle, Polygon, Arc |
 | Modify | Push/Pull (extrude a planar face), Joint (preset rabbet, groove, dado, half lap, dovetail), Erase, Move/Copy, Array, Rotate, Scale, Offset, Fillet |
 | Annotate | Tape Measure (distance, guide line, and a saved dimension), Protractor (angle between two edges), Text (screen-facing leader) |
@@ -37,8 +37,8 @@ push a face and the side walls follow; erase an edge and two coplanar faces heal
 
 ### Deliberately out of scope for now
 
-Styles (sketchy edges), scene visibility/layer state, sun/shadows, copy editing through a
-placement, follow-me, plugins, 3D extruded text, web/cloud, collaboration.
+Scene visibility/layer state, copy editing through a placement, follow-me, plugins, 3D extruded
+text, web/cloud, collaboration.
 
 Most of these are not hard to *add* later if the architecture is right; the point is not to pay
 for them now.
@@ -426,6 +426,16 @@ rotation for polar arrays; the count is bounded at 1000 to catch typos. While `*
 active tool draws ghost outlines of the copies the array would add; clearing or changing the text
 removes them. The tool keeps the copy delta or rotation only until the next gesture or selection
 change.
+
+### 7.14 Sketchy edges and sun shadows are display styles
+
+Two display-only toggles live in Settings. **Sketchy Edges** splits every drawn edge at a
+deterministic kinked midpoint in `MeshRenderer::setMesh`, scaled with the edge length, so lines
+read as hand-drawn; geometry, picking and the saved file are unaffected. **Sun and Shadows**
+renders a depth map from a fixed directional sun (`MeshRenderer::draw`) in reference-relative
+space and samples it in the solid fragment shader, darkening shaded faces; it is a display mode,
+not stored in the document. Both are remembered in QSettings (`display/sketchyEdges`,
+`display/sunShadows`) and default to off.
 
 ### 7.13 Scenes save the camera, not the document
 

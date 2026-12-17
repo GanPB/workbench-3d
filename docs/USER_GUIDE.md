@@ -75,6 +75,11 @@ behind it for the pointer as well: clicking a cube's front selects the face, nev
 corner of the back that happens to project under the cursor. Turning X-ray on lets the pointer reach
 what is drawn through the surfaces, so the far edges and corners become selectable and erasable.
 
+**Settings -> Sketchy Edges** draws every edge as two slightly hand-wobbled strokes instead of
+a straight line; **Settings -> Sun and Shadows** shades the model from a directional sun and casts
+its shadows across faces. Both are display styles only — they never change geometry, picking or
+the saved document — and both are remembered for the next session.
+
 **Preferences -> Camera -> Direction** can invert orbit, pan and zoom independently. Each switch
 only reverses the sense of its gesture; the speed set above it is unchanged. All three are off by
 default, so the view behaves as it always has.

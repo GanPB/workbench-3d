@@ -1054,6 +1054,27 @@ void MainWindow::createMenus()
         showStatusMessage(on ? tr("Cursor dot on") : tr("Cursor dot off"), 2000);
     });
 
+    sketchyEdgesAct_ = new QAction(tr("Sketchy &Edges"), this);
+    sketchyEdgesAct_->setCheckable(true);
+    sketchyEdgesAct_->setChecked(false);
+    sketchyEdgesAct_->setStatusTip(
+        tr("Draw edges as slightly hand-wobbled strokes instead of straight lines."));
+    connect(sketchyEdgesAct_, &QAction::toggled, this, [this](bool on) {
+        viewport_->setSketchyEdges(on);
+        showStatusMessage(on ? tr("Sketchy edges on") : tr("Sketchy edges off"), 2000);
+    });
+    settingsMenu->addAction(sketchyEdgesAct_);
+
+    sunShadowsAct_ = new QAction(tr("Sun and &Shadows"), this);
+    sunShadowsAct_->setCheckable(true);
+    sunShadowsAct_->setChecked(false);
+    sunShadowsAct_->setStatusTip(tr("Cast shadows from a directional sun across the model."));
+    connect(sunShadowsAct_, &QAction::toggled, this, [this](bool on) {
+        viewport_->setSunShadows(on);
+        showStatusMessage(on ? tr("Sun and shadows on") : tr("Sun and shadows off"), 2000);
+    });
+    settingsMenu->addAction(sunShadowsAct_);
+
     preferencesAct_ = settingsMenu->addAction(tr("&Preferences..."));
     preferencesAct_->setShortcut(QKeySequence::Preferences);
     preferencesAct_->setStatusTip(
@@ -1164,6 +1185,10 @@ void MainWindow::loadPreferences()
         settings.value(QStringLiteral("display/referenceLines"), false).toBool());
     cursorDotAct_->setChecked(
         settings.value(QStringLiteral("display/cursorDot"), false).toBool());
+    sketchyEdgesAct_->setChecked(
+        settings.value(QStringLiteral("display/sketchyEdges"), false).toBool());
+    sunShadowsAct_->setChecked(
+        settings.value(QStringLiteral("display/sunShadows"), false).toBool());
     viewport_->setPointerDevice(pointerDeviceFromKey(
         settings.value(QStringLiteral("input/pointerDevice"), QStringLiteral("mouse"))
             .toString()));
@@ -1244,6 +1269,8 @@ void MainWindow::savePreferences() const
     settings.setValue(QStringLiteral("display/xray"), xrayAct_->isChecked());
     settings.setValue(QStringLiteral("display/referenceLines"), referenceLinesAct_->isChecked());
     settings.setValue(QStringLiteral("display/cursorDot"), cursorDotAct_->isChecked());
+    settings.setValue(QStringLiteral("display/sketchyEdges"), sketchyEdgesAct_->isChecked());
+    settings.setValue(QStringLiteral("display/sunShadows"), sunShadowsAct_->isChecked());
     settings.setValue(QStringLiteral("display/mutedSelection"), viewport_->mutedSelection());
     settings.setValue(QStringLiteral("input/pointerDevice"),
                       pointerDeviceKey(viewport_->pointerDevice()));

@@ -2,6 +2,34 @@
 
 Living handoff file. **Update this at the end of every work session.**
 
+## Session 361 — sketchy edges and sun/shadows display styles
+
+**Asked.** Work through the candidate list (scene visibility, quality wins, copy editing through a
+placement, styles / 3D text / follow-me / sun-shadows); after clarifying, point 4 was narrowed to
+**Sketchy Edges** and **Sun and Shadows**. Point 2's sub-items were left unselected.
+
+**What changed.**
+
+- **Sketchy edges (`src/render/MeshRenderer.{h,cpp}`, `Viewport.h`).** `setSketchyEdges` splits
+each drawn edge at a deterministic kinked midpoint in `setMesh` (offset scales with edge length,
+capped in world units). Settings -> Sketchy Edges toggles it; persisted as
+`display/sketchyEdges`.
+- **Sun and shadows (`src/render/MeshRenderer.{h,cpp}`, `Viewport.h`).** A directional sun depth
+map (2048² depth texture rendered from a fixed sun direction in reference-relative space) is
+sampled in the solid fragment shader to darken shadowed faces. Toggled from Settings -> Sun and
+Shadows; persisted as `display/sunShadows`; resources are deleted in `destroy`.
+- **UI/tests/translations.** Settings actions plus Spanish entries; `ui_test` checks the two
+actions toggle the viewport styles and back.
+- **Docs.** `PROJECT_GUIDE.md` scope + §7.14; `ROADMAP.md` removes sun/shadows from the Not planned
+list; `USER_GUIDE.md` display-style paragraph.
+
+**Verified.** Debug, Release and ASan/UBSan (`ASAN_OPTIONS=detect_leaks=0`,
+`UBSAN_OPTIONS=halt_on_error=1`) builds clean and pass **12/12** CTest each, including GL
+and screenshot checks on `DISPLAY=:1`; `git diff --check` clean.
+
+**Still open from this session's plan:** point 1 scene visibility, point 3 copy editing through a
+placement (Make Unique), the array edge/vertex gap, and point 2's sub-items.
+
 ## Session 360 — Scenes: named camera views
 
 **Asked.** Work on scenes (from the out-of-scope list, after arrays landed).

@@ -1,6 +1,11 @@
 #include "MeshRenderer.h"
 
 #include <algorithm>
+#include <cmath>
+
+#include <glm/gtc/matrix_transform.hpp>
+
+#include <algorithm>
 #include <vector>
 
 #include <QDebug>
@@ -57,6 +62,9 @@ in float vFinish;
 flat in vec4 vFinishParams;
 in vec3 vPos;
 out vec4 FragColor;
+uniform mat4 uLightViewProj;
+uniform sampler2D uShadowMap;
+uniform float uSunShadows;
 
 // Section plane: fragments on the plane's positive side are dropped. uClipOn
 // turns it off without changing the plane, so the common case costs one branch.
@@ -508,6 +516,21 @@ void main()
         base = vColor.rgb;
     vec3 color = base * shade;
 
+    // Sun and shadows: the depth map is rendered from the sun's point of view
+    // in reference-relative space, the same space vPos lives in. A sample
+    // closer to the sun than this fragment means something stands between it
+    // and the light, so the face falls into soft shade.
+    if (uSunShadows > 0.5) {
+        vec4 shadowPos = uLightViewProj * vec4(vPos, 1.0);
+        vec3 proj = shadowPos.xyz / shadowPos.w * 0.5 + 0.5;
+        if (proj.x > 0.001 && proj.x < 0.999 && proj.y > 0.001 && proj.y < 0.999 &&
+            proj.z > 0.0 && proj.z < 1.0) {
+            float closest = texture(uShadowMap, proj.xy).r;
+            float lit = proj.z - 0.003 > closest ? 0.58 : 1.0;
+            color *= lit;
+        }
+    }
+
     // Both cues are the same stipple; the colour says which one. A flat fill
     // for the selection would hide the face's own figure and swallow the
     // finishes under it, so the selection is held by the pattern instead,
@@ -529,6 +552,23 @@ void main()
     }
 
     FragColor = vec4(color, uAlpha);
+}
+)";
+
+const char* kShadowVertexShader = R"(#version 330 core
+layout(location = 0) in vec3 aPos;
+uniform mat4 uLightViewProj;
+void main()
+{
+    gl_Position = uLightViewProj * vec4(aPos, 1.0);
+}
+)";
+
+const char* kShadowFragmentShader = R"(#version 330 core
+out vec4 FragColor;
+void main()
+{
+    FragColor = vec4(1.0);
 }
 )";
 
@@ -634,6 +674,8 @@ bool MeshRenderer::initialize(QOpenGLFunctions_3_3_Core* gl)
         return false;
     if (!buildProgram(depthProgram_, kDepthVertexShader, kDepthFragmentShader, "Mesh depth"))
         return false;
+    if (!buildProgram(shadowProgram_, kShadowVertexShader, kShadowFragmentShader, "Mesh shadow"))
+        return false;
 
     gl->glGenVertexArrays(1, &solidVao_);
     gl->glGenBuffers(1, &solidVbo_);
@@ -709,6 +751,14 @@ void MeshRenderer::setMesh(QOpenGLFunctions_3_3_Core* gl, const wb::RenderMesh& 
                            const glm::dvec3& reference)
 {
     reference_ = reference;
+    double maxRadiusSquared = 1.0;
+    for (std::size_t i = 0; i + 2 < mesh.trianglePositions.size(); i += 3) {
+        const double x = mesh.trianglePositions[i] - reference.x;
+        const double y = mesh.trianglePositions[i + 1] - reference.y;
+        const double z = mesh.trianglePositions[i + 2] - reference.z;
+        maxRadiusSquared = std::max(maxRadiusSquared, x * x + y * y + z * z);
+    }
+    sceneRadius_ = std::sqrt(maxRadiusSquared);
     faceIds_ = mesh.triangleFaces;
     instanceIds_ = mesh.triangleInstances;
 
@@ -761,13 +811,45 @@ void MeshRenderer::setMesh(QOpenGLFunctions_3_3_Core* gl, const wb::RenderMesh& 
                      static_cast<GLsizeiptr>(interleaved.size() * sizeof(float)),
                      interleaved.empty() ? nullptr : interleaved.data(), GL_DYNAMIC_DRAW);
 
-    // Edges are packed around the same reference as the faces.
+    // Edges are packed around the same reference as the faces. The sketchy
+    // style splits each edge at a gently kinked midpoint, so a line reads as
+    // hand-drawn without touching the model itself.
     std::vector<float> edges;
-    edges.reserve(mesh.linePositions.size());
-    for (std::size_t i = 0; i + 2 < mesh.linePositions.size(); i += 3) {
-        edges.push_back(static_cast<float>(mesh.linePositions[i + 0] - reference.x));
-        edges.push_back(static_cast<float>(mesh.linePositions[i + 1] - reference.y));
-        edges.push_back(static_cast<float>(mesh.linePositions[i + 2] - reference.z));
+    edges.reserve(sketchyEdges_ ? mesh.linePositions.size() * 2 : mesh.linePositions.size());
+    const auto push = [&edges](const glm::dvec3& p) {
+        edges.push_back(static_cast<float>(p.x));
+        edges.push_back(static_cast<float>(p.y));
+        edges.push_back(static_cast<float>(p.z));
+    };
+    for (std::size_t i = 0; i + 5 < mesh.linePositions.size(); i += 6) {
+        const glm::dvec3 a(mesh.linePositions[i + 0] - reference.x,
+                           mesh.linePositions[i + 1] - reference.y,
+                           mesh.linePositions[i + 2] - reference.z);
+        const glm::dvec3 b(mesh.linePositions[i + 3] - reference.x,
+                           mesh.linePositions[i + 4] - reference.y,
+                           mesh.linePositions[i + 5] - reference.z);
+        if (!sketchyEdges_) {
+            push(a);
+            push(b);
+            continue;
+        }
+        const glm::dvec3 along = b - a;
+        const double length = glm::length(along);
+        glm::dvec3 side = glm::cross(along, glm::dvec3(0.0, 0.0, 1.0));
+        if (glm::length(side) < 1e-9)
+            side = glm::cross(along, glm::dvec3(1.0, 0.0, 0.0));
+        if (glm::length(side) > 1e-12) side = glm::normalize(side);
+        const double seed =
+            std::sin(a.x * 12.9898 + a.y * 78.233 + a.z * 37.719 + b.x * 4.1414 +
+                     b.y * 9.2718 + b.z * 2.7182) *
+            43758.5453;
+        const double wobble = (seed - std::floor(seed)) * 2.0 - 1.0;
+        const glm::dvec3 middle =
+            (a + b) * 0.5 + side * (wobble * std::min(length * 0.025, 0.02));
+        push(a);
+        push(middle);
+        push(middle);
+        push(b);
     }
     edgeVertexCount_ = static_cast<int>(edges.size() / 3);
     gl->glBindBuffer(GL_ARRAY_BUFFER, edgeVbo_);
@@ -845,6 +927,65 @@ void MeshRenderer::draw(QOpenGLFunctions_3_3_Core* gl, const glm::mat4& viewProj
 {
     if (solidVertexCount_ == 0 && edgeVertexCount_ == 0) return;
 
+    glm::mat4 lightViewProj(1.0f);
+    if (sunShadows_ && solidVertexCount_ > 0) {
+        const glm::dvec3 sunDirection = glm::normalize(glm::dvec3(0.35, -0.55, 0.76));
+        const double radius = std::max(sceneRadius_, 1.0);
+        const double distance = radius * 3.0;
+        const glm::mat4 lightView =
+            glm::lookAt(sunDirection * distance, glm::dvec3(0.0), glm::dvec3(0.0, 0.0, 1.0));
+        const glm::mat4 lightProjection = glm::ortho(
+            -radius, radius, -radius, radius, std::max(0.01, distance - radius * 2.0),
+            distance + radius * 2.0);
+        lightViewProj = lightProjection * lightView;
+
+        if (shadowFbo_ == 0) {
+            gl->glGenTextures(1, &shadowTexture_);
+            gl->glBindTexture(GL_TEXTURE_2D, shadowTexture_);
+            gl->glTexImage2D(GL_TEXTURE_2D, 0, GL_DEPTH_COMPONENT24, 2048, 2048, 0,
+                             GL_DEPTH_COMPONENT, GL_FLOAT, nullptr);
+            gl->glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+            gl->glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+            gl->glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_BORDER);
+            gl->glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_BORDER);
+            const float border[4] = {1.0f, 1.0f, 1.0f, 1.0f};
+            gl->glTexParameterfv(GL_TEXTURE_2D, GL_TEXTURE_BORDER_COLOR, border);
+            gl->glGenFramebuffers(1, &shadowFbo_);
+            gl->glBindFramebuffer(GL_FRAMEBUFFER, shadowFbo_);
+            gl->glFramebufferTexture2D(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_TEXTURE_2D,
+                                       shadowTexture_, 0);
+            gl->glDrawBuffer(GL_NONE);
+            gl->glReadBuffer(GL_NONE);
+            gl->glBindFramebuffer(GL_FRAMEBUFFER, 0);
+            gl->glBindTexture(GL_TEXTURE_2D, 0);
+        }
+
+        GLint previousFbo = 0;
+        GLint previousViewport[4] = {0, 0, 1, 1};
+        gl->glGetIntegerv(GL_FRAMEBUFFER_BINDING, &previousFbo);
+        gl->glGetIntegerv(GL_VIEWPORT, previousViewport);
+        gl->glBindFramebuffer(GL_FRAMEBUFFER, shadowFbo_);
+        gl->glViewport(0, 0, 2048, 2048);
+        gl->glEnable(GL_DEPTH_TEST);
+        gl->glDepthMask(GL_TRUE);
+        gl->glClear(GL_DEPTH_BUFFER_BIT);
+        gl->glDisable(GL_CULL_FACE);
+        gl->glDisable(GL_BLEND);
+        gl->glEnable(GL_POLYGON_OFFSET_FILL);
+        gl->glPolygonOffset(1.5f, 1.5f);
+        shadowProgram_.bind();
+        gl->glUniformMatrix4fv(shadowProgram_.uniformLocation("uLightViewProj"), 1, GL_FALSE,
+                               glm::value_ptr(lightViewProj));
+        gl->glBindVertexArray(solidVao_);
+        gl->glDrawArrays(GL_TRIANGLES, 0, solidVertexCount_);
+        gl->glBindVertexArray(0);
+        shadowProgram_.release();
+        gl->glDisable(GL_POLYGON_OFFSET_FILL);
+        gl->glBindFramebuffer(GL_FRAMEBUFFER, static_cast<GLuint>(previousFbo));
+        gl->glViewport(previousViewport[0], previousViewport[1], previousViewport[2],
+                       previousViewport[3]);
+    }
+
     // --- Faces -------------------------------------------------------------
     if (solidVertexCount_ > 0) {
         gl->glEnable(GL_DEPTH_TEST);
@@ -907,6 +1048,12 @@ void MeshRenderer::draw(QOpenGLFunctions_3_3_Core* gl, const glm::mat4& viewProj
                                glm::value_ptr(viewProjection));
         solidProgram_.setUniformValue("uBaseColor", QVector3D(0.91f, 0.92f, 0.94f));
         solidProgram_.setUniformValue("uKeyDirection", QVector3D(0.35f, -0.55f, 0.76f));
+        solidProgram_.setUniformValue("uSunShadows", sunShadows_ ? 1.0f : 0.0f);
+        gl->glUniformMatrix4fv(solidProgram_.uniformLocation("uLightViewProj"), 1, GL_FALSE,
+                               glm::value_ptr(lightViewProj));
+        gl->glActiveTexture(GL_TEXTURE0);
+        gl->glBindTexture(GL_TEXTURE_2D, shadowTexture_);
+        solidProgram_.setUniformValue("uShadowMap", 0);
         solidProgram_.setUniformValue("uAlpha", xray_ ? 0.25f : 1.0f);
         solidProgram_.setUniformValue("uDotScale", pixelScale_);
 
@@ -1041,6 +1188,10 @@ void MeshRenderer::destroy(QOpenGLFunctions_3_3_Core* gl)
     if (solidVao_ != 0) gl->glDeleteVertexArrays(1, &solidVao_);
     if (edgeVbo_ != 0) gl->glDeleteBuffers(1, &edgeVbo_);
     if (edgeVao_ != 0) gl->glDeleteVertexArrays(1, &edgeVao_);
+    if (shadowTexture_ != 0) gl->glDeleteTextures(1, &shadowTexture_);
+    if (shadowFbo_ != 0) gl->glDeleteFramebuffers(1, &shadowFbo_);
+    shadowTexture_ = 0;
+    shadowFbo_ = 0;
     if (overlayVbo_ != 0) gl->glDeleteBuffers(1, &overlayVbo_);
     if (overlayVao_ != 0) gl->glDeleteVertexArrays(1, &overlayVao_);
     if (overlayFillVbo_ != 0) gl->glDeleteBuffers(1, &overlayFillVbo_);

@@ -427,6 +427,33 @@ int main(int argc, char** argv)
         }
     }
 
+    // --- Display styles: sketchy edges and sun/shadows toggle the viewport --
+    {
+        QAction* sketchy = nullptr;
+        QAction* sun = nullptr;
+        for (QAction* action : window.findChildren<QAction*>()) {
+            if (action->text() == QStringLiteral("Sketchy &Edges")) sketchy = action;
+            if (action->text() == QStringLiteral("Sun and &Shadows")) sun = action;
+        }
+        check(sketchy != nullptr && sun != nullptr,
+              "the Settings menu offers sketchy edges and sun/shadows");
+        if (sketchy && sun) {
+            const bool sketchyBefore = viewport->sketchyEdges();
+            const bool sunBefore = viewport->sunShadows();
+            sketchy->trigger();
+            sun->trigger();
+            check(viewport->sketchyEdges() != sketchyBefore,
+                  "the sketchy-edges action switches the edge style");
+            check(viewport->sunShadows() != sunBefore,
+                  "the sun-and-shadows action switches shadow rendering");
+            sketchy->trigger();
+            sun->trigger();
+            check(viewport->sketchyEdges() == sketchyBefore &&
+                      viewport->sunShadows() == sunBefore,
+                  "the display style actions toggle back");
+        }
+    }
+
     viewport->resize(800, 600);
     viewport->setTool(ToolKind::Text);
 

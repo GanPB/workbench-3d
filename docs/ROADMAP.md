@@ -138,7 +138,7 @@ import/export round-trips; `perf_test` guards edit/pick costs with many instance
 
 ## Not planned
 
-Kept here so the same ground is not re-argued: textures and a material library, sun and shadows,
-follow-me, constraints and parametric history, a plugin API, multi-document tabs, cloud storage and
-collaboration, an organic/NURBS modeller. Each is either a second engine or a
-distraction from the draw → extrude → assemble loop that `docs/PROJECT_GUIDE.md` §1 defines.
+Kept here so the same ground is not re-argued: textures and a material library, follow-me,
+constraints and parametric history, a plugin API, multi-document tabs, cloud storage and
+collaboration, an organic/NURBS modeller. Each is either a second engine or a distraction from
+the draw → extrude → assemble loop that `docs/PROJECT_GUIDE.md` §1 defines.

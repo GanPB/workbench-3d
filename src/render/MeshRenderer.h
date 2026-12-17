@@ -63,6 +63,17 @@ public:
     void setXray(bool on) { xray_ = on; }
     bool xray() const { return xray_; }
 
+    /// Sketchy edges: draw each edge as two slightly hand-wobbled strokes
+    /// instead of a ruler-straight line. Purely a display style; geometry,
+    /// picking and the saved file are untouched.
+    void setSketchyEdges(bool on) { sketchyEdges_ = on; }
+    bool sketchyEdges() const { return sketchyEdges_; }
+
+    /// Sun and shadows: shade the model from a directional sun and cast its
+    /// shadows across other faces with a depth map. Purely a display mode.
+    void setSunShadows(bool on) { sunShadows_ = on; }
+    bool sunShadows() const { return sunShadows_; }
+
     void setCuePalette(CuePalette palette) { cuePalette_ = palette; }
     CuePalette cuePalette() const { return cuePalette_; }
 
@@ -103,6 +114,7 @@ private:
     QOpenGLShaderProgram solidProgram_;
     QOpenGLShaderProgram depthProgram_;
     QOpenGLShaderProgram edgeProgram_;
+    QOpenGLShaderProgram shadowProgram_;
 
     unsigned int solidVao_ = 0;
     unsigned int solidVbo_ = 0;
@@ -119,6 +131,11 @@ private:
     unsigned int edgeVao_ = 0;
     unsigned int edgeVbo_ = 0;
     int edgeVertexCount_ = 0;
+    bool sketchyEdges_ = false;
+    bool sunShadows_ = false;
+    double sceneRadius_ = 10.0;
+    unsigned int shadowFbo_ = 0;
+    unsigned int shadowTexture_ = 0;
 
     QOpenGLShaderProgram overlayProgram_;
     unsigned int overlayVao_ = 0;

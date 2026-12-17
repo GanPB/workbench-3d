@@ -148,6 +148,25 @@ public:
     bool xray() const { return xray_; }
     void setXray(bool on);
 
+    /// Sketchy edges: hand-wobbled edge strokes instead of straight lines.
+    bool sketchyEdges() const { return meshRenderer_.sketchyEdges(); }
+    void setSketchyEdges(bool on)
+    {
+        if (meshRenderer_.sketchyEdges() == on) return;
+        meshRenderer_.setSketchyEdges(on);
+        rebuildModel();
+        update();
+    }
+
+    /// Sun and shadows: shade from a directional sun and cast shadows.
+    bool sunShadows() const { return meshRenderer_.sunShadows(); }
+    void setSunShadows(bool on)
+    {
+        if (meshRenderer_.sunShadows() == on) return;
+        meshRenderer_.setSunShadows(on);
+        update();
+    }
+
     /// Section plane: `axis` is 0 for a plane facing X, 1 for Y, 2 for Z, and
     /// -1 turns it off. `position` is the world coordinate along that axis. The
     /// half on the positive side is not drawn, so a solid opens up; the grid and
