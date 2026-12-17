@@ -1,5 +1,7 @@
 #include "tools.h"
 
+#include "model/component_geometry.h"
+
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
@@ -638,32 +640,37 @@ const ComponentInstance* findInstanceById(const Document& document, int instance
 
 /// Adds the transformed outline of each named placement to `boundary`, as
 /// paired endpoints, and optionally every transformed corner to `points`.
+/// Nested component placements expand with their parent, so the outline is the
+/// one the user sees rather than just the definition's own faces.
 void appendInstanceBoundary(const Document& document, const std::vector<int>& instanceIds,
                             std::vector<Vec3>* boundary, std::vector<Vec3>* points = nullptr)
 {
     const Mesh& mesh = document.mesh();
     for (int instanceId : instanceIds) {
         const ComponentInstance* instance = findInstanceById(document, instanceId);
-        if (!instance) continue;
-        const Component* component = findComponentById(document, instance->componentId);
-        if (!component) continue;
-        for (int faceId : component->faceIds) {
-            const int face = mesh.faceIndexById(faceId);
-            if (face < 0) continue;
-            for (const std::vector<int>& loop : mesh.faceLoops(face)) {
-                for (std::size_t i = 0; i < loop.size(); ++i) {
-                    const Vec3 from = instance->transform.applyPoint(
-                        mesh.vertices()[loop[i]].position);
-                    const Vec3 to = instance->transform.applyPoint(
-                        mesh.vertices()[loop[(i + 1) % loop.size()]].position);
-                    if (boundary) {
-                        boundary->push_back(from);
-                        boundary->push_back(to);
+        if (!instance || instance->baseOccurrence) continue;
+        if (!findComponentById(document, instance->componentId)) continue;
+        forEachComponentOccurrence(
+            document, instance->componentId, instance->transform,
+            [&](const Component& component, const InstanceTransform& world) {
+                for (int faceId : component.faceIds) {
+                    const int face = mesh.faceIndexById(faceId);
+                    if (face < 0) continue;
+                    for (const std::vector<int>& loop : mesh.faceLoops(face)) {
+                        for (std::size_t i = 0; i < loop.size(); ++i) {
+                            const Vec3 from =
+                                world.applyPoint(mesh.vertices()[loop[i]].position);
+                            const Vec3 to = world.applyPoint(
+                                mesh.vertices()[loop[(i + 1) % loop.size()]].position);
+                            if (boundary) {
+                                boundary->push_back(from);
+                                boundary->push_back(to);
+                            }
+                            if (points) points->push_back(from);
+                        }
                     }
-                    if (points) points->push_back(from);
                 }
-            }
-        }
+            });
     }
 }
 
@@ -715,46 +722,48 @@ InstancePick pickComponentInstance(const Document& document, const Mesh& mesh,
 
     // A placement is only picked when it is the surface the ray reaches
     // first: a copy hidden behind a face, or behind another nearer copy, must
-    // not steal the click from what is visibly in front.
+    // not steal the click from what is visibly in front. Rendered occurrences
+    // expand nested component trees under the placement that owns them, and
+    // skip base occurrences whose faces are already in the base mesh.
     double bestT = baseT;
-    for (const ComponentInstance& instance : document.componentInstances()) {
-        const Component* component = findComponentById(document, instance.componentId);
-        if (!component) continue;
-        for (int faceId : component->faceIds) {
-            const int face = mesh.faceIndexById(faceId);
-            if (face < 0) continue;
-            const std::vector<std::vector<int>>& loops = mesh.faceLoops(face);
-            if (loops.empty() || loops.front().size() < 3) continue;
+    forEachRenderedComponentOccurrence(
+        document,
+        [&](const Component& component, int instanceId, const InstanceTransform& world) {
+            for (int faceId : component.faceIds) {
+                const int face = mesh.faceIndexById(faceId);
+                if (face < 0) continue;
+                const std::vector<std::vector<int>>& loops = mesh.faceLoops(face);
+                if (loops.empty() || loops.front().size() < 3) continue;
 
-            std::vector<glm::dvec2> projected;
-            projected.reserve(loops.front().size());
-            bool visible = true;
-            for (int vertex : loops.front()) {
-                glm::dvec2 point;
-                const Vec3 world = instance.transform.applyPoint(
-                    mesh.vertices()[vertex].position);
-                if (!camera.project(world, point)) {
-                    visible = false;
-                    break;
+                std::vector<glm::dvec2> projected;
+                projected.reserve(loops.front().size());
+                bool visible = true;
+                for (int vertex : loops.front()) {
+                    glm::dvec2 point;
+                    const Vec3 worldPoint =
+                        world.applyPoint(mesh.vertices()[vertex].position);
+                    if (!camera.project(worldPoint, point)) {
+                        visible = false;
+                        break;
+                    }
+                    projected.push_back(point);
                 }
-                projected.push_back(point);
-            }
-            if (!visible || !pointInScreenPolygon(projected, screen)) continue;
+                if (!visible || !pointInScreenPolygon(projected, screen)) continue;
 
-            const Vec3 normal = glm::normalize(instance.transform.applyDirection(
-                mesh.faceNormal(face)));
-            const Vec3 origin = instance.transform.applyPoint(
-                mesh.vertices()[loops.front().front()].position);
-            const double denominator = glm::dot(ray.dir, normal);
-            if (std::abs(denominator) <= 1e-12) continue;
-            const double t = glm::dot(origin - ray.origin, normal) / denominator;
-            if (!(t > 1e-9) || t >= bestT - 1e-9) continue;
-            bestT = t;
-            result.instanceId = instance.id;
-            result.face = face;
-            result.point = ray.origin + ray.dir * t;
-        }
-    }
+                const Vec3 normal =
+                    glm::normalize(world.applyDirection(mesh.faceNormal(face)));
+                const Vec3 origin = world.applyPoint(
+                    mesh.vertices()[loops.front().front()].position);
+                const double denominator = glm::dot(ray.dir, normal);
+                if (std::abs(denominator) <= 1e-12) continue;
+                const double t = glm::dot(origin - ray.origin, normal) / denominator;
+                if (!(t > 1e-9) || t >= bestT - 1e-9) continue;
+                bestT = t;
+                result.instanceId = instanceId;
+                result.face = face;
+                result.point = ray.origin + ray.dir * t;
+            }
+        });
     return result;
 }
 
@@ -2647,31 +2656,36 @@ bool SelectTool::boxSelect(const InferQuery& query, const glm::dvec2& other, boo
     }
 
     // A linked placement is caught when any of its projected corners lies in
-    // the box; its whole placement becomes the selection target.
+    // the box; its whole placement becomes the selection target. Nested
+    // component trees render under their owning placement, so the same
+    // occurrence walk that renders and picks them drives the box test.
     std::vector<int> instanceHits;
     if (!scoped() && !document_.componentInstances().empty()) {
-        for (const ComponentInstance& instance : document_.componentInstances()) {
-            const Component* component = findComponentById(document_, instance.componentId);
-            if (!component) continue;
-            bool caught = false;
-            for (int faceId : component->faceIds) {
-                const int face = query.mesh->faceIndexById(faceId);
-                if (face < 0) continue;
-                for (int vertex : query.mesh->faceLoop(face)) {
-                    glm::dvec2 projectedPoint;
-                    const Vec3 world = instance.transform.applyPoint(
-                        query.mesh->vertices()[vertex].position);
-                    if (!query.camera->project(world, projectedPoint)) continue;
-                    if (projectedPoint.x < low.x || projectedPoint.x > high.x ||
-                        projectedPoint.y < low.y || projectedPoint.y > high.y)
-                        continue;
-                    caught = true;
-                    break;
+        forEachRenderedComponentOccurrence(
+            document_,
+            [&](const Component& component, int instanceId, const InstanceTransform& world) {
+                if (std::find(instanceHits.begin(), instanceHits.end(), instanceId) !=
+                    instanceHits.end())
+                    return;
+                bool caught = false;
+                for (int faceId : component.faceIds) {
+                    const int face = query.mesh->faceIndexById(faceId);
+                    if (face < 0) continue;
+                    for (int vertex : query.mesh->faceLoop(face)) {
+                        glm::dvec2 projectedPoint;
+                        const Vec3 point = world.applyPoint(
+                            query.mesh->vertices()[vertex].position);
+                        if (!query.camera->project(point, projectedPoint)) continue;
+                        if (projectedPoint.x < low.x || projectedPoint.x > high.x ||
+                            projectedPoint.y < low.y || projectedPoint.y > high.y)
+                            continue;
+                        caught = true;
+                        break;
+                    }
+                    if (caught) break;
                 }
-                if (caught) break;
-            }
-            if (caught) instanceHits.push_back(instance.id);
-        }
+                if (caught) instanceHits.push_back(instanceId);
+            });
     }
 
     Selection& current = document_.selection();

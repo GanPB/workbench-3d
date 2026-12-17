@@ -122,6 +122,17 @@ struct InstanceTransform {
 struct ComponentInstance {
     int id = -1;
     int componentId = -1;
+    /// Component definition that contains this placement in its body, or -1
+    /// for a top-level placement. A nested placement's transform maps the child
+    /// definition's base face coordinates into the parent definition's base
+    /// coordinates; a top-level placement's transform maps them into the world.
+    int parentId = -1;
+    /// True when this nested placement is the occurrence represented by the
+    /// child definition's base faces in the shared mesh. Its geometry is
+    /// already rendered at identity, so only explicit parent placements add a
+    /// transformed copy of it; the occurrence itself still travels with the
+    /// parent and is written to `.wb` and `.skp`.
+    bool baseOccurrence = false;
     InstanceTransform transform;
     /// Optional name for this placement, shown instead of the panel's default
     /// "Linked copy N" label. The component definition keeps its own name.
@@ -378,6 +389,7 @@ public:
     /// transform and optional placement name are copied as they stood.
     struct ClipboardInstance {
         int componentId = -1;
+        int parentId = -1;
         InstanceTransform transform;
         std::string name;
     };
@@ -491,6 +503,9 @@ public:
     std::vector<Vec3> faceGrainAxes() const;
 
     int createComponent(const std::vector<int>& faces, const std::string& name);
+    /// Creates a component definition with no faces of its own, for an assembly
+    /// that only contains nested component placements.
+    int createEmptyComponent(const std::string& name);
     bool renameComponent(int id, const std::string& name);
     bool removeComponent(int id);
     const std::vector<Component>& components() const { return components_; }
@@ -499,10 +514,21 @@ public:
     /// The definition's own faces remain the base placement; an instance only
     /// stores the transform, so edits to the definition appear in every copy and
     /// deleting a placement leaves the definition and its other copies alone.
-    /// Returns the new instance id, or -1 for an unknown/empty component or a
+    /// Returns the new instance id, or -1 for an unknown component or a
     /// non-finite or singular transform.
     int addComponentInstance(int componentId, const InstanceTransform& transform);
     int addComponentInstance(int componentId, const Vec3& offset);
+    /// Adds a placement of `componentId` inside the body of `parentId`'s
+    /// definition. Its transform maps the child's base geometry into the
+    /// parent's base coordinates. Returns -1 for unknown components, a
+    /// non-finite or singular transform, a direct self-reference, or a nesting
+    /// that would make the definition graph cyclic. `baseOccurrence` marks the
+    /// placement already represented by the child's base faces in the mesh.
+    int addNestedComponentInstance(int parentId, int componentId,
+                                   const InstanceTransform& transform,
+                                   bool baseOccurrence = false);
+    /// True when any component placement is nested inside another definition.
+    bool hasNestedComponentInstances() const;
     bool setComponentInstanceTransform(int instanceId, const InstanceTransform& transform);
     /// Renames one placement (SketchUp's instance name); the definition keeps
     /// its own name. An empty name clears it back to the panel's default label.
@@ -665,9 +691,16 @@ private:
 
     /// Adds the faces the edit just created to the open component, if any.
     void captureIntoActiveComponent(int firstNewFaceId);
-    /// Drops placements whose component no longer exists (a component left
-    /// empty by reconcile or moved to another collection).
+    /// Drops placements whose component or parent definition no longer exists.
     void dropOrphanComponentInstances();
+    /// Removes component definitions left with no faces and no nested child
+    /// placements, repeating until stable, and drops placements whose parent or
+    /// component disappeared. An assembly that only contains child placements
+    /// survives with no faces of its own.
+    void pruneEmptyComponents();
+    /// True when another component's nested placement references `componentId`
+    /// as its parent definition.
+    bool componentHasChildren(int componentId) const;
 
     void touch() { ++revision_; }
     /// Softens the mesh edges that run between consecutive points of a just

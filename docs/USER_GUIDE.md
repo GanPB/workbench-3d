@@ -490,11 +490,12 @@ renumbers the mesh (for example erasing an earlier face).
 
 ### Copy and paste
 
-Select faces or a linked component placement and press Ctrl+C, or choose **Copy** from the context
-menu. Face copies go to an internal clipboard as geometry, not as a reference: editing or undoing
-something after the copy does not change what will be pasted. A copied placement stays a linked
-placement of the same shared component definition and keeps its placement name; if that definition
-is removed before the paste, the placement is skipped.
+Select faces or a linked or nested component placement and press Ctrl+C, or choose **Copy** from the
+context menu. Face copies go to an internal clipboard as geometry, not as a reference: editing or
+undoing something after the copy does not change what will be pasted. A copied placement stays a
+linked placement of the same shared component definition and keeps its placement name (and, when
+nested, its containing definition); if that definition or parent is removed before the paste, the
+placement is skipped.
 
 Ctrl+V, or **Paste** in the context menu, adds the faces and/or placements back in one undo step and
 selects the copies. A paste lands under the cursor on the ground, keeping the copy's height, so the
@@ -548,14 +549,24 @@ moving a selected placement leaves the source and places another linked copy at 
 Copy/Paste also duplicates a placement. The definition's own faces at the original position remain
 the base placement.
 
-A component row shows its total placement count when it has linked copies, and each linked copy
-is listed beneath it as its own indented row. Clicking a placement row selects that copy in the
-viewport, double-clicking it renames that placement (clearing the field returns it to its
-Linked copy label), its ✦ button explodes it into independent geometry at its position while the
-definition and other copies stay, and its ✕ button removes that placement alone. Selecting a
+A component row shows its total placement count when it has linked copies, and each explicit
+linked copy is listed beneath it as its own indented row. Clicking a placement row selects that
+copy in the viewport, double-clicking it renames that placement (clearing the field returns it to
+its Linked copy label), its ✦ button explodes it into independent geometry at its position while
+the definition and other copies stay, and its ✕ button removes that placement alone. Selecting a
 placement in the viewport highlights its row. Right-clicking a linked placement offers Edit
 Component through the shared definition. Exploding and renaming are undoable. Groups remain flat
 named sets of faces and cannot be instanced.
+
+A component can contain another component. Both definitions have their own rows; a nested
+placement is listed beneath its child definition as an explicit copy while the structural base
+occurrence that places the shared base geometry is hidden, because it cannot be moved, removed or
+exploded on its own. Nested placements can be clicked, moved, rotated, scaled, erased, copied or
+exploded individually, changing their placement inside the containing definition, while a
+top-level placement of the whole assembly is selected and moved as one object including everything
+inside it. A definition with no faces of its own stays in the panel as long as it contains another
+component, and disappears once its last nested placement is removed. SketchUp export and import
+preserve these nested component definitions.
 
 The right-click menu offers Make Group and Make Component… when faces are selected. Making a
 component asks for its name. Right-clicking a face that already belongs to a component offers
@@ -782,18 +793,22 @@ As picks a new path. A project started with New project in the start window alre
 folder chosen. Saving and opening a project add it to the start window's recent list, and the
 preview there is refreshed from the viewport when the project is saved and when the window closes
 without unsaved changes. The file stores faces, loose edges, guide lines, text labels, groups,
-components, and linked component placements (`.wb` format version 17); undo history is not saved.
-Opening a malformed file leaves the current document untouched.
+components, linked and nested component placements, and face-less assembly definitions (`.wb` format
+version 18); undo history is not saved. Opening a malformed file leaves the current document
+untouched.
 
 **File -> Open also accepts SketchUp `.skp` files.** A SketchUp model opens as an unsaved Workbench
 document, converted from SketchUp's inches to metres; Save then asks for a `.wb` name and the
-original `.skp` is never overwritten. Faces, holes, flat material colours, transforms, top-level
-groups, and top-level component definitions come across; repeated instances of one definition
-become one Workbench component with linked placements (the first placement is the base geometry,
-later ones store their relative transform). Nested instances are still flattened into their
-top-level collection. Textures, tags, layers, scenes, styles, section planes, guides, texts,
-dimensions, loose edges that bound no face, and hidden flags are not imported. A malformed or
-unsupported `.skp` is refused with a message and leaves the open document alone.
+original `.skp` is never overwritten. Faces, holes, flat material colours, transforms, groups,
+component definitions, and top-level and nested component placements come across. Repeated
+instances of one definition become one Workbench component with linked placements: the first
+occurrence's geometry becomes the definition's base, one nested first occurrence is the structural
+base placement, and later nested and top-level occurrences store their relative transforms. Groups
+(including groups nested in components) import as one flat face set. Component definitions that
+contain only other components import as face-less assemblies. Textures, tags, layers, scenes,
+styles, section planes, guides, texts, dimensions, loose edges that bound no face, and hidden
+flags are not imported. A malformed or unsupported `.skp` is refused with a message and leaves the
+open document alone.
 
 The title bar shows the file name and a `*` while the model has unsaved changes. New, Open and
 closing the window ask whether to save, discard, or cancel first.
@@ -819,8 +834,9 @@ intact rather than a half-written file.
 OBJ (`model.obj`), or a SketchUp model (`model.skp`). STL and OBJ write every face as triangles, in
 metres and Z-up as the model is stored; the name's suffix picks the format, and a name without one
 takes the format selected in the dialog. SketchUp export writes faces with holes, flat face colours
-as materials, groups, component definitions, and linked component placements, converted to inches
-so SketchUp opens it at the right size. Export carries surfaces and those object groupings only —
+as materials, groups, component definitions, and top-level and nested component placements,
+converted to inches so SketchUp opens it at the right size. Export carries surfaces and those object
+groupings only —
 drawn lines, guides, labels, dimensions, stored grain and procedural finishes are not written to
 STL, OBJ or `.skp` — and the `.wb` project remains the document.
 
@@ -1096,8 +1112,8 @@ group-level transform.
   is refused. When a fillet is refused, the status line says which limit it hit.- Export writes surfaces only: drawn lines, guides, labels, dimensions, stored grain and procedural
   finishes are not part of an STL, OBJ or SketchUp `.skp` export, and STL/OBJ cannot be imported
   back. SketchUp import/export is available through File -> Open and File -> Export, with the scope
-  and limits described under Files: textures, tags, scenes and nested component definitions are not
-  imported.
+  and limits described under Files: textures, tags, scenes and styles are not imported; groups are
+  flattened while nested component definitions are preserved.
 - A shape drawn past the edge of a solid keeps its overhang as an open sheet joined along that
   edge. Pushing a face beside such a non-manifold edge (the patch on the solid or the overhang
   itself) is refused cleanly and leaves the model unchanged.

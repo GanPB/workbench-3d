@@ -211,12 +211,34 @@ struct Importer {
     Document& document;
     std::set<openskp::EntityId> activeDefinitions;
 
-    /// Adds `definition`'s own faces and recursively the faces of every placed
-    /// child instance, transforming all of them by `world`. New face indices
-    /// are appended to `outFaces` so the top-level group/component can claim
-    /// them while nested collections are flattened into it.
-    void appendDefinition(const openskp::Definition& definition, const Transform& world,
-                          std::vector<int>& outFaces, bool includeInstances = true)
+    struct ComponentRecord {
+        Transform base;
+        int componentId = -1;
+        std::string name;
+        bool needsEmpty = false;
+        bool usable = false;
+    };
+    struct PendingNested {
+        openskp::EntityId parentDefinition = 0;
+        openskp::EntityId childDefinition = 0;
+        Transform transform;
+        bool baseOccurrence = false;
+        std::string name;
+    };
+    struct PendingTopLevel {
+        openskp::EntityId childDefinition = 0;
+        Transform transform;
+        std::string name;
+    };
+
+    std::map<openskp::EntityId, ComponentRecord> componentsByDefinition;
+    std::vector<PendingNested> nestedPlacements;
+    std::vector<PendingTopLevel> topLevelPlacements;
+
+    /// Adds `definition`'s own vertices and faces, transformed by `world`. New
+    /// face indices are appended to `outFaces`.
+    void appendOwnFaces(const openskp::Definition& definition, const Transform& world,
+                        std::vector<int>& outFaces)
     {
         Mesh& mesh = document.mesh();
         std::map<openskp::EntityId, int> vertexIndices;
@@ -264,21 +286,132 @@ struct Importer {
                 if (hasColor) mesh.setFaceColor(faceIndex, color);
             }
         }
+    }
 
-        if (!includeInstances) return;
+    /// Flattens `definitionId` and everything it contains at `world`. Used for
+    /// SketchUp groups, which Workbench still represents as one flat face set.
+    bool appendDefinitionSubtree(openskp::EntityId definitionId, const Transform& world,
+                                 std::vector<int>& outFaces)
+    {
+        if (activeDefinitions.count(definitionId)) return false;
+        const auto definitionIt = model.definitions.find(definitionId);
+        if (definitionIt == model.definitions.end()) return false;
+
+        activeDefinitions.insert(definitionId);
+        appendOwnFaces(definitionIt->second, world, outFaces);
+        for (const openskp::Instance& instance : definitionIt->second.instances) {
+            if (!instance.ref_idx) continue;
+            if (!model.definitions.count(*instance.ref_idx)) continue;
+            appendDefinitionSubtree(
+                *instance.ref_idx,
+                compose(world, Transform::fromOpenSkp(instance.matrix)), outFaces);
+        }
+        activeDefinitions.erase(definitionId);
+        return true;
+    }
+
+    /// Creates the Workbench component definition for a SketchUp component
+    /// definition the first time any occurrence of it is reached. `base` is the
+    /// world transform chosen for its base occurrence; the definition's own
+    /// geometry is baked there, nested groups are flattened into that body, and
+    /// nested component occurrences become placements relative to the chosen
+    /// base transforms.
+    bool importComponentDefinition(openskp::EntityId definitionId, const Transform& base,
+                                   const std::string& componentName)
+    {
+        if (componentsByDefinition.count(definitionId)) return false;
+        if (activeDefinitions.count(definitionId)) return false;
+        const auto definitionIt = model.definitions.find(definitionId);
+        if (definitionIt == model.definitions.end()) return false;
+        const openskp::Definition& definition = definitionIt->second;
+
+        activeDefinitions.insert(definitionId);
+        ComponentRecord record;
+        record.base = base;
+        record.name = componentName;
+        componentsByDefinition.emplace(definitionId, record);
+
+        std::vector<int> ownFaces;
+        appendOwnFaces(definition, base, ownFaces);
+
+        // A SketchUp group nested inside a component has no Workbench nested
+        // group representation, so its whole subtree joins the component's own
+        // face set at the group's placement.
         for (const openskp::Instance& instance : definition.instances) {
             if (!instance.ref_idx) continue;
-            const auto definitionIt = model.definitions.find(*instance.ref_idx);
-            if (definitionIt == model.definitions.end()) continue;
+            const auto childIt = model.definitions.find(*instance.ref_idx);
+            if (childIt == model.definitions.end()) continue;
+            if (!childIt->second.is_group && !instance.is_group) continue;
+            if (activeDefinitions.count(*instance.ref_idx)) continue;
+            appendDefinitionSubtree(
+                *instance.ref_idx,
+                compose(base, Transform::fromOpenSkp(instance.matrix)), ownFaces);
+        }
+
+        ComponentRecord& ownRecord = componentsByDefinition.at(definitionId);
+        if (!ownFaces.empty()) {
+            const int componentId = document.createComponent(ownFaces, componentName);
+            if (componentId >= 0) {
+                ownRecord.componentId = componentId;
+                ownRecord.usable = true;
+            }
+        }
+
+        bool hasChildPlacement = false;
+        for (const openskp::Instance& instance : definition.instances) {
+            if (!instance.ref_idx) continue;
+            const auto childIt = model.definitions.find(*instance.ref_idx);
+            if (childIt == model.definitions.end()) continue;
+            if (childIt->second.is_group || instance.is_group) continue;
             if (activeDefinitions.count(*instance.ref_idx)) continue;
 
-            std::vector<int> childFaces;
-            activeDefinitions.insert(*instance.ref_idx);
-            appendDefinition(definitionIt->second,
-                             compose(world, Transform::fromOpenSkp(instance.matrix)), childFaces);
-            activeDefinitions.erase(*instance.ref_idx);
-            outFaces.insert(outFaces.end(), childFaces.begin(), childFaces.end());
+            const Transform local = Transform::fromOpenSkp(instance.matrix);
+            const auto seen = componentsByDefinition.find(*instance.ref_idx);
+            if (seen == componentsByDefinition.end()) {
+                const Transform childBase = compose(base, local);
+                std::string childName = childIt->second.name;
+                if (childName.empty()) childName = instance.name;
+                if (!importComponentDefinition(*instance.ref_idx, childBase, childName))
+                    continue;
+                // The child's base geometry was baked at this occurrence, so
+                // the placement that represents it in the parent body is
+                // structural and sits at identity.
+                nestedPlacements.push_back(
+                    PendingNested{definitionId, *instance.ref_idx, Transform::identity(), true,
+                                  instance.name});
+                hasChildPlacement = true;
+            } else {
+                if (!seen->second.usable) continue;
+                // Both transforms map base geometry into the shared mesh/world
+                // frame: base(parent) * local * inverse(base(child)) maps the
+                // child's baked coordinates into the parent's baked coordinates.
+                const Transform relative =
+                    compose(compose(base, local), inverse(seen->second.base));
+                nestedPlacements.push_back(PendingNested{definitionId, *instance.ref_idx,
+                                                         relative, false, instance.name});
+                hasChildPlacement = true;
+            }
         }
+
+        activeDefinitions.erase(definitionId);
+        ComponentRecord& finished = componentsByDefinition.at(definitionId);
+        if (finished.componentId < 0 && hasChildPlacement) {
+            finished.needsEmpty = true;
+            finished.usable = true;
+        }
+        if (!finished.usable) {
+            componentsByDefinition.erase(definitionId);
+            // Placements already recorded from this definition to its children
+            // cannot stand without the parent definition; drop them.
+            nestedPlacements.erase(
+                std::remove_if(nestedPlacements.begin(), nestedPlacements.end(),
+                               [definitionId](const PendingNested& placement) {
+                                   return placement.parentDefinition == definitionId;
+                               }),
+                nestedPlacements.end());
+            return false;
+        }
+        return true;
     }
 };
 
@@ -295,24 +428,17 @@ bool loadSkpFile(Document& document, const std::string& path, std::string* error
         if (flattenedFaceCount(model, model.root(), countingActive, countingMemo,
                                kMaxImportedFaces) > kMaxImportedFaces) {
             if (error)
-                *error = "The SketchUp model has too many component instances to flatten "
+                *error = "The SketchUp model has too many component instances to import "
                          "(more than one million faces).";
             return false;
         }
 
         Document imported;
         imported.setHistorySuspended(true);
-        Importer importer{model, imported, {}};
+        Importer importer{model, imported, {}, {}, {}, {}};
 
         std::vector<int> rootFaces;
-        importer.appendDefinition(model.root(), Transform::identity(), rootFaces,
-                                  /*includeInstances=*/false);
-
-        struct PlacedDefinition {
-            int componentId = -1;
-            Transform base;
-        };
-        std::map<openskp::EntityId, PlacedDefinition> linkedDefinitions;
+        importer.appendOwnFaces(model.root(), Transform::identity(), rootFaces);
 
         for (const openskp::Instance& instance : model.root().instances) {
             if (!instance.ref_idx) continue;
@@ -323,37 +449,61 @@ bool loadSkpFile(Document& document, const std::string& path, std::string* error
 
             const Transform world = Transform::fromOpenSkp(instance.matrix);
             const bool isGroup = definition.is_group || instance.is_group;
-            if (!isGroup) {
-                const auto seen = linkedDefinitions.find(*instance.ref_idx);
-                if (seen != linkedDefinitions.end()) {
-                    // A repeated top-level component definition becomes a linked
-                    // placement: the first instance is the base geometry in the
-                    // mesh, so later placements store the transform relative to it.
-                    const Transform relative = compose(inverse(seen->second.base), world);
-                    const int placed = imported.addComponentInstance(
-                        seen->second.componentId, toInstanceTransform(relative));
-                    if (placed > 0 && !instance.name.empty())
-                        imported.renameComponentInstance(placed, instance.name);
-                    continue;
-                }
-            }
-
-            std::vector<int> faces;
-            importer.activeDefinitions.insert(*instance.ref_idx);
-            importer.appendDefinition(definition, world, faces);
-            importer.activeDefinitions.erase(*instance.ref_idx);
-            if (faces.empty()) continue;
-
             std::string name = instance.name;
             if (name.empty()) name = definition.name;
+
             if (isGroup) {
-                imported.createGroup(faces, name);
-            } else {
-                const int component = imported.createComponent(faces, name);
-                if (component >= 0)
-                    linkedDefinitions.emplace(*instance.ref_idx,
-                                              PlacedDefinition{component, world});
+                std::vector<int> faces;
+                if (importer.appendDefinitionSubtree(*instance.ref_idx, world, faces) &&
+                    !faces.empty())
+                    imported.createGroup(faces, name);
+                continue;
             }
+
+            const auto seen = importer.componentsByDefinition.find(*instance.ref_idx);
+            if (seen == importer.componentsByDefinition.end()) {
+                // The first occurrence of a definition becomes its base
+                // geometry in the shared mesh; any later occurrence is stored
+                // relative to that base.
+                importer.importComponentDefinition(*instance.ref_idx, world, name);
+            } else if (seen->second.usable) {
+                const Transform relative = compose(world, inverse(seen->second.base));
+                importer.topLevelPlacements.push_back(
+                    Importer::PendingTopLevel{*instance.ref_idx, relative, instance.name});
+            }
+        }
+
+        // Assembly definitions with no faces of their own need their child
+        // placements linked before they are meaningful; create them after every
+        // face-bearing definition so collection creation cannot prune them.
+        for (auto& entry : importer.componentsByDefinition) {
+            Importer::ComponentRecord& record = entry.second;
+            if (record.componentId >= 0 || !record.needsEmpty) continue;
+            record.componentId = imported.createEmptyComponent(record.name);
+        }
+
+        for (const Importer::PendingNested& placement : importer.nestedPlacements) {
+            const auto parentIt = importer.componentsByDefinition.find(placement.parentDefinition);
+            const auto childIt = importer.componentsByDefinition.find(placement.childDefinition);
+            if (parentIt == importer.componentsByDefinition.end() ||
+                childIt == importer.componentsByDefinition.end())
+                continue;
+            if (parentIt->second.componentId < 0 || childIt->second.componentId < 0) continue;
+            const int created = imported.addNestedComponentInstance(
+                parentIt->second.componentId, childIt->second.componentId,
+                toInstanceTransform(placement.transform), placement.baseOccurrence);
+            if (created > 0 && !placement.name.empty())
+                imported.renameComponentInstance(created, placement.name);
+        }
+        for (const Importer::PendingTopLevel& placement : importer.topLevelPlacements) {
+            const auto childIt = importer.componentsByDefinition.find(placement.childDefinition);
+            if (childIt == importer.componentsByDefinition.end() ||
+                childIt->second.componentId < 0)
+                continue;
+            const int created = imported.addComponentInstance(
+                childIt->second.componentId, toInstanceTransform(placement.transform));
+            if (created > 0 && !placement.name.empty())
+                imported.renameComponentInstance(created, placement.name);
         }
 
         imported.setHistorySuspended(false);

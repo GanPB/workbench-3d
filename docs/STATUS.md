@@ -2,6 +2,71 @@
 
 Living handoff file. **Update this at the end of every work session.**
 
+## Session 355 — nested component definitions and empty assemblies
+
+**Asked.** Continue roadmap item 12: implement nested component definitions (the remaining flat
+linked-placement limitation) and commit the work.
+
+**What changed.**
+
+- **Model (`src/model/document.h/.cpp`, `src/model/component_geometry.h/.cpp`).**
+  `ComponentInstance` gained `parentId` (`-1` for top-level, otherwise the containing definition)
+  and `baseOccurrence` (the single structural occurrence represented by a definition's base faces).
+  New `addNestedComponentInstance` validates finite/singular transforms, direct self-nesting,
+  cycles, duplicate base occurrences and identity-only base transforms; `createEmptyComponent` and
+  `pruneEmptyComponents` keep face-less assembly definitions while nested children remain, drop
+  orphaned placements recursively, and preserve undo/redo because whole components/instances are
+  snapshotted. Base occurrences are rejected by move/transform/remove/explode/delete/copy/paste;
+  nested copy/paste preserves `parentId`, recursive bounds/explode walk the full occurrence tree,
+  and removing a parent drops its nested graph while keeping referenced child definitions.
+  `forEachComponentOccurrence` and `forEachRenderedComponentOccurrence` provide cycle-guarded
+  recursive walks for rendering, explosion, bounds, outlines and picking.
+- **Rendering and tools (`src/model/document_render.cpp`, `src/tools/tools.cpp`,
+  `src/render/Viewport.cpp`, `src/ui/CollectionsPanel.cpp`).** `renderDocument` draws every
+  definition's own base faces once in the shared base mesh (id 0), expands each top-level
+  placement's whole nested tree under the top-level placement id, and draws each definition's
+  non-base nested children under their own ids while skipping structural base occurrences.
+  Picking, box select, instance boundary/Scale outlines and eraser deletion use the recursive
+  occurrence walk; `Viewport::selectInstances` and context-menu lookup ignore base occurrences.
+  The Groups & Components panel hides structural base rows, keeps nested placement select/rename/
+  explode/remove actions, and measures the recursive tree for linked-copy placement bounds so
+  face-less assemblies copy clear of their children.
+- **`.wb` format version 18 (`src/io/document_io.cpp`, `tests/io_test.cpp`).** Instance lines now
+  write `instance <componentOrdinal> <parentOrdinal|-1> <base 0|1> <12 matrix values> [name...]`;
+  face-less assembly definitions write `component - <name>`. v16/v17 files still load with the old
+  top-level instance format. Loading creates face-bearing definitions before empty assemblies,
+  links nested/top-level placements through the validating APIs, and refuses malformed base
+  occurrences or unknown/cyclic ordinals without touching the open document.
+- **SketchUp import/export (`src/io/import_skp.{h,cpp}`, `src/io/export_skp.cpp`).** The importer
+  now preserves nested component definitions and placements instead of flattening them: groups
+  still flatten into one face set, the first occurrence's own faces become a definition's baked
+  base, the first nested occurrence becomes its identity base occurrence, later nested and
+  top-level occurrences keep relative transforms and instance names, and face-less assemblies are
+  created for definitions containing only children. The exporter emits definitions children-first,
+  writes nested children inside parent definitions (structural base at identity), skips truly
+  empty definitions, and emits root implicit base instances only when not already nested as a base
+  occurrence, plus every top-level placement.
+- **Tests.** `io_test` adds a v18 nested/empty-assembly round-trip, malformed-load refusal cases, a
+  nested SketchUp fixture import preserving definitions/nesting/transforms/base geometry, and a
+  nested SketchUp export round-trip. `tools_test` adds `nestedComponentTreeRendersAndPicks`,
+  `nestedPlacementsCopyExplodeAndPrune` and `facelessAssemblyLifecycle` covering render ids and
+  transforms, recursive bounds, picking/box select/outlines, base protection, nested move/erase/
+  delete/copy/paste/clipboard/explode/undo, and assembly pruning. `ui_test` adds nested placement
+  row/selection/remove/assembly-copy checks and viewport base-selection refusal checks.
+- **Docs.** `PROJECT_GUIDE.md` scope, SketchUp I/O, `.wb` v18 and identity/grouping sections;
+  `ROADMAP.md` item 12 marked nested definitions and assembly support landed; `USER_GUIDE.md`
+  files/Import/Export/Groups & Components and limits sections; this handoff.
+
+**Verified.** Debug `cmake --build build -j 8` clean; full `ctest --output-on-failure` passes
+**12/12**; Release configure/build and full `ctest` in `/tmp/opencode/wb-release` pass **12/12**;
+ASan/UBSan build of `fuzz_test`, `io_test` and `tools_test` passes; `git diff --check` clean.
+
+**Left for item 12 / what is next.**
+
+1. **Real SketchUp smoke tests** — open exports from SketchUp 2017–2026 and import real sample
+   models on target platforms.
+2. **Signing (roadmap item 10)** — deferred until there is a user base / Windows feedback.
+
 ## Session 354 — audit follow-up: build hygiene, render indexing, seeded fuzz
 
 **Asked.** Work through the appropriate improvements from the external audit (stale docs, CMake

@@ -33,13 +33,12 @@ push a face and the side walls follow; erase an edge and two coplanar faces heal
 | Modify | Push/Pull (extrude a planar face), Joint (preset rabbet, groove, dado, half lap, dovetail), Erase, Move/Copy, Rotate, Scale, Offset, Fillet |
 | Annotate | Tape Measure (distance, guide line, and a saved dimension), Protractor (angle between two edges), Text (screen-facing leader) |
 | Core | Inference/snapping, numeric entry (VCB), selection, undo/redo |
-| Document | Groups, named components with linked placements, save/load own format, flat colours and procedural finishes, SketchUp `.skp` import/export |
+| Document | Groups, named components with linked and nested placements, save/load own format, flat colours and procedural finishes, SketchUp `.skp` import/export |
 
 ### Deliberately out of scope for now
 
-Styles (sketchy edges), scenes, sun/shadows, full nested component instancing and copy editing
-through a placement (first linked-placement slice landed, roadmap item 12), follow-me, arrays,
-plugins, 3D extruded text, web/cloud, collaboration.
+Styles (sketchy edges), scenes, sun/shadows, copy editing through a placement, follow-me,
+arrays, plugins, 3D extruded text, web/cloud, collaboration.
 
 Most of these are not hard to *add* later if the architecture is right; the point is not to pay
 for them now.
@@ -324,20 +323,27 @@ the app and the model-bearing checks. `src/kernel` still knows nothing about Ske
 first, then replaces the target, so a malformed `.skp` leaves the open model untouched. File >
 Open accepts `.skp` and opens it as an unsaved `.wb` document (Save asks for a Workbench name; the
 original file is never overwritten). Supported: faces with holes, local welding within each
-placement, top-level groups, top-level component definitions and repeated placements (repeated
-instances of one definition become one Workbench component with linked placements, using the
-first instance as the base geometry; nested instances are still flattened into their top-level
-collection), transforms, front/back material colours as flat face colours, and inch-to-metre
-conversion. Deliberately dropped for now: textures, tags/layers, scenes/styles, section planes,
-guides, texts, dimensions, loose edges that bound no face, and hidden flags.
+placement, groups (flattened into one face set, including a group nested in a component),
+component definitions and placements at the root and nested inside other components, transforms,
+front/back material colours as flat face colours, and inch-to-metre conversion. Repeated component
+definitions become one Workbench component with linked placements: the first occurrence's own
+geometry is baked as the definition's base, a nested first occurrence becomes the structural base
+placement at identity, other nested placements keep transforms relative to their parent
+definition, empty assembly definitions survive when they have children, and repeated root
+occurrences store their transform relative to the chosen base. Deliberately dropped for now:
+textures, tags/layers, scenes/styles, section planes, guides, texts, dimensions, loose edges that
+bound no face, and hidden flags.
 
 `src/io/export_skp.{h,cpp}` is the export boundary and writes a classic SketchUp v17 file through
 OpenSKP's `SkpBuilder`: File > Export accepts `.skp` beside STL and OBJ. Faces, holes, quantised
-flat face colours as SketchUp materials, groups, component definitions and every linked placement
-(linear part plus inch translation) are written; metres become inches. Loose edges, guides, labels,
-dimensions, stored grain and procedural finishes have no mapping here and are not written. The
-export is tested by writing a model with a hole, colours, a group and a linked component placement
-and reading it back through `loadSkpFile`.
+flat face colours as SketchUp materials, groups, component definitions and every top-level and
+nested placement (linear part plus inch translation) are written; metres become inches. Nested
+definitions are emitted children-first so OpenSKP sees a valid definition graph, structural base
+occurrences become identity instances inside their parent definition, and the root gets implicit
+base instances plus top-level placements. Loose edges, guides, labels, dimensions, stored grain
+and procedural finishes have no mapping here and are not written. The export is tested by writing
+models with holes, colours, groups and flat/nested component placements and reading them back
+through `loadSkpFile`.
 
 **Rollout and fallback.** This is a larger integration than a normal feature, so it stays on
 `dev` and the current GitHub release remains the stable fallback until real SketchUp files have
@@ -352,24 +358,23 @@ success, `Mesh::validate`, and that imported face count matches OpenSKP's parsed
 sweep covers classic v3–2020 and modern VFF 2021+ files, nested components and real sample
 models; 130/131 match exactly and all validate. The one mismatch is two faces skipped out of
 127,444 in `coedge_orientation_regression.skp`; the fixture `vff_doubling_chain.skp` expands to
-4,194,304 faces and is refused cleanly by the one-million-face flattening ceiling rather than
-hanging. That sweep predates top-level linked definitions: a fixture with two root instances of
-one definition now imports one mesh face set plus one linked placement, so a future sweep should
-compare the expanded `renderDocument` face count (or mesh faces + placements) against OpenSKP's
-flattened count rather than raw mesh faces. Importer construction writes vertices, faces and
-colours straight into the temporary mesh (history is suspended) so models in the 40k-face range
-import in under a second; never go back to per-face `Document::setFaceColors`/
-`addFaceFromVertices` calls there, whose reverse-id lookups are linear scans.
+4,194,304 faces and is refused cleanly by the one-million-face ceiling rather than hanging. That
+sweep predates linked placements and preserved nested definitions: a nested model now imports one
+mesh face set per definition plus placements, so a future sweep should compare the expanded
+`renderDocument` face count (or mesh faces + placements) against OpenSKP's flattened count rather
+than raw mesh faces. Importer construction writes vertices, faces and colours straight into the
+temporary mesh (history is suspended) so models in the 40k-face range import in under a second;
+never go back to per-face `Document::setFaceColors`/`addFaceFromVertices` calls there, whose
+reverse-id lookups are linear scans.
 
 **Next steps.** 1) test against real exports from current SketchUp (2021+ and classic) beyond the
-written fixtures; 2) preserve nested definitions instead of flattening them; 3) decide whether
-extra Workbench data (grain, finishes, guides, labels) should map to SketchUp entities on export.
-The imported model remains a normal `.wb` file, so the project format stays the single source of
-truth.
+written fixtures; 2) decide whether extra Workbench data (grain, finishes, guides, labels) should
+map to SketchUp entities on export. The imported model remains a normal `.wb` file, so the project
+format stays the single source of truth.
 
 ### 7.11 The saved file carries the mesh's vertex table
 
-The `.wb` format (version 17) writes every referenced vertex once and each face lists vertex indices,
+The `.wb` format (version 18) writes every referenced vertex once and each face lists vertex indices,
 instead of writing face corners as bare coordinates. Loading therefore restores the topology the
 model actually has; nothing is welded by position. That matters because coincident-but-separate
 corners are deliberate geometry: a Ctrl push stands a volume on the face it was pulled from, and the
@@ -395,10 +400,16 @@ override (`facegrain <face> <x> <y> <z>`, written by face ordinal beside `facefi
 over the object's stored direction on that face), version 16 the linked component placements
 (`instance <componentOrdinal> <12 matrix values>`, a row-major 3x4 transform on the line after the
 components; the ordinal names the component in file order because component ids are reassigned on
-load), and version 17 an optional placement name after those twelve values (ignored by older
-readers as absent; a version 16 instance line has no name and gets the panel's default label). A
-file without a line simply has a plain face, a hard edge, a solid guide, a shape-guessed grain, no
-dimension, no face override or no linked placement there, so every older version still loads.
+load), version 17 an optional placement name after those twelve values (ignored by older readers as
+absent; a version 16 instance line has no name and gets the panel's default label), and version 18
+nested placements and empty assembly definitions. A version 18 instance line is
+`instance <componentOrdinal> <parentOrdinal|-1> <base 0|1> <12 matrix values> [name...]`, where
+`parentOrdinal` names the containing definition or `-1` for a top-level placement and `base` marks
+the structural base occurrence; a face-less assembly definition is written as
+`component - <name>`. Version 16/17 instance lines load as top-level non-base placements, and an
+empty face-less group is refused. A file without a line simply has a plain face, a hard edge, a
+solid guide, a shape-guessed grain, no dimension, no face override or no linked placement there,
+so every older version still loads.
 
 ## 8. Rendering plan
 
@@ -457,42 +468,52 @@ Identity and grouping:
   selection, a group's membership or a face's colour and finish follow their geometry through the
   topology rebuilds a split or a merge performs (`faceIndexById`, `halfEdgeByEdgeId`).
 - `Group` is a flat named set of face ids. `Component` is the definition: the named face set stays
-  in the shared mesh, so sticky geometry still works across a group boundary. Linked placements
-  live in `Document::componentInstances_` as `{id, componentId, InstanceTransform}` (row-major 3x4
-  doubles) with an optional per-placement `name`. The definition's own faces are the base placement;
-  extra placements render, export and
-  count in bounds through `src/model/document_render.cpp` (`renderDocument`), which all consumers
-  (viewport, thumbnail, STL/OBJ export) call instead of `triangulate` directly. `renderDocument`
-  pre-indexes each definition's triangles and deduplicated drawn edges once per call, so a large
-  placement count walks only its own geometry per copy, and reserves the output buffers up front.
-  Triangles of a copy keep their definition face index, and a parallel `triangleInstances` array
-  lets selection/hover cues target an individual placement (`RenderMesh::triangleInstances`; 0 is
-  base geometry) rather than lighting every copy. Editing the definition (including component
-  edit mode) therefore updates every copy without any synchronisation code. A linked placement is
-  picked as one object: `Selection::instances` holds stable placement ids (the selection and delete
-  paths treat them separately from faces), the viewport/screen pick compares the placement's
-  transformed faces with the base face depth, and Move/Rotate/Scale transform only the selected
-  placements through
-  `Document::beginMove`/`transformComponentInstances` (one undo step each). Placements duplicate
-  through `Document::copyComponentInstances` (the Move tool's Alt-copy gesture) and through the
-  internal clipboard alongside faces (`copySelectionToClipboard`/`pasteClipboard` copy the
-  definition id, transform and optional placement name; a pasted placement whose definition was
-  removed is skipped). Scale's axis handles are boxed from the transformed definition boundary
-  (instances have no moving mesh vertices), and the eraser treats a placement as one object:
-  `Document::deleteEntities` drops marked placement ids in the same undo step, leaving the
+  in the shared mesh, so sticky geometry still works across a group boundary. Linked and nested
+  placements live in `Document::componentInstances_` as `{id, componentId, parentId,
+  baseOccurrence, InstanceTransform, name}` (row-major 3x4 doubles plus an optional per-placement
+  name). `parentId == -1` is a top-level placement; otherwise the placement belongs to the body of
+  that containing definition. A nested transform maps the child's base coordinates into its
+  parent's base coordinates, and `baseOccurrence` marks the single structural occurrence already
+  represented by the child's base faces in the shared mesh, always at identity and protected from
+  move/remove/explode/transform. A component with no faces of its own can be an assembly when it
+  has nested children (`createEmptyComponent`); `pruneEmptyComponents` keeps it while children
+  remain, drops orphaned placements recursively, and `addNestedComponentInstance` refuses self-
+  and cyclic nesting. The definition's own faces are the base placement; extra placements render,
+  export and count in bounds through `src/model/component_geometry.{h,cpp}` and
+  `src/model/document_render.cpp` (`renderDocument`), which all consumers (viewport, thumbnail,
+  STL/OBJ export) call instead of `triangulate` directly. `renderDocument` pre-indexes each
+  definition's triangles and deduplicated drawn edges once per call, so a large placement count
+  walks only its own geometry per copy, and reserves the output buffers up front. Triangles of a
+  copy keep their definition face index, and a parallel `triangleInstances` array lets
+  selection/hover cues target an individual placement (`RenderMesh::triangleInstances`; 0 is base
+  geometry) rather than lighting every copy. Editing the definition (including component edit
+  mode) therefore updates every copy without any synchronisation code. A linked placement is picked
+  as one object: `Selection::instances` holds stable placement ids (the selection and delete paths
+  treat them separately from faces), the viewport/screen pick compares transformed occurrences
+  with the base face depth and reports a nested tree under its owning placement, and box select,
+  outlines and Scale axis handles walk the same recursive occurrences. Move/Rotate/Scale transform
+  only the selected placements through `Document::beginMove`/`transformComponentInstances` (one
+  undo step each). Placements duplicate through `Document::copyComponentInstances` (the Move
+  tool's Alt-copy gesture) and through the internal clipboard alongside faces
+  (`copySelectionToClipboard`/`pasteClipboard` copy the definition id, parent id, transform and
+  optional placement name; base occurrences are skipped and a pasted placement whose definition or
+  parent was removed is skipped). Scale's axis handles are boxed from the transformed definition
+  boundary (instances have no moving mesh vertices), and the eraser treats a placement as one
+  object: `Document::deleteEntities` drops marked placement ids in the same undo step, leaving the
   definition and other copies alone, and marks that copy crimson through
-  `MeshRenderer::setFaceMarks`'s danger-instance list. The Groups & Components
-  panel shows a component's total placement count, lists each linked placement as an indented row,
-  mirrors a selected placement to its row, and offers select, rename (`renameComponentInstance`,
-  per-placement name, also written to `.wb` v17 and SketchUp instance names), explode and remove
-  actions, plus Edit Component through a copy from the viewport context menu. Exploding
-  (`explodeComponentInstance`, one undo step, refused during a component edit) copies the
-  transformed definition faces into the mesh as independent loose geometry, keeping holes,
-  colour/finish, grain and softened edges, and removes only that placement. `perf_test` builds
-  400 linked box placements and guards the build, `renderDocument` expansion, 100 linked-placement
-  picks, a face edit beside the copies, and one placement move/delete plus undo. Still to grow:
-  nested SketchUp definitions. Top-level repeated SketchUp definitions import as linked placements
-  and `.skp` export writes them back as SketchUp definitions/instances.
+  `MeshRenderer::setFaceMarks`'s danger-instance list. The Groups & Components panel shows a
+  component's total placement count, lists each explicit linked or nested placement as an
+  indented row (hiding structural base occurrences), mirrors a selected placement to its row, and
+  offers select, rename (`renameComponentInstance`, per-placement name, also written to `.wb` v18
+  and SketchUp instance names), explode and remove actions, plus Edit Component through a copy
+  from the viewport context menu. Exploding (`explodeComponentInstance`, one undo step, refused
+  during a component edit) materialises the placement's whole nested tree into the mesh as
+  independent loose geometry, keeping holes, colour/finish, grain and softened edges, and removes
+  only that placement. `perf_test` builds 400 linked box placements and guards the build,
+  `renderDocument` expansion, 100 linked-placement picks, a face edit beside the copies, and one
+  placement move/delete plus undo. Repeated SketchUp definitions at the root and nested inside
+  other definitions import and export as linked/nested Workbench components, and `.wb` v18 stores
+  the full nested graph and empty assemblies. Real SketchUp smoke tests remain.
 - Undo is a **per-command delta**, not a whole-model snapshot. Each mutation runs inside a
   `ScopedEdit` that declares an `EditMask` of the fields it touches; the entry records a
   `Mesh::Delta` (new, removed and modified vertices, half-edges and faces, plus face colour,

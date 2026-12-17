@@ -1938,7 +1938,9 @@ void Viewport::selectInstances(const std::vector<int>& instances)
     const wb::Selection before = document_.selection();
     document_.selection().clear();
     for (int id : instances) {
-        if (document_.componentInstance(id)) document_.selection().instances.push_back(id);
+        const wb::ComponentInstance* instance = document_.componentInstance(id);
+        if (instance && !instance->baseOccurrence)
+            document_.selection().instances.push_back(id);
     }
     const wb::Selection& after = document_.selection();
     if (before.faces != after.faces || before.edges != after.edges ||
@@ -4022,7 +4024,7 @@ void Viewport::contextMenuEvent(QContextMenuEvent* event)
         componentHere = document_.componentIdForFace(index);
     else if (kind == wb::SelectionKind::Instance && index >= 0) {
         const wb::ComponentInstance* instance = document_.componentInstance(index);
-        if (instance) componentHere = instance->componentId;
+        if (instance && !instance->baseOccurrence) componentHere = instance->componentId;
     }
     const bool hasTarget = kind != wb::SelectionKind::None && index >= 0;
     const bool targetSelected = hasTarget &&

@@ -77,7 +77,8 @@ edited once. The first slice landed in session 345: a component definition can c
 transformed placements, rendered/exported everywhere and saved in `.wb` v16; repeated top-level
 SketchUp definitions now import as linked placements and `.skp` export writes them back. The
 placements are first-class in the viewport tools and covered by the bounded performance check;
-what remains is nested-definition work, real SketchUp smoke tests and optional panel controls.
+nested definitions and face-less assemblies landed in session 355 with `.wb` v18 and nested
+SketchUp import/export. What remains is real SketchUp smoke tests.
 
 **Decision (December 2026): adopted.** Workbench 3D will support reusable component instancing.
 The first bounded step is **linked copies of groups**: one shared face set with multiple
@@ -96,7 +97,10 @@ browsers in the first pass. Full milestones after that, in order:
    one object without touching the definition (one undo step per stroke). **Landed (session 353):**
    selected placements duplicate via the Move tool's Alt-copy gesture or Copy/Paste (sharing the
    definition, keeping the placement name, one undo step; a pasted placement whose definition was
-   removed is skipped).
+   removed is skipped). **Landed (session 355):** nested placements (`parentId`,
+   `baseOccurrence`, relative transforms), face-less assembly definitions (`createEmptyComponent`,
+   pruning while children remain), recursive rendering/picking/bounds/explode/copy/paste/erase,
+   base-occurrence protection, `.wb` v18 round-trip, and nested SketchUp import/export.
 2. Components panel/list showing definition name and instance count; create/rename/explode; list
    and remove individual placements; SketchUp's component edit through a copy — **landed (session
    348)**: components show total placement counts, each linked placement has an indented row with
@@ -105,23 +109,27 @@ browsers in the first pass. Full milestones after that, in order:
    be renamed (`.wb` v17 per-placement name, also SketchUp instance names) and exploded into
    independent geometry at the copy's world transform in one undo step, leaving the definition
    and other copies alone.
-3. `.skp` importer keeps OpenSKP definitions and instances instead of flattening them — **top-level
-already lands** (repeated top-level definitions become linked placements); **still open:** nested
-definitions. `.skp` export already reuses the same definitions/placements.
-4. Nested definitions only if users need them; otherwise flat linked copies are the contract.
+3. `.skp` importer keeps OpenSKP definitions and instances instead of flattening them — **landed
+(session 355)**: top-level and nested definitions become Workbench component definitions and
+linked/nested placements (groups still flatten into one face set), with base geometry baked at
+the first occurrence and other occurrences keeping relative transforms; `.skp` export writes the
+same nested definition graph children-first and includes empty assembly definitions with children.
+4. Nested definitions — **landed (session 355)** as above; there is no separate flat-only
+   contract any more.
+5. **Remaining:** real SketchUp smoke tests — open exports from SketchUp 2017–2026 and import real
+   sample models on target platforms.
 
-**What to expect.** This is a multi-session kernel/document change, not a casual feature: it touches
-mesh ownership, transforms, picking, selection remapping, undo deltas, groups UI and the `.wb`
-format. Until it lands, a Workbench "component" is a named selection of faces, and imported `.skp`
-components are independent copies. New code and tests must keep the definition/instance door open
-(do not bake a second notion of component membership into unrelated tools).
+**What to expect.** This was a multi-session kernel/document change, not a casual feature: it
+touches mesh ownership, transforms, picking, selection remapping, undo deltas, groups UI and the
+`.wb` format. The definition/instance model is now in place; new code and tests must keep that
+door open (do not bake a second notion of component membership into unrelated tools).
 
-**Verify.** `kernel_test`/`tools_test` should cover edit-through updating every instance, picking and
+**Verify.** `kernel_test`/`tools_test` cover edit-through updating every instance, picking and
 transforms under rotation/scale, placement scale handles, eraser deletion, rename, explode,
 duplication and clipboard copy/paste, undo/redo of definition edits and placement moves, independent
-placement deletion, and `.wb` round-trip;
-`io_test` should cover a reuse-count fixture and an `.skp` fixture with repeated definitions;
-`perf_test` should keep edit/pick costs bounded with many instances.
+placement deletion, nested rendering/picking/bounds/explode/copy/prune/base protection, and `.wb`
+round-trip; `io_test` covers v16/v17/v18 round-trips, malformed nested data and nested SketchUp
+import/export round-trips; `perf_test` guards edit/pick costs with many instances.
 
 ---
 

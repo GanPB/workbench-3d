@@ -4,7 +4,9 @@
 #include <cmath>
 #include <cstdint>
 #include <filesystem>
+#include <functional>
 #include <map>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -55,6 +57,19 @@ std::vector<openskp::Point3> loopInInches(const Mesh& mesh,
     return points;
 }
 
+openskp::InstanceOptions instanceOptions(const ComponentInstance& instance)
+{
+    openskp::InstanceOptions options;
+    if (!instance.name.empty()) options.name = instance.name;
+    const auto& m = instance.transform.matrix;
+    options.translation = {m[3] * kMetresToInches, m[7] * kMetresToInches,
+                           m[11] * kMetresToInches};
+    options.matrix3x3 = openskp::Matrix3x3{m[0], m[1], m[2],
+                                           m[4], m[5], m[6],
+                                           m[8], m[9], m[10]};
+    return options;
+}
+
 }  // namespace
 
 bool exportSkpFile(const Document& document, const std::string& path, std::string* error)
@@ -102,53 +117,134 @@ bool exportSkpFile(const Document& document, const std::string& path, std::strin
             return true;
         };
 
+        // Claim each face once, in the same order the old flat exporter used:
+        // components first (in document order), then groups, then root faces.
         std::vector<char> assigned(static_cast<std::size_t>(mesh.faceCount()), 0);
-        struct Definition {
-            int componentId = -1;
-            openskp::ComponentDefinitionBuilder* builder = nullptr;
-        };
-        std::vector<Definition> definitions;
-
-        // Definitions and groups must all be started before the root gets a
-        // face or instance: OpenSKP fixes their slot numbering first.
+        std::map<int, std::vector<int>> componentFaces;
+        std::map<int, const Component*> componentById;
+        std::vector<const Component*> documentComponents;
         for (const Component& component : document.components()) {
-            if (component.faceIds.empty()) continue;
-            const auto validFaces = [&]() {
-                std::vector<int> result;
-                for (int member : component.faceIds) {
-                    const int face = mesh.faceIndexById(member);
-                    if (face < 0 || assigned[static_cast<std::size_t>(face)]) continue;
-                    result.push_back(face);
-                }
-                return result;
-            }();
-            if (validFaces.empty()) continue;
-
-            auto& target = builder->add_component_definition(
-                component.name.empty() ? "Component" : component.name);
-            for (int face : validFaces) {
-                if (addFace(target, face)) assigned[static_cast<std::size_t>(face)] = 1;
+            documentComponents.push_back(&component);
+            componentById.emplace(component.id, &component);
+            std::vector<int> faces;
+            for (int member : component.faceIds) {
+                const int face = mesh.faceIndexById(member);
+                if (face < 0 || assigned[static_cast<std::size_t>(face)]) continue;
+                faces.push_back(face);
+                assigned[static_cast<std::size_t>(face)] = 1;
             }
-            target.close();
-            definitions.push_back({component.id, &target});
+            componentFaces[component.id] = std::move(faces);
         }
-
+        std::map<int, std::vector<int>> groupFaces;
         for (const Group& group : document.groups()) {
-            if (group.faceIds.empty()) continue;
             std::vector<int> faces;
             for (int member : group.faceIds) {
                 const int face = mesh.faceIndexById(member);
                 if (face < 0 || assigned[static_cast<std::size_t>(face)]) continue;
                 faces.push_back(face);
+                assigned[static_cast<std::size_t>(face)] = 1;
             }
+            groupFaces[group.id] = std::move(faces);
+        }
+
+        // Map the nested placements by their containing definition and the
+        // top-level placements by their target definition.
+        std::map<int, std::vector<const ComponentInstance*>> nestedChildren;
+        std::map<int, std::vector<const ComponentInstance*>> topLevelByComponent;
+        for (const ComponentInstance& instance : document.componentInstances()) {
+            if (!componentById.count(instance.componentId)) continue;
+            if (instance.parentId >= 0) {
+                if (!componentById.count(instance.parentId)) continue;
+                nestedChildren[instance.parentId].push_back(&instance);
+            } else {
+                topLevelByComponent[instance.componentId].push_back(&instance);
+            }
+        }
+
+        // OpenSKP requires definitions to be closed strictly before a parent
+        // that nests them is opened, and rejects cycles. Work out which
+        // definitions are non-empty (own faces or non-empty children) and
+        // produce a children-before-parent order.
+        std::map<int, int> visitState;
+        std::map<int, bool> usable;
+        std::vector<const Component*> orderedComponents;
+
+        std::function<bool(const Component&)> plan = [&](const Component& component) -> bool {
+            const auto state = visitState.find(component.id);
+            if (state != visitState.end()) {
+                if (state->second == 2) return usable[component.id];
+                // A cycle should never exist in the model, but drop the edge
+                // rather than handing OpenSKP a malformed graph.
+                return false;
+            }
+            visitState[component.id] = 1;
+            const bool hasOwnFaces = !componentFaces[component.id].empty();
+            bool hasChild = false;
+            const auto children = nestedChildren.find(component.id);
+            if (children != nestedChildren.end()) {
+                for (const ComponentInstance* instance : children->second) {
+                    const auto childIt = componentById.find(instance->componentId);
+                    if (childIt == componentById.end() ||
+                        instance->componentId == component.id)
+                        continue;
+                    if (plan(*childIt->second)) hasChild = true;
+                }
+            }
+            visitState[component.id] = 2;
+            const bool ok = hasOwnFaces || hasChild;
+            usable[component.id] = ok;
+            if (ok) orderedComponents.push_back(&component);
+            return ok;
+        };
+
+        for (const Component* component : documentComponents) {
+            if (componentById[component->id] != component) continue;
+            plan(*component);
+        }
+
+        // A definition's base geometry is normally placed implicitly at its
+        // own coordinates, unless its base occurrence is nested inside another
+        // definition that already places that body.
+        std::set<int> nestedBaseComponents;
+        for (const auto& [parentId, children] : nestedChildren) {
+            if (!usable[parentId]) continue;
+            for (const ComponentInstance* instance : children) {
+                if (instance->baseOccurrence && usable[instance->componentId])
+                    nestedBaseComponents.insert(instance->componentId);
+            }
+        }
+
+        // Definitions and groups must all be started before the root gets any
+        // face or instance: OpenSKP fixes their slot numbering first.
+        std::map<int, openskp::ComponentDefinitionBuilder*> builders;
+        for (const Component* component : orderedComponents) {
+            const std::string name =
+                component->name.empty() ? "Component" : component->name;
+            auto& target = builder->add_component_definition(name);
+            for (int face : componentFaces[component->id]) addFace(target, face);
+            const auto children = nestedChildren.find(component->id);
+            if (children != nestedChildren.end()) {
+                for (const ComponentInstance* instance : children->second) {
+                    if (instance->baseOccurrence && instance->transform !=
+                            InstanceTransform::identity())
+                        continue;
+                    const auto childBuilder = builders.find(instance->componentId);
+                    if (childBuilder == builders.end()) continue;
+                    target.add_instance(*childBuilder->second, instanceOptions(*instance));
+                }
+            }
+            target.close();
+            builders.emplace(component->id, &target);
+        }
+
+        for (const Group& group : document.groups()) {
+            const std::vector<int>& faces = groupFaces[group.id];
             if (faces.empty()) continue;
 
             openskp::GroupOptions options;
             options.name = group.name.empty() ? "Group" : group.name;
             auto& target = builder->add_group(options);
-            for (int face : faces) {
-                if (addFace(target, face)) assigned[static_cast<std::size_t>(face)] = 1;
-            }
+            for (int face : faces) addFace(target, face);
             target.close();
         }
 
@@ -157,23 +253,20 @@ bool exportSkpFile(const Document& document, const std::string& path, std::strin
             addFace(*builder, face);
         }
 
-        // The definition's own mesh geometry is its base placement at identity;
-        // each linked placement adds one SketchUp instance with the same affine
-        // transform (linear part dimensionless, translation converted to inches).
-        for (const Definition& definition : definitions) {
-            builder->add_instance(*definition.builder);
-            for (const ComponentInstance& instance : document.componentInstances()) {
-                if (instance.componentId != definition.componentId) continue;
-                const auto& m = instance.transform.matrix;
-                openskp::InstanceOptions options;
-                if (!instance.name.empty()) options.name = instance.name;
-                options.translation = {m[3] * kMetresToInches, m[7] * kMetresToInches,
-                                       m[11] * kMetresToInches};
-                options.matrix3x3 = openskp::Matrix3x3{m[0], m[1], m[2],
-                                                       m[4], m[5], m[6],
-                                                       m[8], m[9], m[10]};
-                builder->add_instance(*definition.builder, options);
+        // Root: the implicit base placement at identity unless the base
+        // occurrence belongs to a parent definition, plus every explicit
+        // top-level placement with its transform.
+        for (const Component* component : orderedComponents) {
+            if (!nestedBaseComponents.count(component->id)) {
+                const auto target = builders.find(component->id);
+                if (target != builders.end()) builder->add_instance(*target->second);
             }
+        }
+        for (const ComponentInstance& instance : document.componentInstances()) {
+            if (instance.parentId >= 0 || instance.baseOccurrence) continue;
+            const auto fromBuilder = builders.find(instance.componentId);
+            if (fromBuilder == builders.end()) continue;
+            builder->add_instance(*fromBuilder->second, instanceOptions(instance));
         }
 
         builder->save(fromUtf8(path));

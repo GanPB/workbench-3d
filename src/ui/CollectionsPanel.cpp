@@ -17,6 +17,7 @@
 #include <unordered_set>
 
 #include "kernel/mesh.h"
+#include "model/component_geometry.h"
 #include "model/document.h"
 
 namespace {
@@ -208,21 +209,30 @@ void CollectionsPanel::refresh()
                 wb::Vec3 low(0.0);
                 wb::Vec3 high(0.0);
                 const wb::Mesh& mesh = document_->mesh();
-                for (int face : document_->componentFaces(id)) {
-                    for (const std::vector<int>& loop : mesh.faceLoops(face)) {
-                        for (int vertex : loop) {
-                            if (vertex < 0 || vertex >= mesh.vertexCount()) continue;
-                            const wb::Vec3& position = mesh.vertices()[vertex].position;
-                            if (!any) {
-                                low = high = position;
-                                any = true;
-                            } else {
-                                low = glm::min(low, position);
-                                high = glm::max(high, position);
+                // An assembly can have no faces of its own; measure its whole
+                // nested tree so the copy still lands clear of what it shows.
+                wb::forEachComponentOccurrence(
+                    *document_, id, wb::InstanceTransform::identity(),
+                    [&](const wb::Component& component, const wb::InstanceTransform& world) {
+                        for (int member : component.faceIds) {
+                            const int face = mesh.faceIndexById(member);
+                            if (face < 0) continue;
+                            for (const std::vector<int>& loop : mesh.faceLoops(face)) {
+                                for (int vertex : loop) {
+                                    if (vertex < 0 || vertex >= mesh.vertexCount()) continue;
+                                    const wb::Vec3 position = world.applyPoint(
+                                        mesh.vertices()[vertex].position);
+                                    if (!any) {
+                                        low = high = position;
+                                        any = true;
+                                    } else {
+                                        low = glm::min(low, position);
+                                        high = glm::max(high, position);
+                                    }
+                                }
                             }
                         }
-                    }
-                }
+                    });
                 double width = any ? high.x - low.x : 1.0;
                 if (!(width > 1e-3)) width = 1.0;
                 const double gap = std::max(width * 0.25, 0.1);
@@ -298,6 +308,11 @@ void CollectionsPanel::refresh()
         int copyNumber = 1;
         for (const wb::ComponentInstance& instance : document_->componentInstances()) {
             if (instance.componentId != component.id) continue;
+            // A base occurrence is the structural link that bakes this
+            // definition's geometry into its parent body. It is not a separate
+            // copy the user can select, rename or explode, so it stays off the
+            // panel; its component's other placements still appear.
+            if (instance.baseOccurrence) continue;
             const QString placementName =
                 instance.name.empty()
                     ? tr("Linked copy %1").arg(copyNumber)

@@ -32,8 +32,11 @@ namespace {
 // adds a per-face grain override, written as `facegrain <face> <x> <y> <z>`; 16
 // adds linked component placements, written as `instance <componentOrdinal> <12>
 // matrix values` (a row-major 3x4 placement of a component definition); 17 adds
-// an optional placement name after those twelve values on the instance line.
-constexpr int kFormatVersion = 17;
+// an optional placement name after those twelve values on the instance line; 18
+// stores nested placements, writing `instance <componentOrdinal> <parentOrdinal|
+// -1> <base 0|1> <12 matrix values> [name...]`, and lets an assembly definition
+// with no faces of its own be written as `component - <name>`.
+constexpr int kFormatVersion = 18;
 
 /// The path handed in is UTF-8, which is what QString::toStdString() produces.
 /// Building the filesystem path from char8_t keeps that meaning on Windows too,
@@ -259,8 +262,9 @@ bool saveDocument(const Document& document, std::ostream& out, std::string* erro
     // A stored grain direction follows the group or component it belongs to, so
     // the entry means "the object just written" and the free-form name needs no
     // escaping or id table.
-    const auto writeCollection = [&out, &mesh](const char* kind, const Group& collection) {
-        if (collection.faceIds.empty()) return;
+    const auto writeCollection = [&out, &mesh](const char* kind, const Group& collection,
+                                               bool allowEmpty) {
+        if (collection.faceIds.empty() && !allowEmpty) return;
         out << kind;
         bool first = true;
         for (int face = 0; face < mesh.faceCount(); ++face) {
@@ -270,31 +274,37 @@ bool saveDocument(const Document& document, std::ostream& out, std::string* erro
             out << (first ? " " : ",") << face;
             first = false;
         }
+        if (first) out << " -";
         out << ' ' << cleanText(collection.name) << "\n";
         if (glm::length(collection.grain) <= kGeometryEpsilon) return;
         const Vec3 grain = glm::normalize(collection.grain);
         out << "grain " << grain.x << ' ' << grain.y << ' ' << grain.z << "\n";
     };
-    for (const Group& group : document.groups()) writeCollection("group", group);
+    for (const Group& group : document.groups()) writeCollection("group", group, false);
     std::vector<int> writtenComponents;
     for (const Component& component : document.components()) {
-        if (component.faceIds.empty()) continue;
-        writeCollection("component", component);
+        writeCollection("component", component, true);
         writtenComponents.push_back(component.id);
     }
-    // Each linked placement names the component by its ordinal in the file
+    const auto componentOrdinal = [&writtenComponents](int componentId) {
+        for (std::size_t i = 0; i < writtenComponents.size(); ++i)
+            if (writtenComponents[i] == componentId) return static_cast<int>(i);
+        return -1;
+    };
+    // Each placement names its component definition by its ordinal in the file
     // (the order the `component` lines were written), because component ids
-    // are reassigned on load just like face ids.
+    // are reassigned on load just like face ids. A nested placement also names
+    // its containing definition's ordinal; -1 means a top-level placement.
     for (const ComponentInstance& instance : document.componentInstances()) {
-        int ordinal = -1;
-        for (std::size_t i = 0; i < writtenComponents.size(); ++i) {
-            if (writtenComponents[i] == instance.componentId) {
-                ordinal = static_cast<int>(i);
-                break;
-            }
-        }
+        const int ordinal = componentOrdinal(instance.componentId);
         if (ordinal < 0) continue;
-        out << "instance " << ordinal;
+        int parentOrdinal = -1;
+        if (instance.parentId >= 0) {
+            parentOrdinal = componentOrdinal(instance.parentId);
+            if (parentOrdinal < 0) continue;
+        }
+        out << "instance " << ordinal << ' ' << parentOrdinal << ' '
+            << (instance.baseOccurrence ? 1 : 0);
         for (double value : instance.transform.matrix) out << ' ' << value;
         if (!instance.name.empty()) out << ' ' << cleanText(instance.name);
         out << "\n";
@@ -331,16 +341,21 @@ bool loadDocument(Document& document, std::istream& in, std::string* error)
 
     struct PendingCollection {
         bool component = false;
+        bool empty = false;
+        int componentOrdinal = -1;
         std::vector<int> ordinals;
         std::string name;
         Vec3 grain{0.0};
     };
     struct PendingInstance {
         int componentOrdinal = -1;
+        int parentOrdinal = -1;
+        bool baseOccurrence = false;
         InstanceTransform transform;
         std::string name;
     };
     std::vector<PendingCollection> pendingCollections;
+    int componentOrdinalCount = 0;
     std::vector<PendingInstance> pendingInstances;
     std::vector<std::pair<int, Vec3>> pendingFaceColors;
     std::vector<std::pair<int, FaceFinish>> pendingFaceFinishes;
@@ -538,22 +553,30 @@ bool loadDocument(Document& document, std::istream& in, std::string* error)
             PendingCollection collection;
             collection.component = kind == "component";
             collection.name = name;
-            std::size_t start = 0;
-            while (start <= ordinals.size()) {
-                const std::size_t comma = ordinals.find(',', start);
-                const std::string token = ordinals.substr(start, comma - start);
-                if (token.empty()) return bad("malformed collection membership.");
-                try {
-                    std::size_t used = 0;
-                    const long value = std::stol(token, &used);
-                    if (used != token.size() || value < 0)
+            if (collection.component) collection.componentOrdinal = componentOrdinalCount++;
+            if (ordinals == "-") {
+                if (!collection.component || version < 18)
+                    return bad(kind == "group" ? "a group has no faces."
+                                               : "a component has no faces.");
+                collection.empty = true;
+            } else {
+                std::size_t start = 0;
+                while (start <= ordinals.size()) {
+                    const std::size_t comma = ordinals.find(',', start);
+                    const std::string token = ordinals.substr(start, comma - start);
+                    if (token.empty()) return bad("malformed collection membership.");
+                    try {
+                        std::size_t used = 0;
+                        const long value = std::stol(token, &used);
+                        if (used != token.size() || value < 0)
+                            return bad("malformed collection membership.");
+                        collection.ordinals.push_back(static_cast<int>(value));
+                    } catch (...) {
                         return bad("malformed collection membership.");
-                    collection.ordinals.push_back(static_cast<int>(value));
-                } catch (...) {
-                    return bad("malformed collection membership.");
+                    }
+                    if (comma == std::string::npos) break;
+                    start = comma + 1;
                 }
-                if (comma == std::string::npos) break;
-                start = comma + 1;
             }
             pendingCollections.push_back(std::move(collection));
         } else if (kind == "instance") {
@@ -561,6 +584,12 @@ bool loadDocument(Document& document, std::istream& in, std::string* error)
             PendingInstance pending;
             if (!(stream >> pending.componentOrdinal))
                 return bad("malformed linked placement.");
+            if (version >= 18) {
+                int base = 0;
+                if (!(stream >> pending.parentOrdinal >> base) || (base != 0 && base != 1))
+                    return bad("malformed linked placement.");
+                pending.baseOccurrence = base != 0;
+            }
             for (double& value : pending.transform.matrix) {
                 if (!(stream >> value)) return bad("malformed linked placement.");
             }
@@ -608,9 +637,13 @@ bool loadDocument(Document& document, std::istream& in, std::string* error)
     }
 
     // Groups and components are attached after all faces exist, mapping file
-    // ordinals to the face indices of the rebuilt mesh.
-    std::vector<int> createdComponents;
+    // ordinals to the face indices of the rebuilt mesh. Definitions with faces
+    // come first: creating a face-bearing collection prunes empty definitions
+    // that have no nested children yet, while an assembly's children are only
+    // linked once every definition exists.
+    std::vector<int> createdComponents(static_cast<std::size_t>(componentOrdinalCount), -1);
     for (const PendingCollection& pending : pendingCollections) {
+        if (pending.component && (pending.empty || pending.ordinals.empty())) continue;
         std::vector<int> faces;
         for (int ordinal : pending.ordinals) {
             if (ordinal < 0 || ordinal >= loaded.mesh().faceCount())
@@ -623,7 +656,8 @@ bool loadDocument(Document& document, std::istream& in, std::string* error)
         if (created < 0)
             return fail(pending.component ? "A component could not be rebuilt."
                                           : "A group could not be rebuilt.");
-        if (pending.component) createdComponents.push_back(created);
+        if (pending.component)
+            createdComponents[static_cast<std::size_t>(pending.componentOrdinal)] = created;
         if (glm::length(pending.grain) > kGeometryEpsilon) {
             if (pending.component)
                 loaded.setComponentGrain(created, pending.grain);
@@ -631,17 +665,41 @@ bool loadDocument(Document& document, std::istream& in, std::string* error)
                 loaded.setGroupGrain(created, pending.grain);
         }
     }
+    for (const PendingCollection& pending : pendingCollections) {
+        if (!pending.component || (!pending.empty && !pending.ordinals.empty())) continue;
+        const int created = loaded.createEmptyComponent(pending.name);
+        if (created < 0) return fail("A component could not be rebuilt.");
+        createdComponents[static_cast<std::size_t>(pending.componentOrdinal)] = created;
+        if (glm::length(pending.grain) > kGeometryEpsilon)
+            loaded.setComponentGrain(created, pending.grain);
+    }
 
     for (const PendingInstance& pending : pendingInstances) {
-        if (pending.componentOrdinal < 0 ||
-            pending.componentOrdinal >= static_cast<int>(createdComponents.size()))
+        if (pending.componentOrdinal < 0 || pending.parentOrdinal < -1 ||
+            pending.componentOrdinal >= static_cast<int>(createdComponents.size()) ||
+            pending.parentOrdinal >= static_cast<int>(createdComponents.size()))
             return fail("A linked placement refers to a component that does not exist.");
-        const int created =
-            loaded.addComponentInstance(createdComponents[static_cast<std::size_t>(
-                                            pending.componentOrdinal)],
-                                        pending.transform);
-        if (created < 0) return fail("A linked placement could not be rebuilt.");
-        if (!pending.name.empty()) loaded.renameComponentInstance(created, pending.name);
+        if (pending.parentOrdinal < 0 && pending.baseOccurrence)
+            return fail("A linked placement is marked as a base occurrence outside a component.");
+        if (pending.baseOccurrence && pending.transform != InstanceTransform::identity())
+            return fail("A base occurrence must have the identity transform.");
+        const int componentId =
+            createdComponents[static_cast<std::size_t>(pending.componentOrdinal)];
+        if (componentId < 0) return fail("A linked placement refers to a component that does not exist.");
+        if (pending.parentOrdinal >= 0) {
+            const int parentId =
+                createdComponents[static_cast<std::size_t>(pending.parentOrdinal)];
+            if (parentId < 0)
+                return fail("A linked placement refers to a component that does not exist.");
+            const int created = loaded.addNestedComponentInstance(
+                parentId, componentId, pending.transform, pending.baseOccurrence);
+            if (created < 0) return fail("A linked placement could not be rebuilt.");
+            if (!pending.name.empty()) loaded.renameComponentInstance(created, pending.name);
+        } else {
+            const int created = loaded.addComponentInstance(componentId, pending.transform);
+            if (created < 0) return fail("A linked placement could not be rebuilt.");
+            if (!pending.name.empty()) loaded.renameComponentInstance(created, pending.name);
+        }
     }
 
     loaded.setHistorySuspended(false);

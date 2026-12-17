@@ -2,9 +2,12 @@
 
 #include <algorithm>
 #include <cmath>
+#include <functional>
 #include <map>
 #include <queue>
 #include <set>
+
+#include "model/component_geometry.h"
 
 namespace wb {
 namespace {
@@ -773,12 +776,7 @@ void Document::reconcileEntities(const SelectionIds& ids)
         }
         component.faceIds = std::move(remaining);
     }
-    components_.erase(std::remove_if(components_.begin(), components_.end(),
-                                     [](const Component& component) {
-                                         return component.faceIds.empty();
-                                     }),
-                      components_.end());
-    dropOrphanComponentInstances();
+    pruneEmptyComponents();
     selection_.instances.erase(
         std::remove_if(selection_.instances.begin(), selection_.instances.end(),
                        [this](int id) { return componentInstance(id) == nullptr; }),
@@ -787,15 +785,44 @@ void Document::reconcileEntities(const SelectionIds& ids)
 
 void Document::dropOrphanComponentInstances()
 {
+    const auto componentExists = [this](int id) {
+        return std::any_of(components_.begin(), components_.end(),
+                           [id](const Component& component) { return component.id == id; });
+    };
     componentInstances_.erase(
         std::remove_if(componentInstances_.begin(), componentInstances_.end(),
-                       [this](const ComponentInstance& instance) {
-                           return std::none_of(components_.begin(), components_.end(),
-                                               [&instance](const Component& component) {
-                                                   return component.id == instance.componentId;
-                                               });
+                       [&componentExists](const ComponentInstance& instance) {
+                           if (!componentExists(instance.componentId)) return true;
+                           return instance.parentId >= 0 && !componentExists(instance.parentId);
                        }),
         componentInstances_.end());
+}
+
+bool Document::componentHasChildren(int componentId) const
+{
+    return std::any_of(componentInstances_.begin(), componentInstances_.end(),
+                       [componentId](const ComponentInstance& instance) {
+                           return instance.parentId == componentId;
+                       });
+}
+
+void Document::pruneEmptyComponents()
+{
+    bool changed = true;
+    while (changed) {
+        const std::size_t beforeInstances = componentInstances_.size();
+        const std::size_t beforeComponents = components_.size();
+        dropOrphanComponentInstances();
+        components_.erase(
+            std::remove_if(components_.begin(), components_.end(),
+                           [this](const Component& component) {
+                               return component.faceIds.empty() &&
+                                      !componentHasChildren(component.id);
+                           }),
+            components_.end());
+        changed = beforeInstances != componentInstances_.size() ||
+                  beforeComponents != components_.size();
+    }
 }
 
 int Document::createGroup(const std::vector<int>& faces, const std::string& name)
@@ -828,12 +855,7 @@ int Document::createGroup(const std::vector<int>& faces, const std::string& name
             std::remove_if(existing.faceIds.begin(), existing.faceIds.end(), claimed),
             existing.faceIds.end());
     }
-    components_.erase(std::remove_if(components_.begin(), components_.end(),
-                                     [](const Component& existing) {
-                                         return existing.faceIds.empty();
-                                     }),
-                      components_.end());
-    dropOrphanComponentInstances();
+    pruneEmptyComponents();
 
     Group group;
     group.id = nextGroupId_++;
@@ -938,12 +960,7 @@ int Document::createComponent(const std::vector<int>& faces, const std::string& 
             std::remove_if(existing.faceIds.begin(), existing.faceIds.end(), claimed),
             existing.faceIds.end());
     }
-    components_.erase(std::remove_if(components_.begin(), components_.end(),
-                                     [](const Component& existing) {
-                                         return existing.faceIds.empty();
-                                     }),
-                      components_.end());
-    dropOrphanComponentInstances();
+    pruneEmptyComponents();
 
     Component component;
     component.id = nextComponentId_++;
@@ -951,6 +968,20 @@ int Document::createComponent(const std::vector<int>& faces, const std::string& 
         name.empty() ? "Component " + std::to_string(component.id) : name;
     component.name = uniqueCollectionName(wanted, -1, -1);
     component.faceIds = std::move(ids);
+    components_.push_back(std::move(component));
+    edit.commit();
+    touch();
+    return components_.back().id;
+}
+
+int Document::createEmptyComponent(const std::string& name)
+{
+    ScopedEdit edit(*this, EditComponents);
+    Component component;
+    component.id = nextComponentId_++;
+    const std::string wanted =
+        name.empty() ? "Component " + std::to_string(component.id) : name;
+    component.name = uniqueCollectionName(wanted, -1, -1);
     components_.push_back(std::move(component));
     edit.commit();
     touch();
@@ -984,7 +1015,7 @@ bool Document::removeComponent(int id)
     if (it == components_.end()) return false;
     ScopedEdit edit(*this, EditComponents);
     components_.erase(it);
-    dropOrphanComponentInstances();
+    pruneEmptyComponents();
     edit.commit();
     touch();
     return true;
@@ -994,8 +1025,7 @@ int Document::addComponentInstance(int componentId, const InstanceTransform& tra
 {
     const bool known = std::any_of(components_.begin(), components_.end(),
                                    [componentId](const Component& component) {
-                                       return component.id == componentId &&
-                                              !component.faceIds.empty();
+                                       return component.id == componentId;
                                    });
     if (!known || !validInstanceTransform(transform)) return -1;
 
@@ -1015,6 +1045,65 @@ int Document::addComponentInstance(int componentId, const Vec3& offset)
     return addComponentInstance(componentId, InstanceTransform::translated(offset));
 }
 
+int Document::addNestedComponentInstance(int parentId, int componentId,
+                                         const InstanceTransform& transform,
+                                         bool baseOccurrence)
+{
+    const auto exists = [this](int id) {
+        return std::any_of(components_.begin(), components_.end(),
+                           [id](const Component& component) { return component.id == id; });
+    };
+    if (!exists(parentId) || !exists(componentId) || parentId == componentId ||
+        !validInstanceTransform(transform))
+        return -1;
+    // The base occurrence's geometry already sits at the parent's base
+    // coordinates, so a non-identity transform would draw a second, different
+    // occurrence than the shared mesh represents.
+    if (baseOccurrence && transform != InstanceTransform::identity()) return -1;
+    if (baseOccurrence) {
+        const bool alreadyHasBase = std::any_of(
+            componentInstances_.begin(), componentInstances_.end(),
+            [componentId](const ComponentInstance& instance) {
+                return instance.componentId == componentId && instance.baseOccurrence;
+            });
+        if (alreadyHasBase) return -1;
+    }
+
+    // Adding parent -> child closes a cycle when child already reaches parent
+    // through nested placements.
+    std::set<int> visited;
+    std::function<bool(int)> reachesParent = [&](int current) {
+        if (current == parentId) return true;
+        if (!visited.insert(current).second) return false;
+        for (const ComponentInstance& instance : componentInstances_) {
+            if (instance.parentId != current) continue;
+            if (reachesParent(instance.componentId)) return true;
+        }
+        return false;
+    };
+    if (reachesParent(componentId)) return -1;
+
+    ScopedEdit edit(*this, EditComponents);
+    ComponentInstance instance;
+    instance.id = nextInstanceId_++;
+    instance.componentId = componentId;
+    instance.parentId = parentId;
+    instance.baseOccurrence = baseOccurrence;
+    instance.transform = transform;
+    componentInstances_.push_back(instance);
+    edit.commit();
+    touch();
+    return instance.id;
+}
+
+bool Document::hasNestedComponentInstances() const
+{
+    return std::any_of(componentInstances_.begin(), componentInstances_.end(),
+                       [](const ComponentInstance& instance) {
+                           return instance.parentId >= 0;
+                       });
+}
+
 bool Document::setComponentInstanceTransform(int instanceId, const InstanceTransform& transform)
 {
     if (!validInstanceTransform(transform)) return false;
@@ -1022,7 +1111,9 @@ bool Document::setComponentInstanceTransform(int instanceId, const InstanceTrans
                                  [instanceId](const ComponentInstance& instance) {
                                      return instance.id == instanceId;
                                  });
-    if (it == componentInstances_.end() || it->transform == transform) return false;
+    if (it == componentInstances_.end() || it->baseOccurrence ||
+        it->transform == transform)
+        return false;
 
     ScopedEdit edit(*this, EditComponents);
     it->transform = transform;
@@ -1058,7 +1149,7 @@ bool Document::transformComponentInstances(const std::vector<int>& instanceIds,
                                      [id](const ComponentInstance& instance) {
                                          return instance.id == id;
                                      });
-        if (it == componentInstances_.end()) continue;
+        if (it == componentInstances_.end() || it->baseOccurrence) continue;
         const InstanceTransform next =
             InstanceTransform::compose(worldTransform, it->transform);
         if (!validInstanceTransform(next) || next == it->transform) continue;
@@ -1089,10 +1180,11 @@ bool Document::removeComponentInstance(int instanceId)
                                  [instanceId](const ComponentInstance& instance) {
                                      return instance.id == instanceId;
                                  });
-    if (it == componentInstances_.end()) return false;
+    if (it == componentInstances_.end() || it->baseOccurrence) return false;
 
     ScopedEdit edit(*this, EditComponents);
     componentInstances_.erase(it);
+    pruneEmptyComponents();
     edit.commit();
     touch();
     return true;
@@ -1107,15 +1199,41 @@ bool Document::explodeComponentInstance(int instanceId)
                                          });
     if (instanceIt == componentInstances_.end()) return false;
     const ComponentInstance instance = *instanceIt;
-    const auto componentIt =
-        std::find_if(components_.begin(), components_.end(),
-                     [&instance](const Component& component) {
-                         return component.id == instance.componentId;
-                     });
-    if (componentIt == components_.end()) return false;
+    // The base occurrence is structural: its definition's faces already sit at
+    // that position in the shared mesh.
+    if (instance.baseOccurrence) return false;
+    const bool knownComponent =
+        std::any_of(components_.begin(), components_.end(),
+                    [&instance](const Component& component) {
+                        return component.id == instance.componentId;
+                    });
+    if (!knownComponent) return false;
 
-    // Copy everything the new loose geometry needs before touching the mesh, so
-    // appending vertices and faces cannot invalidate a reference or index.
+    // Face membership and smoothed source edges are read once, before the mesh
+    // starts growing. Every occurrence in the placed subtree contributes its own
+    // independent loose copy.
+    std::vector<int> faceComponent(static_cast<std::size_t>(mesh_.faceCount()), -1);
+    for (const Component& component : components_) {
+        for (int member : component.faceIds) {
+            const int face = mesh_.faceIndexById(member);
+            if (face >= 0 && face < mesh_.faceCount())
+                faceComponent[static_cast<std::size_t>(face)] = component.id;
+        }
+    }
+    std::map<int, std::set<std::pair<int, int>>> smoothByComponent;
+    const std::vector<HalfEdge>& halfEdges = mesh_.halfEdges();
+    for (int h = 0; h < mesh_.halfEdgeCount(); ++h) {
+        const HalfEdge& edge = halfEdges[static_cast<std::size_t>(h)];
+        if (edge.face < 0 || edge.face >= mesh_.faceCount() || edge.next < 0 ||
+            !mesh_.isEdgeSmooth(h))
+            continue;
+        const int component = faceComponent[static_cast<std::size_t>(edge.face)];
+        if (component < 0) continue;
+        const int other = halfEdges[static_cast<std::size_t>(edge.next)].origin;
+        if (edge.origin < 0 || other < 0) continue;
+        smoothByComponent[component].insert(std::minmax(edge.origin, other));
+    }
+
     struct SourceFace {
         std::vector<int> outer;
         std::vector<std::vector<int>> holes;
@@ -1124,102 +1242,115 @@ bool Document::explodeComponentInstance(int instanceId)
         FaceFinish finish = FaceFinish::Plain;
         Vec3 grain{0.0};
     };
-    std::vector<SourceFace> sources;
-    std::vector<char> componentFace(static_cast<std::size_t>(mesh_.faceCount()), 0);
-    for (int member : componentIt->faceIds) {
-        const int face = mesh_.faceIndexById(member);
-        if (face < 0 || face >= mesh_.faceCount()) continue;
-        const std::vector<std::vector<int>> loops = mesh_.faceLoops(face);
-        if (loops.empty() || loops.front().size() < 3) continue;
+    struct Occurrence {
+        InstanceTransform world;
+        bool mirrored = false;
+        std::vector<SourceFace> faces;
+        std::vector<std::pair<int, int>> smoothPairs;
+    };
 
-        SourceFace source;
-        source.outer = loops.front();
-        source.holes.assign(loops.begin() + 1, loops.end());
-        source.hasColor = mesh_.hasFaceColor(face);
-        if (source.hasColor) source.color = mesh_.faceColor(face);
-        source.finish = mesh_.faceFinish(face);
-        Vec3 grain = faceGrainOverride(face);
-        if (glm::length(grain) <= kGeometryEpsilon) grain = grainForFace(face);
-        if (glm::length(grain) > kGeometryEpsilon) {
-            grain = instance.transform.applyDirection(grain);
-            if (glm::length(grain) > kGeometryEpsilon) grain = glm::normalize(grain);
-        }
-        source.grain = grain;
-        sources.push_back(std::move(source));
-        componentFace[static_cast<std::size_t>(face)] = 1;
-    }
-    if (sources.empty()) return false;
+    std::vector<Occurrence> occurrences;
+    bool anyFaces = false;
+    forEachComponentOccurrence(
+        *this, instance.componentId, instance.transform,
+        [&](const Component& component, const InstanceTransform& world) {
+            Occurrence occurrence;
+            occurrence.world = world;
+            const auto& matrix = world.matrix;
+            const double determinant =
+                matrix[0] * (matrix[5] * matrix[10] - matrix[6] * matrix[9]) -
+                matrix[1] * (matrix[4] * matrix[10] - matrix[6] * matrix[8]) +
+                matrix[2] * (matrix[4] * matrix[9] - matrix[5] * matrix[8]);
+            occurrence.mirrored = determinant < 0.0;
 
-    std::set<std::pair<int, int>> smoothPairs;
-    const std::vector<HalfEdge>& halfEdges = mesh_.halfEdges();
-    for (int h = 0; h < mesh_.halfEdgeCount(); ++h) {
-        const HalfEdge& edge = halfEdges[static_cast<std::size_t>(h)];
-        if (edge.face < 0 || edge.face >= mesh_.faceCount() || edge.next < 0 ||
-            !componentFace[static_cast<std::size_t>(edge.face)] || !mesh_.isEdgeSmooth(h))
-            continue;
-        const int other = halfEdges[static_cast<std::size_t>(edge.next)].origin;
-        if (edge.origin < 0 || other < 0) continue;
-        smoothPairs.insert(std::minmax(edge.origin, other));
-    }
+            for (int member : component.faceIds) {
+                const int face = mesh_.faceIndexById(member);
+                if (face < 0 || face >= mesh_.faceCount()) continue;
+                const std::vector<std::vector<int>> loops = mesh_.faceLoops(face);
+                if (loops.empty() || loops.front().size() < 3) continue;
 
-    const auto& matrix = instance.transform.matrix;
-    const double determinant =
-        matrix[0] * (matrix[5] * matrix[10] - matrix[6] * matrix[9]) -
-        matrix[1] * (matrix[4] * matrix[10] - matrix[6] * matrix[8]) +
-        matrix[2] * (matrix[4] * matrix[9] - matrix[5] * matrix[8]);
-    const bool mirrored = determinant < 0.0;
+                SourceFace source;
+                source.outer = loops.front();
+                source.holes.assign(loops.begin() + 1, loops.end());
+                source.hasColor = mesh_.hasFaceColor(face);
+                if (source.hasColor) source.color = mesh_.faceColor(face);
+                source.finish = mesh_.faceFinish(face);
+                Vec3 grain = faceGrainOverride(face);
+                if (glm::length(grain) <= kGeometryEpsilon) grain = grainForFace(face);
+                if (glm::length(grain) > kGeometryEpsilon) {
+                    grain = world.applyDirection(grain);
+                    if (glm::length(grain) > kGeometryEpsilon) grain = glm::normalize(grain);
+                }
+                source.grain = grain;
+                occurrence.faces.push_back(std::move(source));
+            }
+            const auto smooth = smoothByComponent.find(component.id);
+            if (smooth != smoothByComponent.end()) {
+                occurrence.smoothPairs.assign(smooth->second.begin(), smooth->second.end());
+            }
+            anyFaces = anyFaces || !occurrence.faces.empty();
+            occurrences.push_back(std::move(occurrence));
+        });
+    if (!anyFaces) return false;
 
     ScopedEdit edit(*this, EditMesh | EditComponents | EditFaceGrain | EditSelection);
-    std::map<int, int> materialized;
-    const auto mappedVertex = [this, &materialized, &instance](int source) {
-        const auto existing = materialized.find(source);
-        if (existing != materialized.end()) return existing->second;
-        const Vec3 point = instance.transform.applyPoint(mesh_.vertices()[source].position);
-        const int added = mesh_.addVertex(point);
-        materialized.emplace(source, added);
-        return added;
-    };
-    const auto mappedLoop = [&mappedVertex, mirrored](const std::vector<int>& loop) {
-        std::vector<int> result;
-        result.reserve(loop.size());
-        for (int vertex : loop) result.push_back(mappedVertex(vertex));
-        if (mirrored) std::reverse(result.begin(), result.end());
-        return result;
-    };
-
+    std::vector<std::map<int, int>> materialized(occurrences.size());
     std::vector<int> newFaces;
-    for (const SourceFace& source : sources) {
-        const std::vector<int> outer = mappedLoop(source.outer);
-        std::vector<std::vector<int>> holes;
-        holes.reserve(source.holes.size());
-        for (const std::vector<int>& hole : source.holes) holes.push_back(mappedLoop(hole));
-        int face = mesh_.addFace(outer, holes);
-        if (face < 0) face = mesh_.addFaceImpl(outer, holes, true);
-        if (face < 0) continue;
+    for (std::size_t occurrenceIndex = 0; occurrenceIndex < occurrences.size();
+         ++occurrenceIndex) {
+        const Occurrence& occurrence = occurrences[occurrenceIndex];
+        std::map<int, int>& mapped = materialized[occurrenceIndex];
+        const auto mappedVertex = [this, &mapped, &occurrence](int source) {
+            const auto existing = mapped.find(source);
+            if (existing != mapped.end()) return existing->second;
+            const Vec3 point =
+                occurrence.world.applyPoint(mesh_.vertices()[source].position);
+            const int added = mesh_.addVertex(point);
+            mapped.emplace(source, added);
+            return added;
+        };
+        const auto mappedLoop = [&mappedVertex, &occurrence](const std::vector<int>& loop) {
+            std::vector<int> result;
+            result.reserve(loop.size());
+            for (int vertex : loop) result.push_back(mappedVertex(vertex));
+            if (occurrence.mirrored) std::reverse(result.begin(), result.end());
+            return result;
+        };
 
-        if (source.hasColor) mesh_.setFaceColor(face, source.color);
-        if (source.finish != FaceFinish::Plain) mesh_.setFaceFinish(face, source.finish);
-        if (glm::length(source.grain) > kGeometryEpsilon) {
-            const int id = mesh_.faceId(face);
-            if (id >= 0) faceGrains_[id] = source.grain;
+        for (const SourceFace& source : occurrence.faces) {
+            const std::vector<int> outer = mappedLoop(source.outer);
+            std::vector<std::vector<int>> holes;
+            holes.reserve(source.holes.size());
+            for (const std::vector<int>& hole : source.holes) holes.push_back(mappedLoop(hole));
+            int face = mesh_.addFace(outer, holes);
+            if (face < 0) face = mesh_.addFaceImpl(outer, holes, true);
+            if (face < 0) continue;
+
+            if (source.hasColor) mesh_.setFaceColor(face, source.color);
+            if (source.finish != FaceFinish::Plain) mesh_.setFaceFinish(face, source.finish);
+            if (glm::length(source.grain) > kGeometryEpsilon) {
+                const int id = mesh_.faceId(face);
+                if (id >= 0) faceGrains_[id] = source.grain;
+            }
+            newFaces.push_back(face);
         }
-        newFaces.push_back(face);
+
+        for (const auto& [a, b] : occurrence.smoothPairs) {
+            const auto mappedA = mapped.find(a);
+            const auto mappedB = mapped.find(b);
+            if (mappedA == mapped.end() || mappedB == mapped.end()) continue;
+            mesh_.setEdgeSmoothBetween(mappedA->second, mappedB->second, true);
+        }
     }
     if (newFaces.empty()) {
         edit.abort();
         return false;
     }
 
-    for (const auto& [a, b] : smoothPairs) {
-        const auto mappedA = materialized.find(a);
-        const auto mappedB = materialized.find(b);
-        if (mappedA == materialized.end() || mappedB == materialized.end()) continue;
-        mesh_.setEdgeSmoothBetween(mappedA->second, mappedB->second, true);
-    }
-
     componentInstances_.erase(instanceIt);
+    pruneEmptyComponents();
     selection_.clear();
-    selection_.faces = newFaces;
+    selection_.faces = std::move(newFaces);
     edit.commit();
     touch();
     return true;
@@ -1234,7 +1365,7 @@ int Document::componentInstanceCount(int componentId) const
     if (!known) return 0;
     int count = 1;  // the definition's own faces in the mesh are the base placement
     for (const ComponentInstance& instance : componentInstances_)
-        if (instance.componentId == componentId) ++count;
+        if (instance.componentId == componentId && !instance.baseOccurrence) ++count;
     return count;
 }
 
@@ -2038,10 +2169,18 @@ bool Document::beginMove(const std::vector<int>& vertices, const std::vector<int
             std::find(movePoints_.begin(), movePoints_.end(), index) == movePoints_.end())
             movePoints_.push_back(index);
     moveInstances_.clear();
-    for (int id : instances)
-        if (componentInstance(id) &&
-            std::find(moveInstances_.begin(), moveInstances_.end(), id) == moveInstances_.end())
+    for (int id : instances) {
+        const ComponentInstance* instance = componentInstance(id);
+        if (!instance || instance->baseOccurrence) continue;
+        if (std::find(moveInstances_.begin(), moveInstances_.end(), id) == moveInstances_.end())
             moveInstances_.push_back(id);
+    }
+    if (moveVertices_.empty() && moveSegments_.empty() && movePoints_.empty() &&
+        moveInstances_.empty()) {
+        abortEdit(moveEntry_);
+        moveEntry_ = UndoEntry{};
+        return false;
+    }
 
     moveApplied_ = Vec3(0.0);
     moveChanged_ = false;
@@ -2402,7 +2541,7 @@ bool Document::deleteSelection()
                                          [instanceId](const ComponentInstance& instance) {
                                              return instance.id == instanceId;
                                          });
-            if (it == componentInstances_.end()) continue;
+            if (it == componentInstances_.end() || it->baseOccurrence) continue;
             componentInstances_.erase(it);
             changed = true;
         }
@@ -2410,6 +2549,7 @@ bool Document::deleteSelection()
             edit.abort();
             return false;
         }
+        pruneEmptyComponents();
         edit.commit();
         touch();
         return true;
@@ -2652,10 +2792,11 @@ bool Document::deleteEntities(const SelectionIds& ids, bool keepBorders)
                                      [instanceId](const ComponentInstance& instance) {
                                          return instance.id == instanceId;
                                      });
-        if (it == componentInstances_.end()) continue;
+        if (it == componentInstances_.end() || it->baseOccurrence) continue;
         componentInstances_.erase(it);
         changed = true;
     }
+    if (changed) pruneEmptyComponents();
 
     if (!changed) return false;
 
@@ -2746,11 +2887,12 @@ bool Document::copyComponentInstances(const std::vector<int>& instanceIds, const
                                      [id](const ComponentInstance& instance) {
                                          return instance.id == id;
                                      });
-        if (it == componentInstances_.end()) continue;
+        if (it == componentInstances_.end() || it->baseOccurrence) continue;
         ComponentInstance copy = *it;
         copy.transform = InstanceTransform::compose(offset, copy.transform);
         if (!validInstanceTransform(copy.transform)) continue;
         copy.id = nextInstanceId_++;
+        copy.baseOccurrence = false;
         componentInstances_.push_back(copy);
         newIds.push_back(copy.id);
     }
@@ -2805,9 +2947,9 @@ int Document::copySelectionToClipboard()
     std::vector<ClipboardInstance> takenInstances;
     for (int instanceId : selection_.instances) {
         const ComponentInstance* instance = componentInstance(instanceId);
-        if (!instance) continue;
-        takenInstances.push_back(ClipboardInstance{instance->componentId, instance->transform,
-                                                   instance->name});
+        if (!instance || instance->baseOccurrence) continue;
+        takenInstances.push_back(ClipboardInstance{instance->componentId, instance->parentId,
+                                                   instance->transform, instance->name});
     }
 
     clipboard_ = std::move(taken);
@@ -2834,21 +2976,21 @@ bool Document::clipboardBounds(Vec3& low, Vec3& high) const
             for (const Vec3& point : hole) extend(point);
     }
     for (const ClipboardInstance& record : clipboardInstances_) {
-        const auto component = std::find_if(
-            components_.begin(), components_.end(),
-            [&record](const Component& entry) { return entry.id == record.componentId; });
-        if (component == components_.end()) continue;
-        for (int member : component->faceIds) {
-            const int face = mesh_.faceIndexById(member);
-            if (face < 0) continue;
-            for (const std::vector<int>& loop : mesh_.faceLoops(face)) {
-                for (int vertex : loop) {
-                    if (vertex < 0 || vertex >= mesh_.vertexCount()) continue;
-                    extend(record.transform.applyPoint(
-                        mesh_.vertices()[static_cast<std::size_t>(vertex)].position));
+        forEachComponentOccurrence(
+            *this, record.componentId, record.transform,
+            [&](const Component& component, const InstanceTransform& world) {
+                for (int member : component.faceIds) {
+                    const int face = mesh_.faceIndexById(member);
+                    if (face < 0) continue;
+                    for (const std::vector<int>& loop : mesh_.faceLoops(face)) {
+                        for (int vertex : loop) {
+                            if (vertex < 0 || vertex >= mesh_.vertexCount()) continue;
+                            extend(world.applyPoint(
+                                mesh_.vertices()[static_cast<std::size_t>(vertex)].position));
+                        }
+                    }
                 }
-            }
-        }
+            });
     }
     return any;
 }
@@ -2924,14 +3066,17 @@ bool Document::pasteClipboard(const Vec3& delta)
     if (hasInstances) {
         const InstanceTransform offset = InstanceTransform::translated(delta);
         for (const ClipboardInstance& record : clipboardInstances_) {
-            const bool known = std::any_of(
-                components_.begin(), components_.end(),
-                [&record](const Component& component) {
-                    return component.id == record.componentId;
-                });
-            if (!known) continue;
+            const auto known = [this](int id) {
+                return std::any_of(components_.begin(), components_.end(),
+                                   [id](const Component& component) {
+                                       return component.id == id;
+                                   });
+            };
+            if (!known(record.componentId)) continue;
+            if (record.parentId >= 0 && !known(record.parentId)) continue;
             ComponentInstance copy;
             copy.componentId = record.componentId;
+            copy.parentId = record.parentId;
             copy.name = record.name;
             copy.transform = InstanceTransform::compose(offset, record.transform);
             if (!validInstanceTransform(copy.transform)) continue;
@@ -4080,32 +4225,29 @@ void Document::bounds(Vec3& min, Vec3& max) const
             max = glm::max(max, vertex.position);
         }
     }
-    // Linked copies live outside the mesh, so their transformed corners are
-    // what keeps Zoom Extents and the Properties size covering every placement.
-    for (const ComponentInstance& instance : componentInstances_) {
-        const auto component = std::find_if(
-            components_.begin(), components_.end(),
-            [&instance](const Component& entry) { return entry.id == instance.componentId; });
-        if (component == components_.end()) continue;
-        for (int member : component->faceIds) {
-            const int face = mesh_.faceIndexById(member);
-            if (face < 0) continue;
-            for (const std::vector<int>& loop : mesh_.faceLoops(face)) {
-                for (int vertex : loop) {
-                    if (vertex < 0 || vertex >= mesh_.vertexCount()) continue;
-                    const Vec3 point =
-                        instance.transform.applyPoint(mesh_.vertices()[vertex].position);
-                    if (!any) {
-                        min = max = point;
-                        any = true;
-                    } else {
-                        min = glm::min(min, point);
-                        max = glm::max(max, point);
+    // Linked and nested copies live outside the base mesh, so their transformed
+    // corners are what keeps Zoom Extents and the Properties size covering every
+    // rendered occurrence.
+    forEachRenderedComponentOccurrence(
+        *this, [&](const Component& component, int, const InstanceTransform& world) {
+            for (int member : component.faceIds) {
+                const int face = mesh_.faceIndexById(member);
+                if (face < 0) continue;
+                for (const std::vector<int>& loop : mesh_.faceLoops(face)) {
+                    for (int vertex : loop) {
+                        if (vertex < 0 || vertex >= mesh_.vertexCount()) continue;
+                        const Vec3 point = world.applyPoint(mesh_.vertices()[vertex].position);
+                        if (!any) {
+                            min = max = point;
+                            any = true;
+                        } else {
+                            min = glm::min(min, point);
+                            max = glm::max(max, point);
+                        }
                     }
                 }
             }
-        }
-    }
+        });
     for (const Segment& segment : looseEdges_) {
         for (const Vec3& point : {segment.a, segment.b}) {
             if (!any) {

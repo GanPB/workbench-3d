@@ -2183,6 +2183,182 @@ int main(int argc, char** argv)
         }
     }
 
+    // --- Nested component placements in Groups & Components --------------
+    // A definition inside another shows its explicit placements, hides the
+    // structural base occurrence, keeps nested selection sync, and can copy a
+    // face-less assembly using its nested child bounds; the viewport refuses
+    // to select a base occurrence even when asked directly.
+    {
+        CollectionsPanel nestedPanel;
+        wb::Document nestedModel;
+        nestedModel.addFace({wb::Vec3(0.0, 0.0, 0.0), wb::Vec3(1.0, 0.0, 0.0),
+                             wb::Vec3(1.0, 1.0, 0.0), wb::Vec3(0.0, 1.0, 0.0)});
+        nestedModel.addFace({wb::Vec3(4.0, 0.0, 0.0), wb::Vec3(5.0, 0.0, 0.0),
+                             wb::Vec3(5.0, 1.0, 0.0), wb::Vec3(4.0, 1.0, 0.0)});
+        const int bolt = nestedModel.createComponent({0}, "Nested Bolt");
+        const int bracket = nestedModel.createComponent({1}, "Nested Bracket");
+        const int baseOccurrence = nestedModel.addNestedComponentInstance(
+            bracket, bolt, wb::InstanceTransform::identity(), true);
+        const int nestedExtra = nestedModel.addNestedComponentInstance(
+            bracket, bolt, wb::InstanceTransform::translated(wb::Vec3(2.0, 0.0, 0.0)));
+        const int nestedTop = nestedModel.addComponentInstance(
+            bracket, wb::InstanceTransform::translated(wb::Vec3(10.0, 0.0, 0.0)));
+        check(bolt > 0 && bracket > 0 && baseOccurrence > 0 && nestedExtra > 0 &&
+                  nestedTop > 0,
+              "the nested panel model is built");
+        check(nestedModel.renameComponentInstance(nestedExtra, "Spare bolt") &&
+                  nestedModel.renameComponentInstance(nestedTop, "Rack unit"),
+              "the nested placements are named");
+        nestedPanel.setDocument(&nestedModel);
+        auto* list = nestedPanel.findChild<QListWidget*>();
+        check(list != nullptr, "the nested panel has its list");
+        if (list) {
+            const auto rowText = [list](int row) {
+                QWidget* widget = list->itemWidget(list->item(row));
+                QLabel* label = widget ? widget->findChild<QLabel*>() : nullptr;
+                return label ? label->text() : QString();
+            };
+            const auto rowContaining = [&rowText, list](const QString& text) {
+                for (int row = 0; row < list->count(); ++row)
+                    if (rowText(row).contains(text)) return row;
+                return -1;
+            };
+            const std::string nestedRowReport =
+                "the nested panel lists two definitions and two explicit placements, got " +
+                std::to_string(list->count());
+            check(list->count() == 4, nestedRowReport.c_str());
+            const int bracketRow = rowContaining(QStringLiteral("Component · Nested Bracket"));
+            const int boltRow = rowContaining(QStringLiteral("Component · Nested Bolt"));
+            const int spareRow = rowContaining(QStringLiteral("Spare bolt"));
+            const int rackRow = rowContaining(QStringLiteral("Rack unit"));
+            check(bracketRow >= 0 && boltRow >= 0 && spareRow >= 0 && rackRow >= 0,
+                  "both definitions and explicit nested/top-level placements are listed");
+            check(rowContaining(QStringLiteral("Linked copy")) < 0,
+                  "the structural base occurrence gets no placement row");
+            check(boltRow >= 0 && rowText(boltRow).contains(QStringLiteral("2 placement")),
+                  "the child definition counts its base and explicit nested placement");
+            check(bracketRow >= 0 && rowText(bracketRow).contains(QStringLiteral("2 placement")),
+                  "the parent definition counts its base and top-level placement");
+
+            std::vector<int> chosen;
+            QObject::connect(&nestedPanel, &CollectionsPanel::instancesSelected,
+                             [&chosen](const std::vector<int>& instances) {
+                                 chosen = instances;
+                             });
+            if (spareRow >= 0) {
+                QMetaObject::invokeMethod(list, "itemClicked", Qt::DirectConnection,
+                                          Q_ARG(QListWidgetItem*, list->item(spareRow)));
+                check(chosen.size() == 1 && chosen.front() == nestedExtra,
+                      "clicking a nested placement row selects its placement id");
+                QWidget* spareWidget = list->itemWidget(list->item(spareRow));
+                QToolButton* explode =
+                    spareWidget ? spareWidget->findChild<QToolButton*>(
+                                      QStringLiteral("explodePlacement"))
+                                : nullptr;
+                check(explode != nullptr,
+                      "a nested placement row has its own explode control");
+            }
+            if (rackRow >= 0) {
+                QMetaObject::invokeMethod(list, "itemClicked", Qt::DirectConnection,
+                                          Q_ARG(QListWidgetItem*, list->item(rackRow)));
+                check(chosen.size() == 1 && chosen.front() == nestedTop,
+                      "clicking a top-level placement row selects its placement id");
+            }
+
+            nestedModel.selection().clear();
+            nestedModel.selection().instances = {baseOccurrence};
+            nestedPanel.refresh();
+            check(list->currentRow() == -1,
+                  "selecting a base occurrence leaves no placement row highlighted");
+            nestedModel.selection().instances = {nestedExtra};
+            nestedPanel.refresh();
+            const int spareAgain = rowContaining(QStringLiteral("Spare bolt"));
+            check(spareAgain >= 0 && list->currentRow() == spareAgain,
+                  "a nested placement selected in the viewport highlights its row");
+
+            // Clicking the remove control on the nested placement drops only
+            // that row and leaves the base occurrence and top-level copy.
+            if (spareAgain >= 0) {
+                QWidget* spareWidget = list->itemWidget(list->item(spareAgain));
+                QToolButton* remove = nullptr;
+                if (spareWidget) {
+                    for (QToolButton* button : spareWidget->findChildren<QToolButton*>())
+                        if (button->text() == QStringLiteral("✕")) remove = button;
+                }
+                check(remove != nullptr, "a nested placement row has its own remove control");
+                if (remove) {
+                    remove->click();
+                    check(nestedModel.componentInstance(nestedExtra) == nullptr &&
+                              nestedModel.componentInstance(baseOccurrence) != nullptr &&
+                              nestedModel.componentInstance(nestedTop) != nullptr,
+                          "removing a nested placement leaves the base occurrence and root copy");
+                    check(list->count() == 3,
+                          "the panel drops the removed nested placement row");
+                }
+            }
+
+            // A face-less assembly shows its definition row and copies clear
+            // of its nested child bounds.
+            const int assembly = nestedModel.createEmptyComponent("Empty Frame");
+            const int nestedChild = nestedModel.addNestedComponentInstance(
+                assembly, bracket, wb::InstanceTransform::translated(wb::Vec3(0.0, 3.0, 0.0)));
+            check(assembly > 0 && nestedChild > 0,
+                  "the empty assembly and its nested placement are built");
+            nestedPanel.refresh();
+            const int frameRow = rowContaining(QStringLiteral("Component · Empty Frame"));
+            check(frameRow >= 0, "the face-less assembly appears as a definition row");
+            if (frameRow >= 0) {
+                QWidget* frameWidget = list->itemWidget(list->item(frameRow));
+                QToolButton* copy = nullptr;
+                if (frameWidget) {
+                    for (QToolButton* button : frameWidget->findChildren<QToolButton*>())
+                        if (button->text() == QStringLiteral("\u29c9")) copy = button;
+                }
+                check(copy != nullptr, "the face-less assembly row has a copy control");
+                if (copy) {
+                    const int before = static_cast<int>(nestedModel.componentInstances().size());
+                    copy->click();
+                    check(static_cast<int>(nestedModel.componentInstances().size()) == before + 1,
+                          "copying a face-less assembly adds a top-level placement");
+                    const wb::ComponentInstance* copiedAssembly = nullptr;
+                    for (const wb::ComponentInstance& instance : nestedModel.componentInstances())
+                        if (instance.componentId == assembly && instance.parentId == -1)
+                            copiedAssembly = &instance;
+                    check(copiedAssembly != nullptr &&
+                              copiedAssembly->transform.matrix[3] > 1.0,
+                          "the assembly copy is offset from its nested child bounds");
+                }
+            }
+        }
+
+        Viewport* canvas = window.viewport();
+        wb::Document& viewportModel = canvas->document();
+        check(viewportModel.addFace({wb::Vec3(0.0, 300.0, 0.0), wb::Vec3(1.0, 300.0, 0.0),
+                                     wb::Vec3(1.0, 301.0, 0.0), wb::Vec3(0.0, 301.0, 0.0)}),
+              "a viewport face is drawn for the nested selection check");
+        const int firstFace = viewportModel.mesh().faceCount() - 1;
+        check(viewportModel.addFace({wb::Vec3(4.0, 300.0, 0.0), wb::Vec3(5.0, 300.0, 0.0),
+                                     wb::Vec3(5.0, 301.0, 0.0), wb::Vec3(4.0, 301.0, 0.0)}),
+              "a second viewport face is drawn for the nested selection check");
+        const int secondFace = viewportModel.mesh().faceCount() - 1;
+        const int viewportChild = viewportModel.createComponent({firstFace}, "View Child");
+        const int viewportParent = viewportModel.createComponent({secondFace}, "View Parent");
+        const int viewportBase = viewportModel.addNestedComponentInstance(
+            viewportParent, viewportChild, wb::InstanceTransform::identity(), true);
+        const int viewportExtra = viewportModel.addNestedComponentInstance(
+            viewportParent, viewportChild,
+            wb::InstanceTransform::translated(wb::Vec3(2.0, 0.0, 0.0)));
+        check(viewportBase > 0 && viewportExtra > 0,
+              "the viewport model has a nested base and extra placement");
+        canvas->selectInstances({viewportBase, viewportExtra});
+        check(viewportModel.selection().instances.size() == 1 &&
+                  viewportModel.selection().instances.front() == viewportExtra,
+              "the viewport refuses a base occurrence and keeps the explicit placement");
+        canvas->selectInstances({viewportBase});
+        check(viewportModel.selection().instances.empty(),
+              "selecting only a base occurrence leaves the instance selection empty");
+    }
+
     // --- Help -> Tool Guide cards -----------------------------------------
     // The guide is reached from the Help menu, carries a card for every tool
     // and camera mode, and each card pairs a playable animated demo with a

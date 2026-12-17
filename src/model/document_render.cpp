@@ -7,6 +7,7 @@
 #include <utility>
 #include <vector>
 
+#include "model/component_geometry.h"
 #include "model/document.h"
 
 namespace wb {
@@ -144,14 +145,30 @@ RenderMesh renderDocument(const Document& document)
         }
     }
 
+    // Every explicit occurrence (top-level placements expanding their whole
+    // nested tree, and each definition's non-base nested children) is drawn as
+    // its own transformed copy. The base mesh already carries each definition's
+    // own base body once, including nested base occurrences.
+    struct Visit {
+        int componentId = -1;
+        int instanceId = -1;
+        InstanceTransform world;
+    };
+    std::vector<Visit> visits;
+    forEachRenderedComponentOccurrence(
+        document,
+        [&visits](const Component& component, int instanceId, const InstanceTransform& world) {
+            visits.push_back(Visit{component.id, instanceId, world});
+        });
+
     // Count the copies first so every output buffer is reserved once instead of
     // reallocating its way through a long instance list.
     std::size_t addedTriangles = 0;
     std::size_t addedEdges = 0;
-    for (const ComponentInstance& instance : document.componentInstances()) {
-        const auto triangles = trianglesByComponent.find(instance.componentId);
+    for (const Visit& visit : visits) {
+        const auto triangles = trianglesByComponent.find(visit.componentId);
         if (triangles != trianglesByComponent.end()) addedTriangles += triangles->second.size();
-        const auto edges = edgesByComponent.find(instance.componentId);
+        const auto edges = edgesByComponent.find(visit.componentId);
         if (edges != edgesByComponent.end()) addedEdges += edges->second.size();
     }
     out.trianglePositions.reserve(out.trianglePositions.size() + addedTriangles * 9);
@@ -168,24 +185,24 @@ RenderMesh renderDocument(const Document& document)
     // instance, so their per-triangle instance id is 0.
     out.triangleInstances.assign(static_cast<std::size_t>(baseTriangles), 0);
 
-    for (const ComponentInstance& instance : document.componentInstances()) {
-        if (componentsById.find(instance.componentId) == componentsById.end()) continue;
+    for (const Visit& visit : visits) {
+        if (componentsById.find(visit.componentId) == componentsById.end()) continue;
 
-        const auto triangles = trianglesByComponent.find(instance.componentId);
+        const auto triangles = trianglesByComponent.find(visit.componentId);
         if (triangles != trianglesByComponent.end()) {
             for (int triangle : triangles->second) {
                 appendTransformedTriangle(
-                    out, triangle, instance.transform,
-                    out.triangleFaces[static_cast<std::size_t>(triangle)], instance.id);
+                    out, triangle, visit.world,
+                    out.triangleFaces[static_cast<std::size_t>(triangle)], visit.instanceId);
             }
         }
 
         // Copy the definition's drawn edges too, transformed with the placement.
-        const auto edges = edgesByComponent.find(instance.componentId);
+        const auto edges = edgesByComponent.find(visit.componentId);
         if (edges == edgesByComponent.end()) continue;
         for (const auto& [a, b] : edges->second) {
-            const Vec3 from = instance.transform.applyPoint(mesh.vertices()[a].position);
-            const Vec3 to = instance.transform.applyPoint(mesh.vertices()[b].position);
+            const Vec3 from = visit.world.applyPoint(mesh.vertices()[a].position);
+            const Vec3 to = visit.world.applyPoint(mesh.vertices()[b].position);
             out.linePositions.push_back(static_cast<float>(from.x));
             out.linePositions.push_back(static_cast<float>(from.y));
             out.linePositions.push_back(static_cast<float>(from.z));

@@ -60,6 +60,8 @@ set(WORKBENCH_MODEL_SOURCES
     src/model/camera.cpp
     src/model/document.h
     src/model/document.cpp
+    src/model/component_geometry.h
+    src/model/component_geometry.cpp
     src/model/document_render.h
     src/model/document_render.cpp
     src/infer/infer.h

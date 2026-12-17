@@ -16,6 +16,7 @@
 #include "io/import_skp.h"
 #include "kernel/triangulate.h"
 #include <openskp/create.hpp>
+#include <openskp/parser.hpp>
 #include "model/document.h"
 
 namespace {
@@ -311,8 +312,8 @@ void componentInstancesRoundTrip()
     std::string error;
     check(wb::saveDocument(original, stream, &error),
           "saving linked placements succeeds: " + error);
-    check(stream.str().find("workbench 17") != std::string::npos,
-          "linked placement names are written at format version 17");
+    check(stream.str().find("workbench 18") != std::string::npos,
+          "linked placement names are written at format version 18");
     check(stream.str().find("Left panel") != std::string::npos,
           "the placement name is written on its instance line");
 
@@ -331,6 +332,149 @@ void componentInstancesRoundTrip()
         check(loaded.componentInstanceCount(loaded.components().front().id) == 2,
               "the loaded component counts its base and its linked copy");
     }
+}
+
+/// Nested component definitions and an assembly with no faces of its own
+/// survive a save: placements keep their parent definition, base occurrence
+/// flag, transform and name, and the empty assembly is written with `-`.
+void nestedComponentsRoundTrip()
+{
+    wb::Document original;
+    original.addFace({wb::Vec3(0.0, 0.0, 0.0), wb::Vec3(1.0, 0.0, 0.0),
+                      wb::Vec3(1.0, 1.0, 0.0), wb::Vec3(0.0, 1.0, 0.0)});
+    original.addFace({wb::Vec3(4.0, 0.0, 0.0), wb::Vec3(5.0, 0.0, 0.0),
+                      wb::Vec3(5.0, 1.0, 0.0), wb::Vec3(4.0, 1.0, 0.0)});
+    const int bolt = original.createComponent({0}, "Bolt");
+    const int bracket = original.createComponent({1}, "Bracket");
+    check(bolt > 0 && bracket > 0, "the nested definitions exist");
+    const int base = original.addNestedComponentInstance(
+        bracket, bolt, wb::InstanceTransform::identity(), true);
+    check(base > 0, "a nested base occurrence is added");
+    const int extra = original.addNestedComponentInstance(
+        bracket, bolt, wb::InstanceTransform::translated(wb::Vec3(2.0, 0.0, 0.0)));
+    check(extra > 0, "a nested extra placement is added");
+    check(original.renameComponentInstance(extra, "Spare bolt"),
+          "the nested placement has its own name");
+    const int assembly = original.createEmptyComponent("Assembly");
+    check(assembly > 0, "an assembly definition with no faces is created");
+    const int inside = original.addNestedComponentInstance(
+        assembly, bracket, wb::InstanceTransform::translated(wb::Vec3(0.0, 3.0, 0.0)));
+    check(inside > 0, "the assembly contains a nested placement");
+    const int moved = original.addComponentInstance(
+        bracket, wb::InstanceTransform::translated(wb::Vec3(10.0, 0.0, 0.0)));
+    check(moved > 0, "the bracket has a top-level placement");
+    check(original.renameComponentInstance(moved, "Rack unit"),
+          "the top-level placement is named");
+    original.clearHistory();
+
+    std::stringstream stream;
+    std::string error;
+    check(wb::saveDocument(original, stream, &error),
+          "saving nested components succeeds: " + error);
+    check(stream.str().find("workbench 18") != std::string::npos,
+          "nested components are written at format version 18");
+    check(stream.str().find("component - Assembly") != std::string::npos,
+          "the face-less assembly is written with a dash membership");
+    const std::string text = stream.str();
+
+    wb::Document loaded;
+    check(wb::loadDocument(loaded, stream, &error),
+          "loading nested components succeeds: " + error);
+    check(loaded.components().size() == 3, "all three definitions come back, got " +
+                                               std::to_string(loaded.components().size()));
+    check(loaded.componentInstances().size() == 4,
+          "all four placements come back, got " +
+              std::to_string(loaded.componentInstances().size()));
+
+    const auto componentId = [&loaded](const std::string& name) {
+        for (const wb::Component& component : loaded.components())
+            if (component.name == name) return component.id;
+        return -1;
+    };
+    const int loadedBolt = componentId("Bolt");
+    const int loadedBracket = componentId("Bracket");
+    const int loadedAssembly = componentId("Assembly");
+    check(loadedBolt > 0 && loadedBracket > 0 && loadedAssembly > 0,
+          "the definition names come back");
+    if (loadedBolt > 0 && loadedBracket > 0 && loadedAssembly > 0) {
+        check(loaded.componentFaces(loadedAssembly).empty(),
+              "the assembly still has no faces of its own");
+        const wb::ComponentInstance* loadedBase = nullptr;
+        const wb::ComponentInstance* loadedExtra = nullptr;
+        const wb::ComponentInstance* loadedInside = nullptr;
+        const wb::ComponentInstance* loadedMoved = nullptr;
+        for (const wb::ComponentInstance& instance : loaded.componentInstances()) {
+            if (instance.componentId == loadedBolt && instance.parentId == loadedBracket &&
+                instance.baseOccurrence)
+                loadedBase = &instance;
+            else if (instance.componentId == loadedBolt &&
+                     instance.parentId == loadedBracket && !instance.baseOccurrence)
+                loadedExtra = &instance;
+            else if (instance.componentId == loadedBracket &&
+                     instance.parentId == loadedAssembly)
+                loadedInside = &instance;
+            else if (instance.componentId == loadedBracket && instance.parentId == -1)
+                loadedMoved = &instance;
+        }
+        check(loadedBase != nullptr && loadedBase->transform == wb::InstanceTransform::identity(),
+              "the nested base occurrence comes back at identity");
+        check(loadedExtra != nullptr && loadedExtra->name == "Spare bolt" &&
+                  near(loadedExtra->transform.matrix[3], 2.0),
+              "the nested extra placement keeps its transform and name");
+        check(loadedInside != nullptr && loadedInside->parentId == loadedAssembly &&
+                  !loadedInside->baseOccurrence && near(loadedInside->transform.matrix[7], 3.0),
+              "the assembly placement keeps its parent and offset");
+        check(loadedMoved != nullptr && loadedMoved->name == "Rack unit" &&
+                  near(loadedMoved->transform.matrix[3], 10.0),
+              "the top-level placement keeps its transform and name");
+        check(loaded.hasNestedComponentInstances(),
+              "the loaded document knows it has nested placements");
+        check(loaded.componentInstanceCount(loadedBracket) == 3,
+              "the bracket counts its base, assembly placement and top-level placement");
+        check(loaded.componentInstanceCount(loadedBolt) == 2,
+              "the bolt counts its base and explicit nested placement");
+    }
+
+    // Malformed nested lines are refused without touching the open document.
+    const std::string identityLine = "instance 0 1 0 1 0 0 0 0 1 0 0 0 0 1 0\n";
+    const std::string baseLine = "instance 0 1 1 1 0 0 0 0 1 0 0 0 0 1 0\n";
+    const std::string emptyDefinitions =
+        "workbench 18\ncomponent - Child\ncomponent - Parent\n";
+    struct BadCase {
+        std::string text;
+        const char* what;
+    } badCases[] = {
+        {"workbench 18\ncomponent - One\ngroup - Two\n",
+         "a face-less group is refused"},
+        {"workbench 18\ncomponent - One\ninstance 0 -1 1 1 0 0 0 0 1 0 0 0 0 1 0\n",
+         "a top-level base occurrence is refused"},
+        {"workbench 18\ncomponent - One\ncomponent - Two\ninstance 0 1 1 2 0 0 0 0 1 0 0 0 0 1 0\n",
+         "a base occurrence with a non-identity transform is refused"},
+        {emptyDefinitions + baseLine + baseLine,
+         "a duplicate base occurrence is refused"},
+        {emptyDefinitions + "instance 0 1 0 1 0 0 0 0 1 0 0 0 0 1 0\n"
+                            "instance 1 0 0 1 0 0 0 0 1 0 0 0 0 1 0\n",
+         "a cyclic nesting is refused"},
+        {emptyDefinitions + "instance 2 1 0 1 0 0 0 0 1 0 0 0 0 1 0\n",
+         "a placement naming a missing component ordinal is refused"},
+        {emptyDefinitions + "instance 0 5 0 1 0 0 0 0 1 0 0 0 0 1 0\n",
+         "a placement naming a missing parent ordinal is refused"},
+    };
+    for (const BadCase& badCase : badCases) {
+        std::stringstream badStream(badCase.text);
+        wb::Document untouched;
+        untouched.addFace({wb::Vec3(0.0, 0.0, 0.0), wb::Vec3(1.0, 0.0, 0.0),
+                           wb::Vec3(1.0, 1.0, 0.0), wb::Vec3(0.0, 1.0, 0.0)});
+        std::string badError;
+        check(!wb::loadDocument(untouched, badStream, &badError),
+              std::string(badCase.what));
+        check(!badError.empty(), "the refusal explains itself");
+        check(untouched.mesh().faceCount() == 1 && untouched.components().empty() &&
+                  untouched.componentInstances().empty(),
+              "a refused nested load leaves the open document untouched");
+    }
+    (void)text;
+    (void)identityLine;
 }
 
 // A per-face grain override is stored on the stable face id, so it survives a
@@ -367,8 +511,8 @@ void faceGrainRoundTrips()
     std::stringstream stream;
     std::string error;
     check(wb::saveDocument(original, stream, &error), "saving face grain succeeds: " + error);
-    check(stream.str().find("workbench 17") != std::string::npos,
-          "the face grain format is written at the current version 17");
+    check(stream.str().find("workbench 18") != std::string::npos,
+          "the face grain format is written at the current version 18");
     check(stream.str().find("facegrain ") != std::string::npos,
           "the face override is written beside the face data");
 
@@ -521,6 +665,30 @@ void olderFilesStillLoad()
     check(wb::loadDocument(old, legacy, &error), "a version 16 placement loads: " + error);
     check(old.componentInstances().size() == 1 && old.componentInstances().front().name.empty(),
           "an older placement comes back with the default label");
+
+    // Version 17 added an optional placement name after the matrix; it still
+    // loads with its scope and base-occurrence defaults.
+    const char* v17 = "workbench 17\n"
+                      "vertex 0 0 0\n"
+                      "vertex 1 0 0\n"
+                      "vertex 1 1 0\n"
+                      "vertex 0 1 0\n"
+                      "face 0 1 2 3\n"
+                      "component 0 Panel\n"
+                      "instance 0 1 0 0 0 0 1 0 0 0 0 1 0\n"
+                      "instance 0 1 0 0 1 0 1 0 0 0 0 1 0 Named copy\n";
+    std::stringstream v17Stream(v17);
+    wb::Document named;
+    check(wb::loadDocument(named, v17Stream, &error), "a version 17 placement loads: " + error);
+    check(named.componentInstances().size() == 2,
+          "both version 17 placements come back");
+    if (named.componentInstances().size() == 2) {
+        check(named.componentInstances()[0].parentId == -1 &&
+                  !named.componentInstances()[0].baseOccurrence,
+              "a version 17 placement defaults to top level and is not a base occurrence");
+        check(named.componentInstances()[1].name == "Named copy",
+              "the version 17 placement name comes back");
+    }
 }
 
 }  // namespace
@@ -975,6 +1143,294 @@ void sketchUpExportRoundTrips()
     std::filesystem::remove(path, ignored);
 }
 
+/// Nested SketchUp component definitions import as nested Workbench
+/// definitions: only each definition's own faces are baked, the first
+/// occurrence becomes the base occurrence, and other placements keep their
+/// relative transforms and names.
+void sketchUpNestedImport()
+{
+    const std::filesystem::path path =
+        std::filesystem::temp_directory_path() / "workbench_skp_nested_import.skp";
+    std::error_code ignored;
+    std::filesystem::remove(path, ignored);
+
+    try {
+        auto builder = openskp::create();
+        auto& bolt = builder->add_component_definition("Bolt");
+        bolt.add_face({{0, 0, 0}, {10, 0, 0}, {10, 10, 0}, {0, 10, 0}});
+        bolt.close();
+
+        auto& bracket = builder->add_component_definition("Bracket");
+        bracket.add_face({{20, 0, 0}, {30, 0, 0}, {30, 10, 0}, {20, 10, 0}});
+        openskp::InstanceOptions baseBolt;
+        baseBolt.name = "Base bolt";
+        bracket.add_instance(bolt, baseBolt);
+        openskp::InstanceOptions farBolt;
+        farBolt.translation = {40, 0, 0};
+        farBolt.name = "Far bolt";
+        bracket.add_instance(bolt, farBolt);
+        bracket.close();
+
+        openskp::InstanceOptions firstBracket;
+        firstBracket.translation = {100, 0, 0};
+        builder->add_instance(bracket, firstBracket);
+        openskp::InstanceOptions secondBracket;
+        secondBracket.translation = {200, 0, 0};
+        secondBracket.name = "Second bracket";
+        builder->add_instance(bracket, secondBracket);
+
+        builder->add_face({{0, 60, 0}, {200, 60, 0}, {200, 80, 0}, {0, 80, 0}});
+        builder->save(path);
+    } catch (const std::exception& exception) {
+        check(false, std::string("building a nested SketchUp fixture failed: ") +
+                        exception.what());
+        return;
+    }
+
+    wb::Document loaded;
+    std::string error;
+    check(wb::loadSkpFile(loaded, path.string(), &error),
+          "the nested SketchUp model loads: " + error);
+    check(loaded.mesh().faceCount() == 3,
+          "only each definition's own faces are baked, got " +
+              std::to_string(loaded.mesh().faceCount()));
+    check(loaded.components().size() == 2,
+          "both nested component definitions come across, got " +
+              std::to_string(loaded.components().size()));
+    int boltId = -1;
+    int bracketId = -1;
+    for (const wb::Component& component : loaded.components()) {
+        if (component.name == "Bolt") boltId = component.id;
+        if (component.name == "Bracket") bracketId = component.id;
+    }
+    check(boltId > 0 && bracketId > 0, "the nested definition names come back");
+    if (boltId > 0 && bracketId > 0) {
+        check(loaded.componentFaces(boltId).size() == 1,
+              "the bolt definition owns its own face");
+        check(loaded.componentFaces(bracketId).size() == 1,
+              "the bracket definition owns its own face");
+        check(loaded.componentInstanceCount(boltId) == 2,
+              "the bolt counts its base and its explicit nested placement");
+        check(loaded.componentInstanceCount(bracketId) == 2,
+              "the bracket counts its base and its top-level placement");
+    }
+    check(loaded.componentInstances().size() == 3,
+          "the nested base, nested extra and top-level placement are kept, got " +
+              std::to_string(loaded.componentInstances().size()));
+    const wb::ComponentInstance* nestedBase = nullptr;
+    const wb::ComponentInstance* nestedFar = nullptr;
+    const wb::ComponentInstance* topLevel = nullptr;
+    for (const wb::ComponentInstance& instance : loaded.componentInstances()) {
+        if (instance.parentId == bracketId && instance.baseOccurrence)
+            nestedBase = &instance;
+        else if (instance.parentId == bracketId && !instance.baseOccurrence)
+            nestedFar = &instance;
+        else if (instance.parentId == -1)
+            topLevel = &instance;
+    }
+    check(nestedBase != nullptr && nestedBase->componentId == boltId &&
+              nestedBase->transform == wb::InstanceTransform::identity(),
+          "the first nested occurrence becomes the base occurrence");
+    check(nestedFar != nullptr && nestedFar->componentId == boltId &&
+              near(nestedFar->transform.matrix[3], 40.0 * 0.0254) &&
+              nestedFar->name == "Far bolt",
+          "the repeated nested occurrence keeps its relative 40 in offset and name");
+    check(topLevel != nullptr && topLevel->componentId == bracketId &&
+              near(topLevel->transform.matrix[3], 100.0 * 0.0254) &&
+              topLevel->name == "Second bracket",
+          "the repeated top-level occurrence keeps its 100 in relative offset and name");
+
+    // The baked base geometry sits where the first occurrences placed it.
+    bool foundBoltCorner = false;
+    bool foundBracketCorner = false;
+    bool foundWallCorner = false;
+    for (const wb::Vertex& vertex : loaded.mesh().vertices()) {
+        if (near(vertex.position.x, 100.0 * 0.0254) && near(vertex.position.y, 0.0))
+            foundBoltCorner = true;
+        if (near(vertex.position.x, 120.0 * 0.0254) && near(vertex.position.y, 0.0))
+            foundBracketCorner = true;
+        if (near(vertex.position.x, 0.0) && near(vertex.position.y, 60.0 * 0.0254))
+            foundWallCorner = true;
+    }
+    check(foundBoltCorner, "the child base geometry is baked at its first world position");
+    check(foundBracketCorner, "the parent base geometry is baked at its first world position");
+    check(foundWallCorner, "root faces stay at their world position");
+
+    std::filesystem::remove(path, ignored);
+}
+
+/// Nested Workbench definitions, including an assembly with no faces of its
+/// own, export into an ordered SketchUp definition graph and load back with
+/// the same nesting, base occurrence and transforms.
+void sketchUpNestedExportRoundTrips()
+{
+    const std::filesystem::path path =
+        std::filesystem::temp_directory_path() / "workbench_skp_nested_export.skp";
+    std::error_code ignored;
+    std::filesystem::remove(path, ignored);
+
+    wb::Document original;
+    check(original.addFace({wb::Vec3(0.0, 0.0, 0.0), wb::Vec3(1.0, 0.0, 0.0),
+                            wb::Vec3(1.0, 1.0, 0.0), wb::Vec3(0.0, 1.0, 0.0)}),
+          "the bolt face is built");
+    check(original.addFace({wb::Vec3(5.0, 0.0, 0.0), wb::Vec3(6.0, 0.0, 0.0),
+                            wb::Vec3(6.0, 1.0, 0.0), wb::Vec3(5.0, 1.0, 0.0)}),
+          "the bracket face is built");
+    const int bolt = original.createComponent({0}, "Bolt");
+    const int bracket = original.createComponent({1}, "Bracket");
+    check(bolt > 0 && bracket > 0, "the nested Workbench definitions exist");
+    const int baseBolt = original.addNestedComponentInstance(
+        bracket, bolt, wb::InstanceTransform::identity(), true);
+    const int spareBolt = original.addNestedComponentInstance(
+        bracket, bolt, wb::InstanceTransform::translated(wb::Vec3(2.0, 0.0, 0.0)));
+    check(baseBolt > 0 && spareBolt > 0, "the bracket nests its bolt definition");
+    check(original.renameComponentInstance(spareBolt, "Second bolt"),
+          "the nested placement is named");
+    const int assembly = original.createEmptyComponent("Assembly");
+    check(assembly > 0, "the face-less assembly is created");
+    const int inside = original.addNestedComponentInstance(
+        assembly, bracket, wb::InstanceTransform::translated(wb::Vec3(0.0, 3.0, 0.0)));
+    check(inside > 0, "the assembly nests a bracket");
+    check(original.renameComponentInstance(inside, "Bracket inside"),
+          "the assembly child placement is named");
+    const int movedBracket = original.addComponentInstance(
+        bracket, wb::InstanceTransform::translated(wb::Vec3(10.0, 0.0, 0.0)));
+    check(movedBracket > 0, "the bracket gets a top-level placement");
+    check(original.renameComponentInstance(movedBracket, "Moved bracket"),
+          "the top-level bracket placement is named");
+    const int rack = original.addComponentInstance(
+        assembly, wb::InstanceTransform::translated(wb::Vec3(0.0, 20.0, 0.0)));
+    check(rack > 0, "the assembly gets a top-level placement");
+    check(original.renameComponentInstance(rack, "Rack"), "the assembly placement is named");
+
+    std::string error;
+    check(wb::exportSkpFile(original, path.string(), &error),
+          "exporting nested components to SketchUp succeeds: " + error);
+
+    // Inspect the SketchUp file directly before importing it back, so the
+    // definition graph and root placements are checked independently.
+    {
+        try {
+            openskp::SkpFile file = openskp::SkpFile::open(path);
+            openskp::SkpModel parsed = file.parse();
+            const openskp::Definition* parsedBolt = nullptr;
+            const openskp::Definition* parsedBracket = nullptr;
+            const openskp::Definition* parsedAssembly = nullptr;
+            for (const auto& [id, definition] : parsed.definitions) {
+                (void)id;
+                if (definition.name == "Bolt") parsedBolt = &definition;
+                if (definition.name == "Bracket") parsedBracket = &definition;
+                if (definition.name == "Assembly") parsedAssembly = &definition;
+            }
+            check(parsedBolt && parsedBracket && parsedAssembly,
+                  "the SketchUp file has all three nested definitions");
+            if (parsedBolt && parsedBracket && parsedAssembly) {
+                check(parsedBolt->faces.size() == 1 && parsedBolt->instances.empty(),
+                      "the bolt definition has its face and no children");
+                check(parsedBracket->faces.size() == 1 &&
+                          parsedBracket->instances.size() == 2,
+                      "the bracket definition has its face and both nested bolts");
+                check(parsedAssembly->faces.empty() &&
+                          parsedAssembly->instances.size() == 1,
+                      "the assembly definition has no faces and one nested bracket");
+                bool bracketBaseIdentity = false;
+                bool bracketSecondOffset = false;
+                for (const auto& instance : parsedBracket->instances) {
+                    if (!instance.ref_idx || instance.matrix.size() < 12) continue;
+                    if (parsed.definitions.at(*instance.ref_idx).name != "Bolt") continue;
+                    if (instance.name == "Second bolt") {
+                        bracketSecondOffset = near(instance.matrix[9], 2.0 / 0.0254, 1e-3);
+                    } else {
+                        bracketBaseIdentity = near(instance.matrix[9], 0.0, 1e-6) &&
+                                              near(instance.matrix[10], 0.0, 1e-6) &&
+                                              near(instance.matrix[11], 0.0, 1e-6);
+                    }
+                }
+                check(bracketBaseIdentity && bracketSecondOffset,
+                      "the bracket nests an identity base bolt and a 2 m offset bolt");
+                const auto& rootInstances = parsed.root().instances;
+                check(rootInstances.size() == 4,
+                      "the root has implicit bracket/assembly bases and both top-level placements, got " +
+                          std::to_string(rootInstances.size()));
+            }
+        } catch (const std::exception& exception) {
+            check(false, std::string("reading back the exported SketchUp file failed: ") +
+                            exception.what());
+        }
+    }
+
+    wb::Document loaded;
+    check(wb::loadSkpFile(loaded, path.string(), &error),
+          "the exported nested SketchUp file loads back: " + error);
+    check(loaded.mesh().faceCount() == 2,
+          "each definition's own face comes back once, got " +
+              std::to_string(loaded.mesh().faceCount()));
+    check(loaded.components().size() == 3,
+          "all three definitions come back through SketchUp, got " +
+              std::to_string(loaded.components().size()));
+    int loadedBolt = -1;
+    int loadedBracket = -1;
+    int loadedAssembly = -1;
+    for (const wb::Component& component : loaded.components()) {
+        if (component.name == "Bolt") loadedBolt = component.id;
+        if (component.name == "Bracket") loadedBracket = component.id;
+        if (component.name == "Assembly") loadedAssembly = component.id;
+    }
+    check(loadedBolt > 0 && loadedBracket > 0 && loadedAssembly > 0,
+          "the nested definition names survive the SketchUp round trip");
+    if (loadedBolt > 0 && loadedBracket > 0 && loadedAssembly > 0) {
+        check(loaded.componentFaces(loadedAssembly).empty(),
+              "the face-less assembly comes back empty");
+        const wb::ComponentInstance* loadedBaseBolt = nullptr;
+        const wb::ComponentInstance* loadedSecondBolt = nullptr;
+        const wb::ComponentInstance* loadedInside = nullptr;
+        const wb::ComponentInstance* loadedMoved = nullptr;
+        const wb::ComponentInstance* loadedRack = nullptr;
+        for (const wb::ComponentInstance& instance : loaded.componentInstances()) {
+            if (instance.componentId == loadedBolt && instance.parentId == loadedBracket &&
+                instance.baseOccurrence)
+                loadedBaseBolt = &instance;
+            else if (instance.componentId == loadedBolt &&
+                     instance.parentId == loadedBracket && !instance.baseOccurrence)
+                loadedSecondBolt = &instance;
+            else if (instance.componentId == loadedBracket &&
+                     instance.parentId == loadedAssembly)
+                loadedInside = &instance;
+            else if (instance.componentId == loadedBracket && instance.parentId == -1)
+                loadedMoved = &instance;
+            else if (instance.componentId == loadedAssembly && instance.parentId == -1)
+                loadedRack = &instance;
+        }
+        const int instanceTotal = static_cast<int>(loaded.componentInstances().size());
+        check(instanceTotal == 5,
+              "the nested occurrences survive the SketchUp round trip, got " +
+                  std::to_string(instanceTotal));
+        check(loadedBaseBolt != nullptr,
+              "the nested base occurrence is identified again");
+        check(loadedSecondBolt != nullptr &&
+                  near(loadedSecondBolt->transform.matrix[3], 2.0, 1e-6) &&
+                  loadedSecondBolt->name == "Second bolt",
+              "the second bolt keeps its relative offset and name");
+        check(loadedInside != nullptr &&
+                  near(loadedInside->transform.matrix[7], 3.0, 1e-6) &&
+                  loadedInside->name == "Bracket inside",
+              "the assembly's bracket keeps its offset and name");
+        check(loadedMoved != nullptr &&
+                  near(loadedMoved->transform.matrix[3], 10.0, 1e-6) &&
+                  loadedMoved->name == "Moved bracket",
+              "the top-level bracket keeps its offset and name");
+        check(loadedRack != nullptr &&
+                  near(loadedRack->transform.matrix[7], 20.0, 1e-6) &&
+                  loadedRack->name == "Rack",
+              "the top-level assembly keeps its offset and name");
+    }
+    std::string validation;
+    check(loaded.mesh().validate(&validation),
+          "the nested round-tripped mesh validates: " + validation);
+
+    std::filesystem::remove(path, ignored);
+}
+
 void overhangRoundTrips()
 {
     wb::Document original;
@@ -1029,6 +1485,7 @@ int main()
     malformedFilesAreRefused();
     componentsRoundTrip();
     componentInstancesRoundTrip();
+    nestedComponentsRoundTrip();
     grainRoundTrips();
     faceGrainRoundTrips();
     volumeStandingOnAFaceRoundTrips();
@@ -1039,7 +1496,9 @@ int main()
     softenedEdgeRoundTrips();
     overhangRoundTrips();
     sketchUpImport();
+    sketchUpNestedImport();
     sketchUpExportRoundTrips();
+    sketchUpNestedExportRoundTrips();
 
     if (g_failures == 0) {
         std::printf("io_test: all checks passed\n");

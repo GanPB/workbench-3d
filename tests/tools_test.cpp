@@ -4478,6 +4478,391 @@ void placementsCanBeCopied()
           "pasting a placement whose definition is gone is refused");
 }
 
+/// Nested component definitions render and pick through the root placement:
+/// the definition's own base geometry stays in the shared mesh, its base
+/// occurrence is structural, and extra nested placements can be picked, box
+/// selected, outlined and moved on their own.
+void nestedComponentTreeRendersAndPicks()
+{
+    wb::Document document;
+    Camera camera = testCamera();
+    document.addFace({wb::Vec3(0.0, 0.0, 0.0), wb::Vec3(1.0, 0.0, 0.0),
+                      wb::Vec3(1.0, 1.0, 0.0), wb::Vec3(0.0, 1.0, 0.0)});
+    document.addFace({wb::Vec3(4.0, 0.0, 0.0), wb::Vec3(5.0, 0.0, 0.0),
+                      wb::Vec3(5.0, 1.0, 0.0), wb::Vec3(4.0, 1.0, 0.0)});
+    const int bolt = document.createComponent({0}, "Bolt");
+    const int bracket = document.createComponent({1}, "Bracket");
+    check(bolt > 0 && bracket > 0, "the nested component definitions exist");
+    const int baseOccurrence = document.addNestedComponentInstance(
+        bracket, bolt, wb::InstanceTransform::identity(), true);
+    const int extraOccurrence = document.addNestedComponentInstance(
+        bracket, bolt, wb::InstanceTransform::translated(wb::Vec3(2.0, 0.0, 0.0)));
+    const int topPlacement = document.addComponentInstance(
+        bracket, wb::InstanceTransform::translated(wb::Vec3(10.0, 0.0, 0.0)));
+    check(baseOccurrence > 0 && extraOccurrence > 0 && topPlacement > 0,
+          "the nested tree and its top-level placement are built");
+
+    // Structural base occurrences and cycles are refused by the model.
+    check(document.addNestedComponentInstance(
+              bracket, bolt, wb::InstanceTransform::identity(), true) < 0,
+          "a definition gets at most one base occurrence");
+    check(document.addNestedComponentInstance(
+              bracket, bolt, wb::InstanceTransform::translated(wb::Vec3(1.0, 0.0, 0.0)),
+              true) < 0,
+          "a base occurrence must sit at identity");
+    check(document.addNestedComponentInstance(
+              bolt, bolt, wb::InstanceTransform::identity()) < 0,
+          "a definition cannot nest itself");
+    check(document.addNestedComponentInstance(
+              bolt, bracket, wb::InstanceTransform::identity()) < 0,
+          "a nesting cycle is refused");
+    check(!document.setComponentInstanceTransform(
+              baseOccurrence, wb::InstanceTransform::translated(wb::Vec3(1.0, 0.0, 0.0))),
+          "the base occurrence transform is immutable");
+    check(!document.transformComponentInstances(
+              {baseOccurrence}, wb::InstanceTransform::translated(wb::Vec3(1.0, 0.0, 0.0))),
+          "the base occurrence cannot be moved");
+    check(!document.removeComponentInstance(baseOccurrence),
+          "the base occurrence cannot be removed");
+    check(!document.explodeComponentInstance(baseOccurrence),
+          "the base occurrence cannot be exploded");
+
+    // Two base quads are four base triangles; the top placement expands the
+    // whole tree under its id; the extra nested placement renders once under
+    // its own id in the base body, and the base occurrence adds nothing there.
+    const wb::RenderMesh render = wb::renderDocument(document);
+    int baseTriangles = 0;
+    int topTriangles = 0;
+    int extraTriangles = 0;
+    int baseOccurrenceTriangles = 0;
+    for (int id : render.triangleInstances) {
+        if (id == 0) ++baseTriangles;
+        if (id == topPlacement) ++topTriangles;
+        if (id == extraOccurrence) ++extraTriangles;
+        if (id == baseOccurrence) ++baseOccurrenceTriangles;
+    }
+    check(baseTriangles == 4, "the base mesh draws both definitions once, got " +
+                                  std::to_string(baseTriangles));
+    check(topTriangles == 6,
+          "the top-level placement draws its own face and both nested bolts, got " +
+              std::to_string(topTriangles));
+    check(extraTriangles == 2,
+          "the extra nested placement draws its own copy in the base body, got " +
+              std::to_string(extraTriangles));
+    check(baseOccurrenceTriangles == 0,
+          "the base occurrence is represented by the shared base mesh, not drawn twice");
+    double minX = 1e9, maxX = -1e9;
+    for (std::size_t i = 0; i + 2 < render.trianglePositions.size(); i += 3) {
+        minX = std::min(minX, static_cast<double>(render.trianglePositions[i]));
+        maxX = std::max(maxX, static_cast<double>(render.trianglePositions[i]));
+    }
+    check(near(minX, 0.0) && near(maxX, 15.0),
+          "rendered nested geometry spans the base and the placed assembly");
+    wb::Vec3 low(0.0), high(0.0);
+    document.bounds(low, high);
+    check(near(low.x, 0.0) && near(high.x, 15.0) && near(low.y, 0.0) && near(high.y, 1.0),
+          "document bounds cover the nested root placement");
+
+    // Picking the placed assembly returns the top-level placement, whether the
+    // cursor is on its own face or on a nested child.
+    wb::SelectTool select(document);
+    select.activate();
+    const wb::InferQuery topOwn = queryAt(camera, document, wb::Vec3(14.5, 0.5, 0.0));
+    select.hover(topOwn);
+    check(select.hoveredKind() == wb::SelectionKind::Instance &&
+              select.hoveredInstance() == topPlacement,
+          "hovering the placed parent selects the top-level placement");
+    check(select.click(topOwn, false), "clicking the top-level placement selects it");
+    check(document.selection().instances.size() == 1 &&
+              document.selection().instances.front() == topPlacement,
+          "the selection holds the top-level placement id");
+    const wb::InferQuery topChild = queryAt(camera, document, wb::Vec3(10.5, 0.5, 0.0));
+    select.hover(topChild);
+    check(select.hoveredKind() == wb::SelectionKind::Instance &&
+              select.hoveredInstance() == topPlacement,
+          "hovering a nested child in the placed assembly selects its top-level owner");
+    const wb::InferQuery nestedExtra = queryAt(camera, document, wb::Vec3(2.5, 0.5, 0.0));
+    select.hover(nestedExtra);
+    check(select.hoveredKind() == wb::SelectionKind::Instance &&
+              select.hoveredInstance() == extraOccurrence,
+          "an extra nested placement in the base body is pickable on its own");
+    check(select.click(nestedExtra, false), "clicking the nested placement selects it");
+    check(document.selection().instances.size() == 1 &&
+              document.selection().instances.front() == extraOccurrence,
+          "the selection holds the nested placement id");
+    const wb::InferQuery baseBody = queryAt(camera, document, wb::Vec3(0.5, 0.5, 0.0));
+    select.hover(baseBody);
+    check(select.hoveredInstance() != baseOccurrence,
+          "the structural base occurrence is not pickable as a placement");
+    select.click(baseBody, false);
+    check(document.selection().instances.empty(),
+          "clicking base component geometry does not select a placement instance");
+
+    // Box select over the placed assembly picks its top-level placement, not
+    // the base body or the nested placement id.
+    const wb::InferQuery boxStart = queryAt(camera, document, wb::Vec3(9.5, -0.5, 0.0));
+    const wb::InferQuery boxEnd = queryAt(camera, document, wb::Vec3(15.5, 1.5, 0.0));
+    const glm::dvec2 highScreen(std::max(boxStart.screen.x, boxEnd.screen.x),
+                                std::max(boxStart.screen.y, boxEnd.screen.y));
+    const glm::dvec2 lowScreen(std::min(boxStart.screen.x, boxEnd.screen.x),
+                               std::min(boxStart.screen.y, boxEnd.screen.y));
+    wb::InferQuery boxQuery = queryAtScreen(camera, document, lowScreen);
+    check(select.boxSelect(boxQuery, highScreen, false),
+          "a box around the placed assembly selects it");
+    const auto& boxed = document.selection().instances;
+    check(std::find(boxed.begin(), boxed.end(), topPlacement) != boxed.end(),
+          "the box selection catches the top-level placement");
+    check(std::find(boxed.begin(), boxed.end(), baseOccurrence) == boxed.end() &&
+              std::find(boxed.begin(), boxed.end(), extraOccurrence) == boxed.end(),
+          "the box does not select nested base or child placements directly");
+
+    // The outline of the placed assembly includes its nested children.
+    wb::ScaleTool scale(document);
+    scale.activate();
+    scale.setSelection({}, {}, {}, {}, {topPlacement});
+    check(scale.boundary().size() == 24,
+          "the placed assembly outline includes all three quads, got " +
+              std::to_string(scale.boundary().size() / 2) + " edges");
+    double boundMinX = 1e9, boundMaxX = -1e9;
+    for (const wb::Vec3& point : scale.boundary()) {
+        boundMinX = std::min(boundMinX, point.x);
+        boundMaxX = std::max(boundMaxX, point.x);
+    }
+    check(near(boundMinX, 10.0) && near(boundMaxX, 15.0),
+          "the outline spans the parent and its nested children");
+    scale.setSelection({}, {}, {}, {}, {extraOccurrence});
+    check(scale.boundary().size() == 8,
+          "a nested placement outline covers its own face");
+
+    // Moving the nested placement changes its relative transform, not the top
+    // placement or the shared definition.
+    wb::MoveTool move(document);
+    move.setSelection({}, {}, {}, {}, {}, {extraOccurrence});
+    check(!move.click(nestedExtra), "the nested move first click takes a base point");
+    const wb::InferQuery nestedTarget = queryAt(camera, document, wb::Vec3(4.5, 0.5, 0.0));
+    check(move.click(nestedTarget), "the nested move second click commits");
+    check(document.componentInstance(extraOccurrence) != nullptr &&
+              near(document.componentInstance(extraOccurrence)->transform.matrix[3], 4.0, 1e-4),
+          "moving a nested placement changes its relative transform");
+    check(near(document.componentInstance(topPlacement)->transform.matrix[3], 10.0),
+          "the top-level placement is unchanged by a nested edit");
+    check(document.componentInstance(baseOccurrence)->transform ==
+              wb::InstanceTransform::identity(),
+          "the base occurrence stays at identity after a nested move");
+    check(document.undo(), "a nested placement move is one undo step");
+    check(near(document.componentInstance(extraOccurrence)->transform.matrix[3], 2.0),
+          "undo restores the nested relative transform");
+
+    // Erasing a nested placement leaves the parent, child base and root copy.
+    wb::EraserTool eraser(document);
+    eraser.activate();
+    eraser.hover(nestedExtra);
+    check(eraser.hoveredInstance() == extraOccurrence,
+          "the eraser hovers the nested placement as one object");
+    eraser.beginStroke(nestedExtra);
+    check(eraser.markedInstances().size() == 1 &&
+              eraser.markedInstances().front() == extraOccurrence,
+          "the eraser marks the nested placement");
+    check(eraser.endStroke(), "the eraser removes the nested placement");
+    check(document.componentInstance(extraOccurrence) == nullptr &&
+              document.componentInstance(baseOccurrence) != nullptr &&
+              document.componentInstance(topPlacement) != nullptr,
+          "erasing the nested placement leaves the base and top-level placements");
+    check(document.components().size() == 2 && document.mesh().faceCount() == 2,
+          "erasing the nested placement leaves both definitions and base faces");
+    check(document.undo() && document.componentInstance(extraOccurrence) != nullptr,
+          "undo restores the nested placement");
+    checkValid(document, "after picking and moving a nested placement");
+}
+
+/// Copying, pasting, exploding and deleting nested placements keeps their
+/// parent definition and base-occurrence protection.
+void nestedPlacementsCopyExplodeAndPrune()
+{
+    wb::Document document;
+    document.addFace({wb::Vec3(0.0, 0.0, 0.0), wb::Vec3(1.0, 0.0, 0.0),
+                      wb::Vec3(1.0, 1.0, 0.0), wb::Vec3(0.0, 1.0, 0.0)});
+    document.addFace({wb::Vec3(4.0, 0.0, 0.0), wb::Vec3(5.0, 0.0, 0.0),
+                      wb::Vec3(5.0, 1.0, 0.0), wb::Vec3(4.0, 1.0, 0.0)});
+    const int bolt = document.createComponent({0}, "Bolt");
+    const int bracket = document.createComponent({1}, "Bracket");
+    const int baseOccurrence = document.addNestedComponentInstance(
+        bracket, bolt, wb::InstanceTransform::identity(), true);
+    const int extraOccurrence = document.addNestedComponentInstance(
+        bracket, bolt, wb::InstanceTransform::translated(wb::Vec3(2.0, 0.0, 0.0)));
+    const int topPlacement = document.addComponentInstance(
+        bracket, wb::InstanceTransform::translated(wb::Vec3(10.0, 0.0, 0.0)));
+    check(bolt > 0 && bracket > 0 && baseOccurrence > 0 && extraOccurrence > 0 &&
+              topPlacement > 0,
+          "the nested test model is built");
+    document.clearHistory();
+
+    check(!document.copyComponentInstances(
+              {baseOccurrence}, wb::Vec3(0.0, 2.0, 0.0)),
+          "a base occurrence cannot be copied as a placement");
+    check(!document.copyComponentInstances({extraOccurrence}, wb::Vec3(0.0)),
+          "copying a nested placement in place is refused");
+    check(document.copyComponentInstances(
+              {extraOccurrence}, wb::Vec3(0.0, 2.0, 0.0)),
+          "a nested placement can be copied by a delta");
+    check(document.componentInstances().size() == 4,
+          "copying adds one nested placement");
+    if (document.selection().instances.size() == 1) {
+        const int copiedId = document.selection().instances.front();
+        const wb::ComponentInstance* copied = document.componentInstance(copiedId);
+        check(copied != nullptr && copied->parentId == bracket &&
+                  copied->componentId == bolt && !copied->baseOccurrence &&
+                  near(copied->transform.matrix[3], 2.0) &&
+                  near(copied->transform.matrix[7], 2.0),
+              "the copied nested placement keeps its parent and gains the delta");
+    }
+    check(document.undo() && document.componentInstances().size() == 3,
+          "copying a nested placement is one undo step");
+
+    document.selection().clear();
+    document.selection().instances = {baseOccurrence};
+    check(document.copySelectionToClipboard() == 0,
+          "the clipboard skips a base occurrence");
+    document.selection().instances = {extraOccurrence};
+    check(document.copySelectionToClipboard() == 1,
+          "the clipboard takes a nested placement");
+    wb::Vec3 low(0.0), high(0.0);
+    check(document.clipboardBounds(low, high), "the nested clipboard reports bounds");
+    check(near(low.x, 2.0) && near(high.x, 3.0) && near(low.y, 0.0) && near(high.y, 1.0),
+          "the clipboard bounds cover the nested placement's transformed face");
+    check(document.pasteClipboard(wb::Vec3(0.0, 4.0, 0.0)),
+          "the nested placement pastes beside itself");
+    check(document.componentInstances().size() == 4,
+          "pasting adds one nested placement");
+    if (document.selection().instances.size() == 1) {
+        const wb::ComponentInstance* pasted =
+            document.componentInstance(document.selection().instances.front());
+        check(pasted != nullptr && pasted->parentId == bracket && !pasted->baseOccurrence &&
+                  near(pasted->transform.matrix[3], 2.0) &&
+                  near(pasted->transform.matrix[7], 4.0),
+              "the pasted nested placement keeps its parent and gains the paste delta");
+    }
+    check(document.undo() && document.componentInstances().size() == 3,
+          "pasting a nested placement is one undo step");
+
+    document.selection().clear();
+    document.selection().instances = {baseOccurrence};
+    check(!document.deleteSelection(), "deleting only a base occurrence is refused");
+    check(document.componentInstances().size() == 3,
+          "the refused base deletion leaves every placement alone");
+
+    document.selection().clear();
+    document.selection().instances = {extraOccurrence};
+    check(document.deleteSelection(), "the nested extra placement can be deleted");
+    check(document.componentInstances().size() == 2 &&
+              document.componentInstance(baseOccurrence) != nullptr &&
+              document.componentInstance(topPlacement) != nullptr,
+          "deleting the nested placement leaves the base and root copy");
+    check(document.components().size() == 2,
+          "the parent definition survives with its base child");
+    check(document.undo() && document.componentInstances().size() == 3,
+          "undo restores the deleted nested placement");
+
+    // Exploding the root placement materializes the whole nested tree.
+    check(document.explodeComponentInstance(topPlacement),
+          "the nested root placement explodes");
+    check(document.componentInstances().size() == 2 &&
+              document.componentInstance(topPlacement) == nullptr,
+          "exploding the root placement removes only that placement");
+    check(document.mesh().faceCount() == 5,
+          "exploding materializes the parent and both nested occurrences, got " +
+              std::to_string(document.mesh().faceCount()));
+    check(document.selection().faces.size() == 3,
+          "the three exploded faces become the selection");
+    double looseMinX = 1e9, looseMaxX = -1e9;
+    for (int face : document.selection().faces) {
+        for (int vertex : document.mesh().faceLoop(face)) {
+            const wb::Vec3& point = document.mesh().vertices()[vertex].position;
+            looseMinX = std::min(looseMinX, point.x);
+            looseMaxX = std::max(looseMaxX, point.x);
+        }
+    }
+    check(near(looseMinX, 10.0) && near(looseMaxX, 15.0),
+          "the exploded nested tree lands at the root placement transform");
+    check(document.undo() && document.mesh().faceCount() == 2 &&
+              document.componentInstances().size() == 3,
+          "undo restores the root placement and removes the loose faces");
+
+    // Exploding one nested placement materializes just that occurrence.
+    check(document.explodeComponentInstance(extraOccurrence),
+          "the nested extra placement explodes");
+    check(document.mesh().faceCount() == 3 && document.componentInstances().size() == 2,
+          "exploding one nested placement adds one loose face");
+    const int explodedLoose = document.mesh().faceCount() - 1;
+    double nestedMinX = 1e9, nestedMaxX = -1e9;
+    for (int vertex : document.mesh().faceLoop(explodedLoose)) {
+        const wb::Vec3& point = document.mesh().vertices()[vertex].position;
+        nestedMinX = std::min(nestedMinX, point.x);
+        nestedMaxX = std::max(nestedMaxX, point.x);
+    }
+    check(near(nestedMinX, 2.0) && near(nestedMaxX, 3.0),
+          "the exploded nested face sits at its relative transform");
+    check(document.undo() && document.mesh().faceCount() == 2 &&
+              document.componentInstances().size() == 3,
+          "undo restores the exploded nested placement");
+
+    // Removing the parent definition drops its nested graph and top-level
+    // placement, while the face-bearing child definition remains.
+    check(document.removeComponent(bracket), "the parent definition is removed");
+    check(document.components().size() == 1 && document.components().front().id == bolt,
+          "the nested child definition survives its parent's removal");
+    check(document.componentInstances().empty(),
+          "removing the parent drops its nested and top-level placements");
+    check(document.undo() && document.componentInstances().size() == 3 &&
+              document.components().size() == 2,
+          "undo restores the removed nested definition graph");
+    checkValid(document, "after nested copy, paste, delete and explode");
+}
+
+/// An assembly definition with no faces of its own survives while it has child
+/// placements, renders through them, and is pruned once its last child goes.
+void facelessAssemblyLifecycle()
+{
+    wb::Document document;
+    document.addFace({wb::Vec3(0.0, 0.0, 0.0), wb::Vec3(1.0, 0.0, 0.0),
+                      wb::Vec3(1.0, 1.0, 0.0), wb::Vec3(0.0, 1.0, 0.0)});
+    const int part = document.createComponent({0}, "Part");
+    const int assembly = document.createEmptyComponent("Assembly");
+    check(part > 0 && assembly > 0, "the part and empty assembly exist");
+    const int nestedPart = document.addNestedComponentInstance(
+        assembly, part, wb::InstanceTransform::translated(wb::Vec3(0.0, 2.0, 0.0)));
+    const int topAssembly = document.addComponentInstance(
+        assembly, wb::InstanceTransform::translated(wb::Vec3(3.0, 0.0, 0.0)));
+    check(nestedPart > 0 && topAssembly > 0, "the assembly nests a part and is placed");
+
+    const wb::RenderMesh render = wb::renderDocument(document);
+    int baseTriangles = 0;
+    int topTriangles = 0;
+    int nestedTriangles = 0;
+    for (int id : render.triangleInstances) {
+        if (id == 0) ++baseTriangles;
+        if (id == topAssembly) ++topTriangles;
+        if (id == nestedPart) ++nestedTriangles;
+    }
+    check(baseTriangles == 2 && topTriangles == 2 && nestedTriangles == 2,
+          "the face-less assembly draws its child through the base and root placements");
+    wb::Vec3 low(0.0), high(0.0);
+    document.bounds(low, high);
+    check(near(low.x, 0.0) && near(high.x, 4.0) && near(low.y, 0.0) && near(high.y, 3.0),
+          "bounds cover the nested part through the face-less assembly");
+
+    check(document.removeComponentInstance(nestedPart),
+          "the assembly's only nested placement is removed");
+    check(document.components().size() == 1 && document.components().front().id == part,
+          "the empty assembly is pruned when it has no children left");
+    check(document.componentInstances().empty(),
+          "the pruned assembly's top-level placement is dropped too");
+    check(document.undo() && document.components().size() == 2 &&
+              document.componentInstances().size() == 2,
+          "undo brings the pruned assembly and its placements back");
+    checkValid(document, "after pruning an empty assembly");
+}
+
 /// Geometry drawn while a component is open joins that component, so leaving the
 /// edit leaves the component whole.
 void editingAComponentCapturesNewFaces()
@@ -10248,6 +10633,9 @@ int main()
     linkedPlacementHandlesAndEraser();
     placementsCanBeRenamedAndExploded();
     placementsCanBeCopied();
+    nestedComponentTreeRendersAndPicks();
+    nestedPlacementsCopyExplodeAndPrune();
+    facelessAssemblyLifecycle();
     lineSpansSeamsToTheFarEdge();
     redrawingADeletedEdgeRestoresBothFaces();
     lineAcrossAStackedSeamReachesTheTopEdge();
