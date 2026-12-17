@@ -598,6 +598,10 @@ inside it. A definition with no faces of its own stays in the panel as long as i
 component, and disappears once its last nested placement is removed. SketchUp export and import
 preserve these nested component definitions.
 
+Right-clicking a linked placement offers **Make Unique**: the copy gets its own component
+definition cloned at its position (`<name> copy`), so later edits to it leave the original
+definition and its other copies alone. It is one undo step.
+
 The right-click menu offers Make Group and Make Component… when faces are selected. Making a
 component asks for its name. Right-clicking a face that already belongs to a component offers
 **Edit Component “name”** instead.

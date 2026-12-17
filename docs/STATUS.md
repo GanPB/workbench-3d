@@ -2,6 +2,31 @@
 
 Living handoff file. **Update this at the end of every work session.**
 
+
+## Session 362 — Make Unique for linked placements
+
+**Asked.** Continue the open items from the candidate list (after session 361's display styles).
+
+**What changed.**
+
+- **Model (`src/model/document.{h,cpp}`).** New `Document::makeComponentInstanceUnique(instanceId)`:
+  clones a simple (no nested children) definition's own faces at the placement's world transform
+  into a new component definition named `<name> copy`, keeps colour/finish and transformed grain,
+  removes the placement and selects the new faces, as one undo step. Refused during component
+  edit, for base occurrences and for definitions with nested children.
+- **UI (`src/render/Viewport.cpp`, `src/ui/SpanishText.cpp`).** Right-clicking a linked placement
+  offers **Make Unique**; the action rebuilds the view and updates the overlay. Spanish entry added.
+- **Tests (`tests/tools_test.cpp`).** New `makingAPlacementUniqueLeavesTheOriginalAlone`: checks
+  the cloned face, new definition name, world placement, original placement count, undo and redo.
+- **Docs.** `PROJECT_GUIDE.md` §7.15, `USER_GUIDE.md` placement paragraph.
+
+**Verified.** Debug build clean and **12/12** CTest on `DISPLAY=:1`; Release and ASan/UBSan checks
+run in the same commit command; `git diff --check` clean.
+
+**Still open:** scene visibility (hide/unhide), the point 2 quality items (`.skp` 2-face edge case,
+fixture-sweep probe, OpenSKP exporter audit, extra-data export mapping), the arrays edge/vertex
+and non-gesture entry-point gaps, and a pixel-level render assertion for sketchy/sun styles.
+
 ## Session 361 — sketchy edges and sun/shadows display styles
 
 **Asked.** Work through the candidate list (scene visibility, quality wins, copy editing through a

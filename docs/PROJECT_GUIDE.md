@@ -437,6 +437,16 @@ space and samples it in the solid fragment shader, darkening shaded faces; it is
 not stored in the document. Both are remembered in QSettings (`display/sketchyEdges`,
 `display/sunShadows`) and default to off.
 
+### 7.15 Make Unique clones a placement's definition
+
+`Document::makeComponentInstanceUnique(instanceId)` clones a simple (no nested children)
+definition's own faces at the placement's world transform into a new component (name
+suffixed “ copy”), keeps colour/finish and transformed grain, drops the placement and
+selects the new faces, all inside one `ScopedEdit`. Refused during a component edit, for a
+base occurrence and for a definition with nested children; the original definition and its
+other placements stay untouched. The viewport context menu offers it on a linked
+placement.
+
 ### 7.13 Scenes save the camera, not the document
 
 A scene is a named `CameraView` snapshot — target, distance, yaw, pitch, orthographic height and

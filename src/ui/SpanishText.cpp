@@ -119,6 +119,7 @@ const Entry kSpanish[] = {
     {"Plain Finish", "Acabado liso", nullptr},
     {"Clear Selection", "Quitar selección", nullptr},
     {"Edit Component “%1”", "Editar componente “%1”", nullptr},
+    {"Make Unique", "Crear única", nullptr},
     {"Make Group", "Crear grupo", nullptr},
     {"Make Component…", "Crear componente…", nullptr},
     {"Zoom Extents", "Encuadrar todo", nullptr},

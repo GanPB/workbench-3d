@@ -10809,6 +10809,52 @@ void rotatedArraysRepeatAroundPivot()
     checkValid(rotated, "after a Rotate-tool polar array");
 }
 
+/// Making a placement unique turns one copy into its own component definition:
+/// the new faces sit at the placed world position, the shared definition keeps
+/// its other placements, and the whole change is one undo step.
+void makingAPlacementUniqueLeavesTheOriginalAlone()
+{
+    wb::Document document;
+    document.addFace({wb::Vec3(0.0, 0.0, 0.0), wb::Vec3(1.0, 0.0, 0.0),
+                      wb::Vec3(1.0, 1.0, 0.0), wb::Vec3(0.0, 1.0, 0.0)});
+    const int definition = document.createComponent({0}, "Panel");
+    const int copy = document.addComponentInstance(definition, wb::Vec3(2.0, 0.0, 0.0));
+    check(definition > 0 && copy > 0, "a panel and a linked copy exist");
+    const int facesBefore = document.mesh().faceCount();
+    document.clearHistory();
+
+    check(document.makeComponentInstanceUnique(copy), "a linked copy can be made unique");
+    check(document.mesh().faceCount() == facesBefore + 1,
+          "the unique copy gets its own face in the mesh");
+    check(document.componentInstance(copy) == nullptr,
+          "the old placement is gone, replaced by the unique definition");
+    check(document.componentInstanceCount(definition) == 1,
+          "the original definition keeps only its base placement");
+
+    int uniqueId = -1;
+    for (const wb::Component& component : document.components())
+        if (component.name == "Panel copy") uniqueId = component.id;
+    check(uniqueId > 0 && uniqueId != definition,
+          "a new definition named after the original is created");
+    // The unique faces sit at the placement's world position, not at the origin.
+    bool atPlacement = false;
+    for (int face : document.componentFaces(uniqueId)) {
+        for (int vertex : document.mesh().faceLoop(face)) {
+            const wb::Vec3 point = document.mesh().vertices()[vertex].position;
+            if (near(point.x, 2.0) && near(point.y, 0.0)) atPlacement = true;
+        }
+    }
+    check(atPlacement, "the unique definition's geometry is at the placement position");
+
+    check(document.undo(), "making unique is one undo step");
+    check(document.mesh().faceCount() == facesBefore &&
+              document.componentInstance(copy) != nullptr &&
+              document.componentInstanceCount(definition) == 2,
+          "undo restores the shared placement and removes the cloned faces");
+    check(document.redo() && document.componentInstance(copy) == nullptr,
+          "redo makes the placement unique again");
+}
+
 /// Scenes are named camera views stored in the document: adding, renaming and
 /// removing are each one undo step, and defaults and duplicates get unique
 /// labels.
@@ -10959,6 +11005,7 @@ int main()
     arraysRepeatFacesAndPlacements();
     rotatedArraysRepeatAroundPivot();
     scenesAreSavedRenamedAndRemovedWithUndo();
+    makingAPlacementUniqueLeavesTheOriginalAlone();
     nestedComponentTreeRendersAndPicks();
     nestedPlacementsCopyExplodeAndPrune();
     facelessAssemblyLifecycle();

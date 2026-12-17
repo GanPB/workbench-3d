@@ -576,6 +576,12 @@ public:
     bool transformComponentInstances(const std::vector<int>& instanceIds,
                                      const InstanceTransform& worldTransform);
     bool removeComponentInstance(int instanceId);
+    /// Makes one placement independent: clones its definition's own faces at the
+    /// placement's world transform into a new component definition ("<name>
+    /// copy"), removes the placement and selects the new definition's faces, as
+    /// one undo step. Refused during a component edit, for a base occurrence, or
+    /// for a definition that has nested children.
+    bool makeComponentInstanceUnique(int instanceId);
     /// Explodes one placement: materialises the transformed definition faces
     /// as independent ungrouped geometry in the mesh (keeping holes, colour or
     /// finish, grain and softened edges) and removes the placement, as one undo

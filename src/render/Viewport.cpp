@@ -4273,6 +4273,18 @@ void Viewport::contextMenuEvent(QContextMenuEvent* event)
             });
         }
 
+        if (kind == wb::SelectionKind::Instance && index >= 0) {
+            QAction* uniqueAction = menu.addAction(tr("Make Unique"));
+            connect(uniqueAction, &QAction::triggered, this, [this, index] {
+                if (document_.makeComponentInstanceUnique(index)) {
+                    rebuildModel();
+                    updateOverlay();
+                    emitToolStatus();
+                    update();
+                }
+            });
+        }
+
         QAction* clearAction = menu.addAction(tr("Clear Selection"));
         connect(clearAction, &QAction::triggered, this, [this] { cancelTool(); });
 

@@ -935,6 +935,90 @@ bool Document::removeGroup(int id)
     return true;
 }
 
+bool Document::makeComponentInstanceUnique(int instanceId)
+{
+    if (activeComponent_ >= 0) return false;
+    const auto instanceIt = std::find_if(componentInstances_.begin(), componentInstances_.end(),
+                                         [instanceId](const ComponentInstance& instance) {
+                                             return instance.id == instanceId;
+                                         });
+    if (instanceIt == componentInstances_.end() || instanceIt->baseOccurrence) return false;
+    const ComponentInstance instance = *instanceIt;
+    const auto sourceIt = std::find_if(components_.begin(), components_.end(),
+                                       [&instance](const Component& component) {
+                                           return component.id == instance.componentId;
+                                       });
+    if (sourceIt == components_.end() || sourceIt->faceIds.empty()) return false;
+    if (componentHasChildren(sourceIt->id)) return false;
+    const Component source = *sourceIt;
+
+    ScopedEdit edit(*this, EditMesh | EditComponents | EditFaceGrain | EditSelection);
+    Mesh copied = mesh_;
+    std::map<int, int> vertexMap;
+    std::vector<int> newFaces;
+    std::vector<std::pair<int, Vec3>> copiedGrain;
+    for (int member : source.faceIds) {
+        const int face = mesh_.faceIndexById(member);
+        if (face < 0) continue;
+        std::vector<std::vector<int>> loops = mesh_.faceLoops(face);
+        if (loops.empty() || loops.front().size() < 3) continue;
+        for (std::vector<int>& loop : loops) {
+            for (int& vertex : loop) {
+                if (vertex < 0 || vertex >= mesh_.vertexCount()) continue;
+                int& duplicate = vertexMap[vertex];
+                if (duplicate == 0) {
+                    const Vec3 point = instance.transform.applyPoint(
+                        mesh_.vertices()[vertex].position);
+                    duplicate = copied.addVertex(point) + 1;
+                }
+                vertex = duplicate - 1;
+            }
+        }
+        const int duplicateFace = copied.addFace(
+            loops.front(),
+            std::vector<std::vector<int>>(loops.begin() + 1, loops.end()));
+        if (duplicateFace < 0) continue;
+        if (mesh_.hasFaceColor(face)) copied.setFaceColor(duplicateFace, mesh_.faceColor(face));
+        if (mesh_.faceFinish(face) != FaceFinish::Plain)
+            copied.setFaceFinish(duplicateFace, mesh_.faceFinish(face));
+        Vec3 grain = faceGrainOverride(face);
+        if (glm::length(grain) <= kGeometryEpsilon) grain = grainForFace(face);
+        if (glm::length(grain) > kGeometryEpsilon) {
+            grain = instance.transform.applyDirection(grain);
+            if (glm::length(grain) > kGeometryEpsilon) grain = glm::normalize(grain);
+        }
+        if (glm::length(grain) > kGeometryEpsilon)
+            copiedGrain.emplace_back(duplicateFace, grain);
+        newFaces.push_back(duplicateFace);
+    }
+    if (newFaces.empty()) return false;
+
+    mesh_.clear();
+    mesh_ = std::move(copied);
+    for (const auto& [face, grain] : copiedGrain) {
+        const int id = mesh_.faceId(face);
+        if (id >= 0) faceGrains_[id] = grain;
+    }
+    std::vector<int> newFaceIds;
+    for (int face : newFaces) {
+        const int id = mesh_.faceId(face);
+        if (id >= 0) newFaceIds.push_back(id);
+    }
+
+    Component created;
+    created.id = nextComponentId_++;
+    created.name = uniqueCollectionName(source.name + " copy", -1, -1);
+    created.faceIds = std::move(newFaceIds);
+    components_.push_back(std::move(created));
+    componentInstances_.erase(instanceIt);
+    pruneEmptyComponents();
+    selection_.clear();
+    selection_.faces = newFaces;
+    edit.commit();
+    touch();
+    return true;
+}
+
 int Document::addScene(const std::string& name, const CameraView& view)
 {
     if (!std::isfinite(view.target.x) || !std::isfinite(view.target.y) ||
