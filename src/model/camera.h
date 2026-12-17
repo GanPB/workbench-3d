@@ -8,6 +8,17 @@ struct Ray {
     glm::dvec3 dir{0.0, 1.0, 0.0};
 };
 
+/// A saved turntable view: the complete camera state a scene restores. Angles
+/// are radians and lengths metres, matching the camera's internals.
+struct CameraView {
+    glm::dvec3 target{0.0};
+    double distance = 2.4;
+    double yaw = -0.7853981633974483;    // -45 degrees
+    double pitch = 0.5235987755982988;   // +30 degrees
+    double orthoHeight = 1.5;
+    bool orthographic = false;
+};
+
 /// Turntable camera with a pivot (orbit target), Z-up world, matching the
 /// SketchUp convention. All math is double precision; matrices are cast to
 /// float only when handed to the GPU.
@@ -43,6 +54,13 @@ public:
 
     void setOrthographic(bool on);
     bool orthographic() const { return ortho_; }
+
+    /// Snapshot of the camera state for a saved scene, and the inverse that
+    /// restores it. `setView` refuses non-finite values and clamps the angles,
+    /// distance and height into the same range the mouse interactions use,
+    /// leaving the camera untouched when the view is unusable.
+    CameraView view() const;
+    bool setView(const CameraView& view);
 
     /// Rotate about the target. Deltas are in pixels.
     void orbit(double dxPixels, double dyPixels);

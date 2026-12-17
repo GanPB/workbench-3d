@@ -133,6 +133,18 @@ and the tape-measure guides stay visible, since they are reference, and the tool
 as usual. Opening or starting another document turns the plane off, because its position belonged to
 the old model.
 
+### Scenes
+
+**View -> Scenes** (or the Scenes card on the right rail) saves named camera views with the
+document. Open the card, set up the view you want, and press **Add scene**: the current camera —
+orbit, target, zoom and perspective/parallel projection — is stored as `Scene 1`, `Scene 2`, and
+so on. Click a scene row to put the camera back exactly where it was; double-click a row to
+rename it, and use the row's × to remove it. Adding, renaming and removing scenes are undoable;
+restoring a scene only moves the camera, so it is not an undo step and does not mark the document
+modified. Scenes are saved in the `.wb` file (format version 19) and travel with the document.
+This first version of scenes stores the camera only: hidden geometry, styles and section planes
+are not captured.
+
 Zoom pivots on the geometry under the cursor. With the pointer over a face, that face grows in
 place and the camera stops before reaching it, so the view does not pass through the object being
 inspected. In empty space the pivot is the ground plane. Over the canvas the cursor also drives the

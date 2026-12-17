@@ -6,6 +6,7 @@
 #include <string>
 #include <vector>
 
+#include "camera.h"
 #include "kernel/mesh.h"
 
 namespace wb {
@@ -71,6 +72,15 @@ struct TextLabel {
     /// Where the leader starts: the point being described, or the text itself
     /// for a label that sits on its point and has no line.
     const Vec3& leaderStart() const { return hasLeader ? anchor : position; }
+};
+
+/// A named camera view saved with the document. Restoring a scene only moves
+/// the camera, which is not undoable; adding, renaming and removing scenes are
+/// document edits and each is one undo step.
+struct Scene {
+    int id = -1;
+    std::string name;
+    CameraView view;
 };
 
 /// A flat group: a named set of faces that select, move, rotate and scale as
@@ -589,6 +599,17 @@ public:
     /// Display name of the component with this id, empty when there is none.
     std::string componentName(int id) const;
 
+    /// Saved camera views, in the order they were added.
+    const std::vector<Scene>& scenes() const { return scenes_; }
+    /// Saves `view` as a scene and returns its id, or -1 when the view is
+    /// unusable (non-finite) or could not be added. An empty name gets the next
+    /// free "Scene N" label; a duplicate is made unique like group names.
+    int addScene(const std::string& name, const CameraView& view);
+    bool renameScene(int id, const std::string& name);
+    bool removeScene(int id);
+    /// The scene with this stable id, or nullptr when it no longer exists.
+    const Scene* scene(int id) const;
+
     /// The component whose insides are being edited, or -1. While one is open,
     /// every face created by an edit joins it: that is what editing a component
     /// means. It is a working context, not part of the document history, so it
@@ -639,7 +660,8 @@ private:
         EditComponents = 1u << 7,
         EditSelection = 1u << 8,
         EditFaceGrain = 1u << 9,
-        EditAll = 0x3ffu,
+        EditScenes = 1u << 10,
+        EditAll = 0x7ffu,
     };
 
     /// Per-command undo delta: records only the mesh changes and document fields
@@ -672,6 +694,9 @@ private:
         Selection selection;
         bool faceGrainChanged = false;
         std::map<int, Vec3> faceGrain;
+        bool scenesChanged = false;
+        std::vector<Scene> scenes;
+        int nextSceneId = 1;
     };
 
     struct ScopedEdit {
@@ -831,6 +856,7 @@ private:
     std::vector<Group> groups_;
     std::vector<Component> components_;
     std::vector<ComponentInstance> componentInstances_;
+    std::vector<Scene> scenes_;
     /// Per-face grain overrides by stable face id. A zero direction is never
     /// stored; absent means the face inherits its object's direction.
     std::map<int, Vec3> faceGrains_;
@@ -843,6 +869,7 @@ private:
     int nextGroupId_ = 1;
     int nextComponentId_ = 1;
     int nextInstanceId_ = 1;
+    int nextSceneId_ = 1;
     int activeComponent_ = -1;
     std::uint64_t revision_ = 1;
     std::vector<UndoEntry> undo_;

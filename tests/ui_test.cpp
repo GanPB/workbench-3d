@@ -38,6 +38,7 @@
 #include <QWheelEvent>
 
 #include <algorithm>
+#include <cmath>
 #include <cstdio>
 #include <string>
 
@@ -47,6 +48,7 @@
 #include "render/Viewport.h"
 #include "ui/AppStyle.h"
 #include "ui/CollectionsPanel.h"
+#include "ui/ScenesPanel.h"
 #include "ui/MainWindow.h"
 #include "ui/PreferencesDialog.h"
 #include "ui/FinishPanel.h"
@@ -365,6 +367,63 @@ int main(int argc, char** argv)
             check(panel->height() <= viewport->height(),
                   "a short window shrinks the card to the room it has");
             collectionsAction->setChecked(false);
+        }
+    }
+
+    // --- Scenes: the card saves the current camera and restores it ---------
+    // The side card's Add button captures the viewport's own camera, and
+    // clicking a saved row puts the camera back where it was, projection and
+    // all.
+    {
+        QAction* scenesAction = nullptr;
+        for (QAction* action : window.findChildren<QAction*>()) {
+            if (action->text() == QStringLiteral("&Scenes")) scenesAction = action;
+        }
+        auto* panel = window.findChild<ScenesPanel*>();
+        auto* list = panel ? panel->findChild<QListWidget*>() : nullptr;
+        auto* add = panel ? panel->findChild<QPushButton*>(QStringLiteral("addScene")) : nullptr;
+        check(scenesAction != nullptr && panel != nullptr && list != nullptr && add != nullptr,
+              "the Scenes card and its menu action are wired into the shell");
+        if (scenesAction && panel && list && add) {
+            scenesAction->setChecked(true);
+            check(!panel->isHidden(), "the Scenes menu action opens the card");
+            panel->setDocument(&viewport->document());
+
+            const std::size_t before = viewport->document().scenes().size();
+            CameraView wanted;
+            wanted.target = wb::Vec3(0.75, -1.25, 0.5);
+            wanted.distance = 5.5;
+            wanted.yaw = 0.35;
+            wanted.pitch = 0.4;
+            wanted.orthoHeight = 2.25;
+            wanted.orthographic = true;
+            check(viewport->camera().setView(wanted), "the viewport takes the scene's view");
+            add->click();
+            check(viewport->document().scenes().size() == before + 1,
+                  "Add scene saves the current camera view");
+            check(list->count() == static_cast<int>(viewport->document().scenes().size()),
+                  "the new scene shows up in the card");
+
+            // Move the camera somewhere else, then click the new row.
+            viewport->camera().reset();
+            const int lastRow = list->count() - 1;
+            if (lastRow >= 0) {
+                QMetaObject::invokeMethod(list, "itemClicked", Qt::DirectConnection,
+                                          Q_ARG(QListWidgetItem*, list->item(lastRow)));
+            }
+            const CameraView restored = viewport->camera().view();
+            check(restored.orthographic && std::abs(restored.distance - wanted.distance) < 1e-9 &&
+                      std::abs(restored.target.x - wanted.target.x) < 1e-9 &&
+                      std::abs(restored.target.y - wanted.target.y) < 1e-9 &&
+                      std::abs(restored.target.z - wanted.target.z) < 1e-9,
+                  "clicking a saved scene restores its camera view");
+
+            // Put the shared camera back in its ordinary perspective state so
+            // the later wheel and gesture checks start from a known view.
+            viewport->camera().reset();
+            viewport->camera().setOrthographic(false);
+            viewport->refreshView();
+            scenesAction->setChecked(false);
         }
     }
 

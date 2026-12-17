@@ -35,8 +35,10 @@ namespace {
 // an optional placement name after those twelve values on the instance line; 18
 // stores nested placements, writing `instance <componentOrdinal> <parentOrdinal|
 // -1> <base 0|1> <12 matrix values> [name...]`, and lets an assembly definition
-// with no faces of its own be written as `component - <name>`.
-constexpr int kFormatVersion = 18;
+// with no faces of its own be written as `component - <name>`; 19 adds saved
+// scenes, written as `scene <x> <y> <z> <distance> <yaw> <pitch> <orthoHeight>
+// <ortho 0|1> <name>`.
+constexpr int kFormatVersion = 19;
 
 /// The path handed in is UTF-8, which is what QString::toStdString() produces.
 /// Building the filesystem path from char8_t keeps that meaning on Windows too,
@@ -310,6 +312,15 @@ bool saveDocument(const Document& document, std::ostream& out, std::string* erro
         out << "\n";
     }
 
+    // A scene is its camera view plus a free-form name, so the nine numbers
+    // come first and the name runs to the end of the line.
+    for (const Scene& scene : document.scenes()) {
+        const CameraView& view = scene.view;
+        out << "scene " << view.target.x << ' ' << view.target.y << ' ' << view.target.z << ' '
+            << view.distance << ' ' << view.yaw << ' ' << view.pitch << ' ' << view.orthoHeight
+            << ' ' << (view.orthographic ? 1 : 0) << ' ' << cleanText(scene.name) << "\n";
+    }
+
     if (!out) return fail("Could not write the document.");
     return true;
 }
@@ -361,6 +372,7 @@ bool loadDocument(Document& document, std::istream& in, std::string* error)
     std::vector<std::pair<int, FaceFinish>> pendingFaceFinishes;
     std::vector<std::pair<int, Vec3>> pendingFaceGrains;
     std::vector<std::pair<int, int>> pendingSmoothEdges;
+    std::vector<Scene> pendingScenes;
 
     std::string line;
     int lineNumber = 1;
@@ -601,6 +613,23 @@ bool loadDocument(Document& document, std::istream& in, std::string* error)
                 return bad("malformed linked placement.");
             }
             pendingInstances.push_back(pending);
+        } else if (kind == "scene") {
+            if (version < 19) return bad("a scene in an older file.");
+            Scene scene;
+            int orthographic = 0;
+            if (!parsePoint(stream, &scene.view.target) ||
+                !(stream >> scene.view.distance >> scene.view.yaw >> scene.view.pitch >>
+                  scene.view.orthoHeight >> orthographic) ||
+                (orthographic != 0 && orthographic != 1))
+                return bad("malformed scene.");
+            if (!std::isfinite(scene.view.distance) || !std::isfinite(scene.view.yaw) ||
+                !std::isfinite(scene.view.pitch) || !std::isfinite(scene.view.orthoHeight))
+                return bad("malformed scene.");
+            scene.view.orthographic = orthographic != 0;
+            std::getline(stream, scene.name);
+            scene.name = trimLeft(scene.name);
+            if (scene.name.empty()) return bad("a scene has no name.");
+            pendingScenes.push_back(std::move(scene));
         } else {
             return bad("unknown entry \"" + kind + "\".");
         }
@@ -700,6 +729,11 @@ bool loadDocument(Document& document, std::istream& in, std::string* error)
             if (created < 0) return fail("A linked placement could not be rebuilt.");
             if (!pending.name.empty()) loaded.renameComponentInstance(created, pending.name);
         }
+    }
+
+    for (const Scene& scene : pendingScenes) {
+        if (loaded.addScene(scene.name, scene.view) < 0)
+            return fail("A scene could not be rebuilt.");
     }
 
     loaded.setHistorySuspended(false);

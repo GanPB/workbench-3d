@@ -312,8 +312,8 @@ void componentInstancesRoundTrip()
     std::string error;
     check(wb::saveDocument(original, stream, &error),
           "saving linked placements succeeds: " + error);
-    check(stream.str().find("workbench 18") != std::string::npos,
-          "linked placement names are written at format version 18");
+    check(stream.str().find("workbench 19") != std::string::npos,
+          "linked placement names are written at format version 19");
     check(stream.str().find("Left panel") != std::string::npos,
           "the placement name is written on its instance line");
 
@@ -371,8 +371,8 @@ void nestedComponentsRoundTrip()
     std::string error;
     check(wb::saveDocument(original, stream, &error),
           "saving nested components succeeds: " + error);
-    check(stream.str().find("workbench 18") != std::string::npos,
-          "nested components are written at format version 18");
+    check(stream.str().find("workbench 19") != std::string::npos,
+          "nested components are written at format version 19");
     check(stream.str().find("component - Assembly") != std::string::npos,
           "the face-less assembly is written with a dash membership");
     const std::string text = stream.str();
@@ -511,8 +511,8 @@ void faceGrainRoundTrips()
     std::stringstream stream;
     std::string error;
     check(wb::saveDocument(original, stream, &error), "saving face grain succeeds: " + error);
-    check(stream.str().find("workbench 18") != std::string::npos,
-          "the face grain format is written at the current version 18");
+    check(stream.str().find("workbench 19") != std::string::npos,
+          "the face grain format is written at the current version 19");
     check(stream.str().find("facegrain ") != std::string::npos,
           "the face override is written beside the face data");
 
@@ -1478,6 +1478,83 @@ void overhangRoundTrips()
     check(loaded.mesh().validate(&validation), "the loaded overhang validates: " + validation);
 }
 
+/// Saved scenes (named camera views) round-trip at format version 19, and an
+/// older document with no scene lines still loads with none.
+void scenesRoundTrip()
+{
+    wb::Document original;
+    original.addFace({wb::Vec3(0.0, 0.0, 0.0), wb::Vec3(2.0, 0.0, 0.0),
+                      wb::Vec3(2.0, 3.0, 0.0), wb::Vec3(0.0, 3.0, 0.0)});
+    CameraView front;
+    front.target = wb::Vec3(1.25, -2.5, 0.75);
+    front.distance = 6.5;
+    front.yaw = 0.42;
+    front.pitch = -0.18;
+    front.orthoHeight = 4.25;
+    front.orthographic = true;
+    CameraView back = front;
+    back.orthographic = false;
+    back.distance = 12.0;
+    check(original.addScene("Front view", front) > 0, "a named scene is added");
+    check(original.addScene("Back view", back) > 0, "a second scene is added");
+    original.clearHistory();
+
+    std::stringstream stream;
+    std::string error;
+    check(wb::saveDocument(original, stream, &error), "saving scenes succeeds: " + error);
+    check(stream.str().find("workbench 19") != std::string::npos,
+          "scenes are written at format version 19");
+    check(stream.str().find("scene ") != std::string::npos,
+          "a scene is written as its own line");
+
+    wb::Document loaded;
+    check(wb::loadDocument(loaded, stream, &error), "the scenes reopen: " + error);
+    check(loaded.scenes().size() == 2, "both scenes come back");
+    if (loaded.scenes().size() == 2) {
+        const wb::Scene& first = loaded.scenes()[0];
+        check(first.name == "Front view", "the first scene keeps its name");
+        check(near(first.view.target.x, front.target.x) &&
+                  near(first.view.target.y, front.target.y) &&
+                  near(first.view.target.z, front.target.z),
+              "the first scene keeps its target");
+        check(near(first.view.distance, front.distance) && near(first.view.yaw, front.yaw) &&
+                  near(first.view.pitch, front.pitch) &&
+                  near(first.view.orthoHeight, front.orthoHeight) &&
+                  first.view.orthographic == front.orthographic,
+              "the first scene keeps its camera view and projection");
+        check(loaded.scenes()[1].name == "Back view" &&
+                  !loaded.scenes()[1].view.orthographic &&
+                  near(loaded.scenes()[1].view.distance, back.distance),
+              "the second scene keeps its own view");
+    }
+
+    // A version 18 document has no scene lines and still loads with none.
+    std::stringstream legacy("workbench 18\nvertex 0 0 0\nvertex 1 0 0\nvertex 1 1 0\n"
+                             "vertex 0 1 0\nface 0 1 2 3\n");
+    wb::Document old;
+    check(wb::loadDocument(old, legacy, &error), "a version 18 file loads: " + error);
+    check(old.scenes().empty(), "an older file has no scenes");
+
+    // A scene line in a version 18 file is refused like any other new entry.
+    std::stringstream tooOld("workbench 18\nscene 0 0 0 2 0 0 1 0 Front\n");
+    wb::Document rejected;
+    check(!wb::loadDocument(rejected, tooOld, &error),
+          "a scene line in a version 18 file is refused");
+
+    // Malformed scene lines are refused rather than loaded half-read.
+    const char* badScenes[] = {
+        "workbench 19\nscene 0 0 0 2 0 0\n",
+        "workbench 19\nscene 0 0 0 2 0 0 1 2 Front\n",
+        "workbench 19\nscene 0 0 0 2 0 0 1 0\n",
+        "workbench 19\nscene 0 0 nan 2 0 0 1 0 Front\n",
+    };
+    for (const char* text : badScenes) {
+        std::stringstream input(text);
+        wb::Document bad;
+        check(!wb::loadDocument(bad, input, &error), "a malformed scene line is refused");
+    }
+}
+
 int main()
 {
     roundTrip();
@@ -1488,6 +1565,7 @@ int main()
     nestedComponentsRoundTrip();
     grainRoundTrips();
     faceGrainRoundTrips();
+    scenesRoundTrip();
     volumeStandingOnAFaceRoundTrips();
     olderFilesStillLoad();
     accentedPathRoundTrips();

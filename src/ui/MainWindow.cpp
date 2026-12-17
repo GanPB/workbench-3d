@@ -55,6 +55,7 @@
 #include "io/import_skp.h"
 #include "render/Viewport.h"
 #include "ui/CollectionsPanel.h"
+#include "ui/ScenesPanel.h"
 #include "ui/JointsPanel.h"
 #include "ui/FinishPanel.h"
 #include "ui/LucideIcons.h"
@@ -242,7 +243,7 @@ QIcon toolIcon(ToolKind kind)
 }
 
 /// Which side panel an icon stands for.
-enum class PanelIcon { Properties, Collections, Finish, Joints };
+enum class PanelIcon { Properties, Collections, Scenes, Finish, Joints };
 
 /// Icon for a side panel button: a list for properties, stacked cards for the
 /// groups and components, a grained board for the finish.
@@ -287,6 +288,14 @@ QIcon panelIcon(PanelIcon which)
             painter.drawPath(board);
             break;
         }
+        case PanelIcon::Scenes:
+            // A framed view: a small landscape with a sun inside a viewfinder.
+            painter.drawRoundedRect(QRectF(3.0, 5.0, 18.0, 14.0), 2.5, 2.5);
+            painter.drawEllipse(QPointF(8.0, 9.5), 1.6, 1.6);
+            painter.drawLine(QPointF(6.0, 16.0), QPointF(11.0, 11.5));
+            painter.drawLine(QPointF(11.0, 11.5), QPointF(15.0, 15.0));
+            painter.drawLine(QPointF(15.0, 15.0), QPointF(18.0, 12.5));
+            break;
         case PanelIcon::Properties:
             // A properties sheet with three lines of readout.
             painter.drawRoundedRect(QRectF(5.0, 3.0, 14.0, 18.0), 2.5, 2.5);
@@ -824,6 +833,12 @@ void MainWindow::createActions()
     jointsAct_->setStatusTip(tr("Show the joint presets for the Joint tool."));
     connect(jointsAct_, &QAction::toggled, this, &MainWindow::setJointsVisible);
 
+    scenesAct_ = new QAction(tr("&Scenes"), this);
+    scenesAct_->setCheckable(true);
+    scenesAct_->setChecked(false);
+    scenesAct_->setStatusTip(tr("Show the document's saved camera views."));
+    connect(scenesAct_, &QAction::toggled, this, &MainWindow::setScenesVisible);
+
     // One key for the whole right-hand column: it hides the card that is open
     // and brings that same card back, rather than opening a particular one.
     sidePanelsAct_ = new QAction(tr("&Side Panels"), this);
@@ -977,6 +992,7 @@ void MainWindow::createMenus()
     viewMenu->addAction(sidePanelsAct_);
     viewMenu->addAction(propertiesAct_);
     viewMenu->addAction(collectionsAct_);
+    viewMenu->addAction(scenesAct_);
 
     // Section plane: the half on the chosen side is not drawn, so a solid opens
     // up. Off by default; the bottom bar's slider appears with it.
@@ -1324,6 +1340,7 @@ void MainWindow::applyInterfaceTheme()
     if (alertLabel_) alertLabel_->setStyleSheet(alertStyleSheet());
     if (propertiesPanel_) propertiesPanel_->restyle();
     if (collectionsPanel_) collectionsPanel_->restyle();
+    if (scenesPanel_) scenesPanel_->restyle();
     if (finishPanel_) finishPanel_->restyle();
     if (jointsPanel_) jointsPanel_->restyle();
     refreshIcons();
@@ -1346,6 +1363,7 @@ void MainWindow::refreshIcons()
     if (walkAct_) walkAct_->setIcon(commandIcon(CommandIcon::Walk));
     if (propertiesAct_) propertiesAct_->setIcon(panelIcon(PanelIcon::Properties));
     if (collectionsAct_) collectionsAct_->setIcon(panelIcon(PanelIcon::Collections));
+    if (scenesAct_) scenesAct_->setIcon(panelIcon(PanelIcon::Scenes));
     if (finishAct_) finishAct_->setIcon(panelIcon(PanelIcon::Finish));
     if (jointsAct_) jointsAct_->setIcon(panelIcon(PanelIcon::Joints));
 
@@ -1956,6 +1974,7 @@ void MainWindow::createSidePanels()
 
     propertiesAct_->setIcon(panelIcon(PanelIcon::Properties));
     collectionsAct_->setIcon(panelIcon(PanelIcon::Collections));
+    scenesAct_->setIcon(panelIcon(PanelIcon::Scenes));
     finishAct_->setIcon(panelIcon(PanelIcon::Finish));
     jointsAct_->setIcon(panelIcon(PanelIcon::Joints));
 
@@ -1972,6 +1991,7 @@ void MainWindow::createSidePanels()
     };
     addButton(propertiesAct_, tr("Properties"));
     addButton(collectionsAct_, tr("Groups & Components"));
+    addButton(scenesAct_, tr("Scenes"));
     addButton(finishAct_, tr("Materials"));
     addButton(jointsAct_, tr("Joints"));
 
@@ -1998,6 +2018,47 @@ void MainWindow::createSidePanels()
             [this](const std::vector<int>& instances) {
                 viewport_->selectInstances(instances);
             });
+
+    scenesPanel_ = new ScenesPanel(viewport_);
+    auto* scenesShadow = new QGraphicsDropShadowEffect(scenesPanel_);
+    scenesShadow->setBlurRadius(22);
+    scenesShadow->setOffset(0, 5);
+    scenesShadow->setColor(QColor(28, 38, 58, 80));
+    scenesPanel_->setGraphicsEffect(scenesShadow);
+    scenesPanel_->setVisible(false);
+    scenesPanel_->setDocument(&viewport_->document());
+
+    connect(scenesPanel_, &ScenesPanel::collapseRequested, this, [this] {
+        setScenesVisible(false);
+    });
+    connect(scenesPanel_, &ScenesPanel::addSceneRequested, this, [this] {
+        wb::Document& document = viewport_->document();
+        if (document.addScene(std::string(), viewport_->camera().view()) < 0) return;
+        scenesPanel_->refresh();
+        refreshProperties();
+        updateWindowTitle();
+        showStatusMessage(tr("Scene added."), 2000);
+    });
+    connect(scenesPanel_, &ScenesPanel::sceneChosen, this, [this](int id) {
+        const wb::Document& document = viewport_->document();
+        const wb::Scene* scene = document.scene(id);
+        if (!scene) return;
+        if (!viewport_->camera().setView(scene->view)) return;
+        if (parallelAct_ && perspectiveAct_) {
+            if (scene->view.orthographic)
+                parallelAct_->setChecked(true);
+            else
+                perspectiveAct_->setChecked(true);
+        }
+        viewport_->refreshView();
+        refreshStatus();
+        showStatusMessage(tr("Restored scene “%1”.").arg(QString::fromStdString(scene->name)),
+                          2000);
+    });
+    connect(scenesPanel_, &ScenesPanel::documentEdited, this, [this] {
+        refreshProperties();
+        updateWindowTitle();
+    });
 
     // The materials card fills whatever is being held, so it belongs beside the
     // panels that say what that is. The three side cards are mutually exclusive:
@@ -2118,7 +2179,7 @@ void MainWindow::toggleSidePanels()
 
     const auto open = [](QWidget* panel) { return panel && !panel->isHidden(); };
     const bool anyOpen = open(propertiesPanel_) || open(collectionsPanel_) ||
-                         open(finishPanel_) || open(jointsPanel_);
+                         open(scenesPanel_) || open(finishPanel_) || open(jointsPanel_);
 
     if (anyOpen) {
         // Remember which card to bring back, then close it. The cards are
@@ -2128,8 +2189,10 @@ void MainWindow::toggleSidePanels()
         else if (open(collectionsPanel_)) lastSidePanel_ = 1;
         else if (open(finishPanel_)) lastSidePanel_ = 2;
         else if (open(jointsPanel_)) lastSidePanel_ = 3;
+        else if (open(scenesPanel_)) lastSidePanel_ = 4;
         if (open(propertiesPanel_)) setPropertiesVisible(false);
         if (open(collectionsPanel_)) setCollectionsVisible(false);
+        if (open(scenesPanel_)) setScenesVisible(false);
         if (open(finishPanel_)) setFinishVisible(false);
         if (open(jointsPanel_)) setJointsVisible(false);
         return;
@@ -2139,6 +2202,7 @@ void MainWindow::toggleSidePanels()
         case 1: setCollectionsVisible(true); break;
         case 2: setFinishVisible(true); break;
         case 3: setJointsVisible(true); break;
+        case 4: setScenesVisible(true); break;
         default: setPropertiesVisible(true); break;
     }
 }
@@ -2152,6 +2216,7 @@ void MainWindow::setPropertiesVisible(bool visible)
         // `isHidden` rather than `isVisible`: a card whose window is not on
         // screen yet is still logically open, and opening another must close it.
         if (collectionsPanel_ && !collectionsPanel_->isHidden()) setCollectionsVisible(false);
+        if (scenesPanel_ && !scenesPanel_->isHidden()) setScenesVisible(false);
         if (finishPanel_ && !finishPanel_->isHidden()) setFinishVisible(false);
         if (jointsPanel_ && !jointsPanel_->isHidden()) setJointsVisible(false);
     }
@@ -2172,6 +2237,7 @@ void MainWindow::setCollectionsVisible(bool visible)
     if (!collectionsPanel_) return;
     if (visible) {
         if (propertiesPanel_ && !propertiesPanel_->isHidden()) setPropertiesVisible(false);
+        if (scenesPanel_ && !scenesPanel_->isHidden()) setScenesVisible(false);
         if (finishPanel_ && !finishPanel_->isHidden()) setFinishVisible(false);
         if (jointsPanel_ && !jointsPanel_->isHidden()) setJointsVisible(false);
     }
@@ -2183,12 +2249,29 @@ void MainWindow::setCollectionsVisible(bool visible)
         collectionsAct_->setChecked(visible);
 }
 
+void MainWindow::setScenesVisible(bool visible)
+{
+    if (!scenesPanel_) return;
+    if (visible) {
+        if (propertiesPanel_ && !propertiesPanel_->isHidden()) setPropertiesVisible(false);
+        if (collectionsPanel_ && !collectionsPanel_->isHidden()) setCollectionsVisible(false);
+        if (finishPanel_ && !finishPanel_->isHidden()) setFinishVisible(false);
+        if (jointsPanel_ && !jointsPanel_->isHidden()) setJointsVisible(false);
+    }
+    scenesPanel_->setVisible(visible);
+    if (visible) scenesPanel_->setDocument(&viewport_->document());
+    layoutSidePanels();
+
+    if (scenesAct_ && scenesAct_->isChecked() != visible) scenesAct_->setChecked(visible);
+}
+
 void MainWindow::setFinishVisible(bool visible)
 {
     if (!finishPanel_) return;
     if (visible) {
         if (propertiesPanel_ && !propertiesPanel_->isHidden()) setPropertiesVisible(false);
         if (collectionsPanel_ && !collectionsPanel_->isHidden()) setCollectionsVisible(false);
+        if (scenesPanel_ && !scenesPanel_->isHidden()) setScenesVisible(false);
         if (jointsPanel_ && !jointsPanel_->isHidden()) setJointsVisible(false);
     }
     finishPanel_->setVisible(visible);
@@ -2204,6 +2287,7 @@ void MainWindow::setJointsVisible(bool visible)
     if (visible) {
         if (propertiesPanel_ && !propertiesPanel_->isHidden()) setPropertiesVisible(false);
         if (collectionsPanel_ && !collectionsPanel_->isHidden()) setCollectionsVisible(false);
+        if (scenesPanel_ && !scenesPanel_->isHidden()) setScenesVisible(false);
         if (finishPanel_ && !finishPanel_->isHidden()) setFinishVisible(false);
         jointsPanel_->setUnit(viewport_->unit());
         jointsPanel_->setPreset(viewport_->jointPreset());
@@ -2248,6 +2332,7 @@ void MainWindow::layoutSidePanels()
     Card cards[] = {
         {propertiesPanel_, 190, 0},
         {collectionsPanel_, 220, 0},
+        {scenesPanel_, 220, 0},
         {finishPanel_, 170, 0},
         {jointsPanel_, 220, 0},
     };
@@ -2296,6 +2381,7 @@ void MainWindow::refreshProperties()
     if (propertiesPanel_ && viewport_)
         propertiesPanel_->setDocument(viewport_->document(), viewport_->unit());
     if (collectionsPanel_ && !collectionsPanel_->isHidden()) collectionsPanel_->refresh();
+    if (scenesPanel_ && !scenesPanel_->isHidden()) scenesPanel_->refresh();
     if (finishPanel_) finishPanel_->setDocument(viewport_->document());
     updateEditActions();
 }
@@ -2371,6 +2457,7 @@ void MainWindow::newDocument()
     savedRevision_ = viewport_->document().revision();
     updateWindowTitle();
     viewport_->reloadDocument();
+    refreshProperties();
 }
 
 bool MainWindow::openProject(const QString& path)

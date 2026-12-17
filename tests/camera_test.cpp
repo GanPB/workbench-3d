@@ -651,11 +651,61 @@ void testInvertedGesturesReverseTheirDirection()
           "inverting zoom turns a notch in into a notch out");
 }
 
+void testViewSnapshotRestoresTheCamera()
+{
+    Camera camera;
+    camera.setViewport(kWidth, kHeight);
+    camera.setTarget({1.5, -2.25, 0.75});
+    camera.setDistance(4.2);
+    camera.orbit(120.0, -35.0);
+    camera.setOrthographic(true);
+    camera.zoom(-2.0, {kWidth * 0.5, kHeight * 0.5});
+
+    const CameraView saved = camera.view();
+
+    Camera restored;
+    restored.setViewport(kWidth, kHeight);
+    check(restored.setView(saved), "a saved view restores on another camera");
+    check(glm::length(restored.target() - camera.target()) < 1e-9,
+          "the restored camera looks at the same target");
+    check(near(restored.distance(), camera.distance(), 1e-9),
+          "the restored camera stands at the same distance");
+    check(restored.orthographic() == camera.orthographic(),
+          "the restored camera keeps its projection");
+    const glm::mat4 before = camera.viewProjection();
+    const glm::mat4 after = restored.viewProjection();
+    for (int column = 0; column < 4; ++column) {
+        for (int row = 0; row < 4; ++row) {
+            check(near(before[column][row], after[column][row], 1e-9),
+                  "the restored camera projects the scene identically");
+        }
+    }
+
+    // A non-finite view is refused and leaves the camera as it was.
+    CameraView broken = saved;
+    broken.distance = std::nan("1");
+    check(!restored.setView(broken), "a non-finite view is refused");
+    check(near(restored.distance(), camera.distance(), 1e-9),
+          "a refused view leaves the camera untouched");
+
+    // Out-of-range angles are clamped into the turntable's own limits.
+    CameraView extreme = saved;
+    extreme.yaw = 30.0;
+    extreme.pitch = 10.0;
+    check(restored.setView(extreme), "an out-of-range view restores with clamped angles");
+    const double maxPitch = 89.0 * 3.14159265358979323846 / 180.0;
+    check(near(restored.view().pitch, maxPitch, 1e-9),
+          "the clamped pitch stops at the turntable limit");
+    check(std::abs(restored.view().yaw) <= 3.14159265358979323846 + 1e-9,
+          "the wrapped yaw stays within one turn");
+}
+
 }  // namespace
 
 int main()
 {
     testInvertedGesturesReverseTheirDirection();
+    testViewSnapshotRestoresTheCamera();
     testDefaults();
     testCameraSpeedsScaleTheDrag();
     testOrbitKeepsTheTarget();

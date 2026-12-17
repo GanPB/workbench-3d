@@ -2,6 +2,42 @@
 
 Living handoff file. **Update this at the end of every work session.**
 
+## Session 360 — Scenes: named camera views
+
+**Asked.** Work on scenes (from the out-of-scope list, after arrays landed).
+
+**What changed.**
+
+- **Camera snapshot (`src/model/camera.{h,cpp}`).** New `CameraView` (target, distance, yaw,
+  pitch, orthoHeight, orthographic) with `Camera::view()` and `Camera::setView()`. `setView`
+  refuses non-finite values and clamps angle, distance and height into the existing turntable
+  limits, leaving the camera untouched when refused.
+- **Document scenes (`src/model/document.{h,cpp}`).** New `Scene` entries and
+  `addScene`/`renameScene`/`removeScene`/`scene(id)`/`scenes()`. Adding, renaming and removing
+  are one undo step each (`EditScenes` mask; scenes and the next id captured in `UndoEntry`).
+  An empty name gets the next free `Scene N`, duplicates take the usual ` 2` suffix, and
+  non-finite views are refused. `Document::clear()` clears scenes.
+- **Format 19 (`src/io/document_io.cpp`).** Scenes are written as
+  `scene <x> <y> <z> <distance> <yaw> <pitch> <orthoHeight> <ortho 0|1> <name>` after the
+  instances. Files older than 19 load with no scenes; a scene line in an older file or a
+  malformed scene line is refused.
+- **Scenes card (`src/ui/ScenesPanel.{h,cpp}` + `MainWindow`).** New side card on the right
+  rail and View -> Scenes: Add scene captures the current viewport camera, clicking a row
+  restores the camera (and the perspective/parallel menu state), double-click renames and ×
+  removes. The card joins the one-card-at-a-time side-panel set and the panel-key memory
+  (slot 4). Spanish entries added for all new strings.
+- **Tests.** `camera_test` (`testViewSnapshotRestoresTheCamera`), `tools_test`
+  (`scenesAreSavedRenamedAndRemovedWithUndo`), `io_test` (`scenesRoundTrip`, plus the current
+  format version checks updated to 19), `ui_test` (Scenes card/menu add and restore wiring).
+- **Docs.** `PROJECT_GUIDE.md` scope, §7.11 and new §7.13; `USER_GUIDE.md` Scenes section.
+
+**Verified.** Debug, Release and ASan/UBSan (`ASAN_OPTIONS=detect_leaks=0`,
+`UBSAN_OPTIONS=halt_on_error=1`) builds clean and pass **12/12** CTest each, including GL and
+screenshot checks on `DISPLAY=:1`; `git diff --check` clean.
+
+**Scope note.** The first slice saves the camera only; visibility/hidden geometry, styles and
+section planes in scenes remain out of scope.
+
 ## Session 359 — polar arrays and live *N preview
 
 **Asked.** Continue roadmap-adjacent arrays work: polar/radial arrays and a live count preview.

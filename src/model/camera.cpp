@@ -38,6 +38,38 @@ void Camera::setViewport(int width, int height)
 
 void Camera::setOrthographic(bool on) { ortho_ = on; }
 
+CameraView Camera::view() const
+{
+    CameraView view;
+    view.target = target_;
+    view.distance = distance_;
+    view.yaw = yaw_;
+    view.pitch = pitch_;
+    view.orthoHeight = orthoHeight_;
+    view.orthographic = ortho_;
+    return view;
+}
+
+bool Camera::setView(const CameraView& view)
+{
+    if (!std::isfinite(view.target.x) || !std::isfinite(view.target.y) ||
+        !std::isfinite(view.target.z) || !std::isfinite(view.distance) ||
+        !std::isfinite(view.yaw) || !std::isfinite(view.pitch) ||
+        !std::isfinite(view.orthoHeight))
+        return false;
+
+    target_ = view.target;
+    distance_ = std::clamp(view.distance, kMinDistance, kMaxDistance);
+    orthoHeight_ = std::clamp(view.orthoHeight, kMinOrthoHeight, kMaxOrthoHeight);
+    yaw_ = view.yaw;
+    while (yaw_ > kPi) yaw_ -= 2.0 * kPi;
+    while (yaw_ < -kPi) yaw_ += 2.0 * kPi;
+    pitch_ = std::clamp(view.pitch, -kMaxPitch, kMaxPitch);
+    ortho_ = view.orthographic;
+    basisValid_ = false;
+    return true;
+}
+
 void Camera::updateBasis() const
 {
     if (basisValid_) return;

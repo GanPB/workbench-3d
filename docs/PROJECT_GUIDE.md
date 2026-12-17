@@ -33,12 +33,12 @@ push a face and the side walls follow; erase an edge and two coplanar faces heal
 | Modify | Push/Pull (extrude a planar face), Joint (preset rabbet, groove, dado, half lap, dovetail), Erase, Move/Copy, Array, Rotate, Scale, Offset, Fillet |
 | Annotate | Tape Measure (distance, guide line, and a saved dimension), Protractor (angle between two edges), Text (screen-facing leader) |
 | Core | Inference/snapping, numeric entry (VCB), selection, undo/redo |
-| Document | Groups, named components with linked and nested placements, save/load own format, flat colours and procedural finishes, SketchUp `.skp` import/export |
+| Document | Groups, named components with linked and nested placements, saved scenes (named camera views), save/load own format, flat colours and procedural finishes, SketchUp `.skp` import/export |
 
 ### Deliberately out of scope for now
 
-Styles (sketchy edges), scenes, sun/shadows, copy editing through a placement, follow-me,
-plugins, 3D extruded text, web/cloud, collaboration.
+Styles (sketchy edges), scene visibility/layer state, sun/shadows, copy editing through a
+placement, follow-me, plugins, 3D extruded text, web/cloud, collaboration.
 
 Most of these are not hard to *add* later if the architecture is right; the point is not to pay
 for them now.
@@ -409,7 +409,9 @@ the structural base occurrence; a face-less assembly definition is written as
 `component - <name>`. Version 16/17 instance lines load as top-level non-base placements, and an
 empty face-less group is refused. A file without a line simply has a plain face, a hard edge, a
 solid guide, a shape-guessed grain, no dimension, no face override or no linked placement there,
-so every older version still loads.
+so every older version still loads. Version 19 adds saved scenes, written as
+`scene <x> <y> <z> <distance> <yaw> <pitch> <orthoHeight> <ortho 0|1> <name>`; a file older than
+19 has no scenes, and a scene line in such a file is refused like any other new entry.
 
 ### 7.12 Linear and polar arrays are repeated copies
 
@@ -424,6 +426,19 @@ rotation for polar arrays; the count is bounded at 1000 to catch typos. While `*
 active tool draws ghost outlines of the copies the array would add; clearing or changing the text
 removes them. The tool keeps the copy delta or rotation only until the next gesture or selection
 change.
+
+### 7.13 Scenes save the camera, not the document
+
+A scene is a named `CameraView` snapshot — target, distance, yaw, pitch, orthographic height and
+projection — stored as `Scene` entries in `Document::scenes()` and saved in `.wb` v19. Restoring one
+only moves the camera: like every other camera change it is not undoable and does not mark the
+document modified. Adding, renaming and removing scenes are document commands, each one undo step;
+an empty name gets the next free `Scene N` label and a duplicate takes the usual ` 2` suffix. The
+first slice deliberately saves the camera only: visibility, hidden geometry, styles and section
+planes are not captured. `Camera::setView` refuses non-finite views and clamps angle, distance and
+height into the same turntable limits the mouse gestures use, so a damaged file cannot put the
+camera at a NaN pose. The Scenes card on the right rail (View -> Scenes) captures the current
+view, restores a clicked row, renames on double-click and removes with ×.
 
 ## 8. Rendering plan
 

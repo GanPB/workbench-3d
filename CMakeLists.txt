@@ -182,6 +182,8 @@ set(WORKBENCH_SOURCES
     src/ui/ToolGuideDialog.cpp
     src/ui/CollectionsPanel.h
     src/ui/CollectionsPanel.cpp
+    src/ui/ScenesPanel.h
+    src/ui/ScenesPanel.cpp
     src/ui/FinishPanel.h
     src/ui/FinishPanel.cpp
     src/ui/JointsPanel.h

@@ -35,6 +35,7 @@ class QToolButton;
 class QVBoxLayout;
 class PropertiesPanel;
 class CollectionsPanel;
+class ScenesPanel;
 class FinishPanel;
 class JointsPanel;
 
@@ -148,6 +149,7 @@ private:
     void toggleSidePanels();
     void setPropertiesVisible(bool visible);
     void setCollectionsVisible(bool visible);
+    void setScenesVisible(bool visible);
     void setFinishVisible(bool visible);
     void setJointsVisible(bool visible);
     void refreshCollections();
@@ -207,6 +209,7 @@ private:
     Viewport* viewport_ = nullptr;
     PropertiesPanel* propertiesPanel_ = nullptr;
     CollectionsPanel* collectionsPanel_ = nullptr;
+    ScenesPanel* scenesPanel_ = nullptr;
     FinishPanel* finishPanel_ = nullptr;
     JointsPanel* jointsPanel_ = nullptr;
     /// The material the Paint tool applies and the materials panel shows as
@@ -292,6 +295,7 @@ private:
     QAction* sidePanelsAct_ = nullptr;
     QAction* propertiesAct_ = nullptr;
     QAction* collectionsAct_ = nullptr;
+    QAction* scenesAct_ = nullptr;
     QAction* finishAct_ = nullptr;
     QAction* jointsAct_ = nullptr;
     QAction* xrayAct_ = nullptr;
@@ -308,8 +312,8 @@ private:
     QString language_ = QStringLiteral("en");
 
     /// Which side card the panel key reopens: 0 Properties, 1 Groups &
-    /// Components, 2 Materials, 3 Joints. Properties is the default, since it
-    /// is also the card that starts open.
+    /// Components, 2 Materials, 3 Joints, 4 Scenes. Properties is the default,
+    /// since it is also the card that starts open.
     int lastSidePanel_ = 0;
     /// The project unit read from the settings, applied once the bottom bar and
     /// its unit list exist.

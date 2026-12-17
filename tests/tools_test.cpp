@@ -10809,6 +10809,61 @@ void rotatedArraysRepeatAroundPivot()
     checkValid(rotated, "after a Rotate-tool polar array");
 }
 
+/// Scenes are named camera views stored in the document: adding, renaming and
+/// removing are each one undo step, and defaults and duplicates get unique
+/// labels.
+void scenesAreSavedRenamedAndRemovedWithUndo()
+{
+    wb::Document document;
+    CameraView view;
+    view.target = wb::Vec3(1.0, 2.0, 3.0);
+    view.distance = 7.5;
+    view.yaw = 0.5;
+    view.pitch = -0.25;
+    view.orthoHeight = 3.0;
+    view.orthographic = true;
+
+    const int first = document.addScene(std::string(), view);
+    const int second = document.addScene("Front", view);
+    const int duplicate = document.addScene("front", view);
+    check(first > 0 && second > 0 && duplicate > 0, "three scenes are added");
+    check(document.scenes().size() == 3, "all three scenes are stored");
+    check(document.scene(first) && document.scene(first)->name == "Scene 1",
+          "an unnamed scene gets the next default label");
+    check(document.scene(second) && document.scene(second)->name == "Front",
+          "a named scene keeps its name");
+    check(document.scene(duplicate) && document.scene(duplicate)->name == "front 2",
+          "a duplicate scene name takes the next free suffix");
+    check(document.scene(second) && document.scene(second)->view.orthographic &&
+              near(document.scene(second)->view.distance, 7.5) &&
+              near(document.scene(second)->view.target.z, 3.0),
+          "the scene keeps its saved camera view");
+
+    // Rename is one undo step; undoing brings the old name back.
+    document.clearHistory();
+    check(document.renameScene(second, "South"), "a scene can be renamed");
+    check(document.scene(second)->name == "South", "the new name is stored");
+    check(document.undo() && document.scene(second)->name == "Front",
+          "undo restores the previous scene name");
+    check(document.redo() && document.scene(second)->name == "South",
+          "redo restores the renamed scene");
+
+    // Remove is one undo step; the scene comes back with its id and view.
+    document.clearHistory();
+    check(document.removeScene(first), "a scene can be removed");
+    check(document.scene(first) == nullptr && document.scenes().size() == 2,
+          "the removed scene is gone");
+    check(document.undo() && document.scenes().size() == 3,
+          "undo brings the removed scene back");
+    check(document.scene(first) && document.scene(first)->name == "Scene 1",
+          "the restored scene keeps its id and name");
+
+    CameraView broken = view;
+    broken.distance = std::nan("1");
+    check(document.addScene("Broken", broken) < 0, "a non-finite view is refused");
+    check(document.scenes().size() == 3, "the refused scene is not stored");
+}
+
 int main()
 {
     jointCutsADadoOnACtrlExtrudedFoot();
@@ -10903,6 +10958,7 @@ int main()
     placementsCanBeCopied();
     arraysRepeatFacesAndPlacements();
     rotatedArraysRepeatAroundPivot();
+    scenesAreSavedRenamedAndRemovedWithUndo();
     nestedComponentTreeRendersAndPicks();
     nestedPlacementsCopyExplodeAndPrune();
     facelessAssemblyLifecycle();

@@ -935,6 +935,98 @@ bool Document::removeGroup(int id)
     return true;
 }
 
+int Document::addScene(const std::string& name, const CameraView& view)
+{
+    if (!std::isfinite(view.target.x) || !std::isfinite(view.target.y) ||
+        !std::isfinite(view.target.z) || !std::isfinite(view.distance) ||
+        !std::isfinite(view.yaw) || !std::isfinite(view.pitch) ||
+        !std::isfinite(view.orthoHeight))
+        return -1;
+
+    ScopedEdit edit(*this, EditScenes);
+
+    Scene scene;
+    scene.id = nextSceneId_++;
+    scene.view = view;
+    const std::string wanted =
+        name.empty() ? "Scene " + std::to_string(scene.id) : name;
+    const auto taken = [this](const std::string& candidate) {
+        for (const Scene& existing : scenes_) {
+            if (existing.name.size() != candidate.size()) continue;
+            bool same = true;
+            for (std::size_t i = 0; i < candidate.size(); ++i) {
+                if (std::tolower(static_cast<unsigned char>(existing.name[i])) !=
+                    std::tolower(static_cast<unsigned char>(candidate[i]))) {
+                    same = false;
+                    break;
+                }
+            }
+            if (same) return true;
+        }
+        return false;
+    };
+    scene.name = wanted;
+    for (int suffix = 2; taken(scene.name); ++suffix)
+        scene.name = wanted + " " + std::to_string(suffix);
+    scenes_.push_back(std::move(scene));
+    edit.commit();
+    touch();
+    return scenes_.back().id;
+}
+
+bool Document::renameScene(int id, const std::string& name)
+{
+    const auto it = std::find_if(scenes_.begin(), scenes_.end(),
+                                 [id](const Scene& scene) { return scene.id == id; });
+    if (it == scenes_.end()) return false;
+
+    const std::string cleaned = name.empty() ? "Scene " + std::to_string(id) : name;
+    const auto sameName = [](const std::string& existing, const std::string& candidate) {
+        if (existing.size() != candidate.size()) return false;
+        for (std::size_t i = 0; i < candidate.size(); ++i) {
+            if (std::tolower(static_cast<unsigned char>(existing[i])) !=
+                std::tolower(static_cast<unsigned char>(candidate[i])))
+                return false;
+        }
+        return true;
+    };
+    const auto taken = [this, id, &sameName](const std::string& candidate) {
+        for (const Scene& existing : scenes_)
+            if (existing.id != id && sameName(existing.name, candidate)) return true;
+        return false;
+    };
+    std::string unique = cleaned;
+    for (int suffix = 2; taken(unique); ++suffix)
+        unique = cleaned + " " + std::to_string(suffix);
+    if (it->name == unique) return false;
+
+    ScopedEdit edit(*this, EditScenes);
+    it->name = unique;
+    edit.commit();
+    touch();
+    return true;
+}
+
+bool Document::removeScene(int id)
+{
+    const auto it = std::find_if(scenes_.begin(), scenes_.end(),
+                                 [id](const Scene& scene) { return scene.id == id; });
+    if (it == scenes_.end()) return false;
+
+    ScopedEdit edit(*this, EditScenes);
+    scenes_.erase(it);
+    edit.commit();
+    touch();
+    return true;
+}
+
+const Scene* Document::scene(int id) const
+{
+    for (const Scene& scene : scenes_)
+        if (scene.id == id) return &scene;
+    return nullptr;
+}
+
 std::string Document::uniqueCollectionName(const std::string& wanted, int ignoreGroupId,
                                            int ignoreComponentId) const
 {
@@ -4420,11 +4512,13 @@ void Document::clear()
     groups_.clear();
     components_.clear();
     componentInstances_.clear();
+    scenes_.clear();
     faceGrains_.clear();
     selection_.clear();
     nextGroupId_ = 1;
     nextComponentId_ = 1;
     nextInstanceId_ = 1;
+    nextSceneId_ = 1;
     activeComponent_ = -1;
     edit.commit();
     touch();
@@ -4471,6 +4565,7 @@ std::size_t Document::entryBytes(const UndoEntry& entry)
         bytes += entry.instances.capacity() * sizeof(ComponentInstance);
     if (entry.faceGrainChanged)
         bytes += entry.faceGrain.size() * (sizeof(int) + sizeof(Vec3));
+    if (entry.scenesChanged) bytes += entry.scenes.capacity() * sizeof(Scene);
     return bytes;
 }
 
@@ -4524,6 +4619,11 @@ void Document::beginEdit(UndoEntry& entry, unsigned mask)
     if (mask & EditFaceGrain) {
         entry.faceGrainChanged = true;
         entry.faceGrain = faceGrains_;
+    }
+    if (mask & EditScenes) {
+        entry.scenesChanged = true;
+        entry.scenes = scenes_;
+        entry.nextSceneId = nextSceneId_;
     }
 }
 
@@ -4585,6 +4685,10 @@ void Document::applyUndoEntry(UndoEntry& entry, bool touchRevision)
     }
     if (entry.selectionChanged) std::swap(selection_, entry.selection);
     if (entry.faceGrainChanged) std::swap(faceGrains_, entry.faceGrain);
+    if (entry.scenesChanged) {
+        std::swap(scenes_, entry.scenes);
+        std::swap(nextSceneId_, entry.nextSceneId);
+    }
     if (touchRevision) touch();
 }
 
