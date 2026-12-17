@@ -512,6 +512,12 @@ soon as Alt goes down, so the click that follows does what the line says. This i
 reach for when the copy has to land against something in the model; Copy and Paste is the one for
 putting an object somewhere else without touching the source.
 
+Right after placing an Alt-drag copy, type `*N` in the measurements box and press Enter to turn it
+into a linear array: `*5` repeats the copy at twice, three times and four times the copy distance,
+for five copies in total including the first. The first copy sets both the direction and the
+spacing, and the array works for faces and linked placements alike. Undo steps back over the
+array in one step, leaving the first copy where it was; an array takes between 2 and 1000 copies.
+
 Ctrl+C and Ctrl+V act on geometry while the canvas has the keyboard. Inside the measurements box
 they do what they do everywhere else: copy and paste the text being typed.
 

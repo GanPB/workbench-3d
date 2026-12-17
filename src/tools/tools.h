@@ -530,6 +530,14 @@ public:
     /// placements can be copied, so Alt on an edge or vertex selection is an
     /// ordinary move rather than a gesture that would silently do nothing.
     bool copying() const { return copyModifier_ && (!faces_.empty() || !instanceIds_.empty()); }
+    /// True right after a copy was committed, while typing `*N` can repeat that
+    /// copy as an evenly spaced linear array.
+    bool canArray() const { return arrayAvailable_; }
+    static constexpr int kMaxArrayCount = 1000;
+    /// Repeats the last copy into `totalCount` evenly spaced copies (including
+    /// it) as one undo step. Returns false if no copy is pending or the count is
+    /// outside 2..kMaxArrayCount.
+    bool applyArray(int totalCount);
     /// The point the selection would land on, following the cursor in plan
     /// and in height.
     const SnapHit& snap() const { return snap_; }
@@ -567,6 +575,7 @@ private:
     /// Takes hold of the selection: the geometry starts following the cursor and
     /// the model as it stands is kept for inference to read.
     void beginDrag();
+    void clearArrayState();
 
     Document& document_;
     std::vector<int> faces_;
@@ -588,6 +597,10 @@ private:
     bool hasBase_ = false;
     bool allowBelowGround_ = false;
     bool copyModifier_ = false;
+    bool arrayAvailable_ = false;
+    std::vector<int> arrayFaces_;
+    std::vector<int> arrayInstances_;
+    Vec3 arrayDelta_{0.0};
     int hoveredFace_ = -1;
     int hoveredEdge_ = -1;
     int hoveredVertex_ = -1;

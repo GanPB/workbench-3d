@@ -10541,6 +10541,137 @@ void faceGrainOverrideWinsOverCollectionGrain()
           "undoing the clear restores the face's override");
 }
 
+/// Linear arrays repeat a placed copy at even spacing, as one undo step, for
+/// both loose faces and linked placements.
+void arraysRepeatFacesAndPlacements()
+{
+    wb::Document document;
+    document.addFace({{0, 0, 0}, {1, 0, 0}, {1, 1, 0}, {0, 1, 0}});
+    check(document.setFaceColors({0}, wb::Vec3(1.0, 0.0, 0.0)),
+          "the array source face takes a colour");
+    document.clearHistory();
+
+    check(document.copyFaces({0}, wb::Vec3(1.0, 0.0, 0.0)), "the first face copy is placed");
+    const int firstCopy = document.selection().faces.empty() ? -1 : document.selection().faces.front();
+    check(firstCopy >= 0 && document.mesh().faceCount() == 2,
+          "the face copy exists before arraying");
+    check(!document.arrayFaces({}, wb::Vec3(1.0, 0.0, 0.0), 3),
+          "arraying no face is refused");
+    check(!document.arrayFaces({firstCopy}, wb::Vec3(0.0), 3),
+          "arraying in place is refused");
+    check(!document.arrayFaces({firstCopy}, wb::Vec3(1.0, 0.0, 0.0), 1),
+          "an array needs at least two copies in total");
+    check(document.arrayFaces({firstCopy}, wb::Vec3(1.0, 0.0, 0.0), 4),
+          "four face copies are arrayed from the first copy");
+    check(document.mesh().faceCount() == 5, "the array adds three more faces, got " +
+              std::to_string(document.mesh().faceCount()));
+    check(document.selection().faces.size() == 4, "the whole array becomes the selection");
+    bool coloursKept = true;
+    for (int face : document.selection().faces) {
+        if (face < 0 || face >= document.mesh().faceCount() ||
+            !document.mesh().hasFaceColor(face)) {
+            coloursKept = false;
+            continue;
+        }
+        const wb::Vec3 colour = document.mesh().faceColor(face);
+        if (!near(colour.x, 1.0) || !near(colour.y, 0.0)) coloursKept = false;
+    }
+    check(coloursKept, "every array copy keeps the source colour");
+    check(document.undo() && document.mesh().faceCount() == 2,
+          "the face array is one undo step");
+    check(document.redo() && document.mesh().faceCount() == 5,
+          "redo restores the face array");
+    checkValid(document, "after a face array");
+
+    wb::Document placed;
+    placed.addFace({{0, 0, 0}, {1, 0, 0}, {1, 1, 0}, {0, 1, 0}});
+    const int component = placed.createComponent({0}, "Post");
+    const int first = placed.addComponentInstance(component, wb::Vec3(3.0, 0.0, 0.0));
+    check(placed.renameComponentInstance(first, "Post 1"), "the placement array source is named");
+    placed.clearHistory();
+    check(placed.copyComponentInstances({first}, wb::Vec3(0.0, 1.0, 0.0)),
+          "the first placement copy is placed");
+    const int copied = placed.selection().instances.empty() ? -1
+                                                             : placed.selection().instances.front();
+    check(copied >= 0 && placed.componentInstances().size() == 2,
+          "the placement copy exists before arraying");
+    check(!placed.arrayComponentInstances({}, wb::Vec3(0.0, 2.0, 0.0), 3),
+          "arraying no placement is refused");
+    check(!placed.arrayComponentInstances({copied}, wb::Vec3(0.0), 3),
+          "arraying placements in place is refused");
+    check(!placed.arrayComponentInstances({copied}, wb::Vec3(0.0, 2.0, 0.0), 1),
+          "a placement array needs at least two copies");
+    check(placed.arrayComponentInstances({copied}, wb::Vec3(0.0, 2.0, 0.0), 3),
+          "three placement copies are arrayed from the first copy");
+    check(placed.componentInstances().size() == 4,
+          "the array adds two placement copies, got " +
+              std::to_string(placed.componentInstances().size()));
+    check(placed.selection().instances.size() == 3,
+          "the placement array becomes the selection");
+    std::vector<double> ys;
+    bool namesKept = true;
+    for (int id : placed.selection().instances) {
+        const wb::ComponentInstance* instance = placed.componentInstance(id);
+        if (!instance || instance->componentId != component || instance->name != "Post 1")
+            namesKept = false;
+        if (instance) ys.push_back(instance->transform.matrix[7]);
+    }
+    std::sort(ys.begin(), ys.end());
+    check(namesKept, "every arrayed placement shares the definition and keeps its name");
+    check(ys.size() == 3 && near(ys[0], 1.0) && near(ys[1], 3.0) && near(ys[2], 5.0),
+          "the placement array is evenly spaced along the copy delta");
+    check(placed.mesh().faceCount() == 1 && placed.components().size() == 1,
+          "arraying placements leaves the definition and mesh untouched");
+    check(placed.undo() && placed.componentInstances().size() == 2,
+          "the placement array is one undo step");
+    check(placed.redo() && placed.componentInstances().size() == 4,
+          "redo restores the placement array");
+
+    // Move-tool flow: Alt-copy places the first copy, then *N repeats it.
+    wb::Document moving;
+    moving.addFace({{0, 0, 0}, {2, 0, 0}, {2, 2, 0}, {0, 2, 0}});
+    const Camera camera = testCamera();
+    wb::MoveTool tool(moving);
+    tool.activate();
+    tool.setSelection({0}, {}, {});
+    check(!tool.click(queryAt(camera, moving, wb::Vec3(1.0, 1.0, 0.0))),
+          "the face copy's first click sets its base");
+    tool.setCopyModifier(true);
+    check(tool.copying(), "Alt turns the face move into a copy");
+    check(tool.click(queryAt(camera, moving, wb::Vec3(3.0, 1.0, 0.0))),
+          "the second click places the first face copy");
+    check(tool.canArray(), "a completed copy arms the array gesture");
+    check(std::string(tool.prompt(wb::Unit::Meter).text).find("*N") != std::string::npos,
+          "the prompt offers *N after a copy");
+    const int firstFaceCopy = moving.selection().faces.empty()
+                                  ? -1
+                                  : moving.selection().faces.front();
+    check(firstFaceCopy >= 0, "the copied face is selected");
+    if (firstFaceCopy >= 0) {
+        const wb::Vec3 step =
+            moving.mesh().faceCenter(firstFaceCopy) - moving.mesh().faceCenter(0);
+        check(tool.applyArray(4), "the Move tool arrays the last copy");
+        check(moving.mesh().faceCount() == 5, "the tool array totals five faces including source");
+        check(!tool.canArray(), "the array gesture is consumed");
+        std::vector<double> xs;
+        for (int face : moving.selection().faces)
+            xs.push_back(moving.mesh().faceCenter(face).x);
+        std::sort(xs.begin(), xs.end());
+        check(xs.size() == 4 && near(xs.front(), 1.0 + step.x, 1e-5) &&
+                  near(xs.back(), 1.0 + 4.0 * step.x, 1e-5),
+              "the tool array spaces the copies at the copy delta");
+        check(!tool.applyArray(3), "a second array without a new copy is refused");
+        check(!tool.applyArray(1), "an array count below two is refused");
+    }
+    check(moving.undo() && moving.mesh().faceCount() == 2,
+          "undoing the array leaves the first copy");
+    check(moving.undo() && moving.mesh().faceCount() == 1,
+          "undoing again removes the first copy");
+    check(moving.redo() && moving.redo() && moving.mesh().faceCount() == 5,
+          "redo restores the copy and its array");
+    checkValid(moving, "after a Move-tool array");
+}
+
 int main()
 {
     jointCutsADadoOnACtrlExtrudedFoot();
@@ -10633,6 +10764,7 @@ int main()
     linkedPlacementHandlesAndEraser();
     placementsCanBeRenamedAndExploded();
     placementsCanBeCopied();
+    arraysRepeatFacesAndPlacements();
     nestedComponentTreeRendersAndPicks();
     nestedPlacementsCopyExplodeAndPrune();
     facelessAssemblyLifecycle();

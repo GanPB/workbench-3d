@@ -2907,6 +2907,138 @@ bool Document::copyComponentInstances(const std::vector<int>& instanceIds, const
     return true;
 }
 
+bool Document::arrayFaces(const std::vector<int>& faces, const Vec3& delta, int totalCount)
+{
+    if (faces.empty() || totalCount < 2 || glm::length(delta) <= kWeldTolerance) return false;
+
+    std::vector<int> uniqueFaces;
+    std::set<int> seen;
+    for (int face : faces) {
+        if (face < 0 || face >= mesh_.faceCount()) continue;
+        if (!seen.insert(face).second) continue;
+        const std::vector<std::vector<int>> loops = mesh_.faceLoops(face);
+        if (loops.empty() || loops.front().size() < 3) return false;
+        uniqueFaces.push_back(face);
+    }
+    if (uniqueFaces.empty()) return false;
+
+    ScopedEdit edit(*this, EditMesh | EditSelection | EditFaceGrain);
+    Mesh copied = mesh_;
+    std::vector<int> selectionFaces = uniqueFaces;
+    std::vector<std::pair<int, Vec3>> copiedGrain;
+
+    for (int copy = 1; copy < totalCount; ++copy) {
+        std::vector<int> vertexMap(static_cast<std::size_t>(mesh_.vertexCount()), -1);
+        const Vec3 shift = delta * static_cast<double>(copy);
+        for (int face : uniqueFaces) {
+            std::vector<std::vector<int>> loops = mesh_.faceLoops(face);
+            for (std::vector<int>& loop : loops) {
+                for (int& vertex : loop) {
+                    if (vertex < 0 || vertex >= mesh_.vertexCount()) {
+                        edit.abort();
+                        return false;
+                    }
+                    int& duplicate = vertexMap[static_cast<std::size_t>(vertex)];
+                    if (duplicate < 0)
+                        duplicate = copied.addVertex(mesh_.vertices()[vertex].position + shift);
+                    vertex = duplicate;
+                }
+            }
+
+            const int duplicateFace = copied.addFace(
+                loops.front(),
+                std::vector<std::vector<int>>(loops.begin() + 1, loops.end()));
+            if (duplicateFace < 0) {
+                edit.abort();
+                return false;
+            }
+            if (mesh_.hasFaceColor(face))
+                copied.setFaceColor(duplicateFace, mesh_.faceColor(face));
+            if (mesh_.faceFinish(face) != FaceFinish::Plain)
+                copied.setFaceFinish(duplicateFace, mesh_.faceFinish(face));
+            const Vec3 grain = faceGrainOverride(face);
+            if (glm::length(grain) > kGeometryEpsilon)
+                copiedGrain.emplace_back(duplicateFace, grain);
+            selectionFaces.push_back(duplicateFace);
+        }
+    }
+
+    mesh_.clear();
+    mesh_ = std::move(copied);
+    for (const auto& [face, grain] : copiedGrain) {
+        const int id = mesh_.faceId(face);
+        if (id >= 0) faceGrains_[id] = grain;
+    }
+    selection_.clear();
+    selection_.faces = std::move(selectionFaces);
+    edit.commit();
+    touch();
+    return true;
+}
+
+bool Document::arrayComponentInstances(const std::vector<int>& instanceIds, const Vec3& delta,
+                                       int totalCount)
+{
+    if (instanceIds.empty() || totalCount < 2 || glm::length(delta) <= kWeldTolerance)
+        return false;
+
+    struct Source {
+        int id = -1;
+        int componentId = -1;
+        int parentId = -1;
+        bool baseOccurrence = false;
+        std::string name;
+        InstanceTransform transform;
+    };
+    std::vector<Source> sources;
+    std::set<int> seen;
+    for (int id : instanceIds) {
+        if (!seen.insert(id).second) continue;
+        const auto it = std::find_if(componentInstances_.begin(), componentInstances_.end(),
+                                     [id](const ComponentInstance& instance) {
+                                         return instance.id == id;
+                                     });
+        if (it == componentInstances_.end() || it->baseOccurrence) continue;
+        sources.push_back(Source{it->id, it->componentId, it->parentId, it->baseOccurrence,
+                                 it->name, it->transform});
+    }
+    if (sources.empty()) return false;
+
+    ScopedEdit edit(*this, EditComponents | EditSelection);
+    std::vector<int> selectionIds;
+    for (const Source& source : sources) selectionIds.push_back(source.id);
+    std::vector<int> newIds;
+    for (int copy = 1; copy < totalCount; ++copy) {
+        const InstanceTransform offset =
+            InstanceTransform::translated(delta * static_cast<double>(copy));
+        for (const Source& source : sources) {
+            ComponentInstance instance;
+            instance.id = nextInstanceId_++;
+            instance.componentId = source.componentId;
+            instance.parentId = source.parentId;
+            instance.baseOccurrence = false;
+            instance.name = source.name;
+            instance.transform = InstanceTransform::compose(offset, source.transform);
+            if (!validInstanceTransform(instance.transform)) {
+                --nextInstanceId_;
+                continue;
+            }
+            componentInstances_.push_back(std::move(instance));
+            newIds.push_back(componentInstances_.back().id);
+        }
+    }
+    if (newIds.empty()) {
+        edit.abort();
+        return false;
+    }
+    selectionIds.insert(selectionIds.end(), newIds.begin(), newIds.end());
+    selection_.clear();
+    selection_.instances = std::move(selectionIds);
+    edit.commit();
+    touch();
+    return true;
+}
+
 int Document::copySelectionToClipboard()
 {
     std::vector<ClipboardFace> taken;

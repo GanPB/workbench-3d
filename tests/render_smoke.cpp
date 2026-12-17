@@ -1007,10 +1007,10 @@ int main(int argc, char** argv)
 
         int footX = 0, footY = 0, topX = 0, topY = 0;
         const glm::mat4 boxProjection = drawCamera.viewProjection();
-        const bool probes =
+        const bool boxProbes =
             projectToPixel(boxProjection, {2.0, 1.5, 0.0}, footX, footY) &&
             projectToPixel(boxProjection, {2.0, 1.5, 1.0}, topX, topY);
-        if (!probes) {
+        if (!boxProbes) {
             std::printf("render_smoke: the box preview probes project off-screen\n");
             ok = false;
         } else {
@@ -1219,14 +1219,14 @@ int main(int argc, char** argv)
             std::printf("render_smoke: the joint preview point projects off-screen\n");
             ok = false;
         } else {
-            wb::InferQuery query;
-            query.mesh = &jointDocument.mesh();
-            query.segments = &jointDocument.looseEdges();
-            query.guides = &jointDocument.guides();
-            query.points = &jointDocument.points();
-            query.camera = &jointCamera;
-            query.screen = screen;
-            joint.hover(query);
+            wb::InferQuery jointQuery;
+            jointQuery.mesh = &jointDocument.mesh();
+            jointQuery.segments = &jointDocument.looseEdges();
+            jointQuery.guides = &jointDocument.guides();
+            jointQuery.points = &jointDocument.points();
+            jointQuery.camera = &jointCamera;
+            jointQuery.screen = screen;
+            joint.hover(jointQuery);
         }
 
         if (!joint.hasFace() || joint.previewLines().empty() ||

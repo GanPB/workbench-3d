@@ -371,6 +371,17 @@ public:
     /// optional placement name; the copies become the selection.
     bool copyComponentInstances(const std::vector<int>& instanceIds, const Vec3& delta);
 
+    /// Repeats the already-placed first copy of `faces` at 2*delta, 3*delta,
+    /// ... up to `totalCount` copies in one undoable edit. The source faces and
+    /// the new copies together become the selection.
+    bool arrayFaces(const std::vector<int>& faces, const Vec3& delta, int totalCount);
+
+    /// Repeats already-placed linked placements at multiples of `delta` up to
+    /// `totalCount` copies in one undo step, sharing the definition and name
+    /// like copyComponentInstances. The sources and copies become the selection.
+    bool arrayComponentInstances(const std::vector<int>& instanceIds, const Vec3& delta,
+                                 int totalCount);
+
     /// One face held on the clipboard: its boundary loops as world positions,
     /// plus the colour and finish a pasted copy should keep. Positions rather
     /// than vertex indices, so a copy survives edits and undo between the copy

@@ -803,6 +803,17 @@ const Entry kSpanish[] = {
      "Mover: haz clic en una cara, arista, vértice, punto o línea dibujada", nullptr},
     {"Copy: click a base point", "Copiar: haz clic en un punto base", nullptr},
     {"Move: click a base point", "Mover: haz clic en un punto base", nullptr},
+    {"Array: type *N to repeat the last copy (for example *5), or click a base point to move",
+     "Matriz: escribe *N para repetir la última copia (por ejemplo *5) o haz clic en un punto "
+     "base para mover",
+     nullptr},
+    {"Type *N with a whole number of at least 2, for example *5.",
+     "Escribe *N con un número entero de al menos 2, por ejemplo *5.", nullptr},
+    {"An array can have at most %1 copies.", "Una matriz puede tener como máximo %1 copias.",
+     nullptr},
+    {"Place a copy with Alt-drag first, then type *N to array it.",
+     "Coloca primero una copia con Alt y arrastrando, luego escribe *N para repetirla en matriz.",
+     nullptr},
     {"Copy %1 freely, below the ground included - click the target point, or type a distance",
      "Copiar %1 libremente, incluso bajo el suelo - haz clic en el punto de destino o escribe "
      "una distancia",

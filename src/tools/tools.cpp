@@ -2802,12 +2802,22 @@ void MoveTool::activate()
     movingVertexIndices_.clear();
     preDragValid_ = false;
     selectionLowestZ_ = 0.0;
+    clearArrayState();
+}
+
+void MoveTool::clearArrayState()
+{
+    arrayAvailable_ = false;
+    arrayFaces_.clear();
+    arrayInstances_.clear();
+    arrayDelta_ = Vec3(0.0);
 }
 
 void MoveTool::setSelection(const std::vector<int>& faces, const std::vector<int>& edges,
                             const std::vector<int>& vertices, const std::vector<int>& points,
                             const std::vector<int>& segments, const std::vector<int>& instances)
 {
+    clearArrayState();
     faces_ = faces;
     edges_ = edges;
     vertexIndices_ = vertices;
@@ -3170,6 +3180,7 @@ bool MoveTool::click(const InferQuery& query)
         }
         base_ = target_;
         hasBase_ = true;
+        clearArrayState();
         preview_.clear();
         // A move drags the real geometry from here, so the drag itself is the
         // preview; a copy leaves it alone and travels as a ghost.
@@ -3201,9 +3212,11 @@ bool MoveTool::applyDistance(double distance)
 bool MoveTool::commit(const Vec3& delta)
 {
     bool changed = false;
+    const bool wasCopy = copying();
     std::vector<int> copiedFaces;
     std::vector<int> copiedInstances;
-    if (copying()) {
+    clearArrayState();
+    if (wasCopy) {
         document_.cancelMove();
         if (!faces_.empty()) {
             changed = document_.copyFaces(faces_, delta);
@@ -3233,13 +3246,42 @@ bool MoveTool::commit(const Vec3& delta)
     preDragValid_ = false;
     preview_.clear();
     if (changed) {
-        if (copying())
+        if (wasCopy) {
             setSelection(copiedFaces, {}, {}, {}, {}, copiedInstances);
-        else
+            if ((!copiedFaces.empty() || !copiedInstances.empty()) &&
+                glm::length(delta) > kWeldTolerance) {
+                arrayFaces_ = copiedFaces;
+                arrayInstances_ = copiedInstances;
+                arrayDelta_ = delta;
+                arrayAvailable_ = true;
+            }
+        } else {
             setSelection(faces_, edges_, vertexIndices_, pointIndices_, segmentIndices_,
                          instanceIds_);
+        }
     }
     return changed;
+}
+
+bool MoveTool::applyArray(int totalCount)
+{
+    if (!arrayAvailable_ || totalCount < 2 || totalCount > kMaxArrayCount) return false;
+    std::vector<int> selectedFaces;
+    std::vector<int> selectedInstances;
+    bool changed = false;
+    if (!arrayFaces_.empty() && document_.arrayFaces(arrayFaces_, arrayDelta_, totalCount)) {
+        selectedFaces = document_.selection().faces;
+        changed = true;
+    }
+    if (!arrayInstances_.empty() &&
+        document_.arrayComponentInstances(arrayInstances_, arrayDelta_, totalCount)) {
+        selectedInstances = document_.selection().instances;
+        changed = true;
+    }
+    if (!changed) return false;
+    clearArrayState();
+    setSelection(selectedFaces, {}, {}, {}, {}, selectedInstances);
+    return true;
 }
 
 bool MoveTool::previewDistance(double distance)
@@ -3262,6 +3304,9 @@ Prompt MoveTool::prompt(Unit unit) const
                               instanceIds_.size();
     if (count == 0 && !hasBase_)
         return {"Move: click a face, edge, vertex, point, or drawn line"};
+    if (!hasBase_ && arrayAvailable_)
+        return {"Array: type *N to repeat the last copy (for example *5), or click a base point "
+                "to move"};
     if (!hasBase_)
         return copying() ? Prompt{"Copy: click a base point"} : Prompt{"Move: click a base point"};
 

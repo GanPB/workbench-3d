@@ -2863,6 +2863,28 @@ bool Viewport::submitMeasurement(const QString& text, QString* error)
 
     if (tool_ == ToolKind::None) return fail(tr("No drawing tool is active."));
 
+    // SketchUp-style linear array: after a copy is placed, "*5" repeats it
+    // into five evenly spaced copies in total.
+    if (tool_ == ToolKind::Move) {
+        const QString trimmed = text.trimmed();
+        if (trimmed.startsWith('*')) {
+            bool ok = false;
+            const int count = trimmed.mid(1).toInt(&ok);
+            if (!ok || count < 2)
+                return fail(tr("Type *N with a whole number of at least 2, for example *5."));
+            if (count > wb::MoveTool::kMaxArrayCount)
+                return fail(tr("An array can have at most %1 copies.")
+                                .arg(wb::MoveTool::kMaxArrayCount));
+            if (!moveTool_.applyArray(count))
+                return fail(tr("Place a copy with Alt-drag first, then type *N to array it."));
+            rebuildModel();
+            updateHighlight();
+            updateOverlay();
+            emitToolStatus();
+            return true;
+        }
+    }
+
     // Side count for circles and polygons, as in SketchUp: "24s".
     if (tool_ == ToolKind::Circle || tool_ == ToolKind::Polygon) {
         int sides = 0;

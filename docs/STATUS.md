@@ -2,6 +2,60 @@
 
 Living handoff file. **Update this at the end of every work session.**
 
+## Session 358 — full project integrity pass
+
+**Asked.** Verify the whole project is in good shape before further feature work, with nothing
+waiting to bite later.
+
+**What changed.**
+
+- **Warning cleanup.** Renamed two shadowed locals in `tests/render_smoke.cpp` (`probes` and
+  `query` to `boxProbes` and `jointQuery`), clearing the only warnings from project sources in a
+  clean build. The remaining Release warning is inside vendored `stb_image.h` (OpenSKP third
+  party, warnings marked SYSTEM/third-party).
+- **Integrity verification.** Clean Debug rebuild, clean Release rebuild and full ASan/UBSan
+  build all succeed. All **12/12** CTest checks pass in Debug, Release and, with leak detection
+  off, under ASan/UBSan (including `render_smoke` and both screenshot checks on `DISPLAY=:1`).
+  Confirmed `src/kernel`, `src/model`, `src/tools`, `src/infer` and `src/units` contain no Qt/GL
+  includes; no TODO/FIXME markers remain in project sources or tests (only vendored
+  miniz/OpenSKP/stb); `git diff --check` clean and no stray untracked project files.
+
+**Verified.** Debug ctest 12/12, Release ctest 12/12, ASan/UBSan ctest 12/12. Reran
+`render_smoke` after the warning rename. Project state is clean for continued feature work; the
+only external caveats remain the deferred real-SketchUp smoke tests and Windows signing.
+
+## Session 357 — Release/ASan verification and linear arrays
+
+**Asked.** Verify the release-gate builds locally before starting arrays, then implement arrays.
+
+**What changed.**
+
+- **Release + sanitizers verified before the feature.** Release (`build-release`, tests enabled)
+  built clean and passed **12/12** CTest including GL and screenshot checks on `DISPLAY=:1`. An
+  ASan/UBSan Debug build (`build-asan`) passed `io_test`, `tools_test` and `fuzz_test`.
+- **Model arrays (`src/model/document.{h,cpp}`).** New `arrayFaces(faces, delta, totalCount)` and
+  `arrayComponentInstances(instanceIds, delta, totalCount)` repeat an already-placed first copy at
+  2*delta .. (totalCount-1)*delta in one `ScopedEdit` undo step. Face copies keep independent
+  topology, colour, finish and grain override; placement copies share the definition and keep
+  parent/name. Sources plus new copies become the selection. Counts below 2 or in-place deltas are
+  refused.
+- **Move tool and VCB (`src/tools/tools.{h,cpp}`, `src/render/Viewport.cpp`,
+  `src/ui/SpanishText.cpp`).** A completed Alt-drag copy arms the array gesture, keeps the copy
+  delta, and shows an Array prompt. Typing `*N` in the measurements box calls
+  `MoveTool::applyArray`, bounded to 2..1000 copies; any selection change, new gesture or tool
+  reset clears the pending array. Spanish entries added for the prompt and error messages.
+- **Tests (`tests/tools_test.cpp`).** New `arraysRepeatFacesAndPlacements` covers direct face arrays
+  (count, selection, colour, one-step undo/redo, invalid inputs, mesh validation), placement arrays
+  (count, even spacing, shared definition/name, undo/redo), and the Move-tool Alt-copy then
+  `applyArray` flow (prompt, spacing, refusal outside bounds, two-step undo/redo).
+- **Docs.** `PROJECT_GUIDE.md` scope table and new §7.12; `USER_GUIDE.md` copy/array instructions;
+  this handoff.
+
+**Verified.** Debug build clean and full `ctest --output-on-failure` passes **12/12**; Release
+(`build-release`) rebuilds clean and passes **12/12** including GL/screenshots; ASan/UBSan
+(`build-asan`) passes `io_test`, `tools_test` and `fuzz_test` with the new array test included;
+`git diff --check` clean.
+
 ## Session 356 — fixture sweep revalidated against nested import; full local suite
 
 **Asked.** Continue the remaining roadmap item 12 work that can be done without SketchUp on this

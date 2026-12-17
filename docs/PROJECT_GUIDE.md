@@ -30,7 +30,7 @@ push a face and the side walls follow; erase an edge and two coplanar faces heal
 |---|---|
 | Navigation | orbit, pan, zoom-to-cursor, perspective ⇄ parallel |
 | Draw | Line, Rectangle, Circle, Polygon, Arc |
-| Modify | Push/Pull (extrude a planar face), Joint (preset rabbet, groove, dado, half lap, dovetail), Erase, Move/Copy, Rotate, Scale, Offset, Fillet |
+| Modify | Push/Pull (extrude a planar face), Joint (preset rabbet, groove, dado, half lap, dovetail), Erase, Move/Copy, Array, Rotate, Scale, Offset, Fillet |
 | Annotate | Tape Measure (distance, guide line, and a saved dimension), Protractor (angle between two edges), Text (screen-facing leader) |
 | Core | Inference/snapping, numeric entry (VCB), selection, undo/redo |
 | Document | Groups, named components with linked and nested placements, save/load own format, flat colours and procedural finishes, SketchUp `.skp` import/export |
@@ -38,7 +38,7 @@ push a face and the side walls follow; erase an edge and two coplanar faces heal
 ### Deliberately out of scope for now
 
 Styles (sketchy edges), scenes, sun/shadows, copy editing through a placement, follow-me,
-arrays, plugins, 3D extruded text, web/cloud, collaboration.
+plugins, 3D extruded text, web/cloud, collaboration.
 
 Most of these are not hard to *add* later if the architecture is right; the point is not to pay
 for them now.
@@ -410,6 +410,16 @@ the structural base occurrence; a face-less assembly definition is written as
 empty face-less group is refused. A file without a line simply has a plain face, a hard edge, a
 solid guide, a shape-guessed grain, no dimension, no face override or no linked placement there,
 so every older version still loads.
+
+### 7.12 Linear arrays are repeated copies
+
+After Alt-copying faces or linked placements, typing `*N` in the measurements box repeats that
+first copy at 2×, 3×, … its delta up to N copies in total (`*5` gives five copies including the one
+already placed). It is a document command (`arrayFaces`, `arrayComponentInstances`), not a separate
+entity: every arrayed copy is ordinary independent geometry or a linked placement of the same
+definition, and the whole repeat is one undo step. Spacing comes from the first copy's delta; the
+count is bounded at 1000 to catch typos. The tool keeps the copy delta only until the next
+gesture or selection change.
 
 ## 8. Rendering plan
 
