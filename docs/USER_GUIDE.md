@@ -844,18 +844,21 @@ untouched.
 **File -> Open also accepts SketchUp `.skp` files.** A SketchUp model opens as an unsaved Workbench
 document, converted from SketchUp's inches to metres; Save then asks for a `.wb` name and the
 original `.skp` is never overwritten. Faces, holes, flat material colours, soft/smooth edges,
-transforms, groups, component definitions, and top-level and nested component placements come
-across. Repeated instances of one definition become one Workbench component with linked
-placements: the first occurrence's geometry becomes the definition's base, one nested first
+transforms, groups, component definitions, top-level and nested component placements, saved
+scenes and the root-level guides, points, dimensions, labels and loose edges come across.
+Repeated instances of one definition become one Workbench component with linked placements: the
+first occurrence's geometry becomes the definition's base, one nested first
 occurrence is the structural base placement, and later nested and top-level occurrences store
 their relative transforms. A single top-level group with no nested parts imports as one Workbench
 group; groups with nested parts or repeated placements import as component definitions and nested
 placements, preserving their hierarchy and transforms. Component definitions that contain only
-other components import as face-less assemblies. Root-level bounded guides, construction points,
-dimensions, labels and loose edges also import. Textures, back-face materials, tags, layers,
-scenes, styles, section planes, unbounded construction lines, dotted-guide styling and hidden
-flags are not imported. A malformed or unsupported `.skp` is refused with a message and leaves the
-open document alone.
+other components import as face-less assemblies. A textured face takes the texture's recorded
+average colour as a flat fallback instead of the material tint. Saved SketchUp scenes become
+Workbench scenes with their camera and perspective/parallel projection; Workbench ignores
+SketchUp's up vector (world Z stays up), so a rolled camera cannot be reproduced exactly. Texture
+images and UVs, back-face materials, tags, layers, styles, section planes, unbounded construction
+lines, dotted-guide styling and hidden flags are not imported. A malformed or unsupported `.skp`
+is refused with a message and leaves the open document alone.
 
 The title bar shows the file name and a `*` while the model has unsaved changes. New, Open and
 closing the window ask whether to save, discard, or cancel first.
@@ -880,12 +883,14 @@ intact rather than a half-written file.
 **File -> Export…** writes the model out for another program: binary STL (`model.stl`), Wavefront
 OBJ (`model.obj`), or a SketchUp model (`model.skp`). STL and OBJ write every face as triangles, in
 metres and Z-up as the model is stored; the name's suffix picks the format, and a name without one
-takes the format selected in the dialog. SketchUp export writes faces with holes, flat face colours
-as materials, groups, component definitions, and top-level and nested component placements,
-converted to inches so SketchUp opens it at the right size. Export carries surfaces and those object
-groupings only —
-drawn lines, guides, labels, dimensions, stored grain and procedural finishes are not written to
-STL, OBJ or `.skp` — and the `.wb` project remains the document.
+takes the format selected in the dialog. STL and OBJ carry surfaces only, so drawn lines, guides,
+labels, dimensions, stored grain and procedural finishes stay in Workbench. SketchUp export
+writes faces with holes, flat face colours as materials, groups, component definitions,
+top-level and nested component placements, softened edges, loose edges, bounded guides, points,
+dimensions, labels, and Workbench face-finish/grain attributes (as custom attributes SketchUp
+keeps), converted to inches so SketchUp opens it at the right size. A dotted guide is written as
+an ordinary bounded guide because SketchUp's dashed guide styling is not reproduced. The `.wb`
+project remains the document.
 
 A `.wb` file opens by double-clicking it where the system is told the type belongs to Workbench 3D:
 the Linux install lays down the desktop entry and MIME definition, and the Windows installer
@@ -1156,12 +1161,15 @@ group-level transform.
   refuse rather than guess at new topology.
 - Two fillets that meet at a corner share a face there instead of blending into a rounded one. The
   second fillet goes through while its radius fits the first fillet's arc segments; a larger radius
-  is refused. When a fillet is refused, the status line says which limit it hit.- Export writes surfaces only: drawn lines, guides, labels, dimensions, stored grain and procedural
-  finishes are not part of an STL, OBJ or SketchUp `.skp` export, and STL/OBJ cannot be imported
-  back. SketchUp import/export is available through File -> Open and File -> Export, with the scope
-  and limits described under Files: textures, tags, scenes and styles are not imported; nested
-  group and component definitions are both preserved, though textures and back-face materials are
-  not.
+  is refused. When a fillet is refused, the status line says which limit it hit.
+- STL and OBJ export writes surfaces only: drawn lines, guides, labels, dimensions, stored grain
+  and procedural finishes stay in Workbench, and STL/OBJ cannot be imported back. SketchUp export
+  also carries loose edges, bounded guides, points, dimensions, labels, softened edges and
+  finish/grain attributes. SketchUp import/export is available through File -> Open and File ->
+  Export, with the scope
+  and limits described under Files: texture images, tags and styles are not imported (a textured
+  face gets a flat average-colour fallback where the file records one), while saved scenes and
+  nested group and component definitions are preserved; back-face materials are not.
 - A shape drawn past the edge of a solid keeps its overhang as an open sheet joined along that
   edge. Pushing a face beside such a non-manifold edge (the patch on the solid or the overhang
   itself) is refused cleanly and leaves the model unchanged.

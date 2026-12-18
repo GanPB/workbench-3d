@@ -1,5 +1,6 @@
 #include "import_skp.h"
 
+#include <algorithm>
 #include <array>
 #include <cmath>
 #include <cstdint>
@@ -157,6 +158,34 @@ bool finitePoint(const Vec3& point)
     return std::isfinite(point.x) && std::isfinite(point.y) && std::isfinite(point.z);
 }
 
+/// Converts a SketchUp camera to Workbench's turntable view. SketchUp stores
+/// eye and target in inches; Workbench looks from `target + offset * distance`
+/// with yaw around world Z and pitch above the XY plane.
+bool cameraViewFromSketchUp(const openskp::Vec3& eyeIn, const openskp::Vec3& targetIn,
+                            bool parallel, double orthoHeightInches, CameraView* view)
+{
+    const Vec3 eye = pointFromInches(eyeIn);
+    const Vec3 target = pointFromInches(targetIn);
+    if (!finitePoint(eye) || !finitePoint(target)) return false;
+    const Vec3 offset = eye - target;
+    const double distance = glm::length(offset);
+    if (!std::isfinite(distance) || distance <= 1e-9) return false;
+
+    constexpr double kMaxPitch = 89.0 * 3.14159265358979323846 / 180.0;
+    CameraView result;
+    result.target = target;
+    result.distance = distance;
+    result.pitch = std::clamp(std::asin(std::clamp(offset.z / distance, -1.0, 1.0)), -kMaxPitch,
+                              kMaxPitch);
+    result.yaw = std::atan2(offset.y, offset.x);
+    result.orthographic = parallel;
+    result.orthoHeight = parallel && std::isfinite(orthoHeightInches) && orthoHeightInches > 0.0
+                             ? orthoHeightInches * kInchesToMetres
+                             : distance;
+    *view = result;
+    return true;
+}
+
 const openskp::ParsedAttribute* workbenchAttribute(const openskp::ParsedAttrDictionaries& dictionaries,
                                                    const std::string& key)
 {
@@ -241,6 +270,12 @@ Vec3 materialColor(const openskp::SkpModel& model, std::optional<openskp::Entity
     const openskp::Material* material = model.material_by_id(*materialId);
     if (!material) return Vec3(1.0);
     *found = true;
+    // Workbench has no texture mapping, so a textured material stands in as
+    // its image average colour when the file records one.
+    if (material->texture && material->texture->average_color) {
+        const auto& average = *material->texture->average_color;
+        return Vec3(average[0] / 255.0, average[1] / 255.0, average[2] / 255.0);
+    }
     return Vec3(material->color[0] / 255.0, material->color[1] / 255.0,
                 material->color[2] / 255.0);
 }
@@ -580,7 +615,7 @@ bool loadSkpFile(Document& document, const std::string& path, std::string* error
 
         Document imported;
         imported.setHistorySuspended(true);
-        Importer importer{model, imported, {}, {}, {}, {}};
+        Importer importer{model, imported, {}, {}, {}, {}, {}};
 
         std::vector<int> rootFaces;
         importer.appendOwnFaces(model.root(), Transform::identity(), rootFaces);
@@ -723,6 +758,16 @@ bool loadSkpFile(Document& document, const std::string& path, std::string* error
         for (const auto& [faceIndex, grain] : importer.pendingFaceGrains) {
             if (faceIndex >= 0 && faceIndex < imported.mesh().faceCount())
                 imported.setFaceGrain(faceIndex, grain);
+        }
+
+        for (const openskp::Page& page : model.pages) {
+            if (page.use_camera() && !*page.use_camera()) continue;
+            if (!page.eye || !page.target) continue;
+            CameraView view;
+            if (!cameraViewFromSketchUp(*page.eye, *page.target, page.parallel,
+                                        page.ortho_height, &view))
+                continue;
+            imported.addScene(page.name, view);
         }
 
         imported.setHistorySuspended(false);

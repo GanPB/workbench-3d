@@ -129,6 +129,46 @@ bool exportSkpFile(const Document& document, const std::string& path, std::strin
                 builder->add_material("Colour " + std::to_string(key), color);
         }
 
+        // OpenSKP applies soft/smooth flags to edges declared by a call, so
+        // predeclare each smoothed Workbench edge as a two-point polyline; the
+        // faces then reuse those edges and keep the flags. A two-point
+        // polyline writes no Curve entity, so the edge stays ordinary geometry.
+        std::set<std::pair<int, int>> smoothPairs;
+        for (int halfEdge = 0; halfEdge < mesh.halfEdgeCount(); ++halfEdge) {
+            if (!mesh.isEdgeSmooth(halfEdge)) continue;
+            const HalfEdge& edge = mesh.halfEdges()[static_cast<std::size_t>(halfEdge)];
+            if (edge.origin < 0 || edge.next < 0) continue;
+            const int destination =
+                mesh.halfEdges()[static_cast<std::size_t>(edge.next)].origin;
+            if (destination < 0 || destination == edge.origin) continue;
+            smoothPairs.insert(std::minmax(edge.origin, destination));
+        }
+        const auto addSmoothEdges = [&](auto& target, const std::vector<int>& faces) {
+            if (smoothPairs.empty()) return;
+            std::set<std::pair<openskp::Point3, openskp::Point3>> declared;
+            for (int face : faces) {
+                for (const std::vector<int>& loop : mesh.faceLoops(face)) {
+                    if (loop.size() < 2) continue;
+                    for (std::size_t i = 0; i < loop.size(); ++i) {
+                        const int a = loop[i];
+                        const int b = loop[(i + 1) % loop.size()];
+                        if (!smoothPairs.count(std::minmax(a, b))) continue;
+                        if (a < 0 || b < 0 || a >= mesh.vertexCount() || b >= mesh.vertexCount())
+                            continue;
+                        const openskp::Point3 pa =
+                            pointInInches(mesh.vertices()[static_cast<std::size_t>(a)].position);
+                        const openskp::Point3 pb =
+                            pointInInches(mesh.vertices()[static_cast<std::size_t>(b)].position);
+                        if (pa == pb || !declared.insert(std::minmax(pa, pb)).second) continue;
+                        openskp::PolylineOptions options;
+                        options.soft_edges = true;
+                        options.smooth_edges = true;
+                        target.add_polyline({pa, pb}, options);
+                    }
+                }
+            }
+        };
+
         const auto addFace = [&](auto& target, int face) -> bool {
             const std::vector<std::vector<int>> loops = mesh.faceLoops(face);
             if (loops.empty() || loops.front().size() < 3) return false;
@@ -270,6 +310,7 @@ bool exportSkpFile(const Document& document, const std::string& path, std::strin
                 definitionOptions.attribute_dict_name = "Workbench";
             }
             auto& target = builder->add_component_definition(name, definitionOptions);
+            addSmoothEdges(target, componentFaces[component->id]);
             for (int face : componentFaces[component->id]) addFace(target, face);
             const auto children = nestedChildren.find(component->id);
             if (children != nestedChildren.end()) {
@@ -297,14 +338,17 @@ bool exportSkpFile(const Document& document, const std::string& path, std::strin
                 options.attribute_dict_name = "Workbench";
             }
             auto& target = builder->add_group(options);
+            addSmoothEdges(target, faces);
             for (int face : faces) addFace(target, face);
             target.close();
         }
 
+        std::vector<int> rootFaces;
         for (int face = 0; face < mesh.faceCount(); ++face) {
-            if (assigned[static_cast<std::size_t>(face)]) continue;
-            addFace(*builder, face);
+            if (!assigned[static_cast<std::size_t>(face)]) rootFaces.push_back(face);
         }
+        addSmoothEdges(*builder, rootFaces);
+        for (int face : rootFaces) addFace(*builder, face);
 
         // Root-level annotations and loose geometry map onto SketchUp's own
         // entities. A dotted Workbench guide has no dashed SketchUp counterpart,

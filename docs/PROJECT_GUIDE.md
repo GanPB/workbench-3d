@@ -326,9 +326,10 @@ original file is never overwritten). Supported: faces with holes, local welding 
 placement, a single top-level leaf group (as one Workbench group), nested group trees and
 repeated groups (as component definitions and placements, preserving hierarchy and transforms),
 component definitions and placements at the root and nested inside other components, transforms,
-front/back material colours as flat face colours, and inch-to-metre conversion. Repeated component
-definitions become one Workbench component with linked placements: the first occurrence's own
-geometry is baked as the definition's base, a nested first occurrence becomes the structural base
+front/back material colours as flat face colours, textured materials as their recorded average
+colour when the file stores one, saved scenes as Workbench scenes, and inch-to-metre conversion.
+Repeated component definitions become one Workbench component with linked placements: the first
+occurrence's own geometry is baked as the definition's base, a nested first occurrence becomes the structural base
 placement at identity, other nested placements keep transforms relative to their parent
 definition, empty assembly definitions survive when they have children, and repeated root
 occurrences store their transform relative to the chosen base. A loop that revisits a vertex (two
@@ -338,11 +339,15 @@ Root-level bounded construction lines become guides, construction points become 
 become measured dimensions, labels become text labels, and edges that no face uses become loose
 edges. SketchUp's soft and smooth edge flags both map to Workbench's softened-edge flag (one flag
 does both: no edge line and averaged shading), so curves and rounded parts import smoothed.
-Workbench-only data is written under a `Workbench` attribute dictionary: a face finish,
-a per-face grain override, and group/component grain survive the round trip; the dictionary is
-ignored when absent. Deliberately dropped for now: textures (including colorization and
-back-face materials), tags/layers, scenes/styles, section planes, unbounded construction lines,
-dotted-guide styling, hidden flags, and annotations inside component definitions or groups.
+Each SketchUp page with a camera becomes a Workbench scene: eye and target become target,
+distance, yaw and pitch; parallel scenes carry their visible height. SketchUp's up vector is
+ignored because Workbench is a fixed Z-up turntable, and a straight-down view is clamped to the
+camera's 89-degree pitch limit. Workbench-only data is written under a `Workbench` attribute
+dictionary: a face finish, a per-face grain override, and group/component grain survive the round
+trip; the dictionary is ignored when absent. Deliberately dropped for now: texture images and UVs
+(only a texture's average colour is used as a flat fallback), tags/layers, styles, section planes,
+unbounded construction lines, dotted-guide styling, hidden flags, and annotations inside component
+definitions or groups.
 
 `src/io/export_skp.{h,cpp}` is the export boundary and writes a classic SketchUp v17 file through
 OpenSKP's `SkpBuilder`: File > Export accepts `.skp` beside STL and OBJ. Faces, holes, quantised
@@ -354,11 +359,13 @@ base instances plus top-level placements. Root loose edges are written as polyli
 bounded construction lines (dotted guides lose their dashed styling), points as construction
 points, dimensions as linear dimensions, and labels as leader texts. Face finishes, per-face grain
 overrides and group/component grain are written into a `Workbench` attribute dictionary so
-SketchUp keeps them as custom attributes and the importer restores them. Softened edges are not
-yet written back as SketchUp soft/smooth flags. Textures, tags, guides and annotations inside
-component definitions or groups, and hidden flags have no mapping here.
-The export is tested by writing models with holes, colours, groups, flat/nested component
-placements and the extra entities and reading them back through `loadSkpFile`.
+SketchUp keeps them as custom attributes and the importer restores them. Workbench softened edges
+are predeclared as two-point polylines with SketchUp's soft and smooth flags before the faces are
+written, so the faces reuse those edges and the flags survive the round trip without a Curve
+entity. Textures, tags, saved scenes, guides and annotations inside component definitions or
+groups, and hidden flags have no mapping in this direction. The export is tested by writing models
+with holes, colours, groups, flat/nested component placements, softened edges and the extra
+entities and reading them back through `loadSkpFile`.
 
 **Rollout and fallback.** This is a larger integration than a normal feature, so it stays on
 `dev` and the current GitHub release remains the stable fallback until real SketchUp files have
@@ -384,10 +391,10 @@ never go back to per-face `Document::setFaceColors`/`addFaceFromVertices` calls 
 reverse-id lookups are linear scans.
 
 **Next steps.** 1) test against real exports from current SketchUp (2021+ and classic) beyond the
-written fixtures; 2) exercise the new extra-data mapping (`guides`, dimensions, labels, loose
-edges, points, finish/grain attributes) against real SketchUp files and decide whether dotted
-guides, nested annotations and tags need a representation too. The imported model remains a normal
-`.wb` file, so the project format stays the single source of truth.
+written fixtures; 2) exercise the extra-data, scene-camera and textured-average mapping against
+more real SketchUp files and decide whether dotted guides, nested annotations, tags or scene
+hidden geometry need a representation too. The imported model remains a normal `.wb` file, so the
+project format stays the single source of truth.
 
 ### 7.11 The saved file carries the mesh's vertex table
 

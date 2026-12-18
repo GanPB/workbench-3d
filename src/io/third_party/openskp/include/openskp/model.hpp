@@ -455,6 +455,8 @@ struct Texture {
   double height{};
   /// Raw image file bytes (PNG/JPG/BMP).
   std::optional<ByteBuffer> data;
+  /// Average colour of the image when the file records it (modern material XML).
+  std::optional<Color4> average_color;
   /// Save texture image bytes to disk.
   OPENSKP_EXPORT void save(const std::filesystem::path& path) const;
 };

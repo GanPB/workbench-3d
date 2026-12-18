@@ -1,5 +1,32 @@
 # Workbench — Status
 
+## Session 368 — SketchUp scenes, texture average colour and softened-edge export
+
+- **Scene cameras (`src/io/import_skp.cpp`, `tests/io_test.cpp`).** Every SketchUp page with a
+  camera and the camera capture flag enabled becomes a Workbench scene. Eye/target map to target,
+  distance, yaw and pitch; parallel scenes carry their visible height (inches to metres). SketchUp's
+  up vector is ignored because Workbench is a fixed Z-up turntable, and straight-down views clamp to
+  the camera's 89-degree pitch limit. New fixture test `sketchUpScenesAndTextureAverage` checks one
+  perspective and one parallel scene plus their camera values.
+- **Texture average colour (`src/io/import_skp.cpp`, vendored OpenSKP `model.hpp`/`model.cpp`).**
+  OpenSKP now exposes the material texture's stored average colour; a textured face without a
+  Workbench material uses that RGB as a flat fallback instead of the material tint. The same test
+  builds a 1x1 texture material and checks the imported face colour.
+- **Softened-edge export (`src/io/export_skp.cpp`, `tests/io_test.cpp`).** Workbench smoothed
+  edges are predeclared as two-point polylines with soft+smooth flags before the faces are added,
+  so the face builder reuses those edges and preserves per-edge smoothing (no Curve entity is written
+  for a two-point polyline). New test `sketchUpExportKeepsSoftenedEdges` exports two adjacent faces
+  with one smoothed shared edge, inspects the `.skp` for one soft+smooth edge, then reimports and
+  checks `smoothEdgeCount() == 1` and mesh validation.
+- **Compiler warning fix (`src/io/import_skp.cpp`).** Completed the `Importer` aggregate initializer
+  for the added face-grain list.
+- **Docs.** `PROJECT_GUIDE.md` §7.10, `USER_GUIDE.md` (SketchUp import/export limits) and this
+  status updated.
+
+**Verified.** Debug build clean; `io_test` passes with the two new tests; full
+`ctest --output-on-failure` on `DISPLAY=:1` passes **12/12**; `git diff --check` clean. The earlier
+session 367 work was committed as `ad8c2db`.
+
 ## Session 367 — SketchUp export/import for annotations, loose geometry and materials
 
 - **Extra-data mapping (`src/io/export_skp.cpp`, `src/io/import_skp.cpp`).** Root loose edges are

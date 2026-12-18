@@ -320,7 +320,7 @@ SkpModel build_model(RawParsed&& p, const ParseOptions& o) {
     x.typed_attribute_dictionaries = std::move(r.typed_attribute_dictionaries);
     if (r.texture)
       x.texture = Texture{r.texture->filename, r.texture->x_scale, r.texture->y_scale,
-                          std::move(r.texture->data)};
+                          std::move(r.texture->data), r.texture->avg_color};
     raw_index[&r] = m.materials.size();
     m.materials.push_back(std::move(x));
   }

@@ -1879,6 +1879,159 @@ void sketchUpGroupsKeepNesting()
     std::filesystem::remove(path, ignored);
 }
 
+/// Saved SketchUp scenes become Workbench scenes with the same camera
+/// (perspective and parallel), and a textured face takes the texture's
+/// average colour instead of the material tint.
+void sketchUpScenesAndTextureAverage()
+{
+    const std::filesystem::path path =
+        std::filesystem::temp_directory_path() / "workbench_skp_scenes.skp";
+    std::error_code ignored;
+    std::filesystem::remove(path, ignored);
+
+    try {
+        auto builder = openskp::create();
+        // 1x1 opaque PNG, RGB (200, 100, 50).
+        const std::vector<unsigned char> png = {
+            0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d, 0x49, 0x48,
+            0x44, 0x52, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01, 0x08, 0x06, 0x00, 0x00,
+            0x00, 0x1f, 0x15, 0xc4, 0x89, 0x00, 0x00, 0x00, 0x0d, 0x49, 0x44, 0x41, 0x54, 0x78,
+            0x9c, 0x63, 0x38, 0x91, 0x62, 0xf4, 0x1f, 0x00, 0x05, 0xb4, 0x02, 0x5e, 0x1f, 0x3a,
+            0xfb, 0xcb, 0x00, 0x00, 0x00, 0x00, 0x49, 0x45, 0x4e, 0x44, 0xae, 0x42, 0x60, 0x82};
+        openskp::TextureMaterialOptions texture;
+        texture.width = 10.0;
+        texture.height = 10.0;
+        const int textureMaterial = builder->add_texture_material_bytes("Tile", png, texture);
+        openskp::FaceOptions face;
+        face.material = textureMaterial;
+        builder->add_face({{0, 0, 0}, {10, 0, 0}, {10, 10, 0}, {0, 10, 0}}, face);
+
+        openskp::SceneOptions front;
+        front.eye = {0.0, -100.0, 0.0};
+        front.target = {0.0, 0.0, 0.0};
+        front.perspective = true;
+        builder->add_scene("Front view", front);
+
+        openskp::SceneOptions parallel;
+        parallel.eye = {100.0, -100.0, 100.0};
+        parallel.target = {0.0, 0.0, 0.0};
+        parallel.perspective = false;
+        parallel.ortho_height = 200.0;
+        builder->add_scene("Parallel view", parallel);
+        builder->save(path);
+    } catch (const std::exception& exception) {
+        check(false, std::string("building the scene fixture failed: ") + exception.what());
+        return;
+    }
+
+    wb::Document loaded;
+    std::string error;
+    check(wb::loadSkpFile(loaded, path.string(), &error),
+          "the scene SketchUp model loads: " + error);
+    check(loaded.mesh().faceCount() == 1, "the textured face imports");
+    if (loaded.mesh().faceCount() == 1) {
+        check(loaded.mesh().hasFaceColor(0), "the textured face keeps a fallback colour");
+        const wb::Vec3 color = loaded.mesh().faceColor(0);
+        check(near(color.x, 200.0 / 255.0, 1e-6) && near(color.y, 100.0 / 255.0, 1e-6) &&
+                  near(color.z, 50.0 / 255.0, 1e-6),
+              "the textured face uses the texture average colour");
+    }
+
+    check(loaded.scenes().size() == 2,
+          "both SketchUp scenes import, got " + std::to_string(loaded.scenes().size()));
+    if (loaded.scenes().size() == 2) {
+        const wb::Scene& front = loaded.scenes()[0];
+        check(front.name == "Front view", "the first scene keeps its name");
+        check(near(front.view.target.x, 0.0) && near(front.view.target.y, 0.0) &&
+                  near(front.view.target.z, 0.0),
+              "the front camera keeps its target");
+        check(near(front.view.distance, 2.54, 1e-6), "the front camera keeps its distance");
+        check(near(front.view.yaw, -1.5707963267948966, 1e-6),
+              "the front camera keeps its direction");
+        check(near(front.view.pitch, 0.0, 1e-6), "the front camera is level");
+        check(!front.view.orthographic, "the front camera stays perspective");
+
+        const wb::Scene& parallel = loaded.scenes()[1];
+        check(parallel.name == "Parallel view", "the second scene keeps its name");
+        check(near(parallel.view.distance, 2.54 * std::sqrt(3.0), 1e-6),
+              "the parallel camera keeps its distance");
+        check(near(parallel.view.yaw, -0.7853981633974483, 1e-6),
+              "the parallel camera keeps its yaw");
+        check(near(parallel.view.pitch, std::asin(1.0 / std::sqrt(3.0)), 1e-6),
+              "the parallel camera keeps its pitch");
+        check(parallel.view.orthographic, "the parallel camera stays orthographic");
+        check(near(parallel.view.orthoHeight, 5.08, 1e-6),
+              "the parallel camera keeps its visible height");
+    }
+
+    std::filesystem::remove(path, ignored);
+}
+
+/// A smoothed Workbench edge is written as a soft and smooth SketchUp edge and
+/// survives exporting and importing again.
+void sketchUpExportKeepsSoftenedEdges()
+{
+    const std::filesystem::path path =
+        std::filesystem::temp_directory_path() / "workbench_skp_export_smooth.skp";
+    std::error_code ignored;
+    std::filesystem::remove(path, ignored);
+
+    wb::Document original;
+    check(original.addFace({wb::Vec3(0.0, 0.0, 0.0), wb::Vec3(0.0, 1.0, 0.0),
+                            wb::Vec3(0.0, 1.0, 1.0), wb::Vec3(0.0, 0.0, 1.0)}),
+          "the vertical face is built");
+    check(original.addFace({wb::Vec3(0.0, 0.0, 0.0), wb::Vec3(1.0, 0.0, 0.0),
+                            wb::Vec3(1.0, 1.0, 0.0), wb::Vec3(0.0, 1.0, 0.0)}),
+          "the floor face is built");
+    int shared = -1;
+    for (int halfEdge = 0; halfEdge < original.mesh().halfEdgeCount(); ++halfEdge) {
+        if (original.mesh().edgeFaceCount(halfEdge) >= 2) {
+            shared = halfEdge;
+            break;
+        }
+    }
+    check(shared >= 0, "the faces share an edge");
+    if (shared >= 0) original.mesh().setEdgeSmooth(shared, true);
+
+    std::string error;
+    check(wb::exportSkpFile(original, path.string(), &error),
+          "exporting smoothed edges to SketchUp succeeds: " + error);
+
+    try {
+        openskp::SkpFile file = openskp::SkpFile::open(path);
+        openskp::SkpModel parsed = file.parse();
+        int softSmooth = 0;
+        for (const auto& [id, edge] : parsed.root().edges) {
+            (void)id;
+            if (edge.soft && edge.smooth) ++softSmooth;
+        }
+        check(softSmooth == 1,
+              "the SketchUp file stores one soft and smooth edge, got " +
+                  std::to_string(softSmooth));
+        check(parsed.root().faces.size() == 2,
+              "the two faces are still faces, got " +
+                  std::to_string(parsed.root().faces.size()));
+    } catch (const std::exception& exception) {
+        check(false, std::string("reading back the smooth-edge export failed: ") +
+                        exception.what());
+    }
+
+    wb::Document loaded;
+    check(wb::loadSkpFile(loaded, path.string(), &error),
+          "the exported smoothed-edge file loads back: " + error);
+    check(loaded.mesh().faceCount() == 2,
+          "the exported faces come back, got " +
+              std::to_string(loaded.mesh().faceCount()));
+    check(loaded.mesh().smoothEdgeCount() == 1,
+          "the smoothed edge survives the round trip, got " +
+              std::to_string(loaded.mesh().smoothEdgeCount()));
+    std::string validation;
+    check(loaded.mesh().validate(&validation),
+          "the round-tripped smoothed-edge mesh validates: " + validation);
+
+    std::filesystem::remove(path, ignored);
+}
+
 int main()
 {
     roundTrip();
@@ -1905,6 +2058,8 @@ int main()
     sketchUpExtraDataRoundTrips();
     sketchUpImportKeepsSoftAndSmoothEdges();
     sketchUpGroupsKeepNesting();
+    sketchUpScenesAndTextureAverage();
+    sketchUpExportKeepsSoftenedEdges();
 
     if (g_failures == 0) {
         std::printf("io_test: all checks passed\n");
