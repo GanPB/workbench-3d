@@ -1595,6 +1595,290 @@ void revisitedLoopsSplitIntoSimpleCycles()
           "an out-and-back spur is dropped leaving the simple polygon");
 }
 
+/// Workbench's annotations, loose geometry and face/collection materials ride
+/// through SketchUp export as native entities and a Workbench attribute
+/// dictionary, and come back on import.
+void sketchUpExtraDataRoundTrips()
+{
+    const std::filesystem::path path =
+        std::filesystem::temp_directory_path() / "workbench_skp_extra_data_test.skp";
+    std::error_code ignored;
+    std::filesystem::remove(path, ignored);
+
+    wb::Document original;
+    check(original.addFace({wb::Vec3(0.0, 0.0, 0.0), wb::Vec3(1.0, 0.0, 0.0),
+                            wb::Vec3(1.0, 1.0, 0.0), wb::Vec3(0.0, 1.0, 0.0)}),
+          "the finished face is built");
+    check(original.setFaceFinishes({0}, wb::FaceFinish::Oak), "the face gets an oak finish");
+    check(original.setFaceGrain(0, wb::Vec3(1.0, 0.0, 0.0)),
+          "the face gets its own grain override");
+    check(original.addFace({wb::Vec3(0.0, 5.0, 0.0), wb::Vec3(1.0, 5.0, 0.0),
+                            wb::Vec3(1.0, 6.0, 0.0), wb::Vec3(0.0, 6.0, 0.0)}),
+          "the group face is built");
+    const int group = original.createGroup({1}, "Frame");
+    check(group > 0 && original.setGroupGrain(group, wb::Vec3(0.0, 1.0, 0.0)),
+          "the group gets a grain direction");
+    check(original.addFace({wb::Vec3(5.0, 0.0, 0.0), wb::Vec3(6.0, 0.0, 0.0),
+                            wb::Vec3(6.0, 1.0, 0.0), wb::Vec3(5.0, 1.0, 0.0)}),
+          "the component face is built");
+    const int component = original.createComponent({2}, "Post");
+    check(component > 0 && original.setComponentGrain(component, wb::Vec3(0.0, 0.0, 1.0)),
+          "the component gets a grain direction");
+    check(original.addGuide(wb::Vec3(0.0, 0.0, 0.0), wb::Vec3(1.0, 0.0, 0.0)),
+          "the guide is added");
+    check(original.addDimension(wb::Vec3(0.0, 0.0, 0.0), wb::Vec3(1.0, 0.0, 0.0),
+                                wb::Vec3(0.0, 1.0, 0.0)),
+          "the dimension is added");
+    check(original.addText(wb::Vec3(0.0, 0.0, 0.0), wb::Vec3(1.0, 1.0, 0.0), "Leader label"),
+          "the leader label is added");
+    check(original.addText(wb::Vec3(2.0, 0.0, 0.0), "Plain label"),
+          "the plain label is added");
+    check(original.addEdge(wb::Vec3(0.0, 3.0, 0.0), wb::Vec3(2.0, 3.0, 0.0)),
+          "the loose edge is added");
+    check(original.addPoint(wb::Vec3(3.0, 3.0, 0.0)) >= 0, "the point is added");
+
+    std::string error;
+    check(wb::exportSkpFile(original, path.string(), &error),
+          "exporting extra data to SketchUp succeeds: " + error);
+    wb::Document loaded;
+    check(wb::loadSkpFile(loaded, path.string(), &error),
+          "the exported SketchUp file loads back: " + error);
+    check(loaded.mesh().faceCount() == 3,
+          "all three faces come back, got " + std::to_string(loaded.mesh().faceCount()));
+
+    bool oak = false;
+    bool faceGrain = false;
+    for (int face = 0; face < loaded.mesh().faceCount(); ++face) {
+        if (loaded.mesh().faceFinish(face) != wb::FaceFinish::Oak) continue;
+        oak = true;
+        const wb::Vec3 grain = loaded.faceGrainOverride(face);
+        if (near(grain.x, 1.0) && near(grain.y, 0.0) && near(grain.z, 0.0)) faceGrain = true;
+    }
+    check(oak, "the face finish survives the SketchUp round trip");
+    check(faceGrain, "the face grain override survives the SketchUp round trip");
+    check(loaded.groups().size() == 1 && loaded.groups().front().name == "Frame",
+          "the group comes back");
+    if (loaded.groups().size() == 1) {
+        const wb::Vec3 grain = loaded.groups().front().grain;
+        check(near(grain.x, 0.0) && near(grain.y, 1.0) && near(grain.z, 0.0),
+              "the group grain survives the SketchUp round trip");
+    }
+    check(loaded.components().size() == 1 && loaded.components().front().name == "Post",
+          "the component comes back");
+    if (loaded.components().size() == 1) {
+        const wb::Vec3 grain = loaded.components().front().grain;
+        check(near(grain.x, 0.0) && near(grain.y, 0.0) && near(grain.z, 1.0),
+              "the component grain survives the SketchUp round trip");
+    }
+
+    check(loaded.guides().size() == 1, "the guide comes back");
+    if (loaded.guides().size() == 1) {
+        const wb::Segment& guide = loaded.guides().front();
+        check(near(guide.a.x, 0.0) && near(guide.a.y, 0.0) && near(guide.b.x, 1.0),
+              "the guide keeps its endpoints");
+    }
+    check(loaded.dimensions().size() == 1, "the dimension comes back");
+    if (loaded.dimensions().size() == 1) {
+        const wb::Dimension& dimension = loaded.dimensions().front();
+        check(near(dimension.a.x, 0.0) && near(dimension.b.x, 1.0) &&
+                  near(dimension.offset.y, 1.0),
+              "the dimension keeps its anchors and offset");
+    }
+    check(loaded.texts().size() == 2, "both labels come back, got " +
+                                         std::to_string(loaded.texts().size()));
+    if (loaded.texts().size() == 2) {
+        bool leader = false;
+        bool plain = false;
+        for (const wb::TextLabel& label : loaded.texts()) {
+            if (label.text == "Leader label") {
+                leader = label.hasLeader && near(label.anchor.x, 0.0) &&
+                         near(label.anchor.y, 0.0) && near(label.position.x, 1.0) &&
+                         near(label.position.y, 1.0);
+            } else if (label.text == "Plain label") {
+                plain = !label.hasLeader && near(label.position.x, 2.0) &&
+                        near(label.position.y, 0.0);
+            }
+        }
+        check(leader, "the leader label keeps its anchor and text position");
+        check(plain, "the plain label keeps its position and has no leader");
+    }
+    check(loaded.points().size() == 1, "the point comes back");
+    if (loaded.points().size() == 1) {
+        const wb::Vec3 position = loaded.points().front().position;
+        check(near(position.x, 3.0) && near(position.y, 3.0),
+              "the point keeps its position");
+    }
+    check(loaded.looseEdges().size() == 1, "the loose edge comes back");
+    if (loaded.looseEdges().size() == 1) {
+        const wb::Segment& edge = loaded.looseEdges().front();
+        check(near(edge.a.y, 3.0) && near(edge.b.x, 2.0),
+              "the loose edge keeps its endpoints");
+    }
+    std::string validation;
+    check(loaded.mesh().validate(&validation),
+          "the extra-data round-tripped mesh validates: " + validation);
+
+    std::filesystem::remove(path, ignored);
+}
+
+/// Soft and smooth SketchUp edges become Workbench's softened edges, so curved
+/// surfaces shade smoothly and their edges are not drawn as hard corners.
+void sketchUpImportKeepsSoftAndSmoothEdges()
+{
+    const std::filesystem::path path =
+        std::filesystem::temp_directory_path() / "workbench_skp_smooth_edges.skp";
+    std::error_code ignored;
+    std::filesystem::remove(path, ignored);
+
+    try {
+        auto builder = openskp::create();
+        openskp::FaceOptions soft;
+        soft.soft_edges = true;
+        soft.smooth_edges = true;
+        builder->add_face({{0, 0, 0}, {10, 0, 0}, {10, 10, 0}, {0, 10, 0}}, soft);
+        openskp::FaceOptions hard;
+        builder->add_face({{0, 60, 0}, {10, 60, 0}, {10, 70, 0}, {0, 70, 0}}, hard);
+        builder->save(path);
+    } catch (const std::exception& exception) {
+        check(false, std::string("building the smooth-edge SketchUp fixture failed: ") +
+                        exception.what());
+        return;
+    }
+
+    wb::Document loaded;
+    std::string error;
+    check(wb::loadSkpFile(loaded, path.string(), &error),
+          "the smooth-edge SketchUp model loads: " + error);
+    check(loaded.mesh().faceCount() == 2,
+          "both faces import, got " + std::to_string(loaded.mesh().faceCount()));
+    check(loaded.mesh().smoothEdgeCount() == 4,
+          "the four soft edges are marked smooth, got " +
+              std::to_string(loaded.mesh().smoothEdgeCount()));
+    int softFace = -1;
+    int hardFace = -1;
+    for (int face = 0; face < loaded.mesh().faceCount(); ++face) {
+        const std::vector<int> loop = loaded.mesh().faceLoop(face);
+        if (loop.empty()) continue;
+        const wb::Vec3 center =
+            loaded.mesh().vertices()[static_cast<std::size_t>(loop.front())].position;
+        if (center.y < 0.5) softFace = face;
+        else hardFace = face;
+    }
+    check(softFace >= 0 && hardFace >= 0, "both imported faces are found");
+    if (softFace >= 0 && hardFace >= 0) {
+        int softCount = 0;
+        int hardCount = 0;
+        for (int halfEdge = 0; halfEdge < loaded.mesh().halfEdgeCount(); ++halfEdge) {
+            const wb::HalfEdge& edge =
+                loaded.mesh().halfEdges()[static_cast<std::size_t>(halfEdge)];
+            if (edge.next < 0 || !loaded.mesh().isEdgeSmooth(halfEdge)) continue;
+            if (edge.face == softFace) ++softCount;
+            if (edge.face == hardFace) ++hardCount;
+        }
+        check(softCount == 4, "all four edges of the soft face are smooth, got " +
+                                  std::to_string(softCount));
+        check(hardCount == 0, "the hard face keeps its hard edges, got " +
+                                  std::to_string(hardCount));
+    }
+    std::string validation;
+    check(loaded.mesh().validate(&validation),
+          "the smooth-edge imported mesh validates: " + validation);
+
+    std::filesystem::remove(path, ignored);
+}
+
+/// Nested SketchUp groups keep their hierarchy as Workbench component
+/// definitions and nested placements instead of flattening into one face set;
+/// a single top-level leaf group still comes across as a Workbench group.
+void sketchUpGroupsKeepNesting()
+{
+    const std::filesystem::path path =
+        std::filesystem::temp_directory_path() / "workbench_skp_group_nesting.skp";
+    std::error_code ignored;
+    std::filesystem::remove(path, ignored);
+
+    try {
+        auto builder = openskp::create();
+        openskp::DefinitionOptions innerOptions;
+        innerOptions.is_group = true;
+        auto& inner = builder->add_component_definition("Inner group", innerOptions);
+        inner.add_face({{0, 0, 0}, {10, 0, 0}, {10, 10, 0}, {0, 10, 0}});
+        inner.close();
+
+        openskp::DefinitionOptions outerOptions;
+        outerOptions.is_group = true;
+        auto& outer = builder->add_component_definition("Outer group", outerOptions);
+        outer.add_face({{0, 20, 0}, {10, 20, 0}, {10, 30, 0}, {0, 30, 0}});
+        openskp::InstanceOptions child;
+        child.translation = {100, 0, 0};
+        child.name = "Inner group";
+        outer.add_instance(inner, child);
+        outer.close();
+
+        openskp::DefinitionOptions leafOptions;
+        leafOptions.is_group = true;
+        auto& leaf = builder->add_component_definition("Leaf group", leafOptions);
+        leaf.add_face({{0, 80, 0}, {10, 80, 0}, {10, 90, 0}, {0, 90, 0}});
+        leaf.close();
+
+        // All definitions must be created before any root instance is placed.
+        openskp::InstanceOptions root;
+        root.name = "Outer group";
+        builder->add_instance(outer, root);
+        openskp::InstanceOptions leafRoot;
+        leafRoot.name = "Leaf group";
+        builder->add_instance(leaf, leafRoot);
+        builder->save(path);
+    } catch (const std::exception& exception) {
+        check(false, std::string("building the group nesting fixture failed: ") +
+                        exception.what());
+        return;
+    }
+
+    wb::Document loaded;
+    std::string error;
+    check(wb::loadSkpFile(loaded, path.string(), &error),
+          "the nested-group SketchUp model loads: " + error);
+    check(loaded.groups().size() == 1 && loaded.groups().front().name == "Leaf group",
+          "the single top-level leaf group stays a Workbench group, got " +
+              std::to_string(loaded.groups().size()));
+    check(loaded.components().size() == 2,
+          "the nested group tree becomes two component definitions, got " +
+              std::to_string(loaded.components().size()));
+    int outerId = -1;
+    int innerId = -1;
+    for (const wb::Component& component : loaded.components()) {
+        if (component.name == "Outer group") outerId = component.id;
+        if (component.name == "Inner group") innerId = component.id;
+    }
+    check(outerId > 0 && innerId > 0, "both nested group definitions keep their names");
+    if (outerId > 0 && innerId > 0) {
+        check(loaded.componentFaces(outerId).size() == 1,
+              "the outer group owns its own face");
+        check(loaded.componentFaces(innerId).size() == 1,
+              "the inner group owns its own face");
+        check(loaded.componentInstanceCount(outerId) == 1,
+              "the outer group has only its base placement");
+        check(loaded.componentInstances().size() == 1,
+              "the nesting is kept as one placement, got " +
+                  std::to_string(loaded.componentInstances().size()));
+        if (!loaded.componentInstances().empty()) {
+            const wb::ComponentInstance& nested = loaded.componentInstances().front();
+            check(nested.parentId == outerId && nested.componentId == innerId &&
+                      nested.baseOccurrence,
+                  "the inner group is a nested placement of the outer group");
+        }
+    }
+    check(loaded.mesh().faceCount() == 3,
+          "all three group faces are imported once, got " +
+              std::to_string(loaded.mesh().faceCount()));
+    std::string validation;
+    check(loaded.mesh().validate(&validation),
+          "the nested-group mesh validates: " + validation);
+
+    std::filesystem::remove(path, ignored);
+}
+
 int main()
 {
     roundTrip();
@@ -1618,6 +1902,9 @@ int main()
     sketchUpNestedImport();
     sketchUpExportRoundTrips();
     sketchUpNestedExportRoundTrips();
+    sketchUpExtraDataRoundTrips();
+    sketchUpImportKeepsSoftAndSmoothEdges();
+    sketchUpGroupsKeepNesting();
 
     if (g_failures == 0) {
         std::printf("io_test: all checks passed\n");

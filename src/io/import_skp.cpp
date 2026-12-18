@@ -6,6 +6,7 @@
 #include <filesystem>
 #include <map>
 #include <set>
+#include <sstream>
 #include <string>
 #include <vector>
 
@@ -145,9 +146,58 @@ std::filesystem::path fromUtf8(const std::string& text)
         std::u8string(reinterpret_cast<const char8_t*>(text.data()), text.size()));
 }
 
+Vec3 pointFromInches(const openskp::Vec3& point)
+{
+    return Vec3(point[0] * kInchesToMetres, point[1] * kInchesToMetres,
+                point[2] * kInchesToMetres);
+}
+
 bool finitePoint(const Vec3& point)
 {
     return std::isfinite(point.x) && std::isfinite(point.y) && std::isfinite(point.z);
+}
+
+const openskp::ParsedAttribute* workbenchAttribute(const openskp::ParsedAttrDictionaries& dictionaries,
+                                                   const std::string& key)
+{
+    const auto dictionary = dictionaries.find("Workbench");
+    if (dictionary == dictionaries.end()) return nullptr;
+    const auto attribute = dictionary->second.find(key);
+    if (attribute == dictionary->second.end() ||
+        attribute->second.kind != openskp::ParsedAttribute::Kind::String)
+        return nullptr;
+    return &attribute->second;
+}
+
+bool parseVectorText(const std::string& text, Vec3* value)
+{
+    std::istringstream stream(text);
+    Vec3 parsed(0.0);
+    if (!(stream >> parsed.x >> parsed.y >> parsed.z)) return false;
+    if (!finitePoint(parsed)) return false;
+    *value = parsed;
+    return true;
+}
+
+FaceFinish finishFromName(const std::string& name)
+{
+    if (name == "oak" || name == "wood") return FaceFinish::Oak;
+    if (name == "walnut") return FaceFinish::Walnut;
+    if (name == "pine") return FaceFinish::Pine;
+    if (name == "mahogany") return FaceFinish::Mahogany;
+    if (name == "brick") return FaceFinish::Brick;
+    if (name == "concrete") return FaceFinish::Concrete;
+    if (name == "checker") return FaceFinish::Checker;
+    if (name == "stripes") return FaceFinish::Stripes;
+    if (name == "herringbone") return FaceFinish::Herringbone;
+    return FaceFinish::Plain;
+}
+
+bool definitionGrain(const openskp::Definition& definition, Vec3* grain)
+{
+    const openskp::ParsedAttribute* attribute =
+        workbenchAttribute(definition.parsed_dictionaries, "grain");
+    return attribute && parseVectorText(attribute->text, grain);
 }
 
 /// Drops repeated consecutive corners and a repeated closing corner, so an
@@ -261,6 +311,7 @@ struct Importer {
     std::map<openskp::EntityId, ComponentRecord> componentsByDefinition;
     std::vector<PendingNested> nestedPlacements;
     std::vector<PendingTopLevel> topLevelPlacements;
+    std::vector<std::pair<int, Vec3>> pendingFaceGrains;
 
     /// Adds `definition`'s own vertices and faces, transformed by `world`. New
     /// face indices are appended to `outFaces`.
@@ -292,6 +343,24 @@ struct Importer {
                 holes.push_back(std::move(hole));
             }
             if (badHole) continue;
+
+            // SketchUp stores soft edges (not drawn) and smooth edges (averaged
+            // shading) independently. Workbench has one softened-edge flag
+            // that does both, so either flag marks the imported edge smooth.
+            const auto markSmoothedEdges = [&]() {
+                for (const std::vector<openskp::CoEdge>& loop : face.loops) {
+                    for (const openskp::CoEdge& coedge : loop) {
+                        const auto edgeIt = definition.edges.find(coedge.edge_id);
+                        if (edgeIt == definition.edges.end()) continue;
+                        const openskp::Edge& edge = edgeIt->second;
+                        if (!edge.soft && !edge.smooth) continue;
+                        const auto a = vertexIndices.find(edge.v1_id);
+                        const auto b = vertexIndices.find(edge.v2_id);
+                        if (a == vertexIndices.end() || b == vertexIndices.end()) continue;
+                        mesh.setEdgeSmoothBetween(a->second, b->second, true);
+                    }
+                }
+            };
 
             const int facesBefore = mesh.faceCount();
             auto addLoop = [&](const std::vector<int>& loop,
@@ -343,19 +412,33 @@ struct Importer {
                 }
             }
             if (!added) continue;
+            markSmoothedEdges();
 
             bool hasColor = false;
             Vec3 color = materialColor(model, face.material_id, &hasColor);
             if (!hasColor) color = materialColor(model, face.back_material_id, &hasColor);
+            FaceFinish finish = FaceFinish::Plain;
+            if (const openskp::ParsedAttribute* attribute =
+                    workbenchAttribute(face.attribute_dictionaries, "finish"))
+                finish = finishFromName(attribute->text);
+            Vec3 faceGrain(0.0);
+            bool hasFaceGrain = false;
+            if (const openskp::ParsedAttribute* attribute =
+                    workbenchAttribute(face.attribute_dictionaries, "grain"))
+                hasFaceGrain = parseVectorText(attribute->text, &faceGrain);
             for (int faceIndex = facesBefore; faceIndex < mesh.faceCount(); ++faceIndex) {
                 outFaces.push_back(faceIndex);
                 if (hasColor) mesh.setFaceColor(faceIndex, color);
+                if (finish != FaceFinish::Plain) mesh.setFaceFinish(faceIndex, finish);
+                if (hasFaceGrain) pendingFaceGrains.emplace_back(faceIndex, faceGrain);
             }
         }
     }
 
-    /// Flattens `definitionId` and everything it contains at `world`. Used for
-    /// SketchUp groups, which Workbench still represents as one flat face set.
+    /// Flattens `definitionId` and everything it contains at `world`. Used for a
+    /// simple top-level SketchUp leaf group, which Workbench represents as one
+    /// flat face set; groups with nested parts keep their hierarchy as
+    /// component definitions and placements.
     bool appendDefinitionSubtree(openskp::EntityId definitionId, const Transform& world,
                                  std::vector<int>& outFaces)
     {
@@ -376,14 +459,14 @@ struct Importer {
         return true;
     }
 
-    /// Creates the Workbench component definition for a SketchUp component
-    /// definition the first time any occurrence of it is reached. `base` is the
-    /// world transform chosen for its base occurrence; the definition's own
-    /// geometry is baked there, nested groups are flattened into that body, and
-    /// nested component occurrences become placements relative to the chosen
-    /// base transforms.
+    /// Creates the Workbench component definition for a SketchUp component or
+    /// nested-group definition the first time any occurrence of it is reached.
+    /// `base` is the world transform chosen for its base occurrence; the
+    /// definition's own geometry is baked there, and nested component or group
+    /// occurrences become placements relative to the chosen base transforms.
     bool importComponentDefinition(openskp::EntityId definitionId, const Transform& base,
-                                   const std::string& componentName)
+                                   const std::string& componentName,
+                                   const openskp::ParsedAttrDictionaries* placementAttributes = nullptr)
     {
         if (componentsByDefinition.count(definitionId)) return false;
         if (activeDefinitions.count(definitionId)) return false;
@@ -400,26 +483,20 @@ struct Importer {
         std::vector<int> ownFaces;
         appendOwnFaces(definition, base, ownFaces);
 
-        // A SketchUp group nested inside a component has no Workbench nested
-        // group representation, so its whole subtree joins the component's own
-        // face set at the group's placement.
-        for (const openskp::Instance& instance : definition.instances) {
-            if (!instance.ref_idx) continue;
-            const auto childIt = model.definitions.find(*instance.ref_idx);
-            if (childIt == model.definitions.end()) continue;
-            if (!childIt->second.is_group && !instance.is_group) continue;
-            if (activeDefinitions.count(*instance.ref_idx)) continue;
-            appendDefinitionSubtree(
-                *instance.ref_idx,
-                compose(base, Transform::fromOpenSkp(instance.matrix)), ownFaces);
-        }
-
         ComponentRecord& ownRecord = componentsByDefinition.at(definitionId);
+        Vec3 grain(0.0);
+        bool hasGrain = definitionGrain(definition, &grain);
+        if (!hasGrain && placementAttributes) {
+            if (const openskp::ParsedAttribute* attribute =
+                    workbenchAttribute(*placementAttributes, "grain"))
+                hasGrain = parseVectorText(attribute->text, &grain);
+        }
         if (!ownFaces.empty()) {
             const int componentId = document.createComponent(ownFaces, componentName);
             if (componentId >= 0) {
                 ownRecord.componentId = componentId;
                 ownRecord.usable = true;
+                if (hasGrain) document.setComponentGrain(componentId, grain);
             }
         }
 
@@ -428,7 +505,6 @@ struct Importer {
             if (!instance.ref_idx) continue;
             const auto childIt = model.definitions.find(*instance.ref_idx);
             if (childIt == model.definitions.end()) continue;
-            if (childIt->second.is_group || instance.is_group) continue;
             if (activeDefinitions.count(*instance.ref_idx)) continue;
 
             const Transform local = Transform::fromOpenSkp(instance.matrix);
@@ -439,7 +515,8 @@ struct Importer {
                 // an unnamed definition lets createComponent assign its default
                 // label instead of taking the first instance's name too.
                 const std::string childName = childIt->second.name;
-                if (!importComponentDefinition(*instance.ref_idx, childBase, childName))
+                if (!importComponentDefinition(*instance.ref_idx, childBase, childName,
+                                               &instance.attribute_dictionaries))
                     continue;
                 // The child's base geometry was baked at this occurrence, so
                 // the placement that represents it in the parent body is
@@ -508,6 +585,10 @@ bool loadSkpFile(Document& document, const std::string& path, std::string* error
         std::vector<int> rootFaces;
         importer.appendOwnFaces(model.root(), Transform::identity(), rootFaces);
 
+        std::map<openskp::EntityId, int> rootReferenceCounts;
+        for (const openskp::Instance& instance : model.root().instances)
+            if (instance.ref_idx) ++rootReferenceCounts[*instance.ref_idx];
+
         for (const openskp::Instance& instance : model.root().instances) {
             if (!instance.ref_idx) continue;
             const auto definitionIt = model.definitions.find(*instance.ref_idx);
@@ -520,11 +601,25 @@ bool loadSkpFile(Document& document, const std::string& path, std::string* error
             std::string name = instance.name;
             if (name.empty()) name = definition.name;
 
-            if (isGroup) {
+            // A single top-level leaf group stays a Workbench Group. A group
+            // with nested parts (or one shared by several placements) uses the
+            // component definition/placement path so its hierarchy survives.
+            if (isGroup && definition.instances.empty() &&
+                rootReferenceCounts[*instance.ref_idx] == 1) {
                 std::vector<int> faces;
                 if (importer.appendDefinitionSubtree(*instance.ref_idx, world, faces) &&
-                    !faces.empty())
-                    imported.createGroup(faces, name);
+                    !faces.empty()) {
+                    const int groupId = imported.createGroup(faces, name);
+                    Vec3 grain(0.0);
+                    bool hasGrain = definitionGrain(definition, &grain);
+                    if (!hasGrain &&
+                        workbenchAttribute(instance.attribute_dictionaries, "grain"))
+                        hasGrain = parseVectorText(
+                            workbenchAttribute(instance.attribute_dictionaries, "grain")->text,
+                            &grain);
+                    if (groupId > 0 && hasGrain)
+                        imported.setGroupGrain(groupId, grain);
+                }
                 continue;
             }
 
@@ -533,12 +628,63 @@ bool loadSkpFile(Document& document, const std::string& path, std::string* error
                 // The first occurrence of a definition becomes its base
                 // geometry in the shared mesh; any later occurrence is stored
                 // relative to that base.
-                importer.importComponentDefinition(*instance.ref_idx, world, name);
+                importer.importComponentDefinition(*instance.ref_idx, world, name,
+                                                   &instance.attribute_dictionaries);
             } else if (seen->second.usable) {
                 const Transform relative = compose(world, inverse(seen->second.base));
                 importer.topLevelPlacements.push_back(
                     Importer::PendingTopLevel{*instance.ref_idx, relative, instance.name});
             }
+        }
+
+        // Root-level annotations and loose geometry were dropped by earlier
+        // importers; restore the ones that have a Workbench counterpart.
+        const openskp::Definition& root = model.root();
+        for (const openskp::ConstructionLine& guide : root.construction_lines) {
+            if (!guide.start || !guide.end) continue;
+            imported.addGuide(pointFromInches(*guide.start), pointFromInches(*guide.end));
+        }
+        for (const openskp::ConstructionPoint& point : root.construction_points)
+            imported.addPoint(pointFromInches(point.position));
+        for (const openskp::Dimension& dimension : root.dimensions) {
+            if (!dimension.a || !dimension.b) continue;
+            Vec3 offset(0.0);
+            if (dimension.offset_vector) offset = pointFromInches(*dimension.offset_vector);
+            imported.addDimension(pointFromInches(*dimension.a), pointFromInches(*dimension.b),
+                                  offset);
+        }
+        for (const openskp::TextEntity& text : root.texts) {
+            if (!text.point || text.text.empty()) continue;
+            const Vec3 anchor = pointFromInches(*text.point);
+            Vec3 position = anchor;
+            if (text.display_leader && text.leader && text.leader_type == 2)
+                position = pointFromInches({(*text.point)[0] + (*text.leader)[0],
+                                            (*text.point)[1] + (*text.leader)[1],
+                                            (*text.point)[2] + (*text.leader)[2]});
+            if (glm::distance(anchor, position) > kWeldTolerance)
+                imported.addText(anchor, position, text.text);
+            else
+                imported.addText(anchor, text.text);
+        }
+        {
+            std::set<openskp::EntityId> faceEdges;
+            for (const auto& [faceId, face] : root.faces) {
+                (void)faceId;
+                for (const std::vector<openskp::CoEdge>& loop : face.loops)
+                    for (const openskp::CoEdge& coedge : loop)
+                        faceEdges.insert(coedge.edge_id);
+            }
+            std::vector<Segment> loose;
+            for (const auto& [edgeId, edge] : root.edges) {
+                if (faceEdges.count(edgeId)) continue;
+                const auto v1 = root.vertices.find(edge.v1_id);
+                const auto v2 = root.vertices.find(edge.v2_id);
+                if (v1 == root.vertices.end() || v2 == root.vertices.end()) continue;
+                const Vec3 a = pointFromInches({v1->second.x, v1->second.y, v1->second.z});
+                const Vec3 b = pointFromInches({v2->second.x, v2->second.y, v2->second.z});
+                if (finitePoint(a) && finitePoint(b)) loose.push_back(Segment{a, b});
+            }
+            if (!loose.empty()) imported.addLooseSegments(loose);
         }
 
         // Assembly definitions with no faces of their own need their child
@@ -572,6 +718,11 @@ bool loadSkpFile(Document& document, const std::string& path, std::string* error
                 childIt->second.componentId, toInstanceTransform(placement.transform));
             if (created > 0 && !placement.name.empty())
                 imported.renameComponentInstance(created, placement.name);
+        }
+
+        for (const auto& [faceIndex, grain] : importer.pendingFaceGrains) {
+            if (faceIndex >= 0 && faceIndex < imported.mesh().faceCount())
+                imported.setFaceGrain(faceIndex, grain);
         }
 
         imported.setHistorySuspended(false);

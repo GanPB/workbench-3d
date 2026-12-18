@@ -474,6 +474,11 @@ public:
     /// the selection, and Delete removes it in one step.
     /// `dotted` draws the guide dashed: a protractor's angle line is reference
     /// geometry like any other guide, but it should not read as an edge.
+    /// Adds loose segments straight into `looseEdges()` without splitting,
+    /// cutting, healing or merging existing geometry. Used when restoring a
+    /// file whose loose edges are already known not to bound a face.
+    bool addLooseSegments(const std::vector<Segment>& segments);
+
     bool addGuide(const Vec3& a, const Vec3& b, bool dotted = false);
     bool eraseGuide(int index);
     const std::vector<Segment>& guides() const { return guides_; }

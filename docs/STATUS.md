@@ -1,5 +1,45 @@
 # Workbench — Status
 
+## Session 367 — SketchUp export/import for annotations, loose geometry and materials
+
+- **Extra-data mapping (`src/io/export_skp.cpp`, `src/io/import_skp.cpp`).** Root loose edges are
+  exported as SketchUp polylines, bounded guides as construction lines, points as construction
+  points, dimensions as linear dimensions (anchors plus offset vector), and labels as leader or
+  plain texts. On import those root entities are restored again instead of being dropped; an
+  unbounded construction line and a dotted guide's dash styling have no Workbench counterpart and
+  are documented gaps. The `Workbench` attribute dictionary carries face finishes, per-face grain
+  overrides, and group/component grain through export and back on import; group attributes come
+  from the instance attributes OpenSKP writes for groups. Face attributes are read per face while
+  importing the mesh.
+- **Loose-edge restore (`src/model/document.{h,cpp}`).** New `Document::addLooseSegments` appends
+  loose segments without cutting, healing or merging existing faces, used when importing SketchUp
+  loose edges into an already-built mesh.
+- **Tests (`tests/io_test.cpp`).** New `sketchUpExtraDataRoundTrips` exports and re-imports a model
+  with a finished/grain-overridden face, group and component grain, a guide, a dimension, a leader
+  label, a plain label, a loose edge and a point, checking endpoints, offsets, leader state and
+  mesh validation.
+- **Soft/smooth edges (`src/io/import_skp.cpp`, `tests/io_test.cpp`).** Imported faces now mark
+  every SketchUp soft or smooth edge between imported vertices as a Workbench softened edge, so
+  curved parts stop drawing hard facet lines and shade smoothly. New fixture test
+  `sketchUpImportKeepsSoftAndSmoothEdges` checks a soft quad gets four smooth edges while a hard
+  quad gets none; the sample files import with 2,574 and 426 softened edges respectively.
+- **Group hierarchy (`src/io/import_skp.cpp`, `tests/io_test.cpp`).** A single top-level SketchUp
+  leaf group still imports as one Workbench group; a group with nested parts or a repeated group
+  definition now imports through the component definition/placement path, preserving hierarchy
+  and transforms instead of flattening. Nested groups inside components likewise become nested
+  placements, and group instance grain attributes are read for those components. New fixture test
+  `sketchUpGroupsKeepNesting` checks a nested group tree plus a separate leaf group. Sample files:
+  Perforated Screen now imports as 651 component definitions / 650 nested placements (4,532 faces,
+  valid), Pallet as 2 components / 1 nested placement (540 faces, valid).
+- **Sample check.** `projects/Perforated+Screen_251006.skp` imports cleanly: 4,532 faces, 4,716
+  vertices, valid mesh, bounds (-0.050, -0.500, 0.000) to (15.106, 0.000, 10.971).
+  `projects/Pallet_250917.skp` imports with 540 faces and 426 softened edges; both files are
+  tracked on `dev`.
+- **Open dialog filter (`src/ui/MainWindow.cpp`, `src/ui/StartWindow.cpp`, `src/ui/SpanishText.cpp`).** The Open dialog now defaults to a combined `Workbench & SketchUp (*.wb *.skp)` filter so imported `.skp` models are visible without switching filters; the separate `.wb` and `.skp` filters remain available. Spanish translation added.
+- **Docs.** `PROJECT_GUIDE.md` §7.10 updated for the mapping and remaining gaps.
+
+**Verified.** Debug build clean; `io_test` passes with the new tests; full `ctest --output-on-failure` on `DISPLAY=:1` passes **12/12**; `git diff --check` clean. `projects/Pallet_250917.skp` also imports cleanly: 540 faces in one group, 296 vertices, valid mesh; both sample `.skp` models keep their soft/smooth edges (2,574 and 426 softened edges) and validate.
+
 ## Session 366 — SketchUp loops that revisit a vertex import as faces
 
 - **Importer (`src/io/import_skp.{h,cpp}`).** New `wb::splitRevisitedLoop` decomposes a loop walk

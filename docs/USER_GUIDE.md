@@ -843,14 +843,17 @@ untouched.
 
 **File -> Open also accepts SketchUp `.skp` files.** A SketchUp model opens as an unsaved Workbench
 document, converted from SketchUp's inches to metres; Save then asks for a `.wb` name and the
-original `.skp` is never overwritten. Faces, holes, flat material colours, transforms, groups,
-component definitions, and top-level and nested component placements come across. Repeated
-instances of one definition become one Workbench component with linked placements: the first
-occurrence's geometry becomes the definition's base, one nested first occurrence is the structural
-base placement, and later nested and top-level occurrences store their relative transforms. Groups
-(including groups nested in components) import as one flat face set. Component definitions that
-contain only other components import as face-less assemblies. Textures, tags, layers, scenes,
-styles, section planes, guides, texts, dimensions, loose edges that bound no face, and hidden
+original `.skp` is never overwritten. Faces, holes, flat material colours, soft/smooth edges,
+transforms, groups, component definitions, and top-level and nested component placements come
+across. Repeated instances of one definition become one Workbench component with linked
+placements: the first occurrence's geometry becomes the definition's base, one nested first
+occurrence is the structural base placement, and later nested and top-level occurrences store
+their relative transforms. A single top-level group with no nested parts imports as one Workbench
+group; groups with nested parts or repeated placements import as component definitions and nested
+placements, preserving their hierarchy and transforms. Component definitions that contain only
+other components import as face-less assemblies. Root-level bounded guides, construction points,
+dimensions, labels and loose edges also import. Textures, back-face materials, tags, layers,
+scenes, styles, section planes, unbounded construction lines, dotted-guide styling and hidden
 flags are not imported. A malformed or unsupported `.skp` is refused with a message and leaves the
 open document alone.
 
@@ -1156,8 +1159,9 @@ group-level transform.
   is refused. When a fillet is refused, the status line says which limit it hit.- Export writes surfaces only: drawn lines, guides, labels, dimensions, stored grain and procedural
   finishes are not part of an STL, OBJ or SketchUp `.skp` export, and STL/OBJ cannot be imported
   back. SketchUp import/export is available through File -> Open and File -> Export, with the scope
-  and limits described under Files: textures, tags, scenes and styles are not imported; groups are
-  flattened while nested component definitions are preserved.
+  and limits described under Files: textures, tags, scenes and styles are not imported; nested
+  group and component definitions are both preserved, though textures and back-face materials are
+  not.
 - A shape drawn past the edge of a solid keeps its overhang as an open sheet joined along that
   edge. Pushing a face beside such a non-manifold edge (the patch on the solid or the overhang
   itself) is refused cleanly and leaves the model unchanged.

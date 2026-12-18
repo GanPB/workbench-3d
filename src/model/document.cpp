@@ -2603,6 +2603,44 @@ bool Document::scaleVertices(const std::vector<int>& vertices, const Vec3& pivot
     return true;
 }
 
+bool Document::addLooseSegments(const std::vector<Segment>& segments)
+{
+    std::vector<Segment> added;
+    for (const Segment& segment : segments) {
+        if (glm::distance(segment.a, segment.b) <= kWeldTolerance) continue;
+        bool duplicate = false;
+        for (const Segment& existing : looseEdges_) {
+            const bool same = glm::distance(existing.a, segment.a) <= kWeldTolerance &&
+                              glm::distance(existing.b, segment.b) <= kWeldTolerance;
+            const bool reversed = glm::distance(existing.a, segment.b) <= kWeldTolerance &&
+                                  glm::distance(existing.b, segment.a) <= kWeldTolerance;
+            if (same || reversed) {
+                duplicate = true;
+                break;
+            }
+        }
+        if (!duplicate)
+            for (const Segment& existing : added) {
+                const bool same = glm::distance(existing.a, segment.a) <= kWeldTolerance &&
+                                  glm::distance(existing.b, segment.b) <= kWeldTolerance;
+                const bool reversed = glm::distance(existing.a, segment.b) <= kWeldTolerance &&
+                                      glm::distance(existing.b, segment.a) <= kWeldTolerance;
+                if (same || reversed) {
+                    duplicate = true;
+                    break;
+                }
+            }
+        if (!duplicate) added.push_back(segment);
+    }
+    if (added.empty()) return false;
+
+    ScopedEdit edit(*this, EditLooseEdges);
+    looseEdges_.insert(looseEdges_.end(), added.begin(), added.end());
+    edit.commit();
+    touch();
+    return true;
+}
+
 bool Document::addGuide(const Vec3& a, const Vec3& b, bool dotted)
 {
     if (glm::distance(a, b) <= kWeldTolerance) return false;

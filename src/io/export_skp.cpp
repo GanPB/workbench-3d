@@ -7,6 +7,7 @@
 #include <functional>
 #include <map>
 #include <set>
+#include <sstream>
 #include <string>
 #include <vector>
 
@@ -55,6 +56,36 @@ std::vector<openskp::Point3> loopInInches(const Mesh& mesh,
                           position.z * kMetresToInches});
     }
     return points;
+}
+
+openskp::Point3 pointInInches(const Vec3& point)
+{
+    return {point.x * kMetresToInches, point.y * kMetresToInches, point.z * kMetresToInches};
+}
+
+std::string vectorText(const Vec3& value)
+{
+    std::ostringstream out;
+    out.precision(17);
+    out << value.x << ' ' << value.y << ' ' << value.z;
+    return out.str();
+}
+
+const char* finishName(FaceFinish finish)
+{
+    switch (finish) {
+    case FaceFinish::Oak: return "oak";
+    case FaceFinish::Walnut: return "walnut";
+    case FaceFinish::Pine: return "pine";
+    case FaceFinish::Mahogany: return "mahogany";
+    case FaceFinish::Brick: return "brick";
+    case FaceFinish::Concrete: return "concrete";
+    case FaceFinish::Checker: return "checker";
+    case FaceFinish::Stripes: return "stripes";
+    case FaceFinish::Herringbone: return "herringbone";
+    case FaceFinish::Plain: return nullptr;
+    }
+    return nullptr;
 }
 
 openskp::InstanceOptions instanceOptions(const ComponentInstance& instance)
@@ -112,6 +143,19 @@ bool exportSkpFile(const Document& document, const std::string& path, std::strin
             if (mesh.hasFaceColor(face)) {
                 const auto material = materialHandles.find(colorKey(mesh.faceColor(face)));
                 if (material != materialHandles.end()) options.material = material->second;
+            }
+            // Workbench-only data rides along as attributes in a namespaced
+            // dictionary, so SketchUp keeps them as ordinary custom attributes
+            // and the importer can restore them without touching native data.
+            openskp::AttributeDict attributes;
+            if (const char* finish = finishName(mesh.faceFinish(face)))
+                attributes["finish"] = std::string(finish);
+            const Vec3 grain = document.faceGrainOverride(face);
+            if (glm::length(grain) > kGeometryEpsilon)
+                attributes["grain"] = vectorText(glm::normalize(grain));
+            if (!attributes.empty()) {
+                options.attributes = std::move(attributes);
+                options.attribute_dict_name = "Workbench";
             }
             target.add_face(outer, options);
             return true;
@@ -220,7 +264,12 @@ bool exportSkpFile(const Document& document, const std::string& path, std::strin
         for (const Component* component : orderedComponents) {
             const std::string name =
                 component->name.empty() ? "Component" : component->name;
-            auto& target = builder->add_component_definition(name);
+            openskp::DefinitionOptions definitionOptions;
+            if (glm::length(component->grain) > kGeometryEpsilon) {
+                definitionOptions.attributes["grain"] = vectorText(glm::normalize(component->grain));
+                definitionOptions.attribute_dict_name = "Workbench";
+            }
+            auto& target = builder->add_component_definition(name, definitionOptions);
             for (int face : componentFaces[component->id]) addFace(target, face);
             const auto children = nestedChildren.find(component->id);
             if (children != nestedChildren.end()) {
@@ -243,6 +292,10 @@ bool exportSkpFile(const Document& document, const std::string& path, std::strin
 
             openskp::GroupOptions options;
             options.name = group.name.empty() ? "Group" : group.name;
+            if (glm::length(group.grain) > kGeometryEpsilon) {
+                options.attributes["grain"] = vectorText(glm::normalize(group.grain));
+                options.attribute_dict_name = "Workbench";
+            }
             auto& target = builder->add_group(options);
             for (int face : faces) addFace(target, face);
             target.close();
@@ -251,6 +304,31 @@ bool exportSkpFile(const Document& document, const std::string& path, std::strin
         for (int face = 0; face < mesh.faceCount(); ++face) {
             if (assigned[static_cast<std::size_t>(face)]) continue;
             addFace(*builder, face);
+        }
+
+        // Root-level annotations and loose geometry map onto SketchUp's own
+        // entities. A dotted Workbench guide has no dashed SketchUp counterpart,
+        // so it is written as an ordinary bounded construction line.
+        for (const Segment& edge : document.looseEdges())
+            builder->add_polyline({pointInInches(edge.a), pointInInches(edge.b)});
+        for (const Segment& guide : document.guides()) {
+            if (glm::distance(guide.a, guide.b) <= kWeldTolerance) continue;
+            builder->add_construction_line(pointInInches(guide.a), pointInInches(guide.b));
+        }
+        for (const PointMarker& point : document.points())
+            builder->add_construction_point(pointInInches(point.position));
+        for (const Dimension& dimension : document.dimensions()) {
+            if (glm::distance(dimension.a, dimension.b) <= kWeldTolerance) continue;
+            builder->add_dimension(pointInInches(dimension.a), pointInInches(dimension.b),
+                                   pointInInches(dimension.offset));
+        }
+        for (const TextLabel& label : document.texts()) {
+            if (label.text.empty()) continue;
+            const Vec3 start = label.leaderStart();
+            openskp::TextOptions textOptions;
+            textOptions.display_leader = label.hasLeader;
+            builder->add_text(label.text, pointInInches(start),
+                              pointInInches(label.position - start), textOptions);
         }
 
         // Root: the implicit base placement at identity unless the base
