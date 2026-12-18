@@ -410,6 +410,21 @@ public:
     bool copyComponentInstancesRotated(const std::vector<int>& instanceIds, const Vec3& pivot,
                                        const Vec3& axis, double radians);
 
+    /// Copy and linear array for drawn lines given as world segments: the copies
+    /// are added to `looseEdges()` at the offset (or rotated about pivot/axis)
+    /// and become the selected segments, one undo step.
+    bool copySegments(const std::vector<Segment>& segments, const Vec3& delta);
+    bool arraySegments(const std::vector<int>& segments, const Vec3& delta, int totalCount);
+    bool copySegmentsRotated(const std::vector<Segment>& segments, const Vec3& pivot,
+                             const Vec3& axis, double radians);
+    bool arraySegmentsRotated(const std::vector<int>& segments, const Vec3& pivot,
+                              const Vec3& axis, double step, int totalCount);
+
+    /// Copy and linear array for vertices given as world positions: the copies
+    /// become standalone point markers and the selection, one undo step.
+    bool copyPoints(const std::vector<Vec3>& positions, const Vec3& delta);
+    bool arrayPoints(const std::vector<int>& points, const Vec3& delta, int totalCount);
+
     /// One face held on the clipboard: its boundary loops as world positions,
     /// plus the colour and finish a pasted copy should keep. Positions rather
     /// than vertex indices, so a copy survives edits and undo between the copy

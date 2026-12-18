@@ -1816,9 +1816,8 @@ void altCopiesWhileMoving()
     check(document.undo(), "a copying move is one undo step");
     check(document.mesh().faceCount() == 1, "undo takes the copy away");
 
-    // Only faces and placements can be copied. Alt over an edge selection is an
-    // ordinary move, and the prompt says so rather than promising a copy that
-    // cannot happen.
+    // Edges can be copied too: Alt over an edge selection leaves the edge in
+    // place and duplicates it as a loose line, and the prompt says Copy.
     int edge = -1;
     for (int h = 0; h < document.mesh().halfEdgeCount(); ++h) {
         if (document.mesh().halfEdges()[static_cast<std::size_t>(h)].next >= 0) {
@@ -1831,15 +1830,13 @@ void altCopiesWhileMoving()
     edgeMove.activate();
     edgeMove.setSelection({}, {edge}, {}, {}, {});
     edgeMove.setCopyModifier(true);
-    check(!edgeMove.copying(), "an edge selection has nothing to copy");
+    check(edgeMove.copying(), "an edge selection can be copied");
     const std::string edgePrompt = edgeMove.prompt(wb::Unit::Millimeter).text;
-    check(edgePrompt.rfind("Move", 0) == 0, "the prompt stays a move, got " + edgePrompt);
-    check(edgePrompt.find("Copy") == std::string::npos,
-          "the prompt does not promise a copy, got " + edgePrompt);
+    check(edgePrompt.rfind("Copy", 0) == 0, "the prompt names the copy verb, got " + edgePrompt);
 }
 
 /// The Select status line names the way forward from a selection: M moves, and
-/// only a face selection mentions the Alt copy.
+/// a selection Move can copy mentions the Alt copy.
 void selectPromptNamesTheNextStep()
 {
     wb::Document document;
@@ -1860,8 +1857,8 @@ void selectPromptNamesTheNextStep()
     const std::string edgePrompt = select.prompt().text;
     check(edgePrompt.find("M to move") != std::string::npos,
           "an edge selection still names the move key, got " + edgePrompt);
-    check(edgePrompt.find("Alt to copy") == std::string::npos,
-          "an edge selection does not offer a copy, got " + edgePrompt);
+    check(edgePrompt.find("Alt to copy") != std::string::npos,
+          "an edge selection offers a copy, got " + edgePrompt);
 }
 
 /// Softening a whole figure when one edge of it is already soft: the rest take
@@ -10676,6 +10673,192 @@ void arraysRepeatFacesAndPlacements()
     checkValid(moving, "after a Move-tool array");
 }
 
+/// Copy and array for edges, drawn lines and vertices: an edge or loose line
+/// copies as a loose segment, a vertex copies as a point marker, and both
+/// repeat linearly or around a pivot.
+void copyingEdgesAndVerticesRepeatsThem()
+{
+    const double pi = 3.14159265358979323846;
+
+    wb::Document document;
+    document.addFace({{0, 0, 0}, {2, 0, 0}, {2, 2, 0}, {0, 2, 0}});
+    document.addPoint({5.0, 0.0, 0.0});
+    document.clearHistory();
+
+    const std::vector<wb::Segment> oneLine{
+        wb::Segment{wb::Vec3(0.0, 0.0, 0.0), wb::Vec3(1.0, 0.0, 0.0)}};
+    check(document.copySegments(oneLine, wb::Vec3(0.0, 3.0, 0.0)),
+          "a segment copy is placed");
+    check(document.looseEdges().size() == 1 && document.selection().segments.size() == 1,
+          "the segment copy is selected");
+    const int firstSegment = document.selection().segments.empty()
+                                 ? -1
+                                 : document.selection().segments.front();
+    check(!document.arraySegments({}, wb::Vec3(1.0, 0.0, 0.0), 3),
+          "arraying no segment is refused");
+    check(!document.arraySegments({firstSegment}, wb::Vec3(1.0, 0.0, 0.0), 1),
+          "a segment array needs at least two copies");
+    check(document.arraySegments({firstSegment}, wb::Vec3(1.0, 0.0, 0.0), 3),
+          "the segment copy is arrayed");
+    check(document.looseEdges().size() == 3 && document.selection().segments.size() == 3,
+          "three segments including the copy are selected");
+    check(document.undo() && document.looseEdges().size() == 1,
+          "the segment array is one undo step");
+    check(document.undo() && document.looseEdges().empty(),
+          "undoing the copy removes the first segment copy");
+
+    const std::vector<wb::Vec3> twoVertices{wb::Vec3(0.0, 0.0, 0.0),
+                                            wb::Vec3(2.0, 0.0, 0.0)};
+    check(document.copyPoints(twoVertices, wb::Vec3(0.0, 1.0, 0.0)),
+          "two vertex copies become point markers");
+    check(document.points().size() == 3 && document.selection().points.size() == 2,
+          "the copied points are selected");
+    check(document.arrayPoints(document.selection().points, wb::Vec3(0.0, 0.0, 1.0), 3),
+          "the copied points are arrayed");
+    check(document.points().size() == 7 && document.selection().points.size() == 6,
+          "the point array adds two rows");
+    check(document.undo() && document.points().size() == 3,
+          "the point array is one undo step");
+    check(document.undo() && document.points().size() == 1,
+          "undoing the point copy leaves the original marker");
+
+    check(document.copySegmentsRotated(oneLine, wb::Vec3(0.0), wb::Vec3(0.0, 0.0, 1.0),
+                                       pi / 2.0),
+          "a rotated segment copy is placed");
+    check(document.looseEdges().size() == 1 && near(document.looseEdges()[0].a.y, 0.0, 1e-6) &&
+              near(document.looseEdges()[0].b.x, 0.0, 1e-6) &&
+              near(document.looseEdges()[0].b.y, 1.0, 1e-6),
+          "the rotated segment copy sits a quarter turn around the pivot");
+    const int rotatedSegment = document.selection().segments.empty()
+                                   ? -1
+                                   : document.selection().segments.front();
+    check(document.arraySegmentsRotated({rotatedSegment}, wb::Vec3(0.0), wb::Vec3(0.0, 0.0, 1.0),
+                                        pi / 2.0, 3),
+          "the rotated segment copy is polar arrayed");
+    check(document.looseEdges().size() == 3, "the polar segment array adds two segments");
+    check(document.undo() && document.looseEdges().size() == 1,
+          "the polar segment array is one undo step");
+
+    // Move-tool flow: Alt-copy an edge, then *N repeats the line.
+    wb::Document edgeDoc;
+    edgeDoc.addFace({{0, 0, 0}, {2, 0, 0}, {2, 2, 0}, {0, 2, 0}});
+    int edgeIndex = -1;
+    for (int h = 0; h < edgeDoc.mesh().halfEdgeCount(); ++h) {
+        const wb::HalfEdge& he = edgeDoc.mesh().halfEdges()[h];
+        if (he.next < 0) continue;
+        const wb::Vec3 a = edgeDoc.mesh().vertices()[he.origin].position;
+        const wb::Vec3 b =
+            edgeDoc.mesh().vertices()[edgeDoc.mesh().halfEdges()[he.next].origin].position;
+        if (near(a.y, 0.0) && near(b.y, 0.0)) {
+            edgeIndex = h;
+            break;
+        }
+    }
+    check(edgeIndex >= 0, "a boundary edge exists for the copy test");
+    const Camera camera = testCamera();
+    wb::MoveTool move(edgeDoc);
+    move.activate();
+    move.setSelection({}, {edgeIndex}, {});
+    check(!move.click(queryAt(camera, edgeDoc, wb::Vec3(1.0, 0.0, 0.0))),
+          "the edge copy's first click sets its base");
+    move.setCopyModifier(true);
+    check(move.copying(), "Alt turns an edge move into a copy");
+    check(move.click(queryAt(camera, edgeDoc, wb::Vec3(1.0, 3.0, 0.0))),
+          "the second click places the edge copy");
+    check(edgeDoc.looseEdges().size() == 1, "the copied edge is a loose line");
+    check(move.canArray(), "an edge copy arms the array gesture");
+    check(move.previewArray(3) && !move.previewLines().empty(),
+          "typing *N previews the edge array");
+    move.clearArrayPreview();
+    check(move.applyArray(3), "the Move tool arrays the copied edge");
+    check(edgeDoc.looseEdges().size() == 3, "the edge array adds two more lines");
+    check(edgeDoc.undo() && edgeDoc.looseEdges().size() == 1,
+          "the edge array is one undo step");
+    check(edgeDoc.undo() && edgeDoc.looseEdges().empty(),
+          "undoing the copy removes the line");
+
+    // Rotate-tool flow: Alt-copy a loose line, then *N repeats it around the pivot.
+    wb::Document rotateDoc;
+    check(rotateDoc.addEdge({3.0, 0.0, 0.0}, {4.0, 0.0, 0.0}), "a loose line is drawn");
+    const int looseSegment = rotateDoc.looseEdges().empty() ? -1 : 0;
+    wb::RotateTool rotate(rotateDoc);
+    rotate.activate();
+    rotate.setSelection({}, {}, {}, {looseSegment});
+    check(!rotate.click(queryAt(camera, rotateDoc, wb::Vec3(0.0, 0.0, 0.0))),
+          "the rotate pivot click only sets the pivot");
+    rotate.setCopyModifier(true);
+    check(rotate.copying(), "Alt turns a line rotation into a copy");
+    check(rotate.applyAngle(pi / 2.0), "the copied line rotates a quarter turn");
+    check(rotateDoc.looseEdges().size() == 2,
+          "the source line stays and a rotated copy is added");
+    const wb::Segment& turnedCopy = rotateDoc.looseEdges()[1];
+    check(near(turnedCopy.a.x, 0.0, 1e-6) && near(turnedCopy.a.y, 3.0, 1e-6) &&
+              near(turnedCopy.b.x, 0.0, 1e-6) && near(turnedCopy.b.y, 4.0, 1e-6),
+          "the rotated line copy sits a quarter turn around the pivot");
+    check(rotate.canArray(), "a completed rotated line copy arms the array gesture");
+    check(rotate.previewArray(3) && !rotate.previewLines().empty(),
+          "typing *N previews the polar line array");
+    rotate.clearArrayPreview();
+    check(rotate.applyArray(3), "the Rotate tool arrays the copied line");
+    check(rotateDoc.looseEdges().size() == 4, "the polar line array adds two more lines");
+    check(rotateDoc.selection().segments.size() == 3,
+          "the polar line array copies become the selection");
+    check(rotateDoc.undo() && rotateDoc.looseEdges().size() == 2,
+          "the polar line array is one undo step");
+    check(rotateDoc.undo() && rotateDoc.looseEdges().size() == 1,
+          "undoing the rotated copy leaves the source line");
+
+    // A box selection holds a face and its boundary edges together. Alt-copying
+    // that selection copies the face; the edges come with it and must not also
+    // be left behind as loose lines over the copy.
+    wb::Document boxed;
+    boxed.addFace({{0, 0, 0}, {2, 0, 0}, {2, 2, 0}, {0, 2, 0}});
+    std::vector<int> boxEdges;
+    for (int h = 0; h < boxed.mesh().halfEdgeCount(); ++h) {
+        const wb::HalfEdge& he = boxed.mesh().halfEdges()[h];
+        if (he.twin >= 0 && he.twin < h) continue;
+        boxEdges.push_back(h);
+    }
+    check(boxEdges.size() == 4, "the face has four boundary edges");
+    wb::MoveTool boxCopy(boxed);
+    boxCopy.activate();
+    boxCopy.setSelection({0}, boxEdges, {}, {}, {});
+    check(!boxCopy.click(queryAt(camera, boxed, wb::Vec3(1.0, 1.0, 0.0))),
+          "the boxed copy's first click sets its base");
+    boxCopy.setCopyModifier(true);
+    check(boxCopy.click(queryAt(camera, boxed, wb::Vec3(5.0, 1.0, 0.0))),
+          "the boxed selection copies away from the source");
+    check(boxed.mesh().faceCount() == 2, "the copied face is added");
+    check(boxed.looseEdges().empty(),
+          "copying a face with its edges leaves no stray loose lines");
+    check(boxed.undo() && boxed.mesh().faceCount() == 1 && boxed.looseEdges().empty(),
+          "undoing the boxed copy removes the face in one step");
+
+    // The same boxed selection under Rotate: a rotated face copy brings its own
+    // edges and leaves no loose lines behind either.
+    wb::Document rotatedBox;
+    rotatedBox.addFace({{0, 0, 0}, {2, 0, 0}, {2, 2, 0}, {0, 2, 0}});
+    std::vector<int> rotatedBoxEdges;
+    for (int h = 0; h < rotatedBox.mesh().halfEdgeCount(); ++h) {
+        const wb::HalfEdge& he = rotatedBox.mesh().halfEdges()[h];
+        if (he.twin >= 0 && he.twin < h) continue;
+        rotatedBoxEdges.push_back(h);
+    }
+    wb::RotateTool boxRotate(rotatedBox);
+    boxRotate.activate();
+    boxRotate.setSelection({0}, rotatedBoxEdges, {}, {}, {});
+    check(!boxRotate.click(queryAt(camera, rotatedBox, wb::Vec3(-5.0, 0.0, 0.0))),
+          "the boxed rotate pivot click only sets the pivot");
+    boxRotate.setCopyModifier(true);
+    check(boxRotate.applyAngle(pi / 2.0), "the boxed selection copies at a quarter turn");
+    check(rotatedBox.mesh().faceCount() == 2, "the rotated face copy is added");
+    check(rotatedBox.looseEdges().empty(),
+          "rotating a face with its edges leaves no stray loose lines");
+    check(rotatedBox.undo() && rotatedBox.mesh().faceCount() == 1 &&
+              rotatedBox.looseEdges().empty(),
+          "undoing the rotated boxed copy removes the face in one step");
+}
+
 /// Polar arrays: Alt-rotating a copy around a pivot, then *N repeats it at
 /// even angular spacing for faces and linked placements.
 void rotatedArraysRepeatAroundPivot()
@@ -11038,6 +11221,7 @@ int main()
     placementsCanBeCopied();
     arraysRepeatFacesAndPlacements();
     rotatedArraysRepeatAroundPivot();
+    copyingEdgesAndVerticesRepeatsThem();
     scenesAreSavedRenamedAndRemovedWithUndo();
     makingAPlacementUniqueLeavesTheOriginalAlone();
     hidingPlacementsIsUndoableAndScenesCaptureIt();

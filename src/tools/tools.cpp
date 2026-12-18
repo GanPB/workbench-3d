@@ -2764,8 +2764,9 @@ Prompt SelectTool::prompt() const
                 "drag a box"};
 
     // The next step after picking is usually moving what is held, so the line
-    // names the way there; copying is only a face or placement gesture.
-    if (!current.faces.empty() || !current.instances.empty())
+    // names the way there; copying applies to everything Move can duplicate.
+    if (!current.faces.empty() || !current.instances.empty() || !current.edges.empty() ||
+        !current.vertices.empty() || !current.points.empty() || !current.segments.empty())
         return {"Select: %n entity selected - Shift-click to add or remove, M to move (Alt to "
                 "copy)",
                 nullptr, {}, {}, static_cast<int>(count)};
@@ -2812,6 +2813,8 @@ void MoveTool::clearArrayState()
     arrayPreviewCount_ = 0;
     arrayFaces_.clear();
     arrayInstances_.clear();
+    arraySegments_.clear();
+    arrayPoints_.clear();
     arrayDelta_ = Vec3(0.0);
 }
 
@@ -3227,6 +3230,8 @@ bool MoveTool::commit(const Vec3& delta)
     const bool wasCopy = copying();
     std::vector<int> copiedFaces;
     std::vector<int> copiedInstances;
+    std::vector<int> copiedSegments;
+    std::vector<int> copiedPoints;
     clearArrayState();
     if (wasCopy) {
         document_.cancelMove();
@@ -3241,8 +3246,52 @@ bool MoveTool::commit(const Vec3& delta)
                 changed = true;
             }
         }
-        if (!pointIndices_.empty())
-            changed = document_.movePoints(pointIndices_, delta) || changed;
+        std::vector<wb::Segment> lineSources;
+        const wb::Mesh& mesh = document_.mesh();
+        const auto onCopiedFace = [this, &mesh](int edgeIndex) {
+            if (faces_.empty()) return false;
+            const auto copied = [this](int face) {
+                return face >= 0 &&
+                       std::find(faces_.begin(), faces_.end(), face) != faces_.end();
+            };
+            const wb::HalfEdge& edge = mesh.halfEdges()[edgeIndex];
+            if (copied(edge.face)) return true;
+            return edge.twin >= 0 && copied(mesh.halfEdges()[edge.twin].face);
+        };
+        for (int edgeIndex : edges_) {
+            if (edgeIndex < 0 || edgeIndex >= mesh.halfEdgeCount()) continue;
+            // A box selection holds a face and its border edges together; the
+            // copied face brings its own edges, so do not also drop loose lines
+            // over them.
+            if (onCopiedFace(edgeIndex)) continue;
+            const wb::HalfEdge& edge = mesh.halfEdges()[edgeIndex];
+            if (edge.origin < 0 || edge.next < 0) continue;
+            const int destination = mesh.halfEdges()[edge.next].origin;
+            if (destination < 0) continue;
+            lineSources.push_back(wb::Segment{mesh.vertices()[edge.origin].position,
+                                              mesh.vertices()[destination].position});
+        }
+        for (int index : segmentIndices_) {
+            if (index < 0 || index >= static_cast<int>(document_.looseEdges().size())) continue;
+            lineSources.push_back(document_.looseEdges()[index]);
+        }
+        if (!lineSources.empty() && document_.copySegments(lineSources, delta)) {
+            copiedSegments = document_.selection().segments;
+            changed = true;
+        }
+        std::vector<wb::Vec3> pointSources;
+        for (int vertex : vertexIndices_) {
+            if (vertex < 0 || vertex >= mesh.vertexCount()) continue;
+            pointSources.push_back(mesh.vertices()[vertex].position);
+        }
+        for (int index : pointIndices_) {
+            if (index < 0 || index >= static_cast<int>(document_.points().size())) continue;
+            pointSources.push_back(document_.points()[index].position);
+        }
+        if (!pointSources.empty() && document_.copyPoints(pointSources, delta)) {
+            copiedPoints = document_.selection().points;
+            changed = true;
+        }
     } else if (document_.moveInProgress()) {
         // The geometry is already at the target; this closes the drag as the one
         // undo step that covers it.
@@ -3259,11 +3308,14 @@ bool MoveTool::commit(const Vec3& delta)
     preview_.clear();
     if (changed) {
         if (wasCopy) {
-            setSelection(copiedFaces, {}, {}, {}, {}, copiedInstances);
-            if ((!copiedFaces.empty() || !copiedInstances.empty()) &&
+            setSelection(copiedFaces, {}, {}, copiedPoints, copiedSegments, copiedInstances);
+            if ((!copiedFaces.empty() || !copiedInstances.empty() || !copiedSegments.empty() ||
+                 !copiedPoints.empty()) &&
                 glm::length(delta) > kWeldTolerance) {
                 arrayFaces_ = copiedFaces;
                 arrayInstances_ = copiedInstances;
+                arraySegments_ = copiedSegments;
+                arrayPoints_ = copiedPoints;
                 arrayDelta_ = delta;
                 arrayAvailable_ = true;
             }
@@ -3280,6 +3332,8 @@ bool MoveTool::applyArray(int totalCount)
     if (!arrayAvailable_ || totalCount < 2 || totalCount > kMaxArrayCount) return false;
     std::vector<int> selectedFaces;
     std::vector<int> selectedInstances;
+    std::vector<int> selectedSegments;
+    std::vector<int> selectedPoints;
     bool changed = false;
     if (!arrayFaces_.empty() && document_.arrayFaces(arrayFaces_, arrayDelta_, totalCount)) {
         selectedFaces = document_.selection().faces;
@@ -3290,9 +3344,19 @@ bool MoveTool::applyArray(int totalCount)
         selectedInstances = document_.selection().instances;
         changed = true;
     }
+    if (!arraySegments_.empty() &&
+        document_.arraySegments(arraySegments_, arrayDelta_, totalCount)) {
+        selectedSegments = document_.selection().segments;
+        changed = true;
+    }
+    if (!arrayPoints_.empty() &&
+        document_.arrayPoints(arrayPoints_, arrayDelta_, totalCount)) {
+        selectedPoints = document_.selection().points;
+        changed = true;
+    }
     if (!changed) return false;
     clearArrayState();
-    setSelection(selectedFaces, {}, {}, {}, {}, selectedInstances);
+    setSelection(selectedFaces, {}, {}, selectedPoints, selectedSegments, selectedInstances);
     return true;
 }
 
@@ -5061,6 +5125,7 @@ void RotateTool::clearArrayState()
     arrayPreviewCount_ = 0;
     arrayFaces_.clear();
     arrayInstances_.clear();
+    arraySegments_.clear();
     arrayPivot_ = Vec3(0.0);
     arrayAxis_ = Vec3(0.0, 0.0, 1.0);
     arrayStep_ = 0.0;
@@ -5305,6 +5370,7 @@ bool RotateTool::applyAngle(double radians)
     bool changed = false;
     std::vector<int> copiedFaces;
     std::vector<int> copiedInstances;
+    std::vector<int> copiedSegments;
     if (wasCopy) {
         if (!faces_.empty()) {
             changed = document_.copyFacesRotated(faces_, pivot, axis, radians);
@@ -5317,6 +5383,40 @@ bool RotateTool::applyAngle(double radians)
                 copiedInstances = document_.selection().instances;
                 changed = true;
             }
+        }
+        std::vector<wb::Segment> lineSources;
+        const wb::Mesh& mesh = document_.mesh();
+        const auto onCopiedFace = [this, &mesh](int edgeIndex) {
+            if (faces_.empty()) return false;
+            const auto copied = [this](int face) {
+                return face >= 0 &&
+                       std::find(faces_.begin(), faces_.end(), face) != faces_.end();
+            };
+            const wb::HalfEdge& edge = mesh.halfEdges()[edgeIndex];
+            if (copied(edge.face)) return true;
+            return edge.twin >= 0 && copied(mesh.halfEdges()[edge.twin].face);
+        };
+        for (int edgeIndex : edges_) {
+            if (edgeIndex < 0 || edgeIndex >= mesh.halfEdgeCount()) continue;
+            // A box selection holds a face and its border edges together; the
+            // rotated face brings its own edges, so do not also drop loose lines
+            // over them.
+            if (onCopiedFace(edgeIndex)) continue;
+            const wb::HalfEdge& edge = mesh.halfEdges()[edgeIndex];
+            if (edge.origin < 0 || edge.next < 0) continue;
+            const int destination = mesh.halfEdges()[edge.next].origin;
+            if (destination < 0) continue;
+            lineSources.push_back(wb::Segment{mesh.vertices()[edge.origin].position,
+                                              mesh.vertices()[destination].position});
+        }
+        for (int index : segmentIndices_) {
+            if (index < 0 || index >= static_cast<int>(document_.looseEdges().size())) continue;
+            lineSources.push_back(document_.looseEdges()[index]);
+        }
+        if (!lineSources.empty() &&
+            document_.copySegmentsRotated(lineSources, pivot, axis, radians)) {
+            copiedSegments = document_.selection().segments;
+            changed = true;
         }
     } else if (!instanceIds_.empty()) {
         changed = document_.transformComponentInstances(instanceIds_,
@@ -5331,10 +5431,11 @@ bool RotateTool::applyAngle(double radians)
     preview_.clear();
     if (changed) {
         if (wasCopy) {
-            setSelection(copiedFaces, {}, {}, {}, copiedInstances);
-            if (!copiedFaces.empty() || !copiedInstances.empty()) {
+            setSelection(copiedFaces, {}, {}, copiedSegments, copiedInstances);
+            if (!copiedFaces.empty() || !copiedInstances.empty() || !copiedSegments.empty()) {
                 arrayFaces_ = copiedFaces;
                 arrayInstances_ = copiedInstances;
+                arraySegments_ = copiedSegments;
                 arrayPivot_ = pivot;
                 arrayAxis_ = axis;
                 arrayStep_ = radians;
@@ -5352,6 +5453,7 @@ bool RotateTool::applyArray(int totalCount)
     if (!arrayAvailable_ || totalCount < 2 || totalCount > kMaxArrayCount) return false;
     std::vector<int> selectedFaces;
     std::vector<int> selectedInstances;
+    std::vector<int> selectedSegments;
     bool changed = false;
     if (!arrayFaces_.empty() &&
         document_.arrayFacesRotated(arrayFaces_, arrayPivot_, arrayAxis_, arrayStep_, totalCount)) {
@@ -5364,9 +5466,15 @@ bool RotateTool::applyArray(int totalCount)
         selectedInstances = document_.selection().instances;
         changed = true;
     }
+    if (!arraySegments_.empty() &&
+        document_.arraySegmentsRotated(arraySegments_, arrayPivot_, arrayAxis_, arrayStep_,
+                                       totalCount)) {
+        selectedSegments = document_.selection().segments;
+        changed = true;
+    }
     if (!changed) return false;
     clearArrayState();
-    setSelection(selectedFaces, {}, {}, {}, selectedInstances);
+    setSelection(selectedFaces, {}, {}, selectedSegments, selectedInstances);
     return true;
 }
 

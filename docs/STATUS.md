@@ -1,5 +1,30 @@
 # Workbench — Status
 
+## Session 364 — copy and array for edges, drawn lines and vertices
+
+- **Model (`src/model/document.{h,cpp}`).** New `copySegments`, `arraySegments`,
+  `copySegmentsRotated`, `arraySegmentsRotated`, `copyPoints`, `arrayPoints`: copied mesh
+  edges/drawn lines are added to `looseEdges()` as loose segments, copied vertices as
+  standalone `PointMarker`s, both selected and one undo step; linear and polar arrays repeat
+  the first copy at the same spacing/step.
+- **Tools (`src/tools/tools.{h,cpp}`).** `MoveTool::copying()` now accepts edge, vertex, point
+  and drawn-line selections as well as faces and placements; Alt-copy converts them via the
+  new model commands and arms the `*N` array. `RotateTool::copying()` accepts edges and drawn
+  lines, with rotated copy and polar `*N` array. `SelectTool::prompt` offers `(Alt to copy)`
+  for any selection Move can copy. Existing arrays preview ghosts come from `boundary_`,
+  which already includes edges and drawn lines.
+- **Tests (`tests/tools_test.cpp`).** New `copyingEdgesAndVerticesRepeatsThem` covers direct
+  segment/point copy and arrays (linear and polar, undo), Move-tool Alt-copy of an edge then
+  `*N`, Rotate-tool Alt-copy of a drawn line then polar `*N`, and box-selected face + border
+  edges copied under Move and Rotate leaving no stray loose lines (edges on copied faces are
+  skipped when building loose-line copies). The older
+  `altCopiesWhileMoving` and `selectPromptNamesTheNextStep` assertions that edges
+  could not be copied were updated for the new behaviour.
+- **Docs.** `PROJECT_GUIDE.md` §7.12, `USER_GUIDE.md` copy/array section.
+
+**Verified.** Debug build clean; full `ctest --output-on-failure` passes **12/12** on
+`DISPLAY=:1`; `git diff --check` clean.
+
 ## Session 363 — Hidden placements and scene visibility
 
 - **Model**: `Document::hideComponentInstances`, `unhideAll`, `setHiddenInstances`,

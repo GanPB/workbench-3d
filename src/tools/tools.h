@@ -526,10 +526,14 @@ public:
     /// swaps the grip on the model: a move drags the real geometry, a copy
     /// leaves it behind and shows a ghost where the duplicate will land.
     void setCopyModifier(bool on);
-    /// True while the gesture would leave a copy behind. Faces and linked
-    /// placements can be copied, so Alt on an edge or vertex selection is an
-    /// ordinary move rather than a gesture that would silently do nothing.
-    bool copying() const { return copyModifier_ && (!faces_.empty() || !instanceIds_.empty()); }
+    /// True while the gesture would leave a copy behind. Faces, edges, drawn
+    /// lines, vertices, points and linked placements can all be copied.
+    bool copying() const
+    {
+        return copyModifier_ && (!faces_.empty() || !instanceIds_.empty() || !edges_.empty() ||
+                                 !vertexIndices_.empty() || !segmentIndices_.empty() ||
+                                 !pointIndices_.empty());
+    }
     /// True right after a copy was committed, while typing `*N` can repeat that
     /// copy as an evenly spaced linear array.
     bool canArray() const { return arrayAvailable_; }
@@ -605,6 +609,8 @@ private:
     int arrayPreviewCount_ = 0;
     std::vector<int> arrayFaces_;
     std::vector<int> arrayInstances_;
+    std::vector<int> arraySegments_;
+    std::vector<int> arrayPoints_;
     Vec3 arrayDelta_{0.0};
     int hoveredFace_ = -1;
     int hoveredEdge_ = -1;
@@ -880,7 +886,11 @@ public:
     /// Alt leaves the source where it is and places a rotated copy. The tool
     /// has no Qt, so the viewport hands the modifier state over.
     void setCopyModifier(bool on) { copyModifier_ = on; }
-    bool copying() const { return copyModifier_ && (!faces_.empty() || !instanceIds_.empty()); }
+    bool copying() const
+    {
+        return copyModifier_ && (!faces_.empty() || !instanceIds_.empty() || !edges_.empty() ||
+                                 !segmentIndices_.empty());
+    }
     /// True right after a rotated copy was committed, while typing `*N` can
     /// repeat it into a polar array around the same pivot and axis.
     bool canArray() const { return arrayAvailable_; }
@@ -928,6 +938,7 @@ private:
     int arrayPreviewCount_ = 0;
     std::vector<int> arrayFaces_;
     std::vector<int> arrayInstances_;
+    std::vector<int> arraySegments_;
     Vec3 arrayPivot_{0.0};
     Vec3 arrayAxis_{0.0, 0.0, 1.0};
     double arrayStep_ = 0.0;

@@ -3547,6 +3547,170 @@ bool Document::copyComponentInstancesRotated(const std::vector<int>& instanceIds
     return true;
 }
 
+bool Document::copySegments(const std::vector<Segment>& segments, const Vec3& delta)
+{
+    if (segments.empty() || glm::length(delta) <= kWeldTolerance) return false;
+
+    ScopedEdit edit(*this, EditLooseEdges | EditSelection);
+    std::vector<int> newSegments;
+    for (const Segment& segment : segments) {
+        Segment copy = segment;
+        copy.a += delta;
+        copy.b += delta;
+        looseEdges_.push_back(copy);
+        newSegments.push_back(static_cast<int>(looseEdges_.size()) - 1);
+    }
+    if (newSegments.empty()) {
+        edit.abort();
+        return false;
+    }
+    selection_.clear();
+    selection_.segments = std::move(newSegments);
+    edit.commit();
+    touch();
+    return true;
+}
+
+bool Document::arraySegments(const std::vector<int>& segments, const Vec3& delta, int totalCount)
+{
+    if (segments.empty() || totalCount < 2 || glm::length(delta) <= kWeldTolerance) return false;
+
+    std::vector<int> unique;
+    for (int index : segments) {
+        if (index < 0 || index >= static_cast<int>(looseEdges_.size())) continue;
+        if (std::find(unique.begin(), unique.end(), index) == unique.end()) unique.push_back(index);
+    }
+    if (unique.empty()) return false;
+
+    ScopedEdit edit(*this, EditLooseEdges | EditSelection);
+    std::vector<int> selected = unique;
+    for (int copy = 1; copy < totalCount; ++copy) {
+        const Vec3 shift = delta * static_cast<double>(copy);
+        for (int index : unique) {
+            Segment segment = looseEdges_[static_cast<std::size_t>(index)];
+            segment.a += shift;
+            segment.b += shift;
+            looseEdges_.push_back(segment);
+            selected.push_back(static_cast<int>(looseEdges_.size()) - 1);
+        }
+    }
+    selection_.clear();
+    selection_.segments = std::move(selected);
+    edit.commit();
+    touch();
+    return true;
+}
+
+bool Document::copySegmentsRotated(const std::vector<Segment>& segments, const Vec3& pivot,
+                                   const Vec3& axis, double radians)
+{
+    if (segments.empty() || !std::isfinite(radians) || std::abs(radians) <= kGeometryEpsilon ||
+        glm::length(axis) <= kGeometryEpsilon)
+        return false;
+    const Vec3 normal = glm::normalize(axis);
+
+    ScopedEdit edit(*this, EditLooseEdges | EditSelection);
+    std::vector<int> newSegments;
+    for (const Segment& segment : segments) {
+        Segment copy = segment;
+        copy.a = rotatePointAround(segment.a, pivot, normal, radians);
+        copy.b = rotatePointAround(segment.b, pivot, normal, radians);
+        looseEdges_.push_back(copy);
+        newSegments.push_back(static_cast<int>(looseEdges_.size()) - 1);
+    }
+    selection_.clear();
+    selection_.segments = std::move(newSegments);
+    edit.commit();
+    touch();
+    return true;
+}
+
+bool Document::arraySegmentsRotated(const std::vector<int>& segments, const Vec3& pivot,
+                                    const Vec3& axis, double step, int totalCount)
+{
+    if (segments.empty() || totalCount < 2 || !std::isfinite(step) ||
+        std::abs(step) <= kGeometryEpsilon || glm::length(axis) <= kGeometryEpsilon)
+        return false;
+    const Vec3 normal = glm::normalize(axis);
+
+    std::vector<int> unique;
+    for (int index : segments) {
+        if (index < 0 || index >= static_cast<int>(looseEdges_.size())) continue;
+        if (std::find(unique.begin(), unique.end(), index) == unique.end()) unique.push_back(index);
+    }
+    if (unique.empty()) return false;
+
+    ScopedEdit edit(*this, EditLooseEdges | EditSelection);
+    std::vector<int> selected = unique;
+    for (int copy = 1; copy < totalCount; ++copy) {
+        const double angle = step * static_cast<double>(copy);
+        for (int index : unique) {
+            const Segment& source = looseEdges_[static_cast<std::size_t>(index)];
+            Segment segment = source;
+            segment.a = rotatePointAround(source.a, pivot, normal, angle);
+            segment.b = rotatePointAround(source.b, pivot, normal, angle);
+            looseEdges_.push_back(segment);
+            selected.push_back(static_cast<int>(looseEdges_.size()) - 1);
+        }
+    }
+    selection_.clear();
+    selection_.segments = std::move(selected);
+    edit.commit();
+    touch();
+    return true;
+}
+
+bool Document::copyPoints(const std::vector<Vec3>& positions, const Vec3& delta)
+{
+    if (positions.empty() || glm::length(delta) <= kWeldTolerance) return false;
+
+    ScopedEdit edit(*this, EditPoints | EditSelection);
+    std::vector<int> newPoints;
+    for (const Vec3& position : positions) {
+        const Vec3 moved = position + delta;
+        if (!std::isfinite(moved.x) || !std::isfinite(moved.y) || !std::isfinite(moved.z))
+            continue;
+        points_.push_back(PointMarker{moved});
+        newPoints.push_back(static_cast<int>(points_.size()) - 1);
+    }
+    if (newPoints.empty()) {
+        edit.abort();
+        return false;
+    }
+    selection_.clear();
+    selection_.points = std::move(newPoints);
+    edit.commit();
+    touch();
+    return true;
+}
+
+bool Document::arrayPoints(const std::vector<int>& points, const Vec3& delta, int totalCount)
+{
+    if (points.empty() || totalCount < 2 || glm::length(delta) <= kWeldTolerance) return false;
+
+    std::vector<int> unique;
+    for (int index : points) {
+        if (index < 0 || index >= static_cast<int>(points_.size())) continue;
+        if (std::find(unique.begin(), unique.end(), index) == unique.end()) unique.push_back(index);
+    }
+    if (unique.empty()) return false;
+
+    ScopedEdit edit(*this, EditPoints | EditSelection);
+    std::vector<int> selected = unique;
+    for (int copy = 1; copy < totalCount; ++copy) {
+        const Vec3 shift = delta * static_cast<double>(copy);
+        for (int index : unique) {
+            points_.push_back(PointMarker{points_[static_cast<std::size_t>(index)].position + shift});
+            selected.push_back(static_cast<int>(points_.size()) - 1);
+        }
+    }
+    selection_.clear();
+    selection_.points = std::move(selected);
+    edit.commit();
+    touch();
+    return true;
+}
+
 int Document::copySelectionToClipboard()
 {
     std::vector<ClipboardFace> taken;

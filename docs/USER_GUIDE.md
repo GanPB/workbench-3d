@@ -529,7 +529,8 @@ is open.
 
 A move can also leave a copy behind: hold **Alt** while placing the object and the source stays where
 it was while the duplicate follows the pointer, snapped against existing geometry by the same
-inference. This works for faces and for selected linked placements. Alt works mid-drag too: pressing
+inference. This works for faces, selected linked placements, edges (copied as loose lines), drawn
+lines, vertices (copied as point markers) and point markers. Alt works mid-drag too: pressing
 it puts the source back where it started and hands the gesture over to the ghost, so the choice can
 wait until you see where the object would land. The status line changes its verb from Move to Copy as
 soon as Alt goes down, so the click that follows does what the line says. This is the gesture to
@@ -539,7 +540,8 @@ putting an object somewhere else without touching the source.
 Right after placing an Alt-drag copy, type `*N` in the measurements box and press Enter to turn it
 into a linear array: `*5` repeats the copy at twice, three times and four times the copy distance,
 for five copies in total including the first. The first copy sets both the direction and the
-spacing, and the array works for faces and linked placements alike. While you type `*N`, the
+spacing, and the array works for faces, linked placements, edges, drawn lines, vertices and point
+markers alike. While you type `*N`, the
 viewport draws ghost outlines of the copies that will be added; editing or clearing the box clears
 the preview. Undo steps back over the array in one step, leaving the first copy where it was; an
 array takes between 2 and 1000 copies.
@@ -547,7 +549,8 @@ array takes between 2 and 1000 copies.
 Rotate works the same way for a **polar array**. Hold **Alt** while rotating to leave a rotated
 copy (the status line says Rotate copy), then type `*N` and press Enter: `*6` places six copies in
 total around the pivot, evenly spaced by the rotation you set. The pivot and axis chosen for the
-first rotation set the center of the ring.
+first rotation set the center of the ring. Rotate copies faces, linked placements, edges and drawn
+lines; copied edges and lines become loose lines.
 
 Ctrl+C and Ctrl+V act on geometry while the canvas has the keyboard. Inside the measurements box
 they do what they do everywhere else: copy and paste the text being typed.
