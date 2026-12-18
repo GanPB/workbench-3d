@@ -438,7 +438,9 @@ read as hand-drawn; geometry, picking and the saved file are unaffected. **Sun a
 renders a depth map from a fixed directional sun (`MeshRenderer::draw`) in reference-relative
 space and samples it in the solid fragment shader, darkening shaded faces; it is a display mode,
 not stored in the document. Both are remembered in QSettings (`display/sketchyEdges`,
-`display/sunShadows`) and default to off.
+`display/sunShadows`) and default to off. `render_smoke` asserts both at pixel level: the
+midpoint kink moves the edge ink off the straight projected line, and a wall's shadow darkens the
+lee-side ground probe while the lit side stays unchanged, restoring exactly when toggled off.
 
 ### 7.15 Make Unique clones a placement's definition
 

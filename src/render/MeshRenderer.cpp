@@ -939,6 +939,14 @@ void MeshRenderer::draw(QOpenGLFunctions_3_3_Core* gl, const glm::mat4& viewProj
             distance + radius * 2.0);
         lightViewProj = lightProjection * lightView;
 
+        // Save the caller's target before creating the shadow target: a
+        // viewport renders into its own framebuffer, and restoring 0 here
+        // would send the rest of the frame to the wrong place.
+        GLint previousFbo = 0;
+        GLint previousViewport[4] = {0, 0, 1, 1};
+        gl->glGetIntegerv(GL_FRAMEBUFFER_BINDING, &previousFbo);
+        gl->glGetIntegerv(GL_VIEWPORT, previousViewport);
+
         if (shadowFbo_ == 0) {
             gl->glGenTextures(1, &shadowTexture_);
             gl->glBindTexture(GL_TEXTURE_2D, shadowTexture_);
@@ -956,14 +964,10 @@ void MeshRenderer::draw(QOpenGLFunctions_3_3_Core* gl, const glm::mat4& viewProj
                                        shadowTexture_, 0);
             gl->glDrawBuffer(GL_NONE);
             gl->glReadBuffer(GL_NONE);
-            gl->glBindFramebuffer(GL_FRAMEBUFFER, 0);
+            gl->glBindFramebuffer(GL_FRAMEBUFFER, static_cast<GLuint>(previousFbo));
             gl->glBindTexture(GL_TEXTURE_2D, 0);
         }
 
-        GLint previousFbo = 0;
-        GLint previousViewport[4] = {0, 0, 1, 1};
-        gl->glGetIntegerv(GL_FRAMEBUFFER_BINDING, &previousFbo);
-        gl->glGetIntegerv(GL_VIEWPORT, previousViewport);
         gl->glBindFramebuffer(GL_FRAMEBUFFER, shadowFbo_);
         gl->glViewport(0, 0, 2048, 2048);
         gl->glEnable(GL_DEPTH_TEST);

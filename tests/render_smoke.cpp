@@ -144,6 +144,57 @@ int darkestLuminanceNear(const QImage& image, int px, int py, int radius = 1)
     return darkest;
 }
 
+/// Largest perpendicular offset, in pixels, between the darkest ink along a
+/// projected segment and the straight line itself, sampled between the
+/// segment parameters `from` and `to`. A ruler-straight edge stays within a
+/// pixel of the line; a hand-kinked one departs from it.
+int maxEdgeDeviation(const QImage& image, const glm::mat4& viewProjection,
+                     const glm::dvec3& a, const glm::dvec3& b, double from, double to,
+                     int searchRadius = 24)
+{
+    // Endpoints may sit outside the viewport while the sampled middle does
+    // not, so project without the on-screen rejection.
+    const auto project = [&viewProjection](const glm::dvec3& world, double& ox, double& oy) {
+        const glm::vec4 clip = viewProjection * glm::vec4(world, 1.0);
+        if (clip.w <= 0.0) return false;
+        const glm::vec3 ndc = glm::vec3(clip) / clip.w;
+        ox = (ndc.x * 0.5 + 0.5) * static_cast<double>(kWidth);
+        oy = (1.0 - (ndc.y * 0.5 + 0.5)) * static_cast<double>(kHeight);
+        return true;
+    };
+    double ax = 0.0;
+    double ay = 0.0;
+    double bx = 0.0;
+    double by = 0.0;
+    if (!project(a, ax, ay) || !project(b, bx, by)) return -1;
+    const double dx = bx - ax;
+    const double dy = by - ay;
+    const double length = std::sqrt(dx * dx + dy * dy);
+    if (length < 4.0) return -1;
+    const double nx = -dy / length;
+    const double ny = dx / length;
+    int worst = 0;
+    for (int i = 0; i <= 24; ++i) {
+        const double t = from + (to - from) * static_cast<double>(i) / 24.0;
+        const int px = static_cast<int>(std::lround(ax + dx * t));
+        const int py = static_cast<int>(std::lround(ay + dy * t));
+        int best = 256;
+        int offsetAtBest = 0;
+        for (int offset = -searchRadius; offset <= searchRadius; ++offset) {
+            const int qx = px + static_cast<int>(std::lround(nx * offset));
+            const int qy = py + static_cast<int>(std::lround(ny * offset));
+            if (qx < 0 || qy < 0 || qx >= image.width() || qy >= image.height()) continue;
+            const int lum = luminance(image.pixel(qx, qy));
+            if (lum < best) {
+                best = lum;
+                offsetAtBest = offset;
+            }
+        }
+        if (best < 170) worst = std::max(worst, std::abs(offsetAtBest));
+    }
+    return worst;
+}
+
 /// `reference` must match the one the mesh buffers were packed around: the
 /// frame is drawn with `Camera::viewProjectionRelative(reference)`.
 void renderFrame(QOpenGLFunctions_3_3_Core& gl, Grid& grid, const Camera& camera,
@@ -2033,6 +2084,141 @@ int main(int argc, char** argv)
                     lo, hi);
         if (warm < 20000 || hi - lo < 25) {
             std::printf("render_smoke: elongated oak plank has no grain\n");
+            ok = false;
+        }
+    }
+
+    // --- Display styles: sketchy edges and sun shadows ----------------------
+    // Sketchy edges redraw a straight edge as two hand-wobbled segments; sun
+    // shadows darken ground a wall stands in front of. Both are display-only,
+    // so the geometry frame is compared pixel for pixel with the style on and
+    // off.
+    {
+        // A long rectangle whose near edge crosses a close orthographic view.
+        // The kink is deterministic and its midpoint lands at the view centre.
+        wb::Document sketchDoc;
+        sketchDoc.addFace(
+            {{-4.0, -2.0, 0.0}, {4.0, -2.0, 0.0}, {4.0, 2.0, 0.0}, {-4.0, 2.0, 0.0}});
+
+        Camera sketchCamera;
+        sketchCamera.setViewport(kWidth, kHeight);
+        CameraView sketchView;
+        sketchView.target = {0.0, -2.0, 0.0};
+        sketchView.distance = 10.0;
+        sketchView.yaw = -0.7853981633974483;
+        sketchView.pitch = 0.5235987755982988;
+        sketchView.orthoHeight = 0.65;
+        sketchView.orthographic = true;
+        if (!sketchCamera.setView(sketchView)) {
+            std::printf("render_smoke: the sketchy-edge view was refused\n");
+            ok = false;
+        }
+        const glm::mat4 sketchViewProjection = sketchCamera.viewProjection();
+        const glm::dvec3 edgeA(-4.0, -2.0, 0.0);
+        const glm::dvec3 edgeB(4.0, -2.0, 0.0);
+
+        meshRenderer.setOverlay(&gl, {});
+        meshRenderer.setSketchyEdges(false);
+        meshRenderer.setMesh(&gl, wb::triangulate(sketchDoc.mesh()));
+        renderFrame(gl, grid, sketchCamera, &meshRenderer, glm::dvec3(0.0), false);
+        const QImage plainEdges = fbo.toImage().convertToFormat(QImage::Format_RGB32);
+        plainEdges.save(QStringLiteral("render_edges_plain.png"));
+
+        meshRenderer.setSketchyEdges(true);
+        meshRenderer.setMesh(&gl, wb::triangulate(sketchDoc.mesh()));
+        renderFrame(gl, grid, sketchCamera, &meshRenderer, glm::dvec3(0.0), false);
+        const QImage sketchyEdges = fbo.toImage().convertToFormat(QImage::Format_RGB32);
+        sketchyEdges.save(QStringLiteral("render_sketchy_edges.png"));
+        meshRenderer.setSketchyEdges(false);
+
+        const int plainDeviation =
+            maxEdgeDeviation(plainEdges, sketchViewProjection, edgeA, edgeB, 0.44, 0.56);
+        const int sketchyDeviation =
+            maxEdgeDeviation(sketchyEdges, sketchViewProjection, edgeA, edgeB, 0.44, 0.56);
+        std::printf("render_smoke: edge deviation plain %d px, sketchy %d px\n", plainDeviation,
+                    sketchyDeviation);
+        if (plainDeviation < 0 || plainDeviation > 2) {
+            std::printf("render_smoke: the plain edge is not ruler straight\n");
+            ok = false;
+        }
+        if (sketchyDeviation < plainDeviation + 6) {
+            std::printf("render_smoke: sketchy edges did not kink the edge\n");
+            ok = false;
+        }
+    }
+
+    {
+        // A wall standing on the ground: the sun sits on the +x side, so the
+        // wall casts its shadow across the ground on the -x side. Both probes
+        // lie on the ground and clear of the wall in the near top-down view.
+        wb::Document shadowDoc;
+        shadowDoc.addFace(
+            {{-3.0, -3.0, 0.0}, {3.0, -3.0, 0.0}, {3.0, 3.0, 0.0}, {-3.0, 3.0, 0.0}});
+        shadowDoc.addFace(
+            {{0.0, -1.0, 0.0}, {0.0, 1.0, 0.0}, {0.0, 1.0, 2.0}, {0.0, -1.0, 2.0}});
+        const wb::RenderMesh shadowMesh = wb::triangulate(shadowDoc.mesh());
+
+        Camera shadowCamera;
+        shadowCamera.setViewport(kWidth, kHeight);
+        CameraView shadowView;
+        shadowView.target = {0.0, 0.0, 0.0};
+        shadowView.distance = 10.0;
+        shadowView.yaw = 0.0;
+        shadowView.pitch = 1.45;
+        shadowView.orthoHeight = 7.0;
+        shadowView.orthographic = true;
+        if (!shadowCamera.setView(shadowView)) {
+            std::printf("render_smoke: the shadow view was refused\n");
+            ok = false;
+        }
+        const glm::mat4 shadowViewProjection = shadowCamera.viewProjection();
+        int shadedX = 0;
+        int shadedY = 0;
+        int litX = 0;
+        int litY = 0;
+        const bool probesOnScreen =
+            projectToPixel(shadowViewProjection, {-0.45, 0.5, 0.0}, shadedX, shadedY) &&
+            projectToPixel(shadowViewProjection, {1.5, 0.5, 0.0}, litX, litY);
+
+        meshRenderer.setOverlay(&gl, {});
+        meshRenderer.setSketchyEdges(false);
+        meshRenderer.setSunShadows(false);
+        meshRenderer.setMesh(&gl, shadowMesh);
+        renderFrame(gl, grid, shadowCamera, &meshRenderer, glm::dvec3(0.0), false);
+        const QImage noShadows = fbo.toImage().convertToFormat(QImage::Format_RGB32);
+        noShadows.save(QStringLiteral("render_shadows_off.png"));
+
+        meshRenderer.setSunShadows(true);
+        renderFrame(gl, grid, shadowCamera, &meshRenderer, glm::dvec3(0.0), false);
+        const QImage withShadows = fbo.toImage().convertToFormat(QImage::Format_RGB32);
+        withShadows.save(QStringLiteral("render_sun_shadows.png"));
+        meshRenderer.setSunShadows(false);
+
+        if (!probesOnScreen) {
+            std::printf("render_smoke: the shadow probes project off-screen\n");
+            ok = false;
+        } else {
+            const int offShaded = luminance(noShadows.pixel(shadedX, shadedY));
+            const int onShaded = luminance(withShadows.pixel(shadedX, shadedY));
+            const int offLit = luminance(noShadows.pixel(litX, litY));
+            const int onLit = luminance(withShadows.pixel(litX, litY));
+            std::printf("render_smoke: shadow probe %d -> %d, lit probe %d -> %d\n", offShaded,
+                        onShaded, offLit, onLit);
+            if (onShaded >= offShaded * 4 / 5) {
+                std::printf("render_smoke: the wall cast no shadow on the ground\n");
+                ok = false;
+            }
+            if (std::abs(onLit - offLit) > 3) {
+                std::printf("render_smoke: sun shadows changed the lit ground\n");
+                ok = false;
+            }
+        }
+
+        // Turning the style off again has to bring back the plain frame.
+        renderFrame(gl, grid, shadowCamera, &meshRenderer, glm::dvec3(0.0), false);
+        const QImage restoredShadows = fbo.toImage().convertToFormat(QImage::Format_RGB32);
+        if (restoredShadows != noShadows) {
+            std::printf("render_smoke: disabling sun shadows did not restore the frame\n");
             ok = false;
         }
     }

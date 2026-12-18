@@ -1,5 +1,22 @@
 # Workbench — Status
 
+## Session 365 — pixel assertions for sketchy edges and sun shadows
+
+- **Render smoke (`tests/render_smoke.cpp`).** New `maxEdgeDeviation` helper measures the
+  perpendicular offset of the darkest ink from a projected straight edge. A close orthographic
+  view of one face edge is rendered plain and sketchy: plain deviation is 1 px, sketchy 14 px,
+  which fails if the kink is not applied. A ground plane and standing wall are rendered off and
+  with sun shadows: the shadowed ground probe drops from luminance 200 to 116 while the lit probe
+  stays 200, and turning the style off restores the exact plain frame.
+- **Bug fix (`src/render/MeshRenderer.cpp`).** On the first frame with sun shadows on, the shadow
+  FBO creation bound framebuffer 0 instead of restoring the caller's target; the rest of the frame
+  then rendered offscreen into the default framebuffer. The caller's FBO and viewport are now
+  saved before creating the shadow target and restored to that FBO.
+- **Docs.** `PROJECT_GUIDE.md` §7.14 records the coverage.
+
+**Verified.** Debug build clean; full `ctest --output-on-failure` passes **12/12** on `DISPLAY=:1`;
+`git diff --check` clean.
+
 ## Session 364 — copy and array for edges, drawn lines and vertices
 
 - **Model (`src/model/document.{h,cpp}`).** New `copySegments`, `arraySegments`,
