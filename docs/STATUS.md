@@ -1,5 +1,23 @@
 # Workbench — Status
 
+## Session 366 — SketchUp loops that revisit a vertex import as faces
+
+- **Importer (`src/io/import_skp.{h,cpp}`).** New `wb::splitRevisitedLoop` decomposes a loop walk
+  that revisits a vertex into simple cycles; a two-vertex out-and-back spur is dropped. When a
+  hole-free face is refused by the kernel, the importer measures the cycles' area vectors in the
+  loop's plane and adds the cycles wound with the dominant cycle, so a reversed near-zero-area fin
+  from the tangle does not become a face. This came from
+  `coedge_orientation_regression.skp`, which stores two coplanar faces sharing an edge as one
+  loop; the kernel refused the whole loop and two faces were lost.
+- **Tests (`tests/io_test.cpp`).** `revisitedLoopsSplitIntoSimpleCycles` checks the fixture's
+  `A B C D E B C` walk (quad plus triangle), that a simple loop comes back unchanged, and that an
+  out-and-back spur is dropped.
+- **Docs.** `PROJECT_GUIDE.md` §7.10 records the split and the sweep result.
+
+**Verified.** Debug build clean; full `ctest --output-on-failure` passes **12/12** on `DISPLAY=:1`;
+local fixture sweep probe (not committed) imports all 131 OpenSKP fixtures, all validate, and every
+expanded face count matches.
+
 ## Session 365 — pixel assertions for sketchy edges and sun shadows
 
 - **Render smoke (`tests/render_smoke.cpp`).** New `maxEdgeDeviation` helper measures the

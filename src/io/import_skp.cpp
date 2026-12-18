@@ -15,6 +15,33 @@
 #include "model/document.h"
 
 namespace wb {
+
+std::vector<std::vector<int>> splitRevisitedLoop(const std::vector<int>& walk)
+{
+    std::vector<std::vector<int>> cycles;
+    std::vector<int> path;
+    std::map<int, std::size_t> where;  // vertex -> position in `path`
+    for (int vertex : walk) {
+        const auto it = where.find(vertex);
+        if (it == where.end()) {
+            where.emplace(vertex, path.size());
+            path.push_back(vertex);
+            continue;
+        }
+        // A revisit closes the sub-walk that started at this vertex; keep it
+        // when it is a real polygon (three or more corners) and continue from
+        // the repeated vertex.
+        const std::size_t start = it->second;
+        if (path.size() - start >= 3) {
+            cycles.emplace_back(path.begin() + static_cast<std::ptrdiff_t>(start), path.end());
+        }
+        for (std::size_t i = start + 1; i < path.size(); ++i) where.erase(path[i]);
+        path.resize(start + 1);
+    }
+    if (path.size() >= 3) cycles.push_back(std::move(path));
+    return cycles;
+}
+
 namespace {
 
 constexpr double kInchesToMetres = 0.0254;
@@ -267,16 +294,55 @@ struct Importer {
             if (badHole) continue;
 
             const int facesBefore = mesh.faceCount();
-            int added = mesh.addFace(outer, holes);
-            if (added < 0) added = mesh.addFaceImpl(outer, holes, true);
-            if (added < 0) {
-                // A mirrored or differently wound face can be refused on the
-                // first ordering; the opposite outer winding is the same patch.
-                std::vector<int> reversed(outer.rbegin(), outer.rend());
-                added = mesh.addFace(reversed, holes);
-                if (added < 0) added = mesh.addFaceImpl(reversed, holes, true);
+            auto addLoop = [&](const std::vector<int>& loop,
+                               const std::vector<std::vector<int>>& loopHoles) {
+                int added = mesh.addFace(loop, loopHoles);
+                if (added < 0) added = mesh.addFaceImpl(loop, loopHoles, true);
+                if (added < 0) {
+                    // A mirrored or differently wound face can be refused on the
+                    // first ordering; the opposite outer winding is the same patch.
+                    std::vector<int> reversed(loop.rbegin(), loop.rend());
+                    added = mesh.addFace(reversed, loopHoles);
+                    if (added < 0) added = mesh.addFaceImpl(reversed, loopHoles, true);
+                }
+                return added >= 0;
+            };
+            bool added = addLoop(outer, holes);
+            if (!added && holes.empty()) {
+                // A loop that revisits a vertex is not one polygon. If it
+                // decomposes into several simple cycles, the face is the
+                // region wound the same way as the largest cycle: a cycle
+                // wound the other way is a reversed sliver from the tangled
+                // loop, not part of the face.
+                const std::vector<std::vector<int>> cycles = splitRevisitedLoop(outer);
+                if (cycles.size() > 1) {
+                    const auto& vertices = mesh.vertices();
+                    auto areaVector = [&](const std::vector<int>& cycle) {
+                        Vec3 sum(0.0);
+                        for (std::size_t i = 0; i < cycle.size(); ++i) {
+                            const Vec3& a = vertices[cycle[i]].position;
+                            const Vec3& b = vertices[cycle[(i + 1) % cycle.size()]].position;
+                            sum += glm::cross(a, b);
+                        }
+                        return sum;
+                    };
+                    std::vector<Vec3> areas;
+                    areas.reserve(cycles.size());
+                    std::size_t dominant = 0;
+                    for (std::size_t i = 0; i < cycles.size(); ++i) {
+                        areas.push_back(areaVector(cycles[i]));
+                        if (glm::length(areas.back()) > glm::length(areas[dominant]))
+                            dominant = i;
+                    }
+                    bool anyAdded = false;
+                    for (std::size_t i = 0; i < cycles.size(); ++i) {
+                        if (glm::dot(areas[i], areas[dominant]) <= 0.0) continue;
+                        if (addLoop(cycles[i], {})) anyAdded = true;
+                    }
+                    added = anyAdded;
+                }
             }
-            if (added < 0) continue;
+            if (!added) continue;
 
             bool hasColor = false;
             Vec3 color = materialColor(model, face.material_id, &hasColor);

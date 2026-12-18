@@ -330,7 +330,10 @@ definitions become one Workbench component with linked placements: the first occ
 geometry is baked as the definition's base, a nested first occurrence becomes the structural base
 placement at identity, other nested placements keep transforms relative to their parent
 definition, empty assembly definitions survive when they have children, and repeated root
-occurrences store their transform relative to the chosen base. Deliberately dropped for now:
+occurrences store their transform relative to the chosen base. A loop that revisits a vertex (two
+coplanar faces sharing an edge, stored by SketchUp as one loop) is split into its simple cycles;
+cycles wound against the dominant one are reversed slivers from the tangle and are dropped.
+Deliberately dropped for now:
 textures, tags/layers, scenes/styles, section planes, guides, texts, dimensions, loose edges that
 bound no face, and hidden flags.
 
@@ -357,8 +360,9 @@ update is its own reviewable change (update both licence files, rerun `io_test` 
 success, `Mesh::validate`, and that the expanded rendered face count (mesh face count plus every
 occurrence visited by `forEachRenderedComponentOccurrence`) matches OpenSKP's flattened geometry.
 The sweep covers classic v3–2020 and modern VFF 2021+ files, nested components and real sample
-models; 130/131 match exactly and all validate. The one mismatch is two faces skipped out of
-127,444 in `coedge_orientation_regression.skp`; the fixture `vff_doubling_chain.skp` expands to
+models; all 131 match exactly and all validate. `coedge_orientation_regression.skp` used to lose
+two faces out of 127,444: one loop stored two coplanar faces sharing an edge, the kernel refused
+the tangled loop, and the importer now splits it. The fixture `vff_doubling_chain.skp` expands to
 4,194,304 faces and is refused cleanly by the one-million-face ceiling rather than hanging. The
 latest sweep (session 356) ran after nested definitions and face-less assemblies landed, so
 nested models now import one mesh face set per definition plus placements and the expanded count

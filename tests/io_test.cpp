@@ -1576,6 +1576,25 @@ void scenesRoundTrip()
     }
 }
 
+void revisitedLoopsSplitIntoSimpleCycles()
+{
+    // A face in OpenSKP's coedge_orientation_regression fixture stores two
+    // faces sharing edge B-C as one loop A B C D E B C: triangle A-B-C plus
+    // quad B-C-D-E. The importer splits it into those two cycles.
+    const std::vector<std::vector<int>> cycles = wb::splitRevisitedLoop({0, 1, 2, 3, 4, 1, 2});
+    check(cycles.size() == 2, "a loop that revisits B and C splits into two cycles");
+    if (cycles.size() == 2) {
+        check(cycles[0] == std::vector<int>({1, 2, 3, 4}),
+              "the first cycle is the B-C-D-E quad");
+        check(cycles[1] == std::vector<int>({0, 1, 2}),
+              "the second cycle is the A-B-C triangle");
+    }
+    check(wb::splitRevisitedLoop({0, 1, 2, 3}) == std::vector<std::vector<int>>({{0, 1, 2, 3}}),
+          "a simple loop comes back unchanged");
+    check(wb::splitRevisitedLoop({0, 1, 2, 1, 3}) == std::vector<std::vector<int>>({{0, 1, 3}}),
+          "an out-and-back spur is dropped leaving the simple polygon");
+}
+
 int main()
 {
     roundTrip();
@@ -1595,6 +1614,7 @@ int main()
     softenedEdgeRoundTrips();
     overhangRoundTrips();
     sketchUpImport();
+    revisitedLoopsSplitIntoSimpleCycles();
     sketchUpNestedImport();
     sketchUpExportRoundTrips();
     sketchUpNestedExportRoundTrips();
