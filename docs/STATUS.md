@@ -1,5 +1,34 @@
 # Workbench — Status
 
+## Session 369 — Make Unique for nested components and sample round-trip smoke check
+
+- **Nested Make Unique (`src/model/document.cpp`, `src/model/document.h`).**
+  `makeComponentInstanceUnique` now clones definitions that have nested children and face-less
+  assemblies instead of refusing them. Cloned child placements compose the placement transform with
+  their local transform so they stay at the same world position under the unique definition;
+  nested child definitions remain shared with the original. A nested placement now clones into its
+  parent's base frame and becomes the parent's structural base occurrence instead of being placed
+  in world space. A top-level unique definition needs no explicit placement because its cloned base
+  body sits in the shared mesh at the placed position; a face-less assembly selects its cloned child
+  placements. Still one undo step and still refused during a component edit or for a base occurrence.
+- **Tests (`tests/tools_test.cpp`).** New `nestedAssembliesCanBeMadeUnique` covers a top-level
+  placement with a nested child base occurrence (including undo/redo), a nested non-base placement
+  cloning in the parent frame, and a face-less assembly clone preserving its rendered triangle
+  count and transform.
+- **Real sample round-trip smoke check.** `projects/Pallet_250917.skp` and
+  `projects/Perforated+Screen_251006.skp` were imported, exported to `.skp` and re-imported. Both
+  kept identical face/vertex counts, component and nested placement counts, softened-edge counts,
+  render triangle/line counts and valid meshes: Pallet 540 faces, 296 vertices, 2 components,
+  1 nested base placement, 426 softened edges; Perforated Screen 4,532 faces, 4,716 vertices,
+  651 components, 650 nested base placements, 2,574 softened edges. The probe lived under `build/`
+  and is not committed.
+- **Docs.** `PROJECT_GUIDE.md` §7.15, `USER_GUIDE.md` Make Unique paragraph, `ROADMAP.md` item 12
+  and this status updated.
+
+**Verified.** Debug build clean; `tools_test` passes; full
+`ctest --output-on-failure` on `DISPLAY=:1` passes **12/12**; `git diff --check` clean. The earlier
+session 368 work is committed as `bade794`.
+
 ## Session 368 — SketchUp scenes, texture average colour and softened-edge export
 
 - **Scene cameras (`src/io/import_skp.cpp`, `tests/io_test.cpp`).** Every SketchUp page with a

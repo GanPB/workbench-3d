@@ -600,10 +600,13 @@ public:
                                      const InstanceTransform& worldTransform);
     bool removeComponentInstance(int instanceId);
     /// Makes one placement independent: clones its definition's own faces at the
-    /// placement's world transform into a new component definition ("<name>
-    /// copy"), removes the placement and selects the new definition's faces, as
-    /// one undo step. Refused during a component edit, for a base occurrence, or
-    /// for a definition that has nested children.
+    /// placement's transform into a new component definition ("<name> copy"),
+    /// rewires its nested child placements into that definition's frame, removes
+    /// the original placement and selects the new geometry, as one undo step.
+    /// Nested child definitions stay shared with the original. A nested placement
+    /// clones into its parent's frame rather than world space; a face-less
+    /// assembly still gets its own definition and cloned children. Refused during
+    /// a component edit and for a base occurrence.
     bool makeComponentInstanceUnique(int instanceId);
     /// Explodes one placement: materialises the transformed definition faces
     /// as independent ungrouped geometry in the mesh (keeping holes, colour or

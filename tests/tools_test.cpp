@@ -11038,6 +11038,160 @@ void makingAPlacementUniqueLeavesTheOriginalAlone()
           "redo makes the placement unique again");
 }
 
+/// The same Make Unique operation handles nested definitions and nested
+/// placements: a selected assembly keeps its nested children at the same world
+/// position, a nested placement clones into its parent's frame rather than the
+/// world, and a face-less assembly keeps a placement so its transform survives.
+void nestedAssembliesCanBeMadeUnique()
+{
+    // A top-level placement of a definition that has a nested child.
+    {
+        wb::Document document;
+        document.addFace({wb::Vec3(0.0, 0.0, 0.0), wb::Vec3(1.0, 0.0, 0.0),
+                          wb::Vec3(1.0, 1.0, 0.0), wb::Vec3(0.0, 1.0, 0.0)});
+        document.addFace({wb::Vec3(4.0, 0.0, 0.0), wb::Vec3(5.0, 0.0, 0.0),
+                          wb::Vec3(5.0, 1.0, 0.0), wb::Vec3(4.0, 1.0, 0.0)});
+        const int leaf = document.createComponent({0}, "Leaf");
+        const int body = document.createComponent({1}, "Body");
+        check(leaf > 0 && body > 0, "the leaf and body definitions exist");
+        check(document.addNestedComponentInstance(body, leaf,
+                                                  wb::InstanceTransform::identity(), true) > 0,
+              "the leaf is nested in the body");
+        const int top = document.addComponentInstance(
+            body, wb::InstanceTransform::translated(wb::Vec3(10.0, 0.0, 0.0)));
+        check(top > 0, "the body has a top-level placement");
+        const int trianglesBefore = wb::renderDocument(document).triangleCount();
+        document.clearHistory();
+
+        check(document.makeComponentInstanceUnique(top),
+              "a placement with a nested child can be made unique");
+        check(document.componentInstance(top) == nullptr,
+              "the original top-level placement is replaced");
+        int unique = -1;
+        for (const wb::Component& component : document.components())
+            if (component.name == "Body copy") unique = component.id;
+        check(unique > 0 && document.componentFaces(unique).size() == 1,
+              "the new body definition owns a cloned face");
+        bool clonedAtWorld = false;
+        for (int face : document.componentFaces(unique)) {
+            for (int vertex : document.mesh().faceLoop(face)) {
+                const wb::Vec3 point = document.mesh().vertices()[vertex].position;
+                if (near(point.x, 14.0) || near(point.x, 15.0)) clonedAtWorld = true;
+            }
+        }
+        check(clonedAtWorld, "the unique body face sits at the placed position");
+        bool childKeptPlacement = false;
+        for (const wb::ComponentInstance& instance : document.componentInstances()) {
+            if (instance.parentId == unique && instance.componentId == leaf &&
+                !instance.baseOccurrence && near(instance.transform.matrix[3], 10.0))
+                childKeptPlacement = true;
+        }
+        check(childKeptPlacement,
+              "the nested child was cloned under the unique body at the same offset");
+        check(wb::renderDocument(document).triangleCount() == trianglesBefore,
+              "making the assembly unique preserves the rendered triangle count");
+
+        check(document.undo() && document.componentInstance(top) != nullptr,
+              "undo restores the original assembly placement");
+        check(document.componentName(unique).empty(),
+              "undo removes the unique body definition");
+        check(document.redo() && document.componentInstance(top) == nullptr,
+              "redo makes the assembly unique again");
+    }
+
+    // A nested placement clones into the parent's coordinate frame.
+    {
+        wb::Document document;
+        document.addFace({wb::Vec3(0.0, 0.0, 0.0), wb::Vec3(1.0, 0.0, 0.0),
+                          wb::Vec3(1.0, 1.0, 0.0), wb::Vec3(0.0, 1.0, 0.0)});
+        document.addFace({wb::Vec3(6.0, 0.0, 0.0), wb::Vec3(7.0, 0.0, 0.0),
+                          wb::Vec3(7.0, 1.0, 0.0), wb::Vec3(6.0, 1.0, 0.0)});
+        const int child = document.createComponent({0}, "Child");
+        const int parent = document.createComponent({1}, "Parent");
+        const int nested = document.addNestedComponentInstance(
+            parent, child, wb::InstanceTransform::translated(wb::Vec3(2.0, 0.0, 0.0)));
+        const int top = document.addComponentInstance(
+            parent, wb::InstanceTransform::translated(wb::Vec3(10.0, 0.0, 0.0)));
+        check(child > 0 && parent > 0 && nested > 0 && top > 0,
+              "the parent has a nested child and a top-level placement");
+        const int trianglesBefore = wb::renderDocument(document).triangleCount();
+        document.clearHistory();
+
+        check(document.makeComponentInstanceUnique(nested),
+              "a nested placement can be made unique");
+        check(document.componentInstance(nested) == nullptr,
+              "the original nested placement is replaced");
+        int unique = -1;
+        for (const wb::Component& component : document.components())
+            if (component.name == "Child copy") unique = component.id;
+        check(unique > 0, "the nested child gets its own definition");
+        bool clonedInParentFrame = true;
+        for (int face : document.componentFaces(unique)) {
+            for (int vertex : document.mesh().faceLoop(face)) {
+                const wb::Vec3 point = document.mesh().vertices()[vertex].position;
+                if (point.x > 4.0) clonedInParentFrame = false;
+            }
+        }
+        check(clonedInParentFrame,
+              "the unique child's base geometry stays in the parent's frame, not world space");
+        bool structuralPlacementFound = false;
+        for (const wb::ComponentInstance& instance : document.componentInstances()) {
+            if (instance.parentId == parent && instance.componentId == unique &&
+                instance.baseOccurrence &&
+                instance.transform == wb::InstanceTransform::identity())
+                structuralPlacementFound = true;
+        }
+        check(structuralPlacementFound,
+              "the unique child becomes the parent's structural base occurrence");
+        check(wb::renderDocument(document).triangleCount() == trianglesBefore,
+              "making a nested placement unique preserves the rendered triangle count");
+        check(document.undo() && document.componentInstance(nested) != nullptr,
+              "undo restores the nested placement");
+    }
+
+    // A face-less assembly needs a real placement to keep its transform.
+    {
+        wb::Document document;
+        document.addFace({wb::Vec3(0.0, 0.0, 0.0), wb::Vec3(1.0, 0.0, 0.0),
+                          wb::Vec3(1.0, 1.0, 0.0), wb::Vec3(0.0, 1.0, 0.0)});
+        const int leaf = document.createComponent({0}, "Panel");
+        const int assembly = document.createEmptyComponent("Rack");
+        check(document.addNestedComponentInstance(
+                  assembly, leaf,
+                  wb::InstanceTransform::translated(wb::Vec3(2.0, 0.0, 0.0))) > 0,
+              "the rack has a nested panel");
+        const int top = document.addComponentInstance(
+            assembly, wb::InstanceTransform::translated(wb::Vec3(10.0, 0.0, 0.0)));
+        check(top > 0, "the face-less rack has a top-level placement");
+        const int trianglesBefore = wb::renderDocument(document).triangleCount();
+        document.clearHistory();
+
+        check(document.makeComponentInstanceUnique(top),
+              "a face-less assembly placement can be made unique");
+        check(document.componentInstance(top) == nullptr,
+              "the old rack placement is gone");
+        check(document.selection().instances.size() == 1 &&
+                  document.componentInstance(document.selection().instances.front()) != nullptr,
+              "a cloned child placement is selected");
+        int unique = -1;
+        for (const wb::Component& component : document.components())
+            if (component.name == "Rack copy") unique = component.id;
+        check(unique > 0 && document.componentFaces(unique).empty(),
+              "the unique rack is a face-less definition");
+        bool childPlaced = false;
+        for (const wb::ComponentInstance& instance : document.componentInstances()) {
+            if (instance.parentId == unique && instance.componentId == leaf &&
+                near(instance.transform.matrix[3], 12.0))
+                childPlaced = true;
+        }
+        check(childPlaced, "the unique rack's child keeps its world position in the new base frame");
+        check(wb::renderDocument(document).triangleCount() == trianglesBefore,
+              "making the face-less assembly unique preserves its rendered geometry");
+        check(document.undo() && document.componentInstance(top) != nullptr,
+              "undo restores the original rack placement");
+    }
+}
+
 /// Hiding placements is one undo step, scenes capture the hidden set, and
 /// restoring a hidden set from a scene is an undoable document change.
 void hidingPlacementsIsUndoableAndScenesCaptureIt()
@@ -11224,6 +11378,7 @@ int main()
     copyingEdgesAndVerticesRepeatsThem();
     scenesAreSavedRenamedAndRemovedWithUndo();
     makingAPlacementUniqueLeavesTheOriginalAlone();
+    nestedAssembliesCanBeMadeUnique();
     hidingPlacementsIsUndoableAndScenesCaptureIt();
     nestedComponentTreeRendersAndPicks();
     nestedPlacementsCopyExplodeAndPrune();

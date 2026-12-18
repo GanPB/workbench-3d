@@ -468,13 +468,18 @@ lee-side ground probe while the lit side stays unchanged, restoring exactly when
 
 ### 7.15 Make Unique clones a placement's definition
 
-`Document::makeComponentInstanceUnique(instanceId)` clones a simple (no nested children)
-definition's own faces at the placement's world transform into a new component (name
-suffixed “ copy”), keeps colour/finish and transformed grain, drops the placement and
-selects the new faces, all inside one `ScopedEdit`. Refused during a component edit, for a
-base occurrence and for a definition with nested children; the original definition and its
-other placements stay untouched. The viewport context menu offers it on a linked
-placement.
+`Document::makeComponentInstanceUnique(instanceId)` clones the definition's own faces at the
+placement's transform into a new component (name suffixed “ copy”), keeps colour/finish and
+transformed grain, rewires the definition's nested child placements into the new base frame
+(placing the placement transform in front of each child's local transform), drops the original
+placement and selects the new faces, all inside one `ScopedEdit`. Nested child definitions stay
+shared with the original. A nested placement clones into its parent's base coordinate frame and
+becomes that parent's structural base occurrence, never into world space; a top-level unique
+definition needs no explicit placement because its cloned base body sits in the shared mesh at
+the placed position. A face-less assembly still gets its own definition and cloned child
+placements, selecting those cloned placements since it has no own faces. Refused during a
+component edit and for a base occurrence; the original definition and its other placements stay
+untouched. The viewport context menu offers it on a linked placement.
 
 ### 7.13 Scenes save the camera, not the document
 

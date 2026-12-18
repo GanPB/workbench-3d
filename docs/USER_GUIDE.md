@@ -610,7 +610,10 @@ preserve these nested component definitions.
 
 Right-clicking a linked placement offers **Make Unique**: the copy gets its own component
 definition cloned at its position (`<name> copy`), so later edits to it leave the original
-definition and its other copies alone. It is one undo step.
+definition and its other copies alone. Nested definitions work too: a copied assembly keeps
+its nested children at the same place, and a nested placement's copy stays inside its parent.
+Nested child definitions remain shared with the original (make a child unique too to isolate
+it). It is one undo step.
 
 The right-click menu offers Make Group and Make Component… when faces are selected. Making a
 component asks for its name. Right-clicking a face that already belongs to a component offers

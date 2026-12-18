@@ -944,14 +944,30 @@ bool Document::makeComponentInstanceUnique(int instanceId)
                                          });
     if (instanceIt == componentInstances_.end() || instanceIt->baseOccurrence) return false;
     const ComponentInstance instance = *instanceIt;
+    const bool nested = instance.parentId >= 0;
+    const auto componentExists = [this](int id) {
+        return std::any_of(components_.begin(), components_.end(),
+                           [id](const Component& component) { return component.id == id; });
+    };
+    if (nested && !componentExists(instance.parentId)) return false;
     const auto sourceIt = std::find_if(components_.begin(), components_.end(),
                                        [&instance](const Component& component) {
                                            return component.id == instance.componentId;
                                        });
-    if (sourceIt == components_.end() || sourceIt->faceIds.empty()) return false;
-    if (componentHasChildren(sourceIt->id)) return false;
+    if (sourceIt == components_.end()) return false;
     const Component source = *sourceIt;
+    std::vector<ComponentInstance> children;
+    for (const ComponentInstance& candidate : componentInstances_) {
+        if (candidate.parentId == source.id) children.push_back(candidate);
+    }
+    if (source.faceIds.empty() && children.empty()) return false;
 
+    // The placement transform maps the source definition's base coordinates
+    // into its target frame: world for a top-level placement, the parent
+    // definition's base frame for a nested placement. Cloning the faces at
+    // that transform puts the unique definition's base geometry in exactly
+    // that same frame, so its nested children need the placement composed in
+    // front of their own local transforms.
     ScopedEdit edit(*this, EditMesh | EditComponents | EditFaceGrain | EditSelection);
     Mesh copied = mesh_;
     std::map<int, int> vertexMap;
@@ -991,13 +1007,15 @@ bool Document::makeComponentInstanceUnique(int instanceId)
             copiedGrain.emplace_back(duplicateFace, grain);
         newFaces.push_back(duplicateFace);
     }
-    if (newFaces.empty()) return false;
+    if (!source.faceIds.empty() && newFaces.empty()) return false;
 
-    mesh_.clear();
-    mesh_ = std::move(copied);
-    for (const auto& [face, grain] : copiedGrain) {
-        const int id = mesh_.faceId(face);
-        if (id >= 0) faceGrains_[id] = grain;
+    if (!newFaces.empty()) {
+        mesh_.clear();
+        mesh_ = std::move(copied);
+        for (const auto& [face, grain] : copiedGrain) {
+            const int id = mesh_.faceId(face);
+            if (id >= 0) faceGrains_[id] = grain;
+        }
     }
     std::vector<int> newFaceIds;
     for (int face : newFaces) {
@@ -1009,11 +1027,49 @@ bool Document::makeComponentInstanceUnique(int instanceId)
     created.id = nextComponentId_++;
     created.name = uniqueCollectionName(source.name + " copy", -1, -1);
     created.faceIds = std::move(newFaceIds);
+    const int createdId = created.id;
     components_.push_back(std::move(created));
-    componentInstances_.erase(instanceIt);
+    componentInstances_.erase(
+        std::remove_if(componentInstances_.begin(), componentInstances_.end(),
+                       [instanceId](const ComponentInstance& candidate) {
+                           return candidate.id == instanceId;
+                       }),
+        componentInstances_.end());
+
+    const auto addInstance = [&](int componentId, int parentId, const InstanceTransform& transform,
+                                 bool baseOccurrence, const std::string& name) {
+        ComponentInstance made;
+        made.id = nextInstanceId_++;
+        made.componentId = componentId;
+        made.parentId = parentId;
+        made.baseOccurrence = baseOccurrence;
+        made.transform = transform;
+        made.name = name;
+        componentInstances_.push_back(std::move(made));
+        return componentInstances_.back().id;
+    };
+
+    // The unique definition's base body sits in the target frame, so its
+    // nested children carry the placement composed in front of their local
+    // transforms. A nested unique definition is the parent's structural base
+    // occurrence; a top-level one needs no explicit placement because every
+    // definition's base body is part of the shared mesh already.
+    if (nested) {
+        addInstance(createdId, instance.parentId, InstanceTransform::identity(), true,
+                    instance.name);
+    }
+    std::vector<int> newPlacementIds;
+    for (const ComponentInstance& child : children) {
+        const InstanceTransform childTransform =
+            InstanceTransform::compose(instance.transform, child.transform);
+        newPlacementIds.push_back(addInstance(child.componentId, createdId, childTransform,
+                                              false, child.name));
+    }
+
     pruneEmptyComponents();
     selection_.clear();
     selection_.faces = newFaces;
+    if (newFaces.empty()) selection_.instances = newPlacementIds;
     edit.commit();
     touch();
     return true;

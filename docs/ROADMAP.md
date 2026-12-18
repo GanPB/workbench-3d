@@ -80,8 +80,11 @@ placements are first-class in the viewport tools and covered by the bounded perf
 nested definitions and face-less assemblies landed in session 355 with `.wb` v18 and nested
 SketchUp import/export. The fixture sweep against OpenSKP's 131 files was re-run against the
 nested importer (session 356): 130 exact expanded face-count matches, 0 load failures, 0 invalid
-meshes (only the known 2-face loss in `coedge_orientation_regression.skp`). What remains is real
-SketchUp smoke tests.
+meshes (only the known 2-face loss in `coedge_orientation_regression.skp`). **Session 369:** Make
+Unique now handles definitions with nested children and face-less assemblies, nested placements
+clone into their parent's frame, and both tracked real sample models round-trip through `.skp`
+export/import with identical face, definition, placement, softened-edge and render counts. What
+remains is real SketchUp smoke tests in the application.
 
 **Decision (December 2026): adopted.** Workbench 3D will support reusable component instancing.
 The first bounded step is **linked copies of groups**: one shared face set with multiple
@@ -114,13 +117,16 @@ browsers in the first pass. Full milestones after that, in order:
    and other copies alone.
 3. `.skp` importer keeps OpenSKP definitions and instances instead of flattening them — **landed
 (session 355)**: top-level and nested definitions become Workbench component definitions and
-linked/nested placements (groups still flatten into one face set), with base geometry baked at
-the first occurrence and other occurrences keeping relative transforms; `.skp` export writes the
-same nested definition graph children-first and includes empty assembly definitions with children.
+linked/nested placements, with base geometry baked at the first occurrence and other occurrences
+keeping relative transforms; **session 368** added nested SketchUp group trees and repeated groups
+through the same definition/placement path; `.skp` export writes the same nested definition graph
+children-first and includes empty assembly definitions with children.
 4. Nested definitions — **landed (session 355)** as above; there is no separate flat-only
-   contract any more.
+   contract any more. **Session 369:** Make Unique clones nested definitions and face-less
+   assemblies, including nested placements in their parent's coordinate frame.
 5. **Remaining:** real SketchUp smoke tests — open exports from SketchUp 2017–2026 and import real
-   sample models on target platforms.
+   sample models on target platforms. The tracked sample round-trip (Pallet and Perforated Screen)
+   is clean locally; covering application exports and target platforms is still open.
 
 **What to expect.** This was a multi-session kernel/document change, not a casual feature: it
 touches mesh ownership, transforms, picking, selection remapping, undo deltas, groups UI and the
