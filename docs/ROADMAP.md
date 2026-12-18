@@ -16,6 +16,11 @@ before it ships.
 |---|---|---|---|
 | 10 | Sign the Windows builds (deferred) | distribution | S–M |
 | 12 | Component instancing (adopted; next milestone) | planned feature | L |
+| 13 | Export scenes and hidden visibility to SketchUp | `.skp` symmetry | S–M |
+| 14 | Nested annotations inside components and groups | `.skp` symmetry | M |
+| 15 | Loose lines and vertices in selection | selection consistency | S–M |
+| 16 | Hide rest of model while editing a component | editing UX | S–M |
+| 17 | Autosave and crash recovery | durability | M |
 
 ---
 
@@ -126,7 +131,9 @@ children-first and includes empty assembly definitions with children.
    assemblies, including nested placements in their parent's coordinate frame.
 5. **Remaining:** real SketchUp smoke tests — open exports from SketchUp 2017–2026 and import real
    sample models on target platforms. The tracked sample round-trip (Pallet and Perforated Screen)
-   is clean locally; covering application exports and target platforms is still open.
+   is clean locally; covering application exports and target platforms is still open. The session 370
+coplanar-triangle merge lowers the raw imported face counts (Pallet 540 → 186, Perforated Screen
+4,532 → 2,246) while the exported/re-imported counts stay identical.
 
 **What to expect.** This was a multi-session kernel/document change, not a casual feature: it
 touches mesh ownership, transforms, picking, selection remapping, undo deltas, groups UI and the
@@ -139,6 +146,106 @@ duplication and clipboard copy/paste, undo/redo of definition edits and placemen
 placement deletion, nested rendering/picking/bounds/explode/copy/prune/base protection, and `.wb`
 round-trip; `io_test` covers v16/v17/v18 round-trips, malformed nested data and nested SketchUp
 import/export round-trips; `perf_test` guards edit/pick costs with many instances.
+
+---
+
+## 13. Export scenes and hidden visibility to SketchUp
+
+**Why.** SketchUp saved pages import as Workbench scenes and hidden placements import as hidden
+placements, but `.skp` export currently drops both. Exporting a model and opening it in SketchUp
+loses its saved views and visibility state, so the round trip is one-way for scene setup.
+
+**What.** Write each `Scene` as a SketchUp page with its camera (target, distance, yaw, pitch,
+perspective/parallel and visible height); Workbench's fixed Z-up means SketchUp's up vector is
+written as world Z. Carry the document's hidden placements and each scene's hidden instance set
+through the export (extending the vendored OpenSKP builder if it does not expose page or hidden
+controls yet). Scene renames and removals remain ordinary Workbench edits.
+
+**Where.** `src/io/export_skp.cpp`, `src/io/import_skp.cpp`, `tests/io_test.cpp`, and the vendored
+OpenSKP builder sources if needed.
+
+**Verify.** A round-trip fixture with perspective and parallel scenes, a hidden placement and a
+scene-specific hidden set: export to `.skp`, inspect the parsed file for the pages/hidden flags,
+then re-import and compare scene names, camera values, projection, ortho height and hidden set.
+
+---
+
+## 14. Nested annotations inside components and groups
+
+**Why.** Root-level guides, points, dimensions and labeled text map to SketchUp entities, but
+annotations owned by a component or group definition are still dropped on import and export.
+**What.** First decide how Workbench represents annotation ownership (a definition-owned
+annotation list or a link from root annotations to the owning definition). Then write definition
+annotations inside that definition's builder in definition-local coordinates and import them back
+with the definition transform, preserving leader text, dimension anchors/offset vectors and guide
+endpoints. Root-level annotations stay on the root builder.
+
+**Where.** `src/model/document.{h,cpp}` (if ownership is added), `src/io/import_skp.cpp`,
+`src/io/export_skp.cpp`, `tests/io_test.cpp`.
+
+**Verify.** A fixture with a group and a nested component each holding a label, dimension and
+bounded guide: round-trip export/import and check transformed anchors, text, dimension vectors
+and guide endpoints, plus existing root annotation coverage.
+
+---
+
+## 15. Loose lines and vertices in selection
+
+**Why.** Loose lines are inferable and can be moved, copied, rotated and erased, but they are not
+part of edge/vertex selection, and box selection catches faces and edges but not vertices. That
+makes the selection rules inconsistent between tools.
+
+**What.** Let a click or box select loose line segments as segment selections and vertices as
+vertex selections, with the same whole-group resolution, hover cue and additive toggling faces
+and edges use. Keep copy/paste and Move/Rotate/Scale on the existing paths.
+
+**Where.** `src/tools/tools.cpp` (`SelectTool::hover`, `click`, `boxSelect`), `src/render/Viewport.cpp`
+if new hover cues are needed, `tests/tools_test.cpp`.
+
+**Verify.** Tools tests that click and box-select loose lines and vertices, toggle them
+additively, move/copy/delete them, and check that grouped geometry still selects as a whole.
+
+---
+
+## 16. Hide rest of model while editing a component
+
+**Why.** Edit Component keeps the rest of the model visible for snapping, but on dense imported
+assemblies it gets in the way. A display toggle like SketchUp's "Hide Rest of Model" makes editing
+one definition much easier without changing the document.
+
+**What.** Add a persisted Settings toggle that, while a component edit is open, hides or dims
+faces and edges not belonging to the active definition (outer geometry and other placements),
+while keeping snapping/inference available if dimmed. It changes only rendering/picking cues, not
+model visibility or undo history. Leave the edit immediately and the model returns to normal.
+
+**Where.** `src/render/Viewport.{h,cpp}`, `src/model/document_render.{h,cpp}` if the render mesh
+needs a filter, `src/ui/MainWindow.cpp`/`SpanishText.cpp`, `tests/ui_test.cpp`, render smoke as
+needed.
+
+**Verify.** UI test toggles the action during a component edit and checks the render/render
+filter hides non-active geometry, that leaving edit restores it, and that inference still works
+when dimmed; persisted setting round-trips.
+
+---
+
+## 17. Autosave and crash recovery
+
+**Why.** Workbench owns the user's model in `.wb`; an unexpected close currently loses every
+change since the last manual Save. The roadmap's ordering rule puts file durability before new
+content.
+
+**What.** While a document has unsaved changes, write a recovery snapshot on an interval (to a
+per-document recovery path, distinct from the user's file) and clean it up after a successful
+Save or normal close. On the next launch, detect a stale recovery snapshot and offer to restore
+it as an unsaved document bearing the original path/name. The snapshot is the existing `.wb`
+serialization; undo history need not survive.
+
+**Where.** `src/io/document_io.{h,cpp}`, `src/ui/MainWindow.{h,cpp}`, `tests/io_test.cpp` and a
+small recovery-selection helper testable without a window.
+
+**Verify.** IO tests round-trip a snapshot, refuse/keep malformed recovery files safely, and check
+stale-vs-clean cleanup logic; a UI test simulates a dirty document, writes a snapshot and offers
+restore without touching the original project file.
 
 ---
 

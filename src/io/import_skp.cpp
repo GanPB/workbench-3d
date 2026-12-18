@@ -361,12 +361,60 @@ struct Importer {
             vertexIndices.emplace(id, mesh.addVertex(position));
         }
 
+        // SketchUp stores soft edges (not drawn) and smooth edges (averaged
+        // shading) independently. Workbench has one softened-edge flag that
+        // does both, so either flag marks the imported edge smooth. Collect the
+        // pairs now so they can be applied after faces are added or merged.
+        std::set<std::pair<int, int>> smoothPairs;
+        for (const auto& [faceId, face] : definition.faces) {
+            (void)faceId;
+            for (const std::vector<openskp::CoEdge>& loop : face.loops) {
+                for (const openskp::CoEdge& coedge : loop) {
+                    const auto edgeIt = definition.edges.find(coedge.edge_id);
+                    if (edgeIt == definition.edges.end()) continue;
+                    const openskp::Edge& edge = edgeIt->second;
+                    if (!edge.soft && !edge.smooth) continue;
+                    const auto a = vertexIndices.find(edge.v1_id);
+                    const auto b = vertexIndices.find(edge.v2_id);
+                    if (a == vertexIndices.end() || b == vertexIndices.end()) continue;
+                    smoothPairs.insert(std::minmax(a->second, b->second));
+                }
+            }
+        }
+
+        const auto addLoop = [&](const std::vector<int>& loop,
+                                 const std::vector<std::vector<int>>& loopHoles) {
+            int added = mesh.addFace(loop, loopHoles);
+            if (added < 0) added = mesh.addFaceImpl(loop, loopHoles, true);
+            if (added < 0) {
+                // A mirrored or differently wound face can be refused on the
+                // first ordering; the opposite outer winding is the same patch.
+                std::vector<int> reversed(loop.rbegin(), loop.rend());
+                added = mesh.addFace(reversed, loopHoles);
+                if (added < 0) added = mesh.addFaceImpl(reversed, loopHoles, true);
+            }
+            return added >= 0;
+        };
+
+        struct ImportedFace {
+            std::vector<int> outer;
+            std::vector<std::vector<int>> holes;
+            bool hasColor = false;
+            Vec3 color{1.0};
+            FaceFinish finish = FaceFinish::Plain;
+            bool hasFaceGrain = false;
+            Vec3 faceGrain{0.0};
+            bool simple = false;
+            Vec3 normal{0.0};
+        };
+        std::vector<ImportedFace> records;
+        records.reserve(definition.faces.size());
         for (const auto& [faceId, face] : definition.faces) {
             (void)faceId;
             if (face.loops.empty()) continue;
-            const std::vector<int> outer = loopFromFace(definition, face.loops.front(), vertexIndices);
-            if (outer.size() < 3) continue;
-            std::vector<std::vector<int>> holes;
+            ImportedFace record;
+            record.outer = loopFromFace(definition, face.loops.front(), vertexIndices);
+            if (record.outer.size() < 3) continue;
             bool badHole = false;
             for (std::size_t holeIndex = 1; holeIndex < face.loops.size(); ++holeIndex) {
                 std::vector<int> hole =
@@ -375,57 +423,241 @@ struct Importer {
                     badHole = true;
                     break;
                 }
-                holes.push_back(std::move(hole));
+                record.holes.push_back(std::move(hole));
             }
             if (badHole) continue;
 
-            // SketchUp stores soft edges (not drawn) and smooth edges (averaged
-            // shading) independently. Workbench has one softened-edge flag
-            // that does both, so either flag marks the imported edge smooth.
-            const auto markSmoothedEdges = [&]() {
-                for (const std::vector<openskp::CoEdge>& loop : face.loops) {
-                    for (const openskp::CoEdge& coedge : loop) {
-                        const auto edgeIt = definition.edges.find(coedge.edge_id);
-                        if (edgeIt == definition.edges.end()) continue;
-                        const openskp::Edge& edge = edgeIt->second;
-                        if (!edge.soft && !edge.smooth) continue;
-                        const auto a = vertexIndices.find(edge.v1_id);
-                        const auto b = vertexIndices.find(edge.v2_id);
-                        if (a == vertexIndices.end() || b == vertexIndices.end()) continue;
-                        mesh.setEdgeSmoothBetween(a->second, b->second, true);
+            record.hasColor = false;
+            record.color = materialColor(model, face.material_id, &record.hasColor);
+            if (!record.hasColor)
+                record.color = materialColor(model, face.back_material_id, &record.hasColor);
+            if (const openskp::ParsedAttribute* attribute =
+                    workbenchAttribute(face.attribute_dictionaries, "finish"))
+                record.finish = finishFromName(attribute->text);
+            if (const openskp::ParsedAttribute* attribute =
+                    workbenchAttribute(face.attribute_dictionaries, "grain"))
+                record.hasFaceGrain = parseVectorText(attribute->text, &record.faceGrain);
+
+            if (record.holes.empty()) {
+                std::set<int> uniqueVertices(record.outer.begin(), record.outer.end());
+                if (uniqueVertices.size() == record.outer.size()) {
+                    const auto& positions = mesh.vertices();
+                    Vec3 areaVector(0.0);
+                    for (std::size_t i = 0; i < record.outer.size(); ++i) {
+                        const Vec3& a = positions[record.outer[i]].position;
+                        const Vec3& b =
+                            positions[record.outer[(i + 1) % record.outer.size()]].position;
+                        areaVector += glm::cross(a, b);
+                    }
+                    if (glm::length(areaVector) > kGeometryEpsilon) {
+                        record.simple = true;
+                        record.normal = areaVector;
                     }
                 }
+            }
+            records.push_back(std::move(record));
+        }
+
+        const auto sameProperties = [](const ImportedFace& a, const ImportedFace& b) {
+            if (a.hasColor != b.hasColor) return false;
+            if (a.hasColor && (a.color.x != b.color.x || a.color.y != b.color.y ||
+                               a.color.z != b.color.z))
+                return false;
+            if (a.finish != b.finish) return false;
+            if (a.hasFaceGrain != b.hasFaceGrain) return false;
+            return !a.hasFaceGrain || (a.faceGrain.x == b.faceGrain.x &&
+                                       a.faceGrain.y == b.faceGrain.y &&
+                                       a.faceGrain.z == b.faceGrain.z);
+        };
+
+        // SketchUp can store a planar face as triangles joined by soft/smooth
+        // diagonals. Hovering one triangle then highlights half of what looks
+        // like a single square, so coplanar, smooth-adjacent, identically
+        // painted simple faces are merged into one polygon before adding.
+        std::vector<int> parent(records.size());
+        for (std::size_t i = 0; i < parent.size(); ++i) parent[i] = static_cast<int>(i);
+        const auto findRoot = [&parent](int index) {
+            while (parent[index] != index) {
+                parent[index] = parent[parent[index]];
+                index = parent[index];
+            }
+            return index;
+        };
+        const auto unite = [&](int a, int b) {
+            a = findRoot(a);
+            b = findRoot(b);
+            if (a != b) parent[a] = b;
+        };
+
+        struct EdgeUse {
+            int face = -1;
+            bool forward = true;
+        };
+        std::map<std::pair<int, int>, std::vector<EdgeUse>> edgeUses;
+        for (std::size_t i = 0; i < records.size(); ++i) {
+            if (!records[i].simple) continue;
+            const std::vector<int>& loop = records[i].outer;
+            for (std::size_t k = 0; k < loop.size(); ++k) {
+                const int a = loop[k];
+                const int b = loop[(k + 1) % loop.size()];
+                edgeUses[std::minmax(a, b)].push_back(EdgeUse{static_cast<int>(i), a < b});
+            }
+        }
+        for (const auto& [edge, uses] : edgeUses) {
+            if (uses.size() != 2 || uses[0].face == uses[1].face) continue;
+            if (!smoothPairs.count(edge)) continue;
+            if (uses[0].forward == uses[1].forward) continue;
+            const ImportedFace& first = records[uses[0].face];
+            const ImportedFace& second = records[uses[1].face];
+            if (!sameProperties(first, second)) continue;
+            const Vec3 firstNormal = glm::normalize(first.normal);
+            const Vec3 secondNormal = glm::normalize(second.normal);
+            if (glm::dot(firstNormal, secondNormal) < 1.0 - 1e-9) continue;
+            const Vec3& firstPoint = mesh.vertices()[first.outer.front()].position;
+            const Vec3& secondPoint = mesh.vertices()[second.outer.front()].position;
+            if (std::abs(glm::dot(firstNormal, secondPoint - firstPoint)) > 1e-7) continue;
+            unite(uses[0].face, uses[1].face);
+        }
+
+        std::map<int, std::vector<int>> mergeGroups;
+        for (std::size_t i = 0; i < records.size(); ++i) {
+            if (records[i].simple) mergeGroups[findRoot(static_cast<int>(i))].push_back(
+                static_cast<int>(i));
+        }
+
+        const auto applyProperties = [&](const ImportedFace& record, int facesBefore) {
+            for (int faceIndex = facesBefore; faceIndex < mesh.faceCount(); ++faceIndex) {
+                outFaces.push_back(faceIndex);
+                if (record.hasColor) mesh.setFaceColor(faceIndex, record.color);
+                if (record.finish != FaceFinish::Plain)
+                    mesh.setFaceFinish(faceIndex, record.finish);
+                if (record.hasFaceGrain)
+                    pendingFaceGrains.emplace_back(faceIndex, record.faceGrain);
+            }
+        };
+
+        std::vector<char> merged(records.size(), 0);
+        for (const auto& [root, members] : mergeGroups) {
+            (void)root;
+            if (members.size() < 2) continue;
+            std::map<std::pair<int, int>, int> edges;
+            for (int member : members) {
+                const std::vector<int>& loop = records[member].outer;
+                for (std::size_t k = 0; k < loop.size(); ++k) {
+                    const int a = loop[k];
+                    const int b = loop[(k + 1) % loop.size()];
+                    const auto reverse = edges.find({b, a});
+                    if (reverse != edges.end()) {
+                        if (--reverse->second == 0) edges.erase(reverse);
+                        continue;
+                    }
+                    const auto forward = edges.find({a, b});
+                    if (forward != edges.end())
+                        ++forward->second;
+                    else
+                        edges.emplace(std::make_pair(a, b), 1);
+                }
+            }
+            bool bad = edges.empty();
+            for (const auto& [edge, count] : edges) {
+                (void)edge;
+                if (count != 1) bad = true;
+            }
+            if (bad) continue;
+
+            std::map<int, int> nextVertex;
+            for (const auto& [edge, count] : edges) {
+                (void)count;
+                if (!nextVertex.emplace(edge.first, edge.second).second) {
+                    bad = true;
+                    break;
+                }
+            }
+            if (bad) continue;
+
+            std::vector<std::vector<int>> cycles;
+            while (!nextVertex.empty()) {
+                const int start = nextVertex.begin()->first;
+                int current = start;
+                std::vector<int> cycle;
+                for (std::size_t guard = 0; guard <= edges.size(); ++guard) {
+                    const auto step = nextVertex.find(current);
+                    if (step == nextVertex.end()) {
+                        bad = true;
+                        break;
+                    }
+                    cycle.push_back(current);
+                    current = step->second;
+                    nextVertex.erase(step);
+                    if (current == start) break;
+                }
+                if (bad || current != start || cycle.size() < 3) {
+                    bad = true;
+                    break;
+                }
+                cycles.push_back(std::move(cycle));
+            }
+            if (bad || cycles.empty()) continue;
+
+            const Vec3 normal = glm::normalize(records[members.front()].normal);
+            const auto& positions = mesh.vertices();
+            const auto signedArea = [&](const std::vector<int>& cycle) {
+                Vec3 sum(0.0);
+                for (std::size_t i = 0; i < cycle.size(); ++i) {
+                    const Vec3& a = positions[cycle[i]].position;
+                    const Vec3& b = positions[cycle[(i + 1) % cycle.size()]].position;
+                    sum += glm::cross(a, b);
+                }
+                return glm::dot(sum, normal);
             };
+            int outerIndex = -1;
+            double largest = 0.0;
+            for (std::size_t i = 0; i < cycles.size(); ++i) {
+                const double magnitude = std::abs(signedArea(cycles[i]));
+                if (magnitude > largest) {
+                    largest = magnitude;
+                    outerIndex = static_cast<int>(i);
+                }
+            }
+            if (outerIndex < 0 || largest <= 0.0 || signedArea(cycles[outerIndex]) < 0.0)
+                continue;
+            std::vector<std::vector<int>> holes;
+            bool holeOk = true;
+            for (std::size_t i = 0; i < cycles.size(); ++i) {
+                if (static_cast<int>(i) == outerIndex) continue;
+                if (signedArea(cycles[i]) >= 0.0) {
+                    holeOk = false;
+                    break;
+                }
+                holes.push_back(cycles[i]);
+            }
+            if (!holeOk) continue;
 
             const int facesBefore = mesh.faceCount();
-            auto addLoop = [&](const std::vector<int>& loop,
-                               const std::vector<std::vector<int>>& loopHoles) {
-                int added = mesh.addFace(loop, loopHoles);
-                if (added < 0) added = mesh.addFaceImpl(loop, loopHoles, true);
-                if (added < 0) {
-                    // A mirrored or differently wound face can be refused on the
-                    // first ordering; the opposite outer winding is the same patch.
-                    std::vector<int> reversed(loop.rbegin(), loop.rend());
-                    added = mesh.addFace(reversed, loopHoles);
-                    if (added < 0) added = mesh.addFaceImpl(reversed, loopHoles, true);
-                }
-                return added >= 0;
-            };
-            bool added = addLoop(outer, holes);
-            if (!added && holes.empty()) {
+            if (!addLoop(cycles[outerIndex], holes)) continue;
+            for (int member : members) merged[member] = 1;
+            applyProperties(records[members.front()], facesBefore);
+        }
+
+        for (std::size_t i = 0; i < records.size(); ++i) {
+            if (merged[i]) continue;
+            const ImportedFace& record = records[i];
+            const int facesBefore = mesh.faceCount();
+            bool added = addLoop(record.outer, record.holes);
+            if (!added && record.holes.empty()) {
                 // A loop that revisits a vertex is not one polygon. If it
                 // decomposes into several simple cycles, the face is the
                 // region wound the same way as the largest cycle: a cycle
                 // wound the other way is a reversed sliver from the tangled
                 // loop, not part of the face.
-                const std::vector<std::vector<int>> cycles = splitRevisitedLoop(outer);
+                const std::vector<std::vector<int>> cycles = splitRevisitedLoop(record.outer);
                 if (cycles.size() > 1) {
                     const auto& vertices = mesh.vertices();
                     auto areaVector = [&](const std::vector<int>& cycle) {
                         Vec3 sum(0.0);
-                        for (std::size_t i = 0; i < cycle.size(); ++i) {
-                            const Vec3& a = vertices[cycle[i]].position;
-                            const Vec3& b = vertices[cycle[(i + 1) % cycle.size()]].position;
+                        for (std::size_t k = 0; k < cycle.size(); ++k) {
+                            const Vec3& a = vertices[cycle[k]].position;
+                            const Vec3& b = vertices[cycle[(k + 1) % cycle.size()]].position;
                             sum += glm::cross(a, b);
                         }
                         return sum;
@@ -433,41 +665,25 @@ struct Importer {
                     std::vector<Vec3> areas;
                     areas.reserve(cycles.size());
                     std::size_t dominant = 0;
-                    for (std::size_t i = 0; i < cycles.size(); ++i) {
-                        areas.push_back(areaVector(cycles[i]));
+                    for (std::size_t k = 0; k < cycles.size(); ++k) {
+                        areas.push_back(areaVector(cycles[k]));
                         if (glm::length(areas.back()) > glm::length(areas[dominant]))
-                            dominant = i;
+                            dominant = k;
                     }
                     bool anyAdded = false;
-                    for (std::size_t i = 0; i < cycles.size(); ++i) {
-                        if (glm::dot(areas[i], areas[dominant]) <= 0.0) continue;
-                        if (addLoop(cycles[i], {})) anyAdded = true;
+                    for (std::size_t k = 0; k < cycles.size(); ++k) {
+                        if (glm::dot(areas[k], areas[dominant]) <= 0.0) continue;
+                        if (addLoop(cycles[k], {})) anyAdded = true;
                     }
                     added = anyAdded;
                 }
             }
             if (!added) continue;
-            markSmoothedEdges();
-
-            bool hasColor = false;
-            Vec3 color = materialColor(model, face.material_id, &hasColor);
-            if (!hasColor) color = materialColor(model, face.back_material_id, &hasColor);
-            FaceFinish finish = FaceFinish::Plain;
-            if (const openskp::ParsedAttribute* attribute =
-                    workbenchAttribute(face.attribute_dictionaries, "finish"))
-                finish = finishFromName(attribute->text);
-            Vec3 faceGrain(0.0);
-            bool hasFaceGrain = false;
-            if (const openskp::ParsedAttribute* attribute =
-                    workbenchAttribute(face.attribute_dictionaries, "grain"))
-                hasFaceGrain = parseVectorText(attribute->text, &faceGrain);
-            for (int faceIndex = facesBefore; faceIndex < mesh.faceCount(); ++faceIndex) {
-                outFaces.push_back(faceIndex);
-                if (hasColor) mesh.setFaceColor(faceIndex, color);
-                if (finish != FaceFinish::Plain) mesh.setFaceFinish(faceIndex, finish);
-                if (hasFaceGrain) pendingFaceGrains.emplace_back(faceIndex, faceGrain);
-            }
+            applyProperties(record, facesBefore);
         }
+
+        for (const auto& [a, b] : smoothPairs)
+            mesh.setEdgeSmoothBetween(a, b, true);
     }
 
     /// Flattens `definitionId` and everything it contains at `world`. Used for a

@@ -856,7 +856,10 @@ their relative transforms. A single top-level group with no nested parts imports
 group; groups with nested parts or repeated placements import as component definitions and nested
 placements, preserving their hierarchy and transforms. Component definitions that contain only
 other components import as face-less assemblies. A textured face takes the texture's recorded
-average colour as a flat fallback instead of the material tint. Saved SketchUp scenes become
+average colour as a flat fallback instead of the material tint. Planar SketchUp faces stored as
+triangles joined by soft/smooth diagonals of the same colour import as one polygon face, so
+hovering and selecting a visible square covers the whole square; hard or differently coloured
+diagonals stay separate faces. Saved SketchUp scenes become
 Workbench scenes with their camera and perspective/parallel projection; Workbench ignores
 SketchUp's up vector (world Z stays up), so a rolled camera cannot be reproduced exactly. Texture
 images and UVs, back-face materials, tags, layers, styles, section planes, unbounded construction

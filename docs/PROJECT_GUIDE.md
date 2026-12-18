@@ -338,7 +338,12 @@ cycles wound against the dominant one are reversed slivers from the tangle and a
 Root-level bounded construction lines become guides, construction points become points, dimensions
 become measured dimensions, labels become text labels, and edges that no face uses become loose
 edges. SketchUp's soft and smooth edge flags both map to Workbench's softened-edge flag (one flag
-does both: no edge line and averaged shading), so curves and rounded parts import smoothed.
+does both: no edge line and averaged shading), so curves and rounded parts import smoothed. Because
+SketchUp can store a planar polygon as triangles joined by soft/smooth diagonals, simple
+coplanar faces sharing only such an edge and carrying the same colour, finish and grain are
+merged into one Workbench face; a hard diagonal or differently painted halves stay separate. The
+samples consequently import as Pallet 186 faces (180 quads and six 32-gons) and Perforated Screen
+2,246 faces (2,236 quads and ten octagons) instead of their raw triangle counts.
 Each SketchUp page with a camera becomes a Workbench scene: eye and target become target,
 distance, yaw and pitch; parallel scenes carry their visible height. SketchUp's up vector is
 ignored because Workbench is a fixed Z-up turntable, and a straight-down view is clamped to the
@@ -379,7 +384,10 @@ update is its own reviewable change (update both licence files, rerun `io_test` 
 success, `Mesh::validate`, and that the expanded rendered face count (mesh face count plus every
 occurrence visited by `forEachRenderedComponentOccurrence`) matches OpenSKP's flattened geometry.
 The sweep covers classic v3–2020 and modern VFF 2021+ files, nested components and real sample
-models; all 131 match exactly and all validate. `coedge_orientation_regression.skp` used to lose
+models; all 131 matched exactly before the session 370 coplanar-smooth-face merge and all validate.
+After that merge, a file whose planar polygons were stored as soft-diagonal triangles has fewer
+Workbench faces than OpenSKP's raw face count, while the rendered geometry is unchanged.
+`coedge_orientation_regression.skp` used to lose
 two faces out of 127,444: one loop stored two coplanar faces sharing an edge, the kernel refused
 the tangled loop, and the importer now splits it. The fixture `vff_doubling_chain.skp` expands to
 4,194,304 faces and is refused cleanly by the one-million-face ceiling rather than hanging. The
@@ -391,10 +399,12 @@ never go back to per-face `Document::setFaceColors`/`addFaceFromVertices` calls 
 reverse-id lookups are linear scans.
 
 **Next steps.** 1) test against real exports from current SketchUp (2021+ and classic) beyond the
-written fixtures; 2) exercise the extra-data, scene-camera and textured-average mapping against
-more real SketchUp files and decide whether dotted guides, nested annotations, tags or scene
-hidden geometry need a representation too. The imported model remains a normal `.wb` file, so the
-project format stays the single source of truth.
+written fixtures; 2) exercise the extra-data, scene-camera, hidden-visibility and textured-average
+mapping against more real SketchUp files and decide whether dotted guides, nested annotations, tags
+or scene hidden geometry need a representation too. The imported model remains a normal `.wb` file,
+so the project format stays the single source of truth. Items 13–17 in `ROADMAP.md` track the
+follow-ups: SketchUp scene/hidden export, nested annotations, loose-line/vertex selection,
+component-edit hiding and autosave recovery.
 
 ### 7.11 The saved file carries the mesh's vertex table
 

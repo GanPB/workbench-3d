@@ -1,5 +1,28 @@
 # Workbench — Status
 
+## Session 370 — Merge triangulated smooth faces on SketchUp import; roadmap follow-ups
+
+- **Pallet hover bug (`src/io/import_skp.cpp`, `tests/io_test.cpp`).** Pallet’s source file stores
+  its planar faces as triangles; 354 coplanar triangle pairs are joined by softened diagonals, so
+  hovering a visually square face picked and highlighted only one triangle. The importer now groups
+  simple coplanar faces sharing a soft/smooth edge with the same colour, finish and grain, computes
+  the merged boundary/holes and adds one polygon before applying smooth edge flags. Hard diagonals
+  and differently painted halves remain separate. New test `sketchUpImportMergesSmoothTriangles`
+  checks all three cases and mesh validation.
+- **Sample results.** Pallet now imports as 186 faces (180 quads, six 32-gons), 296 vertices, 2
+  components, 1 nested placement, 72 remaining soft edges; Perforated Screen as 2,246 faces
+  (2,236 quads, ten octagons) instead of 4,532; both validate and still export/re-import with
+  identical face, component, placement, soft-edge, triangle and line counts (Pallet renders the
+  same 540 triangles as before). The probe lives under `build/` and is not committed.
+- **Roadmap.** Added items 13–17 from the follow-up list: export scenes and hidden visibility to
+  SketchUp, nested annotations inside definitions, loose lines/vertices in selection, hide-rest
+  component editing, and autosave/crash recovery. Updated `PROJECT_GUIDE.md` §7.10 and
+  `USER_GUIDE.md` for the import merge.
+
+**Verified.** Debug build clean; `io_test` passes with the new merging test; full
+`ctest --output-on-failure` on `DISPLAY=:1` passes **12/12**; `git diff --check` clean. The earlier
+session 369 work is committed as `3f5af97`.
+
 ## Session 369 — Make Unique for nested components and sample round-trip smoke check
 
 - **Nested Make Unique (`src/model/document.cpp`, `src/model/document.h`).**

@@ -1787,6 +1787,81 @@ void sketchUpImportKeepsSoftAndSmoothEdges()
     std::filesystem::remove(path, ignored);
 }
 
+/// Two triangles forming one planar square through a soft/smooth diagonal are
+/// merged back into one face, so hover and selection cover the whole square.
+/// A hard diagonal or differently coloured halves stay separate.
+void sketchUpImportMergesSmoothTriangles()
+{
+    const std::filesystem::path path =
+        std::filesystem::temp_directory_path() / "workbench_skp_smooth_triangles.skp";
+    std::error_code ignored;
+    std::filesystem::remove(path, ignored);
+
+    try {
+        auto builder = openskp::create();
+        const int red = builder->add_material("Red", openskp::Color3{255, 0, 0});
+        const int green = builder->add_material("Green", openskp::Color3{0, 255, 0});
+
+        // Smooth diagonal square: two coplanar triangles with one soft diagonal.
+        openskp::FaceOptions soft;
+        soft.soft_edges = true;
+        soft.smooth_edges = true;
+        builder->add_face({{0, 0, 0}, {10, 0, 0}, {10, 10, 0}}, soft);
+        builder->add_face({{0, 0, 0}, {10, 10, 0}, {0, 10, 0}});
+
+        // Hard diagonal square: same geometry, but the halves stay separate.
+        builder->add_face({{0, 60, 0}, {10, 60, 0}, {10, 70, 0}});
+        builder->add_face({{0, 60, 0}, {10, 70, 0}, {0, 70, 0}});
+
+        // Smooth diagonal but differently coloured halves: stay separate.
+        openskp::FaceOptions redHalf;
+        redHalf.soft_edges = true;
+        redHalf.smooth_edges = true;
+        redHalf.material = red;
+        builder->add_face({{0, 120, 0}, {10, 120, 0}, {10, 130, 0}}, redHalf);
+        openskp::FaceOptions greenHalf;
+        greenHalf.material = green;
+        builder->add_face({{0, 120, 0}, {10, 130, 0}, {0, 130, 0}}, greenHalf);
+        builder->save(path);
+    } catch (const std::exception& exception) {
+        check(false, std::string("building the smooth-triangle SketchUp fixture failed: ") +
+                        exception.what());
+        return;
+    }
+
+    wb::Document loaded;
+    std::string error;
+    check(wb::loadSkpFile(loaded, path.string(), &error),
+          "the triangulated SketchUp model loads: " + error);
+    check(loaded.mesh().faceCount() == 5,
+          "only the smooth same-colour pair merges, got " +
+              std::to_string(loaded.mesh().faceCount()));
+    int mergedFace = -1;
+    for (int face = 0; face < loaded.mesh().faceCount(); ++face) {
+        const std::vector<int> loop = loaded.mesh().faceLoop(face);
+        if (loop.size() != 4) continue;
+        const wb::Vec3& first = loaded.mesh().vertices()[loop.front()].position;
+        if (first.y < 0.5) mergedFace = face;
+    }
+    check(mergedFace >= 0, "the smooth square imports as one four-corner face");
+    int hardTriangles = 0;
+    int colouredTriangles = 0;
+    for (int face = 0; face < loaded.mesh().faceCount(); ++face) {
+        if (loaded.mesh().faceLoop(face).size() != 3) continue;
+        const wb::Vec3& first =
+            loaded.mesh().vertices()[loaded.mesh().faceLoop(face).front()].position;
+        if (first.y > 1.0 && first.y < 2.0) ++hardTriangles;
+        if (first.y > 2.5) ++colouredTriangles;
+    }
+    check(hardTriangles == 2, "the hard-diagonal square keeps both triangles");
+    check(colouredTriangles == 2, "the differently coloured pair keeps both triangles");
+    std::string validation;
+    check(loaded.mesh().validate(&validation),
+          "the merged-triangle imported mesh validates: " + validation);
+
+    std::filesystem::remove(path, ignored);
+}
+
 /// Nested SketchUp groups keep their hierarchy as Workbench component
 /// definitions and nested placements instead of flattening into one face set;
 /// a single top-level leaf group still comes across as a Workbench group.
@@ -2057,6 +2132,7 @@ int main()
     sketchUpNestedExportRoundTrips();
     sketchUpExtraDataRoundTrips();
     sketchUpImportKeepsSoftAndSmoothEdges();
+    sketchUpImportMergesSmoothTriangles();
     sketchUpGroupsKeepNesting();
     sketchUpScenesAndTextureAverage();
     sketchUpExportKeepsSoftenedEdges();
