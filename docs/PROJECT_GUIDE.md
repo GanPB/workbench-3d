@@ -349,9 +349,12 @@ distance, yaw and pitch; parallel scenes carry their visible height. SketchUp's 
 ignored because Workbench is a fixed Z-up turntable, and a straight-down view is clamped to the
 camera's 89-degree pitch limit. Workbench-only data is written under a `Workbench` attribute
 dictionary: a face finish, a per-face grain override, and group/component grain survive the round
-trip; the dictionary is ignored when absent. Deliberately dropped for now: texture images and UVs
-(only a texture's average colour is used as a flat fallback), tags/layers, styles, section planes,
-unbounded construction lines, dotted-guide styling, hidden flags, and annotations inside component
+trip; the dictionary is ignored when absent. Hidden placements and a page's hidden-instance set
+are restored when the instance has a persistent id the page references; hidden flags on faces,
+edges or a base occurrence with no separate placement, and hidden flags in pre-2017 files with no
+persistent ids, still have no Workbench counterpart. Deliberately dropped for now: texture images
+and UVs (only a texture's average colour is used as a flat fallback), tags/layers, styles, section
+planes, unbounded construction lines, dotted-guide styling, and annotations inside component
 definitions or groups.
 
 `src/io/export_skp.{h,cpp}` is the export boundary and writes a classic SketchUp v17 file through
@@ -367,10 +370,15 @@ overrides and group/component grain are written into a `Workbench` attribute dic
 SketchUp keeps them as custom attributes and the importer restores them. Workbench softened edges
 are predeclared as two-point polylines with SketchUp's soft and smooth flags before the faces are
 written, so the faces reuse those edges and the flags survive the round trip without a Curve
-entity. Textures, tags, saved scenes, guides and annotations inside component definitions or
-groups, and hidden flags have no mapping in this direction. The export is tested by writing models
-with holes, colours, groups, flat/nested component placements, softened edges and the extra
-entities and reading them back through `loadSkpFile`.
+entity. Saved Workbench scenes are written as SketchUp pages (camera, projection and parallel
+visible height, world Z up); hidden placements are written as hidden SketchUp instances, and each
+scene's hidden-instance set is written into the page's hidden-entity list. For that the vendored
+OpenSKP builder returns instance handles from `add_instance`/`add_group_instance` and accepts
+them in `SceneOptions::hidden_instances`; hidden entity refs are stored as archive object slots.
+Textures, tags, guides and annotations inside component definitions or groups have no mapping in
+this direction. The export is tested by writing models with holes, colours, groups, flat/nested
+component placements, softened edges, scenes, hidden placements and the extra entities and
+reading them back through `loadSkpFile`.
 
 **Rollout and fallback.** This is a larger integration than a normal feature, so it stays on
 `dev` and the current GitHub release remains the stable fallback until real SketchUp files have
@@ -403,8 +411,8 @@ written fixtures; 2) exercise the extra-data, scene-camera, hidden-visibility an
 mapping against more real SketchUp files and decide whether dotted guides, nested annotations, tags
 or scene hidden geometry need a representation too. The imported model remains a normal `.wb` file,
 so the project format stays the single source of truth. Items 13–17 in `ROADMAP.md` track the
-follow-ups: SketchUp scene/hidden export, nested annotations, loose-line/vertex selection,
-component-edit hiding and autosave recovery.
+follow-ups: nested annotations, loose-line/vertex selection, component-edit hiding and autosave
+recovery.
 
 ### 7.11 The saved file carries the mesh's vertex table
 

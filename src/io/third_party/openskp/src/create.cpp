@@ -1538,13 +1538,13 @@ class ArchiveWriter {
     return group_type_pos;
   }
 
-  void write_instance_like(const std::string& class_name, int schema, bool real_attrs,
-                           int definition_slot, const std::string& name, Point3 translation,
-                           std::optional<Matrix3x3> matrix3x3, int mat, int layer,
-                           const OrderedAttributeDictList& attribute_dicts, bool hidden,
-                           bool locked = false, bool casts_shadows = true,
-                           bool receives_shadows = true) {
-    new_of_known_class(class_name, schema);
+  int write_instance_like(const std::string& class_name, int schema, bool real_attrs,
+                          int definition_slot, const std::string& name, Point3 translation,
+                          std::optional<Matrix3x3> matrix3x3, int mat, int layer,
+                          const OrderedAttributeDictList& attribute_dicts, bool hidden,
+                          bool locked = false, bool casts_shadows = true,
+                          bool receives_shadows = true) {
+    const int slot = new_of_known_class(class_name, schema);
     if (real_attrs && !attribute_dicts.empty()) {
       preamble_with_real_attrs(std::nullopt, std::nullopt, attribute_dicts);
     } else {
@@ -1559,19 +1559,18 @@ class ArchiveWriter {
     write_str(name);
     auto guid = random_uuid_bytes();
     buf.insert(buf.end(), guid.begin(), guid.end());
+    return slot;
   }
 
-  // Places a copy of `definition_slot`; returns how many new root-entity-list slots it consumed
-  // (always 1).
+  // Places a copy of `definition_slot`; returns its archive object slot.
   int write_instance(int definition_slot, const std::string& name, Point3 translation,
                      std::optional<Matrix3x3> matrix3x3, int instance_material, int instance_layer,
                      const OrderedAttributeDictList& attribute_dicts, bool hidden,
                      bool locked = false, bool casts_shadows = true, bool receives_shadows = true) {
     // ground truth: instances also carry a real (empty) attr container, unlike CGroup
-    write_instance_like("CComponentInstance", kInstanceSchema, true, definition_slot, name,
-                        translation, matrix3x3, instance_material, instance_layer, attribute_dicts,
-                        hidden, locked, casts_shadows, receives_shadows);
-    return 1;
+    return write_instance_like("CComponentInstance", kInstanceSchema, true, definition_slot,
+                               name, translation, matrix3x3, instance_material, instance_layer,
+                               attribute_dicts, hidden, locked, casts_shadows, receives_shadows);
   }
 
   // A group is structurally almost identical to a component instance - the two real differences
@@ -1585,10 +1584,10 @@ class ArchiveWriter {
                   std::optional<Matrix3x3> matrix3x3, int group_material, int group_layer,
                   const OrderedAttributeDictList& attribute_dicts, bool hidden, bool locked = false,
                   bool casts_shadows = true, bool receives_shadows = true) {
-    write_instance_like("CGroup", kGroupSchema, !attribute_dicts.empty(), definition_slot, name,
-                        translation, matrix3x3, group_material, group_layer, attribute_dicts,
-                        hidden, locked, casts_shadows, receives_shadows);
-    return 1;
+    return write_instance_like("CGroup", kGroupSchema, !attribute_dicts.empty(),
+                               definition_slot, name, translation, matrix3x3, group_material,
+                               group_layer, attribute_dicts, hidden, locked, casts_shadows,
+                               receives_shadows);
   }
 
   // Places definition_slot (the quad + texture material add_image built for it); return contract
@@ -2308,7 +2307,17 @@ struct SkpBuilder::Impl {
     double fov = 35.0;
     double ortho_height = 200.0;
     std::vector<int> hidden_layers;
+    std::vector<int> hidden_slots;
   };
+
+  int next_instance_handle = 1;
+  std::map<int, int> instance_slots;
+
+  int record_instance_slot(int slot) {
+    const int handle = next_instance_handle++;
+    instance_slots.emplace(handle, slot);
+    return handle;
+  }
 
   std::optional<detail::CameraBodyParams> custom_camera;
   std::vector<StoredScene> scenes;
@@ -2378,9 +2387,10 @@ struct SkpBuilder::Impl {
     // so closing one group doesn't lock in root-level slot numbering before a later
     // add_group/add_component_definition call has had a chance to run.
     for (auto& [comp, gp] : pending_groups) {
-      new_entity_count += geometry_writer->write_group(
+      geometry_writer->write_group(
           comp->slot(), comp->name(), gp.translation, gp.matrix3x3, gp.material, gp.layer,
           gp.attribute_dicts, gp.hidden, gp.locked, gp.casts_shadows, gp.receives_shadows);
+      new_entity_count += 1;
       face_count += 1;
     }
     pending_groups.clear();
@@ -2538,7 +2548,8 @@ struct SkpBuilder::Impl {
         static constexpr double kAxesDoubles[12] = {0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 1};
         for (double v : kAxesDoubles) detail::append_f64(sw.buf, v);
         sw.buf.push_back(0);
-        detail::append_u32(sw.buf, 0);  // no hidden entities
+        detail::append_u32(sw.buf, static_cast<std::uint32_t>(sc.hidden_slots.size()));
+        for (int slot : sc.hidden_slots) sw.backref(slot);
         detail::append_u32(sw.buf, static_cast<std::uint32_t>(sc.hidden_layers.size()));
         for (int lh : sc.hidden_layers) sw.backref(lh);
         detail::append_u32(sw.buf, 0);  // no section planes
@@ -2829,8 +2840,8 @@ void ComponentDefinitionBuilder::add_section_plane(Point3 point, Point3 normal,
   impl_->new_entity_count += 1;
 }
 
-void ComponentDefinitionBuilder::add_instance(const ComponentDefinitionBuilder& definition,
-                                              const InstanceOptions& options) {
+int ComponentDefinitionBuilder::add_instance(const ComponentDefinitionBuilder& definition,
+                                             const InstanceOptions& options) {
   check_writable("instances");
   detail::check_material_handle(*impl_->skp, options.material, "material");
   detail::check_layer_handle(*impl_->skp, options.layer);
@@ -2847,14 +2858,16 @@ void ComponentDefinitionBuilder::add_instance(const ComponentDefinitionBuilder& 
   OrderedAttributeDictList dicts =
       detail::resolve_attribute_dicts(options.attributes, options.attribute_dict_name,
                                       options.attribute_dicts, options.ordered_attribute_dicts);
-  impl_->new_entity_count += impl_->writer->write_instance(
+  const int slot = impl_->writer->write_instance(
       definition.slot(), options.name.value_or(definition.name()), options.translation, matrix,
       options.material.value_or(0), options.layer.value_or(0), dicts, options.hidden,
       options.locked, options.casts_shadows, options.receives_shadows);
+  impl_->new_entity_count += 1;
+  return impl_->skp->impl_->record_instance_slot(slot);
 }
 
-void ComponentDefinitionBuilder::add_group_instance(const ComponentDefinitionBuilder& definition,
-                                                    const GroupInstanceOptions& options) {
+int ComponentDefinitionBuilder::add_group_instance(const ComponentDefinitionBuilder& definition,
+                                                   const GroupInstanceOptions& options) {
   check_writable("groups");
   detail::check_material_handle(*impl_->skp, options.material, "material");
   detail::check_layer_handle(*impl_->skp, options.layer);
@@ -2872,10 +2885,12 @@ void ComponentDefinitionBuilder::add_group_instance(const ComponentDefinitionBui
       detail::resolve_attribute_dicts(options.attributes, options.attribute_dict_name,
                                       options.attribute_dicts, options.ordered_attribute_dicts);
   definition.impl_->mark_as_group();
-  impl_->new_entity_count += impl_->writer->write_group(
+  const int slot = impl_->writer->write_group(
       definition.slot(), options.name.value_or(definition.name()), options.translation, matrix,
       options.material.value_or(0), options.layer.value_or(0), dicts, options.hidden,
       options.locked, options.casts_shadows, options.receives_shadows);
+  impl_->new_entity_count += 1;
+  return impl_->skp->impl_->record_instance_slot(slot);
 }
 
 int ComponentDefinitionBuilder::slot() const noexcept { return impl_->slot; }
@@ -3006,6 +3021,16 @@ void SkpBuilder::add_scene(const std::string& name, const SceneOptions& options)
     detail::check_layer_handle(*this, lh, "hidden_layers");
     if (lh > 0 && seen_layers.insert(lh).second) {
       sc.hidden_layers.push_back(lh);
+    }
+  }
+  std::set<int> seen_instances;
+  for (int handle : options.hidden_instances) {
+    const auto found = impl_->instance_slots.find(handle);
+    if (found == impl_->instance_slots.end()) {
+      throw SkpWriteError("hidden_instances contains a handle that add_instance did not return");
+    }
+    if (seen_instances.insert(found->second).second) {
+      sc.hidden_slots.push_back(found->second);
     }
   }
   impl_->scenes.push_back(std::move(sc));
@@ -3254,8 +3279,8 @@ ComponentDefinitionBuilder& SkpBuilder::add_group(const GroupOptions& options) {
   return *raw;
 }
 
-void SkpBuilder::add_instance(const ComponentDefinitionBuilder& definition,
-                              const InstanceOptions& options) {
+int SkpBuilder::add_instance(const ComponentDefinitionBuilder& definition,
+                             const InstanceOptions& options) {
   detail::check_material_handle(*this, options.material, "material");
   detail::check_layer_handle(*this, options.layer);
   if (definition.impl_->skp != this) {
@@ -3272,15 +3297,17 @@ void SkpBuilder::add_instance(const ComponentDefinitionBuilder& definition,
       detail::resolve_attribute_dicts(options.attributes, options.attribute_dict_name,
                                       options.attribute_dicts, options.ordered_attribute_dicts);
   impl_->ensure_geometry_writer();
-  impl_->new_entity_count += impl_->geometry_writer->write_instance(
+  const int slot = impl_->geometry_writer->write_instance(
       definition.slot(), options.name.value_or(definition.name()), options.translation, matrix,
       options.material.value_or(0), options.layer.value_or(0), dicts, options.hidden,
       options.locked, options.casts_shadows, options.receives_shadows);
+  impl_->new_entity_count += 1;
   impl_->face_count += 1;  // reuses the "at least one root entity" check in to_bytes
+  return impl_->record_instance_slot(slot);
 }
 
-void SkpBuilder::add_group_instance(const ComponentDefinitionBuilder& definition,
-                                    const GroupInstanceOptions& options) {
+int SkpBuilder::add_group_instance(const ComponentDefinitionBuilder& definition,
+                                   const GroupInstanceOptions& options) {
   detail::check_material_handle(*this, options.material, "material");
   detail::check_layer_handle(*this, options.layer);
   if (definition.impl_->skp != this) {
@@ -3298,11 +3325,13 @@ void SkpBuilder::add_group_instance(const ComponentDefinitionBuilder& definition
                                       options.attribute_dicts, options.ordered_attribute_dicts);
   impl_->ensure_geometry_writer();
   definition.impl_->mark_as_group();
-  impl_->new_entity_count += impl_->geometry_writer->write_group(
+  const int slot = impl_->geometry_writer->write_group(
       definition.slot(), options.name.value_or(definition.name()), options.translation, matrix,
       options.material.value_or(0), options.layer.value_or(0), dicts, options.hidden,
       options.locked, options.casts_shadows, options.receives_shadows);
+  impl_->new_entity_count += 1;
   impl_->face_count += 1;
+  return impl_->record_instance_slot(slot);
 }
 
 void SkpBuilder::add_image(const std::filesystem::path& image_path, double width, double height,

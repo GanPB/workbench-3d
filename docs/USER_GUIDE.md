@@ -860,11 +860,12 @@ average colour as a flat fallback instead of the material tint. Planar SketchUp 
 triangles joined by soft/smooth diagonals of the same colour import as one polygon face, so
 hovering and selecting a visible square covers the whole square; hard or differently coloured
 diagonals stay separate faces. Saved SketchUp scenes become
-Workbench scenes with their camera and perspective/parallel projection; Workbench ignores
+Workbench scenes with their camera and perspective/parallel projection, and a scene's hidden
+placements are restored; hidden SketchUp placements are imported hidden as well. Workbench ignores
 SketchUp's up vector (world Z stays up), so a rolled camera cannot be reproduced exactly. Texture
 images and UVs, back-face materials, tags, layers, styles, section planes, unbounded construction
-lines, dotted-guide styling and hidden flags are not imported. A malformed or unsupported `.skp`
-is refused with a message and leaves the open document alone.
+lines, dotted-guide styling and hidden flags on faces, edges or a base occurrence are not imported.
+A malformed or unsupported `.skp` is refused with a message and leaves the open document alone.
 
 The title bar shows the file name and a `*` while the model has unsaved changes. New, Open and
 closing the window ask whether to save, discard, or cancel first.
@@ -893,10 +894,10 @@ takes the format selected in the dialog. STL and OBJ carry surfaces only, so dra
 labels, dimensions, stored grain and procedural finishes stay in Workbench. SketchUp export
 writes faces with holes, flat face colours as materials, groups, component definitions,
 top-level and nested component placements, softened edges, loose edges, bounded guides, points,
-dimensions, labels, and Workbench face-finish/grain attributes (as custom attributes SketchUp
-keeps), converted to inches so SketchUp opens it at the right size. A dotted guide is written as
-an ordinary bounded guide because SketchUp's dashed guide styling is not reproduced. The `.wb`
-project remains the document.
+dimensions, labels, saved scenes as pages, hidden placements and per-scene hidden sets, and
+Workbench face-finish/grain attributes (as custom attributes SketchUp keeps), converted to inches
+so SketchUp opens it at the right size. A dotted guide is written as an ordinary bounded guide
+because SketchUp's dashed guide styling is not reproduced. The `.wb` project remains the document.
 
 A `.wb` file opens by double-clicking it where the system is told the type belongs to Workbench 3D:
 the Linux install lays down the desktop entry and MIME definition, and the Windows installer

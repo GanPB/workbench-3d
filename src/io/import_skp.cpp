@@ -336,11 +336,15 @@ struct Importer {
         Transform transform;
         bool baseOccurrence = false;
         std::string name;
+        bool hidden = false;
+        std::optional<openskp::EntityId> persistentId;
     };
     struct PendingTopLevel {
         openskp::EntityId childDefinition = 0;
         Transform transform;
         std::string name;
+        bool hidden = false;
+        std::optional<openskp::EntityId> persistentId;
     };
 
     std::map<openskp::EntityId, ComponentRecord> componentsByDefinition;
@@ -772,9 +776,9 @@ struct Importer {
                 // The child's base geometry was baked at this occurrence, so
                 // the placement that represents it in the parent body is
                 // structural and sits at identity.
-                nestedPlacements.push_back(
-                    PendingNested{definitionId, *instance.ref_idx, Transform::identity(), true,
-                                  instance.name});
+                nestedPlacements.push_back(PendingNested{
+                    definitionId, *instance.ref_idx, Transform::identity(), true, instance.name,
+                    instance.hidden, instance.id});
                 hasChildPlacement = true;
             } else {
                 if (!seen->second.usable) continue;
@@ -784,7 +788,8 @@ struct Importer {
                 const Transform relative =
                     compose(compose(base, local), inverse(seen->second.base));
                 nestedPlacements.push_back(PendingNested{definitionId, *instance.ref_idx,
-                                                         relative, false, instance.name});
+                                                         relative, false, instance.name,
+                                                         instance.hidden, instance.id});
                 hasChildPlacement = true;
             }
         }
@@ -883,8 +888,8 @@ bool loadSkpFile(Document& document, const std::string& path, std::string* error
                                                    &instance.attribute_dictionaries);
             } else if (seen->second.usable) {
                 const Transform relative = compose(world, inverse(seen->second.base));
-                importer.topLevelPlacements.push_back(
-                    Importer::PendingTopLevel{*instance.ref_idx, relative, instance.name});
+                importer.topLevelPlacements.push_back(Importer::PendingTopLevel{
+                    *instance.ref_idx, relative, instance.name, instance.hidden, instance.id});
             }
         }
 
@@ -947,6 +952,8 @@ bool loadSkpFile(Document& document, const std::string& path, std::string* error
             record.componentId = imported.createEmptyComponent(record.name);
         }
 
+        std::vector<int> modelHidden;
+        std::map<openskp::EntityId, int> instanceIdByPersistent;
         for (const Importer::PendingNested& placement : importer.nestedPlacements) {
             const auto parentIt = importer.componentsByDefinition.find(placement.parentDefinition);
             const auto childIt = importer.componentsByDefinition.find(placement.childDefinition);
@@ -957,8 +964,13 @@ bool loadSkpFile(Document& document, const std::string& path, std::string* error
             const int created = imported.addNestedComponentInstance(
                 parentIt->second.componentId, childIt->second.componentId,
                 toInstanceTransform(placement.transform), placement.baseOccurrence);
-            if (created > 0 && !placement.name.empty())
-                imported.renameComponentInstance(created, placement.name);
+            if (created > 0) {
+                if (!placement.name.empty())
+                    imported.renameComponentInstance(created, placement.name);
+                if (placement.hidden) modelHidden.push_back(created);
+                if (placement.persistentId)
+                    instanceIdByPersistent.emplace(*placement.persistentId, created);
+            }
         }
         for (const Importer::PendingTopLevel& placement : importer.topLevelPlacements) {
             const auto childIt = importer.componentsByDefinition.find(placement.childDefinition);
@@ -967,15 +979,22 @@ bool loadSkpFile(Document& document, const std::string& path, std::string* error
                 continue;
             const int created = imported.addComponentInstance(
                 childIt->second.componentId, toInstanceTransform(placement.transform));
-            if (created > 0 && !placement.name.empty())
-                imported.renameComponentInstance(created, placement.name);
+            if (created > 0) {
+                if (!placement.name.empty())
+                    imported.renameComponentInstance(created, placement.name);
+                if (placement.hidden) modelHidden.push_back(created);
+                if (placement.persistentId)
+                    instanceIdByPersistent.emplace(*placement.persistentId, created);
+            }
         }
+        if (!modelHidden.empty()) imported.setHiddenInstances(modelHidden);
 
         for (const auto& [faceIndex, grain] : importer.pendingFaceGrains) {
             if (faceIndex >= 0 && faceIndex < imported.mesh().faceCount())
                 imported.setFaceGrain(faceIndex, grain);
         }
 
+        const std::vector<int> documentHidden = imported.hiddenComponentInstances();
         for (const openskp::Page& page : model.pages) {
             if (page.use_camera() && !*page.use_camera()) continue;
             if (!page.eye || !page.target) continue;
@@ -983,8 +1002,26 @@ bool loadSkpFile(Document& document, const std::string& path, std::string* error
             if (!cameraViewFromSketchUp(*page.eye, *page.target, page.parallel,
                                         page.ortho_height, &view))
                 continue;
+            const bool capturesObjects = page.use_hidden_objects().value_or(false);
+            const bool capturesGeometry = page.use_hidden_geometry().value_or(false);
+            const bool capturesHidden = capturesObjects || capturesGeometry ||
+                                        (!page.capture_flags && !page.hidden_entity_ids.empty());
+            if (capturesHidden) {
+                std::vector<int> pageHidden;
+                for (openskp::EntityId persistentId : page.hidden_entity_ids) {
+                    const auto found = instanceIdByPersistent.find(persistentId);
+                    if (found == instanceIdByPersistent.end()) continue;
+                    if (std::find(pageHidden.begin(), pageHidden.end(), found->second) ==
+                        pageHidden.end())
+                        pageHidden.push_back(found->second);
+                }
+                imported.setHiddenInstances(pageHidden);
+            } else {
+                imported.setHiddenInstances(documentHidden);
+            }
             imported.addScene(page.name, view);
         }
+        imported.setHiddenInstances(documentHidden);
 
         imported.setHistorySuspended(false);
         imported.clearHistory();

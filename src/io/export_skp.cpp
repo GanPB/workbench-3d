@@ -88,10 +88,11 @@ const char* finishName(FaceFinish finish)
     return nullptr;
 }
 
-openskp::InstanceOptions instanceOptions(const ComponentInstance& instance)
+openskp::InstanceOptions instanceOptions(const ComponentInstance& instance, bool hidden = false)
 {
     openskp::InstanceOptions options;
     if (!instance.name.empty()) options.name = instance.name;
+    options.hidden = hidden;
     const auto& m = instance.transform.matrix;
     options.translation = {m[3] * kMetresToInches, m[7] * kMetresToInches,
                            m[11] * kMetresToInches};
@@ -301,6 +302,7 @@ bool exportSkpFile(const Document& document, const std::string& path, std::strin
         // Definitions and groups must all be started before the root gets any
         // face or instance: OpenSKP fixes their slot numbering first.
         std::map<int, openskp::ComponentDefinitionBuilder*> builders;
+        std::map<int, int> instanceHandles;
         for (const Component* component : orderedComponents) {
             const std::string name =
                 component->name.empty() ? "Component" : component->name;
@@ -320,7 +322,9 @@ bool exportSkpFile(const Document& document, const std::string& path, std::strin
                         continue;
                     const auto childBuilder = builders.find(instance->componentId);
                     if (childBuilder == builders.end()) continue;
-                    target.add_instance(*childBuilder->second, instanceOptions(*instance));
+                    instanceHandles[instance->id] = target.add_instance(
+                        *childBuilder->second,
+                        instanceOptions(*instance, document.isInstanceHidden(instance->id)));
                 }
             }
             target.close();
@@ -388,7 +392,28 @@ bool exportSkpFile(const Document& document, const std::string& path, std::strin
             if (instance.parentId >= 0 || instance.baseOccurrence) continue;
             const auto fromBuilder = builders.find(instance.componentId);
             if (fromBuilder == builders.end()) continue;
-            builder->add_instance(*fromBuilder->second, instanceOptions(instance));
+            instanceHandles[instance.id] = builder->add_instance(
+                *fromBuilder->second,
+                instanceOptions(instance, document.isInstanceHidden(instance.id)));
+        }
+
+        for (const Scene& scene : document.scenes()) {
+            const CameraView& view = scene.view;
+            const double cosPitch = std::cos(view.pitch);
+            const Vec3 offset(cosPitch * std::cos(view.yaw), cosPitch * std::sin(view.yaw),
+                              std::sin(view.pitch));
+            openskp::SceneOptions options;
+            options.eye = pointInInches(view.target + offset * view.distance);
+            options.target = pointInInches(view.target);
+            options.perspective = !view.orthographic;
+            const double orthoHeight =
+                view.orthoHeight > 0.0 ? view.orthoHeight : view.distance;
+            options.ortho_height = orthoHeight * kMetresToInches;
+            for (int instanceId : scene.hiddenInstances) {
+                const auto handle = instanceHandles.find(instanceId);
+                if (handle != instanceHandles.end()) options.hidden_instances.push_back(handle->second);
+            }
+            builder->add_scene(scene.name.empty() ? "Scene" : scene.name, options);
         }
 
         builder->save(fromUtf8(path));

@@ -16,7 +16,6 @@ before it ships.
 |---|---|---|---|
 | 10 | Sign the Windows builds (deferred) | distribution | S–M |
 | 12 | Component instancing (adopted; next milestone) | planned feature | L |
-| 13 | Export scenes and hidden visibility to SketchUp | `.skp` symmetry | S–M |
 | 14 | Nested annotations inside components and groups | `.skp` symmetry | M |
 | 15 | Loose lines and vertices in selection | selection consistency | S–M |
 | 16 | Hide rest of model while editing a component | editing UX | S–M |
@@ -146,27 +145,6 @@ duplication and clipboard copy/paste, undo/redo of definition edits and placemen
 placement deletion, nested rendering/picking/bounds/explode/copy/prune/base protection, and `.wb`
 round-trip; `io_test` covers v16/v17/v18 round-trips, malformed nested data and nested SketchUp
 import/export round-trips; `perf_test` guards edit/pick costs with many instances.
-
----
-
-## 13. Export scenes and hidden visibility to SketchUp
-
-**Why.** SketchUp saved pages import as Workbench scenes and hidden placements import as hidden
-placements, but `.skp` export currently drops both. Exporting a model and opening it in SketchUp
-loses its saved views and visibility state, so the round trip is one-way for scene setup.
-
-**What.** Write each `Scene` as a SketchUp page with its camera (target, distance, yaw, pitch,
-perspective/parallel and visible height); Workbench's fixed Z-up means SketchUp's up vector is
-written as world Z. Carry the document's hidden placements and each scene's hidden instance set
-through the export (extending the vendored OpenSKP builder if it does not expose page or hidden
-controls yet). Scene renames and removals remain ordinary Workbench edits.
-
-**Where.** `src/io/export_skp.cpp`, `src/io/import_skp.cpp`, `tests/io_test.cpp`, and the vendored
-OpenSKP builder sources if needed.
-
-**Verify.** A round-trip fixture with perspective and parallel scenes, a hidden placement and a
-scene-specific hidden set: export to `.skp`, inspect the parsed file for the pages/hidden flags,
-then re-import and compare scene names, camera values, projection, ortho height and hidden set.
 
 ---
 

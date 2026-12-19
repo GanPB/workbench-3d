@@ -2042,6 +2042,139 @@ void sketchUpScenesAndTextureAverage()
     std::filesystem::remove(path, ignored);
 }
 
+/// Workbench scenes and hidden placements export as SketchUp pages and hidden
+/// instances, including each scene's own hidden set, and come back on import.
+void sketchUpExportRoundTripsScenesAndHidden()
+{
+    const std::filesystem::path path =
+        std::filesystem::temp_directory_path() / "workbench_skp_export_scenes.skp";
+    std::error_code ignored;
+    std::filesystem::remove(path, ignored);
+
+    wb::Document original;
+    original.addFace({wb::Vec3(0.0, 0.0, 0.0), wb::Vec3(1.0, 0.0, 0.0),
+                      wb::Vec3(1.0, 1.0, 0.0), wb::Vec3(0.0, 1.0, 0.0)});
+    const int panel = original.createComponent({0}, "Panel");
+    const int copyA = original.addComponentInstance(panel, wb::Vec3(2.0, 0.0, 0.0));
+    const int copyB = original.addComponentInstance(panel, wb::Vec3(4.0, 0.0, 0.0));
+    check(original.renameComponentInstance(copyA, "Copy A") &&
+              original.renameComponentInstance(copyB, "Copy B"),
+          "the two placements are named");
+
+    CameraView first;
+    first.target = wb::Vec3(1.25, -2.5, 0.75);
+    first.distance = 6.5;
+    first.yaw = 0.42;
+    first.pitch = -0.18;
+    first.orthoHeight = first.distance;
+    first.orthographic = false;
+    CameraView second;
+    second.target = wb::Vec3(-0.5, 1.0, 2.0);
+    second.distance = 9.0;
+    second.yaw = -2.1;
+    second.pitch = 0.55;
+    second.orthoHeight = 3.25;
+    second.orthographic = true;
+
+    check(original.setHiddenInstances({copyA}), "the first placement is hidden initially");
+    check(original.addScene("First view", first) > 0, "the first scene is saved with copy A hidden");
+    check(original.setHiddenInstances({copyB}), "only the second placement is hidden next");
+    check(original.addScene("Second view", second) > 0,
+          "the second scene is saved with copy B hidden");
+    check(original.setHiddenInstances({copyA}), "the document returns to copy A hidden");
+    original.clearHistory();
+
+    std::string error;
+    check(wb::exportSkpFile(original, path.string(), &error),
+          "exporting scenes and hidden placements succeeds: " + error);
+
+    try {
+        openskp::SkpFile file = openskp::SkpFile::open(path);
+        openskp::SkpModel parsed = file.parse();
+        check(parsed.pages.size() == 2, "the SketchUp file stores both scenes");
+        std::optional<openskp::EntityId> copyAPid;
+        std::optional<openskp::EntityId> copyBPid;
+        bool copyAHidden = false;
+        bool copyBHidden = false;
+        for (const auto& instance : parsed.root().instances) {
+            if (instance.name == "Copy A") {
+                copyAPid = instance.id;
+                copyAHidden = instance.hidden;
+            } else if (instance.name == "Copy B") {
+                copyBPid = instance.id;
+                copyBHidden = instance.hidden;
+            }
+        }
+        check(copyAHidden && !copyBHidden,
+              "the model-level hidden flag is written on the right placement");
+        if (parsed.pages.size() == 2) {
+            check(parsed.pages[0].name == "First view" &&
+                      parsed.pages[1].name == "Second view",
+                  "the SketchUp scenes keep their names and order");
+            check(parsed.pages[0].hidden_entity_ids.size() == 1 && copyAPid &&
+                      parsed.pages[0].hidden_entity_ids[0] == *copyAPid,
+                  "the first scene hides copy A in SketchUp");
+            check(parsed.pages[1].hidden_entity_ids.size() == 1 && copyBPid &&
+                      parsed.pages[1].hidden_entity_ids[0] == *copyBPid,
+                  "the second scene hides copy B in SketchUp");
+            check(!parsed.pages[0].parallel,
+                  "the first scene keeps perspective projection");
+            check(parsed.pages[1].parallel &&
+                      near(parsed.pages[1].ortho_height, 3.25 / 0.0254, 1e-4),
+                  "the second scene keeps parallel projection and visible height");
+        }
+    } catch (const std::exception& exception) {
+        check(false, std::string("reading back the exported scenes failed: ") +
+                        exception.what());
+    }
+
+    wb::Document loaded;
+    check(wb::loadSkpFile(loaded, path.string(), &error),
+          "the exported scene file loads back: " + error);
+    int loadedA = -1;
+    int loadedB = -1;
+    for (const wb::ComponentInstance& instance : loaded.componentInstances()) {
+        if (instance.name == "Copy A") loadedA = instance.id;
+        if (instance.name == "Copy B") loadedB = instance.id;
+    }
+    check(loadedA > 0 && loadedB > 0, "both named placements come back");
+    if (loadedA > 0 && loadedB > 0) {
+        check(loaded.isInstanceHidden(loadedA) && !loaded.isInstanceHidden(loadedB),
+              "the document's hidden placement comes back");
+    }
+    check(loaded.scenes().size() == 2,
+          "both scenes come back from SketchUp, got " + std::to_string(loaded.scenes().size()));
+    if (loaded.scenes().size() == 2) {
+        const wb::Scene& a = loaded.scenes()[0];
+        const wb::Scene& b = loaded.scenes()[1];
+        check(a.name == "First view" && b.name == "Second view", "the scene names come back");
+        check(near(a.view.target.x, first.target.x, 1e-5) &&
+                  near(a.view.target.y, first.target.y, 1e-5) &&
+                  near(a.view.target.z, first.target.z, 1e-5) &&
+                  near(a.view.distance, first.distance, 1e-5) &&
+                  near(a.view.yaw, first.yaw, 1e-5) && near(a.view.pitch, first.pitch, 1e-5) &&
+                  near(a.view.orthoHeight, first.orthoHeight, 1e-5) &&
+                  !a.view.orthographic,
+              "the first camera round-trips through SketchUp");
+        check(near(b.view.target.x, second.target.x, 1e-5) &&
+                  near(b.view.target.y, second.target.y, 1e-5) &&
+                  near(b.view.target.z, second.target.z, 1e-5) &&
+                  near(b.view.distance, second.distance, 1e-5) &&
+                  near(b.view.yaw, second.yaw, 1e-5) && near(b.view.pitch, second.pitch, 1e-5) &&
+                  near(b.view.orthoHeight, second.orthoHeight, 1e-5) &&
+                  b.view.orthographic,
+              "the second parallel camera round-trips through SketchUp");
+        check(a.hiddenInstances == std::vector<int>{loadedA} &&
+                  b.hiddenInstances == std::vector<int>{loadedB},
+              "each scene restores its own hidden placement");
+    }
+    std::string validation;
+    check(loaded.mesh().validate(&validation),
+          "the scene/hidden round-trip mesh validates: " + validation);
+
+    std::filesystem::remove(path, ignored);
+}
+
 /// A smoothed Workbench edge is written as a soft and smooth SketchUp edge and
 /// survives exporting and importing again.
 void sketchUpExportKeepsSoftenedEdges()
@@ -2135,6 +2268,7 @@ int main()
     sketchUpImportMergesSmoothTriangles();
     sketchUpGroupsKeepNesting();
     sketchUpScenesAndTextureAverage();
+    sketchUpExportRoundTripsScenesAndHidden();
     sketchUpExportKeepsSoftenedEdges();
 
     if (g_failures == 0) {

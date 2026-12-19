@@ -1,5 +1,29 @@
 # Workbench — Status
 
+## Session 371 — Export scenes and hidden visibility to SketchUp (roadmap 13)
+
+- **Scene/hidden export (`src/io/export_skp.cpp`).** Saved Workbench scenes are now written as
+  SketchUp pages with target, distance, yaw, pitch, perspective/parallel projection and parallel
+  visible height. Hidden placements are written with SketchUp's hidden instance flag; each scene's
+  hidden-instance set is resolved to the exported placement handles and written as the page's
+  hidden-entity list. Implicit base instances have no handle and are not hidden.
+- **Vendored OpenSKP builder (`create.hpp`, `create.cpp`).** `SkpBuilder::add_instance`,
+  `add_group_instance` and the nested `ComponentDefinitionBuilder` equivalents return an opaque
+  instance handle (also returned for nested placements). `SceneOptions::hidden_instances` accepts
+  those handles; `add_scene` validates them and the legacy CViewPage writer stores their archive
+  slots in the hidden-entity list. `write_instance`/`write_group` now return the object slot.
+- **Import (`src/io/import_skp.cpp`).** Hidden instance flags on placements and each page's
+  hidden-entity persistent ids are mapped back to Workbench placement ids; scenes capture their
+  own hidden sets and the document's model-level hidden set is restored after the scene loop.
+- **Test (`tests/io_test.cpp`).** New `sketchUpExportRoundTripsScenesAndHidden` exports a model
+  with two linked placements (one hidden), a perspective and a parallel scene with different
+  hidden sets and checks the parsed SketchUp pages/hidden flags/ids, then re-imports and checks
+  scene names, cameras, document hidden set and per-scene hidden sets.
+- **Docs.** `PROJECT_GUIDE.md` §7.10, `USER_GUIDE.md` and `ROADMAP.md` updated (item 13 removed).
+
+**Verified.** Debug build clean; `io_test` passes with the new round-trip test; full
+`ctest --output-on-failure` on `DISPLAY=:1` passes **12/12**; `git diff --check` clean.
+
 ## Session 370 — Merge triangulated smooth faces on SketchUp import; roadmap follow-ups
 
 - **Pallet hover bug (`src/io/import_skp.cpp`, `tests/io_test.cpp`).** Pallet’s source file stores
