@@ -17,6 +17,7 @@
 #include <vector>
 
 #include "infer/infer.h"
+#include "io/document_io.h"
 #include "kernel/triangulate.h"
 #include "model/document.h"
 #include "model/document_render.h"
@@ -11546,6 +11547,68 @@ void routerToolCutsEdgeProfiles()
     checkValid(document, "after a refused router cut");
 }
 
+/// The shipped woodworking demo opens with two end-to-end boards and a
+/// separate round-over board, and the documented walkthrough cuts a box joint
+/// on both boards and rounds one long edge.
+void woodworkingDemoWalkthrough()
+{
+    Camera camera = testCamera();
+    camera.orbit(0.35, 0.35);
+    wb::Document document;
+    std::string error;
+    const std::string path =
+        std::string(WORKBENCH_SOURCE_DIR) + "/projects/box_joint_router_demo.wb";
+    check(wb::loadDocumentFile(document, path, &error),
+          "the woodworking demo loads: " + error);
+    check(document.groups().size() == 3, "the demo has three named boards");
+    check(document.mesh().faceCount() == 18, "the demo boards are closed solids");
+    check(document.texts().size() == 3, "the demo carries its step labels");
+    for (int face = 0; face < document.mesh().faceCount(); ++face)
+        check(document.mesh().faceFinish(face) == wb::FaceFinish::Oak,
+              "the demo boards are finished in oak");
+    checkValid(document, "after loading the woodworking demo");
+
+    const double startVolume = volume(document);
+    wb::JointTool joint(document);
+    joint.setFamily(wb::JointFamily::BoxJoint);
+    check(joint.previewPattern(4, 0.0, 0.0, 10.0, 0.028, true),
+          "the walkthrough box-joint settings are accepted");
+    // Board A's +X end, near its long bottom edge.
+    const wb::Vec3 endA(0.24, 0.0445, 0.004);
+    joint.hover(queryAt(camera, document, endA, 6.0));
+    check(joint.patternPolygons().size() == 4,
+          "box-joint sockets preview on board A's end");
+    check(joint.click(queryAt(camera, document, endA, 6.0)),
+          "the primary box joint cuts board A's end");
+    const double afterPrimary = volume(document);
+    check(afterPrimary < startVolume, "the primary cut removes material");
+
+    joint.setMateMode(true);
+    // Board B's -X end faces board A across the gap.
+    const wb::Vec3 endB(0.28, 0.0445, 0.004);
+    joint.hover(queryAt(camera, document, endB, 6.0));
+    check(joint.patternPolygons().size() == 4,
+          "the mating cut previews on board B's facing end");
+    check(joint.click(queryAt(camera, document, endB, 6.0)),
+          "the mating box joint cuts board B's end");
+    check(volume(document) < afterPrimary, "the mate cut removes material too");
+    checkValid(document, "after the demo box joint");
+
+    wb::RouterTool router(document);
+    router.activate();
+    router.setBitKind(wb::RouterBitKind::RoundOver);
+    check(router.previewDimensions(0.006, 0.006, 45.0),
+          "the walkthrough round-over dimensions are accepted");
+    const wb::Vec3 edgeMid(0.15, 0.14, 0.019);
+    const wb::InferQuery edgeQuery = queryAt(camera, document, edgeMid, 8.0);
+    router.hover(edgeQuery);
+    check(router.hasEdge(), "the round-over edge is hovered");
+    const double beforeRound = volume(document);
+    check(router.click(edgeQuery), "the round-over cuts the long top edge");
+    check(volume(document) < beforeRound, "the round-over removes the corner");
+    checkValid(document, "after the demo round-over");
+}
+
 /// Repeated box joints and dovetails: one cut makes every socket as a single
 /// undo step, changing the count recomputes the preview, too many tails refuse
 /// cleanly, and a mating board takes the complementary pattern.
@@ -11660,6 +11723,41 @@ void jointPatternsCutAndMate()
     }
 
     {
+        // Mate mode finds the nearest matching parallel face even when the
+        // pointer is on another face of the mating board, keeping the primary
+        // cut's orientation.
+        wb::Document document;
+        makeBoard(document, 0.0);
+        makeBoard(document, 0.2);
+        wb::JointTool joint(document);
+        joint.setFamily(wb::JointFamily::BoxJoint);
+        joint.previewPattern(4, 0.02, 0.02, 10.0, 0.012, true);
+        joint.hover(queryAt(camera, document, wb::Vec3(0.1, 0.01, 0.02)));
+        const double totalBefore = volume(document);
+        check(joint.click(queryAt(camera, document, wb::Vec3(0.1, 0.01, 0.02))),
+              "the first board is cut before auto-finding a mate");
+        const double afterPrimary = volume(document);
+        joint.setMateMode(true);
+        // Hover the front side face of the second board, not its top face.
+        const wb::Vec3 sidePoint(0.1, 0.2, 0.01);
+        joint.hover(queryAt(camera, document, sidePoint));
+        check(joint.patternPolygons().size() == 4,
+              "mate mode finds the matching top face from a side hover");
+        check(joint.patternFace() >= 0 &&
+                  std::abs(document.mesh().faceCenter(joint.patternFace()).z - 0.02) < 1e-6,
+              "the found mate face is the top face, not the bottom one");
+        check(joint.click(queryAt(camera, document, sidePoint)),
+              "clicking the side of the second board cuts the found mate face");
+        checkValid(document, "after auto-finding and cutting the mate pattern");
+        check(near(afterPrimary - volume(document), 0.01 * 0.012, 1e-6),
+              "the auto-found mate removes the complementary volume");
+        check(near(totalBefore - volume(document), 2.0 * 0.01 * 0.012, 1e-6),
+              "both halves of the auto-found pattern are present");
+        check(document.undo() && near(volume(document), afterPrimary, 1e-9),
+              "undo removes the auto-found mate cut in one step");
+    }
+
+    {
         // Dovetail flares narrow toward the roots and change with the angle.
         wb::Document document;
         makeBoard(document, 0.0);
@@ -11701,6 +11799,7 @@ void jointPatternsCutAndMate()
 int main()
 {
     routerToolCutsEdgeProfiles();
+    woodworkingDemoWalkthrough();
     jointPatternsCutAndMate();
     boardToolPlacesQuickStock();
     jointCutsADadoOnACtrlExtrudedFoot();

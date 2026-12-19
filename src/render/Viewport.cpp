@@ -24,6 +24,7 @@
 #include "model/document_render.h"
 #include "render/JointLabels.h"
 #include "render/Overlay.h"
+#include "render/RouterCues.h"
 
 namespace {
 
@@ -736,39 +737,11 @@ void Viewport::paintGL()
     // has a bearing, the bearing face it follows. Distinct tints make the swap
     // from Tab readable before the cut, and the labels name each face.
     if (tool_ == ToolKind::Router && routerTool_.hasEdge()) {
-        const wb::Mesh& mesh = document_.mesh();
         QPainter painter(this);
         painter.setRenderHint(QPainter::Antialiasing, true);
-        const glm::dvec2 viewport = camera_.viewportSize();
-        const double scaleX = viewport.x > 0.0 ? width() / viewport.x : 1.0;
-        const double scaleY = viewport.y > 0.0 ? height() / viewport.y : 1.0;
-        const auto paintFace = [&](int face, const QColor& fill, const QColor& border,
-                                   const QString& label) {
-            if (face < 0 || face >= mesh.faceCount()) return;
-            const std::vector<int> loop = mesh.faceLoop(face);
-            if (loop.size() < 3) return;
-            QPolygonF polygon;
-            for (int vertex : loop) {
-                if (vertex < 0 || vertex >= mesh.vertexCount()) return;
-                glm::dvec2 projected;
-                if (!camera_.project(mesh.vertices()[vertex].position, projected)) return;
-                polygon << QPointF(projected.x * scaleX, projected.y * scaleY);
-            }
-            painter.setPen(QPen(border, 1.6));
-            painter.setBrush(fill);
-            painter.drawPolygon(polygon);
-            glm::dvec2 centre;
-            if (camera_.project(mesh.faceCenter(face), centre)) {
-                const QPointF at(centre.x * scaleX + 6.0, centre.y * scaleY - 6.0);
-                painter.setPen(border.darker(130));
-                painter.drawText(at, label);
-            }
-        };
-        paintFace(routerTool_.referenceFace(), QColor(56, 189, 248, 64),
-                  QColor(3, 105, 161, 220), tr("Reference face"));
-        if (routerTool_.bearingFace() >= 0)
-            paintFace(routerTool_.bearingFace(), QColor(245, 158, 11, 76),
-                      QColor(180, 83, 9, 220), tr("Bearing face"));
+        wb::drawRouterFaceCues(painter, document_.mesh(), camera_, width(), height(),
+                               routerTool_.referenceFace(), routerTool_.bearingFace(),
+                               tr("Reference face"), tr("Bearing face"));
     }
 
     // Guides go through the model's line buffer, which draws every edge in one

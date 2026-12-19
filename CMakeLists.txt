@@ -210,6 +210,8 @@ set(WORKBENCH_SOURCES
     src/render/Grid.cpp
     src/render/MeshRenderer.h
     src/render/MeshRenderer.cpp
+    src/render/RouterCues.h
+    src/render/RouterCues.cpp
     src/render/Viewport.h
     src/render/Viewport.cpp
 )
@@ -425,6 +427,8 @@ if (BUILD_TESTING)
         src/render/Grid.cpp
         src/render/MeshRenderer.h
         src/render/MeshRenderer.cpp
+        src/render/RouterCues.h
+        src/render/RouterCues.cpp
     )
     target_link_libraries(render_smoke PRIVATE
         Qt6::Gui Qt6::OpenGL OpenGL::GL wb_model)
@@ -453,6 +457,8 @@ if (BUILD_TESTING)
     # Drawing tools and inference: state machines and snapping, still no window.
     add_executable(tools_test tests/tools_test.cpp)
     target_link_libraries(tools_test PRIVATE wb_model)
+    target_compile_definitions(tools_test PRIVATE
+        WORKBENCH_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
     workbench_warnings(tools_test)
 
     add_test(NAME tools_test COMMAND tools_test)

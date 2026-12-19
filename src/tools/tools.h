@@ -855,6 +855,9 @@ public:
     void toggleMateMode() { setMateMode(!mateMode_); }
     /// The current pattern polygons in world space, empty for single cuts.
     const std::vector<std::vector<Vec3>>& patternPolygons() const { return patternPolygons_; }
+    /// The face the current pattern is laid on. In mate mode this can differ
+    /// from the hovered face: the tool finds the nearest matching parallel end.
+    int patternFace() const { return patternFace_; }
 
     double width() const { return width_; }
     double depth() const { return depth_; }
@@ -926,6 +929,21 @@ private:
     double primaryPinWidth_ = 0.012;
     double primaryAngle_ = 10.0;
     bool primaryFitEvenly_ = true;
+    /// The primary cut's world frame, face and group, used to find and orient a
+    /// matching mating face automatically.
+    Vec3 primaryAlong3_{0.0};
+    Vec3 primaryInward3_{0.0};
+    Vec3 primaryNormal3_{0.0};
+    Vec3 primaryAnchor3_{0.0};
+    int primaryFaceId_ = -1;
+    int primaryGroup_ = -1;
+    /// The face and world frame the current preview pattern used.
+    int patternFace_ = -1;
+    int patternFaceId_ = -1;
+    Vec3 patternAlong3_{0.0};
+    Vec3 patternInward3_{0.0};
+    Vec3 patternNormal3_{0.0};
+    Vec3 patternAnchor3_{0.0};
     std::vector<std::vector<Vec3>> patternPolygons_;
     JointPatternRefusal patternRefusal_ = JointPatternRefusal::None;
     bool patternMismatch_ = false;

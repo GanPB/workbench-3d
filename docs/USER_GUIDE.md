@@ -762,10 +762,12 @@ spaces the fingers or tails automatically across the face; turn it off to use th
 and pin/gap widths. The preview shows every socket before you commit, changing the count or angle
 recomputes it, and one click cuts the whole pattern as a single undo step. A pattern that is too dense
 or too wide for the face is refused with the reason in the status line and leaves the board alone.
-After the first pattern is cut, the **Mate cut** box (or **M**) arms the complementary half: hover the
-mating board's end face at the same width and height and click to cut the matching fingers or gaps.
-Mating cuts need the same face size as the first board and use the same hovered edge direction, so
-hover the corresponding edge on both boards. Switching back to **One joint** restores the five single
+After the first pattern is cut, the **Mate cut** box (or **M**) arms the complementary half. Hover
+the mating board: the tool prefers the face under the pointer when it already matches, and otherwise
+finds the nearest parallel face with the same width and height as the first board, keeping the first
+cut's orientation. Hovering the end face, or any face near that end, finds the matching end; the
+preview jumps to it before you click. Click to cut the matching fingers or gaps. Mating cuts need the
+same face size on a separate board, and switching back to **One joint** restores the five single
 presets and the dimensions each one was last left at.
 
 The joint takes its direction from the face edge nearest the cursor, which on a square face can
@@ -865,6 +867,31 @@ cut; the profiled strips and end caps are one undoable command and ordinary geom
 
 A bit or depth that does not fit the two faces, or an open, concave, coplanar, curved or too-short
 edge, is refused with the reason in the status line and leaves the model unchanged.
+
+### Woodworking walkthrough: box joint and round-over
+
+The demo project `projects/box_joint_router_demo.wb` holds three oak 1x4 boards with labels:
+two boards end to end across a gap (`Box joint A` and `Box joint B`) and a separate board below
+them (`Round-over board`). Open it with **Open project...** or from a terminal:
+
+```bash
+./build/workbench projects/box_joint_router_demo.wb
+```
+
+**Cut the box joint.** Press **J** (or choose **Joint** on the command bar) and open the **Joints**
+card. Switch the family to **Box joint**, keep **Fit evenly** on, set the socket count to **4** and
+the depth to **28 mm**, then hover the *bottom long edge* of board A's right-hand end face, the one
+facing the gap across from board B. The four sockets preview across the end grain; click to cut
+board A. Now tick **Mate cut** (or press **M**) and hover board B's facing end, or a side face near
+that end if the end is hard to reach: the preview finds the nearest matching end face and shows the
+complementary fingers. Click to cut board B. Undo twice if you want to start the joint again.
+
+**Round the edge.** Press **U** (or choose **Router**) and open the **Router bit** card. Choose
+**Round-over**, set both size and depth to **6 mm**, and leave the bearing-guided switch on. Hover
+the round-over board's front long top edge (the edge where its top meets its front face). The top
+and front faces tint blue and amber as **Reference face** and **Bearing face**; **Tab** swaps them
+if the base should ride on the other one. Click the edge to cut the profile. The result is ordinary
+face geometry, so it can be measured, painted or undone like any other edit.
 
 ### Text
 

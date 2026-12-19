@@ -11,6 +11,8 @@
 #include <QOpenGLContext>
 #include <QOpenGLFramebufferObject>
 #include <QOpenGLFunctions_3_3_Core>
+#include <QPainter>
+#include <QPolygonF>
 #include <QSurfaceFormat>
 
 #include <algorithm>
@@ -28,6 +30,7 @@
 #include "render/Grid.h"
 #include "render/MeshRenderer.h"
 #include "render/Overlay.h"
+#include "render/RouterCues.h"
 #include "tools/tools.h"
 
 namespace {
@@ -296,8 +299,118 @@ bool spacingStaysUsable()
 
 }  // namespace
 
+/// Router face cues: the reference and bearing faces are painted as distinct
+/// tinted polygons, swap cleanly when the reference face changes, and the
+/// bearing tint disappears for a bit without a bearing.
+bool routerFaceCuesRenderOffscreen()
+{
+    constexpr int width = 800;
+    constexpr int height = 600;
+    const QRgb clear = qRgb(236, 241, 245);
+    wb::Mesh box = wb::makeBox(0.5);
+    Camera camera;
+    camera.setViewport(width, height);
+    camera.setTarget(glm::dvec3(0.25, 0.25, 0.25));
+    camera.setDistance(1.5);
+
+    struct Probe {
+        int face = -1;
+        QPointF point;
+    };
+    const auto probeFace = [&](int face) {
+        Probe probe;
+        const std::vector<int> loop = box.faceLoop(face);
+        if (loop.size() < 3) return probe;
+        QPolygonF polygon;
+        for (int vertex : loop) {
+            glm::dvec2 projected;
+            if (!camera.project(box.vertices()[vertex].position, projected)) return probe;
+            polygon << QPointF(projected.x, projected.y);
+        }
+        double area = 0.0;
+        QPointF centroid(0.0, 0.0);
+        for (int i = 0; i < polygon.size(); ++i) {
+            const QPointF& a = polygon[i];
+            const QPointF& b = polygon[(i + 1) % polygon.size()];
+            area += a.x() * b.y() - b.x() * a.y();
+            centroid += a;
+        }
+        if (std::abs(area) * 0.5 < 1500.0) return probe;
+        centroid /= static_cast<double>(polygon.size());
+        // Pick a point well inside the face but away from the centre label:
+        // move partway toward the corner farthest from the centre.
+        QPointF far = polygon.front();
+        double best = 0.0;
+        for (const QPointF& corner : polygon) {
+            const double distance = std::hypot(corner.x() - centroid.x(), corner.y() - centroid.y());
+            if (distance > best) {
+                best = distance;
+                far = corner;
+            }
+        }
+        const QPointF sample = centroid + (far - centroid) * 0.45;
+        if (!polygon.containsPoint(sample, Qt::OddEvenFill)) return probe;
+        probe.face = face;
+        probe.point = sample;
+        return probe;
+    };
+
+    std::vector<Probe> probes;
+    for (int face = 0; face < box.faceCount() && probes.size() < 2; ++face) {
+        const Probe probe = probeFace(face);
+        if (probe.face >= 0) probes.push_back(probe);
+    }
+    if (probes.size() < 2) return false;
+
+    const auto pixel = [&](const QImage& image, const QPointF& at) {
+        const int x = std::clamp(static_cast<int>(std::lround(at.x())), 0, width - 1);
+        const int y = std::clamp(static_cast<int>(std::lround(at.y())), 0, height - 1);
+        return image.pixel(x, y);
+    };
+    const auto blueish = [](QRgb p) { return qBlue(p) - qRed(p) >= 15; };
+    const auto warm = [](QRgb p) { return qRed(p) - qBlue(p) >= 15; };
+    const auto nearClear = [clear](QRgb p) {
+        return std::abs(qRed(p) - qRed(clear)) < 12 && std::abs(qGreen(p) - qGreen(clear)) < 12 &&
+               std::abs(qBlue(p) - qBlue(clear)) < 12;
+    };
+
+    const Probe& first = probes[0];
+    const Probe& second = probes[1];
+
+    QImage image(width, height, QImage::Format_ARGB32_Premultiplied);
+    image.fill(clear);
+    QPainter painter(&image);
+    painter.setRenderHint(QPainter::Antialiasing, true);
+    wb::drawRouterFaceCues(painter, box, camera, width, height, first.face, second.face,
+                           QStringLiteral("Reference face"), QStringLiteral("Bearing face"));
+    painter.end();
+    image.save(QStringLiteral("render_router_cues.png"));
+
+    const QRgb firstRef = pixel(image, first.point);
+    const QRgb secondBearing = pixel(image, second.point);
+    if (!blueish(firstRef) || !warm(secondBearing)) return false;
+
+    image.fill(clear);
+    painter.begin(&image);
+    painter.setRenderHint(QPainter::Antialiasing, true);
+    wb::drawRouterFaceCues(painter, box, camera, width, height, second.face, first.face,
+                           QStringLiteral("Reference face"), QStringLiteral("Bearing face"));
+    painter.end();
+    if (!warm(pixel(image, first.point)) || !blueish(pixel(image, second.point))) return false;
+
+    image.fill(clear);
+    painter.begin(&image);
+    painter.setRenderHint(QPainter::Antialiasing, true);
+    wb::drawRouterFaceCues(painter, box, camera, width, height, first.face, -1,
+                           QStringLiteral("Reference face"), QStringLiteral("Bearing face"));
+    painter.end();
+    if (!blueish(pixel(image, first.point)) || !nearClear(pixel(image, second.point))) return false;
+    return true;
+}
+
 int main(int argc, char** argv)
 {
+
     QSurfaceFormat format;
     format.setRenderableType(QSurfaceFormat::OpenGL);
     format.setVersion(3, 3);
@@ -308,6 +421,8 @@ int main(int argc, char** argv)
     QGuiApplication app(argc, argv);
 
     if (!spacingStaysUsable()) return fail("grid spacing left the usable range");
+    if (!routerFaceCuesRenderOffscreen())
+        return fail("router reference/bearing face cues did not render as distinct tints");
 
     QOffscreenSurface surface;
     surface.setFormat(format);

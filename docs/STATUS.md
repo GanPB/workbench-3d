@@ -1,5 +1,33 @@
 # Workbench — Status
 
+## Session 375 — Router cue render coverage, mate auto-find, woodworking demo walkthrough
+
+- **Router cue shared painter (`src/render/RouterCues.{h,cpp}`, `src/render/Viewport.cpp`,
+  `CMakeLists.txt`, `tests/render_smoke.cpp`).** Moved the reference/bearing face tint and label
+  drawing out of `Viewport` into a QtGui-only helper so the headless render harness uses the same
+  code. New `routerFaceCuesRenderOffscreen` in `render_smoke` paints onto a `QImage` and checks
+  reference/bearing tint dominance, face swapping and the bearing-off case, writing
+  `render_router_cues.png`.
+- **Mate-cut auto-find (`src/tools/tools.{h,cpp}`, `tests/tools_test.cpp`).** Primary pattern cuts
+  now record their world frame (along/inward/normal/anchor vectors, face id and group id); in mate
+  mode `JointTool` prefers the hovered face when it matches, otherwise searches parallel faces for
+  the same width/height with a boundary edge on the low-inward side, prefers the matching normal
+  direction for ties and picks the nearest matching end to the pointer. Preview and cut both use
+  the resolved face and its normal for polygon winding. New tool test hovers a side face of the
+  second board and verifies the top face is found, the complementary volume is removed and undo is
+  one step.
+- **Demo model and walkthrough (`projects/box_joint_router_demo.wb`, `docs/USER_GUIDE.md`,
+  `tests/tools_test.cpp`).** Added an oak three-board demo: two 1x4 boards end to end across a gap
+  for the box joint and a separate 1x4 board for a round-over, with step labels. `USER_GUIDE.md`
+  describes the mate auto-find and adds a step-by-step woodworking walkthrough. New
+  `woodworkingDemoWalkthrough` test loads the shipped demo, cuts the primary and mate box joints,
+  cuts a 6 mm round-over and validates the mesh at each stage; `tools_test` receives the source
+  directory define to locate the demo.
+
+**Verified.** Debug build clean; `tools_test` and `render_smoke` pass; full
+`ctest --output-on-failure` on `DISPLAY=:1` passes **12/12**; `git diff --check` clean. Changes
+from this session are committed on `dev`.
+
 ## Session 374 — Board stock picker, Router tool, and multi-tail joiner patterns
 
 - **Board stock card (`src/ui/BoardsPanel.{h,cpp}`, `src/render/Viewport.{h,cpp}`,
