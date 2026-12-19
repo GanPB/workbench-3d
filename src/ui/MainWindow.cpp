@@ -98,6 +98,7 @@ const ToolEntry kTools[] = {
     {"Tape Measure", "", true, ToolKind::TapeMeasure, "T"},
     {"Protractor", "", true, ToolKind::Protractor, "D"},
     {"Joint", "", true, ToolKind::Joint, "J"},
+    {"Board", "", true, ToolKind::Board, "K"},
     {"Offset", "", true, ToolKind::Offset, "F"},
     {"Fillet", "", true, ToolKind::Fillet, "I"},
     {"Text", "", true, ToolKind::Text, "X"},
@@ -192,6 +193,7 @@ QIcon toolIcon(ToolKind kind)
         case ToolKind::TapeMeasure: glyph = wb::LucideGlyph::Ruler; break;
         case ToolKind::Protractor: glyph = wb::LucideGlyph::Protractor; break;
         case ToolKind::Joint: glyph = wb::LucideGlyph::Joint; break;
+        case ToolKind::Board: glyph = wb::LucideGlyph::Board; break;
         case ToolKind::Offset: glyph = wb::LucideGlyph::Copy; break;
         case ToolKind::Fillet: glyph = wb::LucideGlyph::CornerDownRight; break;
         case ToolKind::Text: glyph = wb::LucideGlyph::Type; break;
@@ -1546,9 +1548,9 @@ void MainWindow::createMainToolBar()
 
 void MainWindow::createToolActions()
 {
-    // View sits with the camera modes on the command bar; Joint and Paint stay
-    // beside the document commands; the everyday tools remain on the floating
-    // palette over the canvas.
+    // View sits with the camera modes on the command bar; Joint, Board and Paint
+    // stay beside the document commands; the everyday tools remain on the
+    // floating palette over the canvas.
     QToolBar* bar = mainToolBar_;
     if (!bar) return;
 
@@ -1589,7 +1591,8 @@ void MainWindow::createToolActions()
                                    .arg(QCoreApplication::translate("MainWindow", entry.name),
                                         QCoreApplication::translate("MainWindow", entry.milestone)));
         }
-        if (kind == ToolKind::None || kind == ToolKind::Joint || kind == ToolKind::Paint) {
+        if (kind == ToolKind::None || kind == ToolKind::Joint || kind == ToolKind::Board ||
+            kind == ToolKind::Paint) {
             if (kind == ToolKind::None)
                 bar->insertAction(toolSeparator, action);
             else

@@ -2163,6 +2163,77 @@ bool Document::addFaceAndExtrude(const std::vector<Vec3>& polygon, double height
     return true;
 }
 
+int Document::addBoard(const Vec3& origin, double length, double thickness, double width,
+                       const std::string& name)
+{
+    if (!(length > kWeldTolerance) || !(thickness > kWeldTolerance) ||
+        !(width > kWeldTolerance))
+        return -1;
+
+    const std::vector<Vec3> base = {
+        origin,
+        origin + Vec3(length, 0.0, 0.0),
+        origin + Vec3(length, width, 0.0),
+        origin + Vec3(0.0, width, 0.0),
+    };
+    const Vec3 low = origin;
+    const Vec3 high = origin + Vec3(length, width, thickness);
+
+    ScopedEdit edit(*this, EditMesh | EditLooseEdges | EditGroups | EditComponents | EditSelection);
+    const SelectionIds selected = selectionIds();
+    const int facesBefore = mesh_.faceCount();
+    if (!addFaceInternal(base)) return -1;
+
+    Vec3 center(0.0);
+    for (const Vec3& point : base) center += point;
+    center /= static_cast<double>(base.size());
+    int shape = -1;
+    for (int face = facesBefore; face < mesh_.faceCount() && shape < 0; ++face) {
+        if (pointInFace(face, center)) shape = face;
+    }
+    if (shape < 0) return -1;
+    if (mesh_.extrudeFace(shape, thickness, false, nullptr) < 0) return -1;
+
+    // The board's six faces are the ones whose whole outline lies in its box.
+    // A face split around it keeps at least one corner outside the box, so it
+    // is not taken into the board's group.
+    const double eps = 1e-6;
+    const auto inBox = [&](const Vec3& point) {
+        return point.x >= low.x - eps && point.x <= high.x + eps &&
+               point.y >= low.y - eps && point.y <= high.y + eps &&
+               point.z >= low.z - eps && point.z <= high.z + eps;
+    };
+    std::vector<int> faceIds;
+    for (int face = 0; face < mesh_.faceCount(); ++face) {
+        const std::vector<int> loop = mesh_.faceLoop(face);
+        if (loop.size() < 3) continue;
+        bool inside = true;
+        for (int vertex : loop) {
+            if (vertex < 0 || vertex >= mesh_.vertexCount() ||
+                !inBox(mesh_.vertices()[vertex].position)) {
+                inside = false;
+                break;
+            }
+        }
+        if (!inside) continue;
+        faceIds.push_back(mesh_.faceId(face));
+    }
+    if (faceIds.size() < 6) return -1;
+
+    Group group;
+    group.id = nextGroupId_++;
+    const std::string wanted = name.empty() ? "Board" : name;
+    group.name = uniqueCollectionName(wanted, -1, -1);
+    group.faceIds = std::move(faceIds);
+    groups_.push_back(std::move(group));
+
+    consumeLooseEdgesUnderFaces();
+    reconcileEntities(selected);
+    edit.commit();
+    touch();
+    return groups_.back().id;
+}
+
 bool Document::fillRim(const std::vector<int>& rim)
 {
     ScopedEdit edit(*this, EditMesh | EditLooseEdges | EditGroups | EditComponents | EditSelection);

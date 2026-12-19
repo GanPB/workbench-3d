@@ -127,10 +127,11 @@ int main(int argc, char** argv)
             if (action->icon().isNull()) everyCommandHasAnIcon = false;
         }
         // Save, Save As, Undo, Redo, Zoom Extents, X-ray, Position Camera, Look
-        // Around, Orbit and Walk are commands; View, Joint and Paint share the
-        // bar as tools; the other sixteen tools float over the canvas.
-        check(commands == 10 + 3, "the bar holds its commands, View, Joint and Paint");
-        check(tools == 8, "the display toggle, camera modes and View/Joint/Paint are checkable");
+        // Around, Orbit and Walk are commands; View, Joint, Board and Paint
+        // share the bar as tools; the other sixteen tools float over the canvas.
+        check(commands == 10 + 4, "the bar holds its commands, View, Joint, Board and Paint");
+        check(tools == 9,
+              "the display toggle, camera modes and View/Joint/Board/Paint are checkable");
         check(everyCommandHasAnIcon, "every entry on the bar has an icon");
         auto* xray = window.findChild<QAction*>(QStringLiteral("xrayAction"));
         check(xray != nullptr && bar->actions().contains(xray),

@@ -217,11 +217,11 @@ placements are hidden restores that visibility when you click it.
 
 Directly under the menu bar sits a row of icons for the commands used most often: Save and Save
 As, then Undo and Redo, then Zoom Extents and X-ray, then Position Camera, Look Around, Orbit,
-Walk and View, and finally Joint and Paint. New and Open are left to the File menu. The icons are from
+Walk and View, and finally Joint, Board and Paint. New and Open are left to the File menu. The icons are from
 [Lucide](https://lucide.dev) and are drawn by the program itself, so there are no image files to go
 missing. Commands that also have a menu entry carry the same action, shortcut, tooltip and enabled
-state there; the camera and Joint/Paint entries live only on the bar. Undo and Redo are greyed out
-until there is something to undo. A camera mode, Joint or Paint stays pressed while it is running,
+state there; the camera and Joint/Board/Paint entries live only on the bar. Undo and Redo are greyed out
+until there is something to undo. A camera mode, Joint, Board or Paint stays pressed while it is running,
 with the same selected shade and accent ring the floating palette uses, so the bar always shows what
 has the canvas.
 
@@ -249,6 +249,7 @@ tool to see its shortcut. The following shortcuts also select tools:
 | Tape Measure | T | Measure between two points and leave a guide line; Ctrl on the second point keeps the measurement as a dimension |
 | Protractor | D | Read the angle between two edges |
 | Joint | J | Cut a preset rabbet, groove, through dado or half-lap notch |
+| Board | K | Place a quick board in a standard stock size and length |
 | Offset | F | Shrink or grow a face's boundary, keeping the plane covered |
 | Fillet | I | Round an edge with a radius between the two faces it joins |
 | Text | X | Place a screen-facing text label |
@@ -802,6 +803,31 @@ point, so the keyboard alone is enough. A joint that does not fit on the face, o
 cannot cut without passing through the board, is refused with the reason in the status line and
 leaves the model alone. The last cut can be undone in one step, and the footprint's edges snap like
 any drawn geometry, so a joint can be measured or used as a reference afterwards.
+
+### Board
+
+Press **K** (or choose **Board** on the command bar) to place a quick board instead of drawing and
+extruding one. A wireframe preview follows the pointer on the ground or a face: the near end is
+centered on the snapped point, the length runs along +X, the width across Y and the thickness up
++Z. Click to place it; type a length and press Enter (or click) to use an exact size. `[` and `]`
+cycle the stock presets, which start from dressed sizes in millimetres:
+
+| Preset | Dressed thickness × width |
+|---|---|
+| 1x2 | 19 × 38 mm |
+| 1x3 | 19 × 64 mm |
+| 1x4 | 19 × 89 mm |
+| 1x6 | 19 × 140 mm |
+| 2x2 | 38 × 38 mm |
+| 2x3 | 38 × 64 mm |
+| 2x4 | 38 × 89 mm |
+| 2x6 | 38 × 140 mm |
+| 4x4 | 89 × 89 mm |
+
+The default is 2x4 at 1.2 m long. Each placed board is a closed solid grouped under its stock name
+(for example `Board 2x4`), so clicking any face selects the whole board and Move, Rotate, Scale and
+Delete work on it like any other group. Creating a board is one undo step, and the tool stays armed
+with the last preset and length for laying out several pieces in a row.
 
 ### Text
 

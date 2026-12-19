@@ -1,5 +1,34 @@
 # Workbench — Status
 
+## Session 373 — Woodworking direction; quick Add Board tool (roadmap prep)
+
+- **Roadmap/PROJECT_GUIDE.** Documented the woodworking direction with concrete, verifiable
+  roadmap items 18–22: Router tool with round-over/chamfer/bearing bits and reference/bearing-face
+  preview; multi-tail dovetail and box/finger joints with matching mate cuts; board snapping and
+  assembly movement; Scale tool interaction pass; and an explicitly exploratory structural load
+  check with a realistic estimate-only scope (beam/frame model, not general FEA). Added
+  PROJECT_GUIDE §2 woodworking direction and §7.17 invariant that boards/joints/router cuts are
+  ordinary geometry, not parametric history, and that any load analysis stays optional/outside the
+  kernel.
+- **Add Board (`src/model/document.{h,cpp}`, `src/tools/tools.{h,cpp}`).** `Document::addBoard`
+  creates an axis-aligned board (length +X, width +Y, thickness +Z) as a closed grouped solid in
+  one undo step. `BoardTool` provides nine dressed nominal stock presets (1x2, 1x3, 1x4, 1x6,
+  2x2, 2x3, 2x4, 2x6, 4x4; millimetre dimensions), default 2x4 at 1.2 m, live wireframe preview on
+  the snapped ground/face point, typed length via measurements box, `[`/`]` preset cycling, and a
+  prompt showing the selected stock and length. Boards are named `Board <preset>` as groups.
+- **Shell wiring (`src/render/Viewport.{h,cpp}`, `src/ui/MainWindow.cpp`, `LucideIcons`,
+  `SpanishText.cpp`).** New `ToolKind::Board` on the command bar with shortcut K and a board glyph;
+  hover, preview, click, typed-length preview/commit, reset/cancel, hints and status all wired;
+  Spanish strings added. Tool Guide card not added yet (guide test expects 23 playable cards).
+- **Tests.** New `boardToolPlacesQuickStock` in `tests/tools_test.cpp` covers presets/dimensions,
+  preview geometry, named grouping, placement bounds, typed length, single-step undo/redo and
+  invalid input; `tests/ui_test.cpp` command-bar counts updated for the Board tool.
+- **Docs.** `USER_GUIDE.md` command bar/tool table and new Board section added.
+
+**Verified.** Debug build clean; `boardToolPlacesQuickStock`/`tools_test` passes; `ui_test` passes;
+full `ctest --output-on-failure` on `DISPLAY=:1` passes **12/12**; `git diff --check` clean. Changes
+from this session are committed on `dev`.
+
 ## Session 372 — Loose lines and vertices in selection (roadmap 15)
 
 - **Vertex box selection (`src/tools/tools.cpp`).** `SelectTool::boxSelect` now gathers mesh

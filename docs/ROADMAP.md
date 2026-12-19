@@ -19,6 +19,11 @@ before it ships.
 | 14 | Nested annotations inside components and groups | `.skp` symmetry | M |
 | 16 | Hide rest of model while editing a component | editing UX | S–M |
 | 17 | Autosave and crash recovery | durability | M |
+| 18 | Router tool with bit profiles and reference-face preview | woodworking | L |
+| 19 | Multi-tail dovetail and box/finger joints | woodworking | L |
+| 20 | Board snapping and assembly movement | woodworking/interaction | M–L |
+| 21 | Scale tool interaction pass | interaction | M |
+| 22 | Structural load check (exploratory, not committed) | research | L–XL |
 
 ---
 
@@ -205,6 +210,153 @@ small recovery-selection helper testable without a window.
 **Verify.** IO tests round-trip a snapshot, refuse/keep malformed recovery files safely, and check
 stale-vs-clean cleanup logic; a UI test simulates a dirty document, writes a snapshot and offers
 restore without touching the original project file.
+
+---
+
+## 18. Router tool with bit profiles and reference-face preview
+
+**Why.** Woodworkers think in router bits and depths: a round-over bit, a chamfer bit, a rabbeting
+or flush-trim bit with a bearing. Fillet only rounds a convex edge uniformly and does not show which
+face the router would ride on or which face a bearing would follow. Previewing the cut before
+committing is the point: changing the depth or bit should visibly change the resulting profile.
+
+**What.** Add a Router tool with a small built-in bit catalog (initially round-over, chamfer and a
+bearing-guided flush/rabbeting bit) and an explicit bit model: kind, radius or chamfer angle, depth,
+and whether it has a bearing. The user picks a target edge, and the tool shows the **reference
+face** (the face the router base rides on) and, for a bearing bit, the **bearing face** as distinct
+tinted face cues with a text readout; a key or click on the adjacent face switches the reference
+when the edge has two candidate faces. The profile is derived from the bit shape and depth rather
+than a fixed fillet: depth moves the cutter into the edge, the shaped part is clipped to the
+material, and a depth beyond the bit's shaped height leaves the resulting straight land visible, so
+more depth can produce a different pattern than a shallow pass. Preview the removed volume and
+finished profile before committing. The kernel operation is an edge-local profile sweep along a
+straight convex edge, replacing the corner with profile strips and healing coplanar neighbours; no
+CSG. Refuse concave, open, curved-segment or too-short edges with a clear reason. The cut is one
+undo step and an ordinary solid afterwards.
+
+**Where.** `src/kernel/` profile/extrude helpers and `src/model/document.{h,cpp}` command,
+`src/tools/tools.{h,cpp}` `RouterTool`, `src/render/Viewport.{h,cpp}` face cue overlays and preview,
+`src/ui/MainWindow.cpp` (bit picker/card if the catalog needs one), `tests/kernel_test.cpp`,
+`tests/tools_test.cpp`.
+
+**Verify.** Kernel tests cut round-over and chamfer profiles on box edges at shallow and deeper
+settings, check vertex bounds and volume, and assert refusal on open/concave/short edges; tool tests
+check reference/bearing face selection, preview changes with depth and bit, one-step undo, and a
+saved/reloaded model keeps the resulting geometry. Add rendering coverage for the face cues.
+
+---
+
+## 19. Multi-tail dovetail and box/finger joints
+
+**Why.** The Joint tool cuts one socket at a time. Real dovetail and finger/box joints are repeated
+patterns fitted across a board end, and the mating board needs the complementary pattern. Making a
+user place every tail by hand defeats the point of a woodworking preset.
+
+**What.** Add board-edge joint families (through dovetail and box/finger joints) alongside the
+existing single-cut presets. Select a board face/end, choose the family, number of tails/pins, tail
+and pin widths (or "fit evenly"), dovetail angle and cut depth; preview the complete pattern across
+the face with live spacing and fit indicators before committing. Cut all sockets as one command/one
+undo step, with a clear refusal when the count or widths cannot fit. Then allow cutting the mating
+board from the same settings: pick the second board end (or let the tool find the nearest parallel
+board) and generate the complementary half at the matching spacing/half-pitch offset, previewing
+both boards. Preserve the existing single-cut presets and their remembered dimensions. Keep this
+geometry-only: after the cut the boards are ordinary solids, not parametric joint objects.
+
+**Where.** `src/kernel/` 2D joint-pattern footprint generator and `src/model/document.{h,cpp}`
+multi-cut command, `src/tools/tools.{h,cpp}` `JointTool` (or a sibling edge-joint tool),
+`src/ui/JointsPanel.{h,cpp}`, `tests/kernel_test.cpp`, `tests/tools_test.cpp`.
+
+**Verify.** Fixtures with one board and with two mating boards: changing the count changes the
+number of tails/sockets and keeps them inside the end face; widths/angle change the footprints;
+the mating pair's material and gaps complement; too many/too thin tails are refused cleanly; undo
+restores both boards in one step; mesh validation passes and the result survives `.wb` round-trip.
+
+---
+
+## 20. Board snapping and assembly movement
+
+**Why.** Once boards exist, the slow part of assembling a piece is putting one board exactly against
+another. Move and Rotate can snap to arbitrary vertices and faces, but they do not know that a
+selected group is a board with a length, width, thickness and end faces, so flush/end-to-end
+placement and joint alignment stay manual.
+
+**What.** Add lightweight board recognition for grouped box-shaped solids (bounds, principal axes,
+length/width/thickness and end/face centers; optional metadata stored when Add Board created it,
+never required to edit ordinary geometry). Expose board ends, face centers and edges to inference
+and make Move show snap candidates for: end-to-end placement, face-to-face stacking, flush side
+alignment and centered-width alignment, with an on-canvas preview and an offset readout before the
+click. When a board belongs to a joint pair from item 19, add a snap that seats the two cut ends
+together at the matching half-pitch position. Rotate/Move continue to work on whole grouped boards
+and keep every result one undo step; inference stays a pure function and no hidden constraint or
+parametric history is introduced.
+
+**Where.** `src/infer/` candidates/helpers, `src/model/document.{h,cpp}` recognition if needed,
+`src/tools/tools.{h,cpp}` (`MoveTool`, `RotateTool`), `src/render/Viewport.{h,cpp}` overlay cues,
+`tests/tools_test.cpp`.
+
+**Verify.** Tool tests move a board near a second board and assert each snap mode lands exactly
+flush/centered/end-to-end, that the preview/candidate kind is reported, that unsnapped dragging is
+still free, that undo restores the start, and that only the selected board moves. Grouped
+non-board solids and open geometry keep their current behaviour.
+
+---
+
+## 21. Scale tool interaction pass
+
+**Why.** The Scale tool currently grows from a click-chosen pivot with a reference point and has
+box handles that edit one axis at a time, but woodworking work needs exact sizes more often than
+factors: turning a 2x4 into a 900 mm shelf should be typed as a length, and a handle should land on
+nearby geometry. The user also reports the tool feeling unrefined.
+
+**What.** Start with a short interaction audit, then improve in small steps while preserving the
+existing factor syntax and planar/refusal rules: (1) show the live resulting size (and axis being
+scaled) in the status/hint while dragging or typing; (2) add snapping of the reference point and
+box-handle drags to inferred points, edges, faces and grid steps, with a visible snap marker;
+(3) allow typing an absolute target dimension for the active handle axis, e.g. `900mm` or the
+project unit's bare number in handle mode, with an unambiguous rule against the existing factor
+syntax (document the rule in the prompt and User Guide), updating the preview before Enter;
+(4) tighten handle hit targets and feedback, keep opposite-side anchoring obvious, and make a
+refused planar edit explain itself. Keep group/placement scaling undoable as one step.
+
+**Where.** `src/tools/tools.{h,cpp}` `ScaleTool`, `src/render/Viewport.{h,cpp}` handle drawing,
+input and hints, `tests/tools_test.cpp`, `docs/USER_GUIDE.md`.
+
+**Verify.** Tool tests cover snapping a handle/reference to a nearby vertex or edge, typing an
+absolute size on an axis and checking the resulting extent, factor syntax still working, mirroring,
+refused planar edits, grouped boards and undo; a visual check covers handle cues and readouts.
+
+---
+
+## 22. Structural load check — exploratory, not committed
+
+**Why.** A woodworker wants to know whether a shelf, bench or TV stand will sag or fail under a
+load before building it. This is recorded as a research idea, not a queued feature; nothing in the
+roadmap before it is blocked on it.
+
+**What is realistic later.** Not general-purpose continuum FEA and not a certification tool. A
+useful first version would be a **board-frame estimate**: boards become 1D beam elements (using
+thickness/width/grain, an elastic modulus and density), joints become semi-rigid rotational/axial
+springs with simple capacity limits, supports are user-placed constraints, and point or distributed
+loads are solved linearly. Results would be deflection and utilisation per member, shown as an
+overlay and a table ("estimated sag at this load"), compared with textbook beam cases and simple
+shelf/bench fixtures. This is realistic only after boards, joint definitions/pairs and a material
+model exist (items 19–20), and would live as an optional analysis module outside the core geometry
+kernel so sketches stay fast and unchanged.
+
+**What is not realistic now.** Predicting real failure precisely (fastener pull-out, glue lines,
+grain defects, local crushing), nonlinear buckling/racking, arbitrary mesh or mixed-material
+structures, or using the result as engineering certification. A full 3D FEA solver is a separate
+product and should not be built into this codebase. If pursued, start with a short research spike
+and validate deflection against known beam formulas before exposing any pass/fail claim; treat the
+result as an estimate with clear limits.
+
+**Where (if pursued).** A separate analysis module and optional UI panel, reading board/joint
+metadata from the document without adding solver state to `src/kernel/`; tests against analytical
+beam cases.
+
+**Verify (if pursued).** A simply supported shelf and a cantilever beam match analytical
+deflection within tolerance, load placement and supports change the result, a clear "estimate only"
+boundary is shown, and the check leaves geometry/undo untouched.
 
 ---
 

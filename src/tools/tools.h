@@ -845,6 +845,71 @@ private:
     std::vector<JointGap> gaps_;
 };
 
+/// The stock sizes the quick Add Board tool offers, named by their nominal
+/// lumber size and stored at dressed dimensions in metres.
+enum class BoardPreset {
+    OneByTwo,
+    OneByThree,
+    OneByFour,
+    OneBySix,
+    TwoByTwo,
+    TwoByThree,
+    TwoByFour,
+    TwoBySix,
+    FourByFour
+};
+
+inline constexpr int kBoardPresetCount = 9;
+
+const char* boardPresetName(BoardPreset preset);
+/// Dressed thickness (the first number) and width (the second), in metres.
+double boardPresetThickness(BoardPreset preset);
+double boardPresetWidth(BoardPreset preset);
+
+/// Add Board: hover the ground or a face for a live box preview, click to place
+/// a grouped board there, type a length to resize it, and use [ ] to cycle the
+/// stock size. The board runs along +X from the clicked near end, centered on
+/// the click across its width, and sits on the snapped point.
+class BoardTool {
+public:
+    explicit BoardTool(Document& document) : document_(document) {}
+
+    void activate();
+    void cancel() { activate(); }
+
+    BoardPreset preset() const { return preset_; }
+    void setPreset(BoardPreset preset);
+    void cyclePreset(int step);
+    double thickness() const;
+    double width() const;
+    double length() const { return length_; }
+
+    bool hasPoint() const { return hasPoint_; }
+    const Vec3& point() const { return point_; }
+    const SnapHit& snap() const { return snap_; }
+
+    void hover(const InferQuery& query);
+    bool click(const InferQuery& query);
+    bool previewLength(double length);
+    /// Resizes the preview and places the board at the current hover point.
+    bool applyLength(double length);
+
+    const std::vector<Vec3>& previewLines() const { return preview_; }
+    Prompt prompt(Unit unit) const;
+
+private:
+    void updatePreview();
+    bool place();
+
+    Document& document_;
+    BoardPreset preset_ = BoardPreset::TwoByFour;
+    double length_ = 1.2;
+    bool hasPoint_ = false;
+    Vec3 point_{0.0};
+    SnapHit snap_;
+    std::vector<Vec3> preview_;
+};
+
 /// Rotate: pivot point, then an angle around the vertical axis (typed in
 /// degrees), applied to the selected faces, edges, or vertices.
 class RotateTool {

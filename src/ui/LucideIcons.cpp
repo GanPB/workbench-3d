@@ -443,6 +443,11 @@ const char* const kJointData[] = {
     "M3 6h6v4h6V6h6v12H3z",
 };
 // `copy` is a rect plus one path in Lucide; the rect is written as a path here.
+const char* const kBoardData[] = {
+    "M3 8l9-4 9 4v8l-9 4-9-4z",
+    "M3 8l9 4 9-4",
+    "M12 12v8",
+};
 const char* const kCopyData[] = {
     "M10 8h10a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H10a2 2 0 0 1-2-2V10a2 2 0 0 1 2-2z",
     "M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2",
@@ -566,6 +571,10 @@ QPainterPath lucidePath(LucideGlyph glyph)
         case LucideGlyph::Joint:
             data = kJointData;
             count = static_cast<int>(sizeof(kJointData) / sizeof(kJointData[0]));
+            break;
+        case LucideGlyph::Board:
+            data = kBoardData;
+            count = static_cast<int>(sizeof(kBoardData) / sizeof(kBoardData[0]));
             break;
         case LucideGlyph::Copy:
             data = kCopyData;

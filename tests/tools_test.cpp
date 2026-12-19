@@ -11386,8 +11386,94 @@ void scenesAreSavedRenamedAndRemovedWithUndo()
     check(document.scenes().size() == 3, "the refused scene is not stored");
 }
 
+/// Add Board: the stock presets, live preview, typed length and grouped undoable
+/// solid all work without drawing a rectangle and pushing it first.
+void boardToolPlacesQuickStock()
+{
+    wb::Document document;
+    Camera camera = testCamera();
+    wb::BoardTool board(document);
+    board.activate();
+
+    check(board.preset() == wb::BoardPreset::TwoByFour, "the board tool starts at 2x4");
+    check(near(board.thickness(), 0.038) && near(board.width(), 0.089),
+          "2x4 uses its dressed thickness and width");
+    check(near(board.length(), 1.2), "the default board is 1.2 m long");
+    check(board.previewLines().empty(), "nothing is previewed before a hover");
+
+    const wb::InferQuery hover = queryAt(camera, document, wb::Vec3(1.0, 2.0, 0.0));
+    board.hover(hover);
+    check(board.hasPoint() && board.snap().valid, "hovering the ground gives a placement point");
+    check(board.previewLines().size() == 24, "the preview draws the twelve box edges");
+    double maxX = 0.0;
+    for (const wb::Vec3& point : board.previewLines()) maxX = std::max(maxX, point.x);
+    check(near(maxX, 1.0 + 1.2, 1e-6), "the preview extends the board along +X by its length");
+
+    board.setPreset(wb::BoardPreset::OneByTwo);
+    check(near(board.thickness(), 0.019) && near(board.width(), 0.038),
+          "1x2 uses its dressed thickness and width");
+    check(!board.previewLength(0.0), "a zero length is refused");
+    check(board.previewLength(2.0), "a typed length previews the board");
+    check(document.mesh().faceCount() == 0, "previewing adds no geometry");
+
+    check(board.click(hover), "clicking places the board");
+    check(document.mesh().faceCount() == 6, "a board is a closed six-face solid");
+    check(document.groups().size() == 1, "a board is one grouped object");
+    if (!document.groups().empty()) {
+        check(document.groups().front().name == "Board 1x2", "the board is named by its stock size");
+        check(document.groups().front().faceIds.size() == 6, "the whole board belongs to its group");
+        if (document.mesh().faceCount() > 0)
+            check(document.groupFacesForFace(0).size() == 6,
+                  "clicking any board face selects the whole board");
+    }
+    double minY = 1e9;
+    double maxY = -1e9;
+    double topZ = 0.0;
+    double farX = 0.0;
+    double nearX = 1e9;
+    for (const wb::Vertex& vertex : document.mesh().vertices()) {
+        minY = std::min(minY, vertex.position.y);
+        maxY = std::max(maxY, vertex.position.y);
+        topZ = std::max(topZ, vertex.position.z);
+        farX = std::max(farX, vertex.position.x);
+        nearX = std::min(nearX, vertex.position.x);
+    }
+    check(near(nearX, 1.0, 1e-6) && near(farX, 3.0, 1e-6),
+          "the board runs from the hovered end by the typed length");
+    check(near(minY, 2.0 - 0.019, 1e-6) && near(maxY, 2.0 + 0.019, 1e-6),
+          "the board is centered across the hovered point");
+    check(near(topZ, 0.019, 1e-6), "the board sits on the ground at its dressed thickness");
+    checkValid(document, "after adding a board");
+
+    check(document.undo(), "adding a board is one undo step");
+    check(document.mesh().faceCount() == 0 && document.groups().empty(),
+          "undo removes the board and its group");
+    check(document.redo(), "redo brings the board back");
+    check(document.mesh().faceCount() == 6 && document.groups().size() == 1,
+          "redo restores the grouped board");
+    check(document.undo(), "the board can be undone again");
+
+    board.setPreset(wb::BoardPreset::TwoByFour);
+    const wb::InferQuery second = queryAt(camera, document, wb::Vec3(0.0, 0.0, 0.0));
+    board.hover(second);
+    check(board.previewLength(0.5), "a second typed length previews");
+    check(board.applyLength(0.5), "Enter applies that length as a board");
+    check(board.length() == 0.5 && !board.hasPoint(),
+          "the tool stays armed with the new length after placing");
+    check(document.mesh().faceCount() == 6, "the typed board is placed");
+    if (!document.groups().empty())
+        check(document.groups().front().name == "Board 2x4", "the second board has its own name");
+    checkValid(document, "after adding a board with a typed length");
+
+    board.cyclePreset(-1);
+    check(board.preset() == wb::BoardPreset::TwoByThree,
+          "the bracket cycle steps to the previous stock size");
+    check(!board.applyLength(0.0), "a zero typed length cannot place a board");
+}
+
 int main()
 {
+    boardToolPlacesQuickStock();
     jointCutsADadoOnACtrlExtrudedFoot();
     jointsOnACtrlExtrudedFootOpenAtTheRim();
     moveCommitsAtTheCursorsHeight();

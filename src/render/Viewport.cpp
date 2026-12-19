@@ -302,7 +302,8 @@ Viewport::Viewport(QWidget* parent)
       pushPullTool_(document_),
       offsetTool_(document_),
       filletTool_(document_),
-      jointTool_(document_)
+      jointTool_(document_),
+      boardTool_(document_)
 {
     // Repaint the whole widget every frame: no partial-update bookkeeping
     // while the renderer is still simple.
@@ -1156,6 +1157,7 @@ const wb::SnapHit& Viewport::activeSnap() const
     if (tool_ == ToolKind::TapeMeasure) return tapeTool_.snap();
     if (tool_ == ToolKind::Protractor) return protractorTool_.snap();
     if (tool_ == ToolKind::Joint) return jointTool_.snap();
+    if (tool_ == ToolKind::Board) return boardTool_.snap();
     if (tool_ == ToolKind::Text) return textTool_.snap();
     return kNone;  // push/pull, rotate and scale have no snap marker
 }
@@ -1177,6 +1179,7 @@ const std::vector<wb::Vec3>& Viewport::activePreview() const
     if (tool_ == ToolKind::TapeMeasure) return tapeTool_.previewLines();
     if (tool_ == ToolKind::Protractor) return protractorTool_.previewLines();
     if (tool_ == ToolKind::Joint) return jointTool_.previewLines();
+    if (tool_ == ToolKind::Board) return boardTool_.previewLines();
     if (tool_ == ToolKind::Eraser) return eraserTool_.previewLines();
     return kNone;
 }
@@ -1223,6 +1226,7 @@ void Viewport::resetToolActions()
     offsetTool_.activate();
     filletTool_.activate();
     jointTool_.activate();
+    boardTool_.activate();
     // Cancelling a camera mode (undo, reload, a tool change) must also take its
     // hand or crosshair cursor away, or the drawing tool looks stuck in it.
     applyToolCursor();
@@ -1404,6 +1408,18 @@ void Viewport::setJointDimensions(double width, double depth)
         update();
     }
     emit jointSettingsChanged();
+}
+
+void Viewport::setBoardPreset(wb::BoardPreset preset)
+{
+    boardTool_.setPreset(preset);
+    if (tool_ == ToolKind::Board)
+        refreshHoverAtCursor();
+    else {
+        updateOverlay();
+        emitToolStatus();
+        update();
+    }
 }
 
 void Viewport::setUnit(wb::Unit unit)
@@ -2111,6 +2127,7 @@ void Viewport::hoverTool(const QPointF& position)
         case ToolKind::TapeMeasure: tapeTool_.hover(query); break;
         case ToolKind::Protractor: protractorTool_.hover(query); break;
         case ToolKind::Joint: jointTool_.hover(query); break;
+        case ToolKind::Board: boardTool_.hover(query); break;
         case ToolKind::Text: textTool_.hover(query); break;
         case ToolKind::None: break;
     }
@@ -2451,7 +2468,7 @@ void Viewport::updateOverlay()
 
         const bool isCreateTool = tool_ == ToolKind::Line || tool_ == ToolKind::Rectangle ||
                                   tool_ == ToolKind::Circle || tool_ == ToolKind::Polygon ||
-                                  tool_ == ToolKind::Arc;
+                                  tool_ == ToolKind::Arc || tool_ == ToolKind::Board;
         // Creation previews use a distinct amber so the shape being drawn
         // stands out against existing dark-ink model edges; the eraser uses
         // crimson so marked edges and lines stand out from the model.
@@ -2629,6 +2646,8 @@ void Viewport::emitToolStatus()
                               QString::fromStdString(wb::formatLength(jointTool_.depth(), unit_))));
         else
             emitHint(QString::fromStdString(wb::formatLength(jointTool_.depth(), unit_)));
+    } else if (tool_ == ToolKind::Board) {
+        emitHint(QString::fromStdString(wb::formatLength(boardTool_.length(), unit_)));
     } else {
         emitHint(tr("type 20,20"));
     }
@@ -2658,6 +2677,7 @@ void Viewport::emitToolStatus()
         case ToolKind::TapeMeasure: prompt = tapeTool_.prompt(unit_); break;
         case ToolKind::Protractor: prompt = protractorTool_.prompt(unit_); break;
         case ToolKind::Joint: prompt = jointTool_.prompt(unit_); break;
+        case ToolKind::Board: prompt = boardTool_.prompt(unit_); break;
         case ToolKind::Text: prompt = textTool_.prompt(); break;
         case ToolKind::Arc: prompt = arcTool_.prompt(unit_); break;
         case ToolKind::None: break;
@@ -2854,6 +2874,9 @@ bool Viewport::previewMeasurement(const QString& text)
             if (values.empty() || values.size() > 2) return false;
             previewed = jointTool_.previewDimensions(
                 values.front(), values.size() == 2 ? values[1] : jointTool_.depth());
+            break;
+        case ToolKind::Board:
+            previewed = values.size() == 1 && boardTool_.previewLength(values.front());
             break;
         case ToolKind::Move:
             previewed = values.size() == 1 && moveTool_.previewDistance(values.front());
@@ -3077,6 +3100,12 @@ bool Viewport::submitMeasurement(const QString& text, QString* error)
             return fail(tr("Those dimensions were not usable."));
         changed = jointTool_.applyDimensions();
         if (!changed) return fail(promptText(jointTool_.prompt(unit_)));
+    } else if (tool_ == ToolKind::Board) {
+        if (values.size() != 1) return fail(tr("Board takes a single length."));
+        if (!boardTool_.hasPoint())
+            return fail(tr("Move over the ground or a face to place a board."));
+        changed = boardTool_.applyLength(values.front());
+        if (!changed) return fail(tr("That length was not usable."));
     } else if (tool_ == ToolKind::Eraser || tool_ == ToolKind::Select) {
         return fail(tr("This tool takes no typed input."));
     } else {
@@ -3381,6 +3410,7 @@ void Viewport::mousePressEvent(QMouseEvent* event)
             case ToolKind::TapeMeasure: changed = tapeTool_.click(query); break;
             case ToolKind::Protractor: changed = protractorTool_.click(query); break;
             case ToolKind::Joint: changed = jointTool_.click(query); break;
+            case ToolKind::Board: changed = boardTool_.click(query); break;
             case ToolKind::Text: {
                 // Two clicks: the first is the point, the second the far end of
                 // the line the text sits at, and the box opens on release.
@@ -4574,12 +4604,17 @@ void Viewport::keyPressEvent(QKeyEvent* event)
         return;
     }
 
-    // The joint's preset cycles with the bracket keys, which the measurements
-    // box never needs; digits stay reserved for width and depth.
-    if (tool_ == ToolKind::Joint && (event->key() == Qt::Key_BracketLeft ||
-                                     event->key() == Qt::Key_BracketRight)) {
-        jointTool_.cyclePreset(event->key() == Qt::Key_BracketRight ? 1 : -1);
-        emit jointSettingsChanged();
+    // The joint and board presets cycle with the bracket keys, which the
+    // measurements box never needs; digits stay reserved for dimensions.
+    if ((tool_ == ToolKind::Joint || tool_ == ToolKind::Board) &&
+        (event->key() == Qt::Key_BracketLeft || event->key() == Qt::Key_BracketRight)) {
+        const int step = event->key() == Qt::Key_BracketRight ? 1 : -1;
+        if (tool_ == ToolKind::Joint) {
+            jointTool_.cyclePreset(step);
+            emit jointSettingsChanged();
+        } else {
+            boardTool_.cyclePreset(step);
+        }
         refreshHoverAtCursor();
         updateOverlay();
         emitToolStatus();

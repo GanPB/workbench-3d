@@ -30,7 +30,7 @@ push a face and the side walls follow; erase an edge and two coplanar faces heal
 |---|---|
 | Navigation | orbit, pan, zoom-to-cursor, perspective ⇄ parallel, display styles (sketchy edges, sun and shadows) |
 | Draw | Line, Rectangle, Circle, Polygon, Arc |
-| Modify | Push/Pull (extrude a planar face), Joint (preset rabbet, groove, dado, half lap, dovetail), Erase, Move/Copy, Array, Rotate, Scale, Offset, Fillet |
+| Modify | Push/Pull (extrude a planar face), Joint (preset rabbet, groove, dado, half lap, dovetail), Board (quick stock-size solid), Erase, Move/Copy, Array, Rotate, Scale, Offset, Fillet |
 | Annotate | Tape Measure (distance, guide line, and a saved dimension), Protractor (angle between two edges), Text (screen-facing leader) |
 | Core | Inference/snapping, numeric entry (VCB), selection, undo/redo |
 | Document | Groups, named components with linked and nested placements, saved scenes (named camera views), save/load own format, flat colours and procedural finishes, SketchUp `.skp` import/export |
@@ -42,6 +42,16 @@ text, web/cloud, collaboration.
 
 Most of these are not hard to *add* later if the architecture is right; the point is not to pay
 for them now.
+
+### Woodworking direction (incremental)
+
+The project is growing toward woodworking work: quick boards in standard stock sizes, richer joints
+(multi-tail dovetails and box/finger joints), router bits with depth and reference-face previews,
+board snapping, and eventually an optional load-check estimate. These are additions to the same
+clay-like sketching core, not a second parametric CAD system: a board is an ordinary grouped
+solid, a router cut or joint is ordinary geometry after it lands, and nothing requires a feature
+tree or hidden constraint solver. The queued work and its verification live in `docs/ROADMAP.md`.
+The structural load check is explicitly an exploratory idea, not part of the committed core.
 
 ### Explicitly not a goal
 
@@ -526,6 +536,18 @@ and `hidden <instance line>` for the document's own set, using the 0-based index
 `instance` line so ids need not be stable across saves. Older files load with nothing hidden; a
 hidden line in a pre-20 file or one naming a missing placement is refused. Face-level
 visibility and layers/tags remain out of scope.
+
+### 7.17 Woodworking tools produce ordinary geometry
+
+Boards, joint arrays and router-bit cuts must stay inside the existing invariants: the kernel
+generates and heals geometry UI-free and GPU-free, document mutations are commands, and the result
+is editable like any other faces. Do not introduce a parametric feature history, a constraint
+solver, or persistent board/joint dependencies into the kernel to support them. Any optional
+metadata (such as a board's nominal stock size or a joint pair) is a convenience for tools and
+snapping; deleting it or opening an older file must leave ordinary geometry untouched. Router
+profiles are edge-local operations, not CSG, and their reference/bearing faces are preview and
+overlay state, not hidden constraints. A future structural estimate belongs in a separate optional
+analysis layer and must not gate ordinary editing or undo.
 
 ## 8. Rendering plan
 

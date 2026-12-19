@@ -37,6 +37,7 @@ enum class ToolKind {
     TapeMeasure,
     Protractor,
     Joint,
+    Board,
     Paint,
     Text
 };
@@ -150,6 +151,10 @@ public:
     double jointWidth() const;
     double jointDepth() const;
     void setJointDimensions(double width, double depth);
+
+    wb::BoardPreset boardPreset() const { return boardTool_.preset(); }
+    void setBoardPreset(wb::BoardPreset preset);
+    double boardLength() const { return boardTool_.length(); }
 
     /// The material the Paint tool applies, chosen in the materials panel.
     void setPaintMaterial(const wb::Material& material) { paintTool_.setMaterial(material); }
@@ -435,6 +440,7 @@ private:
     wb::OffsetTool offsetTool_;
     wb::FilletTool filletTool_;
     wb::JointTool jointTool_;
+    wb::BoardTool boardTool_;
     wb::Unit unit_ = wb::Unit::Millimeter;
     ToolKind tool_ = ToolKind::None;
     wb::SnapHit hoverSnap_;

@@ -239,6 +239,12 @@ public:
     bool addFaceAndExtrude(const std::vector<Vec3>& polygon, double height,
                            PushPullRefusal* refusal = nullptr);
 
+    /// Adds a quick axis-aligned board as a grouped solid in one undo step.
+    /// `origin` is the near bottom corner; `length` runs along +X, `width` along
+    /// +Y and `thickness` up +Z. Returns the new group id, or -1 on failure.
+    int addBoard(const Vec3& origin, double length, double thickness, double width,
+                 const std::string& name = {});
+
     /// Closes an open rim of the mesh as one undo step: an opening that no face
     /// stands behind, such as the hole a deleted face leaves. `rim` is the
     /// boundary's vertices in order, as `openBoundaryCycles` returns them. A rim
