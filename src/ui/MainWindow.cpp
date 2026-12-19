@@ -1115,6 +1115,18 @@ void MainWindow::createMenus()
     });
     settingsMenu->addAction(sunShadowsAct_);
 
+    hideRestAct_ = new QAction(tr("Hide &Rest of Model"), this);
+    hideRestAct_->setCheckable(true);
+    hideRestAct_->setChecked(false);
+    hideRestAct_->setStatusTip(
+        tr("While editing a component, show only its own geometry."));
+    connect(hideRestAct_, &QAction::toggled, this, [this](bool on) {
+        viewport_->setHideRestOfModel(on);
+        showStatusMessage(on ? tr("Hide rest of model on") : tr("Hide rest of model off"),
+                          2000);
+    });
+    settingsMenu->addAction(hideRestAct_);
+
     preferencesAct_ = settingsMenu->addAction(tr("&Preferences..."));
     preferencesAct_->setShortcut(QKeySequence::Preferences);
     preferencesAct_->setStatusTip(
@@ -1229,6 +1241,8 @@ void MainWindow::loadPreferences()
         settings.value(QStringLiteral("display/sketchyEdges"), false).toBool());
     sunShadowsAct_->setChecked(
         settings.value(QStringLiteral("display/sunShadows"), false).toBool());
+    hideRestAct_->setChecked(
+        settings.value(QStringLiteral("display/hideRestOfModel"), false).toBool());
     viewport_->setPointerDevice(pointerDeviceFromKey(
         settings.value(QStringLiteral("input/pointerDevice"), QStringLiteral("mouse"))
             .toString()));
@@ -1311,6 +1325,7 @@ void MainWindow::savePreferences() const
     settings.setValue(QStringLiteral("display/cursorDot"), cursorDotAct_->isChecked());
     settings.setValue(QStringLiteral("display/sketchyEdges"), sketchyEdgesAct_->isChecked());
     settings.setValue(QStringLiteral("display/sunShadows"), sunShadowsAct_->isChecked());
+    settings.setValue(QStringLiteral("display/hideRestOfModel"), hideRestAct_->isChecked());
     settings.setValue(QStringLiteral("display/mutedSelection"), viewport_->mutedSelection());
     settings.setValue(QStringLiteral("input/pointerDevice"),
                       pointerDeviceKey(viewport_->pointerDevice()));

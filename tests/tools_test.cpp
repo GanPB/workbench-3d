@@ -3937,6 +3937,51 @@ void componentEditScopesSelection()
                                      std::to_string(remaining.size()));
 }
 
+/// Hide Rest of Model filters the render mesh to the open component's own base
+/// geometry: outer faces and linked placements are dropped while the document
+/// and the full render stay unchanged.
+void hideRestOfModelFiltersRenderToTheComponent()
+{
+    wb::Document document;
+    document.addFace({wb::Vec3(0.0, 0.0, 0.0), wb::Vec3(2.0, 0.0, 0.0),
+                      wb::Vec3(2.0, 2.0, 0.0), wb::Vec3(0.0, 2.0, 0.0)});
+    document.addFace({wb::Vec3(0.0, 5.0, 0.0), wb::Vec3(2.0, 5.0, 0.0),
+                      wb::Vec3(2.0, 7.0, 0.0), wb::Vec3(0.0, 7.0, 0.0)});
+    document.addFace({wb::Vec3(4.0, 0.0, 0.0), wb::Vec3(6.0, 0.0, 0.0),
+                      wb::Vec3(6.0, 2.0, 0.0), wb::Vec3(4.0, 2.0, 0.0)});
+    const int component = document.createComponent({0, 1}, "Frame");
+    check(component > 0, "the two faces form a component");
+    const int copy = document.addComponentInstance(component, wb::Vec3(10.0, 0.0, 0.0));
+    check(copy > 0, "a linked placement is added");
+
+    const wb::RenderMesh all = wb::renderDocument(document);
+    check(all.triangleCount() == 10,
+          "the full render draws the component, its copy and the outer face, got " +
+              std::to_string(all.triangleCount()));
+
+    const wb::RenderMesh filtered = wb::renderDocument(document, component);
+    check(filtered.triangleCount() == 4,
+          "hiding the rest keeps only the component's own faces, got " +
+              std::to_string(filtered.triangleCount()));
+    check(filtered.lineVertexCount() == 16,
+          "the component's own edges are kept without duplicates, got " +
+              std::to_string(filtered.lineVertexCount()));
+    bool onlyComponentSpan = !filtered.trianglePositions.empty();
+    for (std::size_t i = 0; i + 2 < filtered.trianglePositions.size(); i += 3) {
+        if (filtered.trianglePositions[i] < -1e-9 || filtered.trianglePositions[i] > 2.0 + 1e-9)
+            onlyComponentSpan = false;
+    }
+    check(onlyComponentSpan, "the outer face and the linked copy are not drawn");
+    check(filtered.triangleInstances.empty(),
+          "no placement triangles are drawn while the rest is hidden");
+
+    const wb::RenderMesh missing = wb::renderDocument(document, 9999);
+    check(missing.triangleCount() == 0 && missing.linePositions.empty(),
+          "an unknown component id renders nothing");
+    check(wb::renderDocument(document).triangleCount() == all.triangleCount(),
+          "the filtered render leaves the document untouched");
+}
+
 /// Extra component placements are linked to one definition: the renderer draws
 /// every placement, moving the definition updates all of them, and removing a
 /// placement or the definition leaves the rest alone with clean undo steps.
@@ -11880,6 +11925,7 @@ int main()
     deletingACutEndpointDissolvesTheLine();
     groupingMovesFacesBetweenGroups();
     componentEditScopesSelection();
+    hideRestOfModelFiltersRenderToTheComponent();
     objectToolsTakeTheWholeComponent();
     componentEdgesPickTheWholeObject();
     pointsFromTheLineToolAreTheirOwnEntity();

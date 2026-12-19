@@ -1,5 +1,34 @@
 # Workbench — Status
 
+## Session 376 — Hide rest of model while editing a component (roadmap 16)
+
+- **Render filter (`src/model/document_render.{h,cpp}`).** `renderDocument(document, onlyComponent)`
+  now takes an optional component id. When set, the result keeps only that definition's own base
+  faces and edges (deduplicated, skipping softened edges) and drops outer geometry, other
+  components and every placement; an unknown id returns an empty mesh. The document itself is
+  untouched, and `onlyComponent = -1` is the previous full render.
+- **Viewport (`src/render/Viewport.{h,cpp}`).** New `hideRest_` state with `hideRestOfModel()`,
+  `setHideRestOfModel(on)` and `hiddenRestComponent()` (the id the filter applies to, or -1).
+  `rebuildModel` passes the open component id to `renderDocument` and skips loose edges and guides
+  while filtering; entering and leaving a component edit rebuilds when the toggle is on. While the
+  rest is hidden, `selectTargetOutsideComponent` returns false so a click cannot leave the edit
+  by hitting geometry the user cannot see (Escape or Finish still leaves).
+- **Settings (`src/ui/MainWindow.{h,cpp}`, `src/ui/SpanishText.cpp`).** New checkable
+  **Settings -> Hide Rest of Model** action wired to the viewport, persisted as
+  `display/hideRestOfModel` and restored on startup like the other display styles. Spanish
+  entries added for the action, status tip and on/off messages.
+- **Tests (`tests/tools_test.cpp`, `tests/ui_test.cpp`).** New
+  `hideRestOfModelFiltersRenderToTheComponent` checks the filtered triangle count and edges, that
+  outer face and linked placement geometry are absent, the unknown-id case and that the full
+  render is unchanged. `ui_test` checks the action exists and toggles the viewport setting, that
+  an open edit filters only while the rest is hidden, and that leaving the edit restores the
+  view; it undoes its temporary face/component so later checks start clean.
+- **Docs.** `PROJECT_GUIDE.md` §7.14, `USER_GUIDE.md` display styles, `ROADMAP.md` item 16
+  removed.
+
+**Verified.** Debug build clean; full `ctest --output-on-failure` on `DISPLAY=:1` passes
+**12/12**; `git diff --check` clean. Changes committed and pushed on `dev`.
+
 ## Session 375 — Router cue render coverage, mate auto-find, woodworking demo walkthrough
 
 - **Router cue shared painter (`src/render/RouterCues.{h,cpp}`, `src/render/Viewport.cpp`,

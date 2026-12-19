@@ -309,6 +309,7 @@ private:
     QAction* xrayAct_ = nullptr;
     QAction* sketchyEdgesAct_ = nullptr;
     QAction* sunShadowsAct_ = nullptr;
+    QAction* hideRestAct_ = nullptr;
     QAction* referenceLinesAct_ = nullptr;
     QAction* cursorDotAct_ = nullptr;
     QAction* preferencesAct_ = nullptr;

@@ -1054,34 +1054,39 @@ void Viewport::rebuildModel()
     }
 
     // The grain direction a group or component carries goes with the mesh: the
-    // renderer guesses one from the shape only where the model has none.
-    wb::RenderMesh render = wb::renderDocument(document_);
-    for (const wb::Segment& segment : document_.looseEdges()) {
-        const wb::Vec3 points[2] = {segment.a, segment.b};
-        for (const wb::Vec3& point : points) {
-            render.linePositions.push_back(point.x);
-            render.linePositions.push_back(point.y);
-            render.linePositions.push_back(point.z);
+    // renderer guesses one from the shape only where the model has none. While
+    // Hide Rest of Model is on and a component is open, only that definition's
+    // own geometry is drawn; loose edges and guides go with the rest.
+    const int onlyComponent = hiddenRestComponent();
+    wb::RenderMesh render = wb::renderDocument(document_, onlyComponent);
+    if (onlyComponent < 0) {
+        for (const wb::Segment& segment : document_.looseEdges()) {
+            const wb::Vec3 points[2] = {segment.a, segment.b};
+            for (const wb::Vec3& point : points) {
+                render.linePositions.push_back(point.x);
+                render.linePositions.push_back(point.y);
+                render.linePositions.push_back(point.z);
+            }
         }
-    }
-    // Guides are reference geometry: drawn with the edges, but never in the
-    // mesh, so they do not snap, cut, or push/pull. They read as infinite lines,
-    // so each is extended well past the visible height around its anchor. A
-    // dotted guide is drawn in the overlay instead, so its dashes keep a
-    // constant screen size; it is skipped here to avoid a solid line under them.
-    const double guideReach = std::max(camera_.viewHeight() * 50.0, 1.0);
-    for (const wb::Segment& guide : document_.guides()) {
-        if (guide.dotted) continue;
-        const wb::Vec3 direction = guide.b - guide.a;
-        const double length = glm::length(direction);
-        if (length <= wb::kGeometryEpsilon) continue;
+        // Guides are reference geometry: drawn with the edges, but never in the
+        // mesh, so they do not snap, cut, or push/pull. They read as infinite lines,
+        // so each is extended well past the visible height around its anchor. A
+        // dotted guide is drawn in the overlay instead, so its dashes keep a
+        // constant screen size; it is skipped here to avoid a solid line under them.
+        const double guideReach = std::max(camera_.viewHeight() * 50.0, 1.0);
+        for (const wb::Segment& guide : document_.guides()) {
+            if (guide.dotted) continue;
+            const wb::Vec3 direction = guide.b - guide.a;
+            const double length = glm::length(direction);
+            if (length <= wb::kGeometryEpsilon) continue;
 
-        const wb::Vec3 unit = direction / length;
-        const wb::Vec3 points[2] = {guide.a - unit * guideReach, guide.b + unit * guideReach};
-        for (const wb::Vec3& point : points) {
-            render.linePositions.push_back(point.x);
-            render.linePositions.push_back(point.y);
-            render.linePositions.push_back(point.z);
+            const wb::Vec3 unit = direction / length;
+            const wb::Vec3 points[2] = {guide.a - unit * guideReach, guide.b + unit * guideReach};
+            for (const wb::Vec3& point : points) {
+                render.linePositions.push_back(point.x);
+                render.linePositions.push_back(point.y);
+                render.linePositions.push_back(point.z);
+            }
         }
     }
 
@@ -1609,6 +1614,7 @@ void Viewport::beginComponentEdit(int componentId)
     // leave it whole.
     document_.setActiveComponent(componentId);
     selectTool_.setFaceScope(faces);
+    if (hideRest_) rebuildModel();
 
     wb::Vec3 min(0.0);
     wb::Vec3 max(0.0);
@@ -1647,6 +1653,7 @@ void Viewport::endComponentEdit()
     document_.setActiveComponent(-1);
     resetToolActions();
     selectTool_.setFaceScope({});
+    if (hideRest_) rebuildModel();
     refreshHoverAtCursor();
     updateHighlight();
     updateOverlay();
@@ -1658,6 +1665,9 @@ void Viewport::endComponentEdit()
 bool Viewport::selectTargetOutsideComponent(const QPointF& position) const
 {
     if (editComponent_ < 0) return false;
+    // With the rest of the model hidden, a click cannot land on something the
+    // user cannot see: the edit stays open and Escape (or Finish) leaves it.
+    if (hideRest_) return false;
 
     const std::vector<int> scope = document_.componentFaces(editComponent_);
     const auto inScope = [&scope](int face) {

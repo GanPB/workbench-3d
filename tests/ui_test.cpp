@@ -458,6 +458,47 @@ int main(int argc, char** argv)
         }
     }
 
+    // --- Hide rest of model: settings action and edit-scoped render filter ---
+    {
+        QAction* hideRest = nullptr;
+        for (QAction* action : window.findChildren<QAction*>()) {
+            if (action->text() == QStringLiteral("Hide &Rest of Model")) hideRest = action;
+        }
+        check(hideRest != nullptr, "the Settings menu offers hide rest of model");
+        Viewport* canvas = window.viewport();
+        if (hideRest) {
+            hideRest->setChecked(false);
+            check(!canvas->hideRestOfModel(), "hide rest starts off");
+            hideRest->trigger();
+            check(canvas->hideRestOfModel(),
+                  "the hide-rest action switches the viewport setting");
+            check(canvas->hiddenRestComponent() < 0,
+                  "outside a component edit nothing is filtered");
+
+            wb::Document& doc = canvas->document();
+            const int face = doc.mesh().faceCount();
+            check(doc.addFace({wb::Vec3(40.0, 0.0, 0.0), wb::Vec3(42.0, 0.0, 0.0),
+                               wb::Vec3(42.0, 2.0, 0.0), wb::Vec3(40.0, 2.0, 0.0)}),
+                  "a face is there to make a component from");
+            const int component = doc.createComponent({face}, "HiddenRest");
+            check(component >= 0, "the face becomes a component");
+            canvas->beginComponentEdit(component);
+            check(canvas->hiddenRestComponent() == component,
+                  "an open component edit filters the render when hide rest is on");
+            canvas->endComponentEdit();
+            check(canvas->hiddenRestComponent() < 0,
+                  "leaving the edit restores the whole model");
+
+            // Put the document back the way it was so later checks start clean.
+            check(doc.undo(), "the test component is undone");
+            check(doc.eraseFace(face), "the test face is cleared");
+            canvas->selectFaces({});
+
+            hideRest->trigger();
+            check(!canvas->hideRestOfModel(), "the hide-rest action toggles back");
+        }
+    }
+
     viewport->resize(800, 600);
     viewport->setTool(ToolKind::Text);
 

@@ -481,17 +481,23 @@ active tool draws ghost outlines of the copies the array would add; clearing or 
 removes them. The tool keeps the copy delta or rotation only until the next gesture or selection
 change.
 
-### 7.14 Sketchy edges and sun shadows are display styles
+### 7.14 Sketchy edges, sun shadows and hide rest are display styles
 
-Two display-only toggles live in Settings. **Sketchy Edges** splits every drawn edge at a
+Three display-only toggles live in Settings. **Sketchy Edges** splits every drawn edge at a
 deterministic kinked midpoint in `MeshRenderer::setMesh`, scaled with the edge length, so lines
 read as hand-drawn; geometry, picking and the saved file are unaffected. **Sun and Shadows**
 renders a depth map from a fixed directional sun (`MeshRenderer::draw`) in reference-relative
 space and samples it in the solid fragment shader, darkening shaded faces; it is a display mode,
-not stored in the document. Both are remembered in QSettings (`display/sketchyEdges`,
-`display/sunShadows`) and default to off. `render_smoke` asserts both at pixel level: the
-midpoint kink moves the edge ink off the straight projected line, and a wall's shadow darkens the
-lee-side ground probe while the lit side stays unchanged, restoring exactly when toggled off.
+not stored in the document. **Hide Rest of Model** applies while a component edit is open:
+`renderDocument(document, onlyComponent)` keeps only the open definition's own base faces and
+edges, dropping outer geometry, loose edges, guides and every placement, and
+`Viewport::selectTargetOutsideComponent` ignores outside clicks while it is on so the edit is
+left with Escape or Finish. All three are remembered in QSettings (`display/sketchyEdges`,
+`display/sunShadows`, `display/hideRestOfModel`) and default to off. `render_smoke` asserts the
+first two at pixel level: the midpoint kink moves the edge ink off the straight projected line,
+and a wall's shadow darkens the lee-side ground probe while the lit side stays unchanged,
+restoring exactly when toggled off. `tools_test` checks the hide-rest render filter and
+`ui_test` covers the action and the edit-scoped filter state.
 
 ### 7.15 Make Unique clones a placement's definition
 

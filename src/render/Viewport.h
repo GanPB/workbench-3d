@@ -203,6 +203,26 @@ public:
         update();
     }
 
+    /// Hide Rest of Model: while a component edit is open, draw only the open
+    /// definition's own faces and edges. A render/picking cue only; the model,
+    /// visibility and undo history are untouched.
+    bool hideRestOfModel() const { return hideRest_; }
+    void setHideRestOfModel(bool on)
+    {
+        if (hideRest_ == on) return;
+        hideRest_ = on;
+        rebuildModel();
+        updateOverlay();
+        emitToolStatus();
+        update();
+    }
+    /// The component id the render filter is reducing the view to, or -1 when
+    /// the whole model is drawn.
+    int hiddenRestComponent() const
+    {
+        return hideRest_ && editComponent_ >= 0 ? editComponent_ : -1;
+    }
+
     /// Section plane: `axis` is 0 for a plane facing X, 1 for Y, 2 for Z, and
     /// -1 turns it off. `position` is the world coordinate along that axis. The
     /// half on the positive side is not drawn, so a solid opens up; the grid and
@@ -498,6 +518,9 @@ private:
     /// the cursor), so a hover compares this and rebuilds.
     std::uint64_t renderedRevision_ = 0;
     bool xray_ = false;
+    /// Hide Rest of Model: when true and a component edit is open, only the
+    /// open definition renders. Not stored in the document.
+    bool hideRest_ = false;
     /// Section plane axis (-1 off) and its world coordinate on that axis.
     int sectionAxis_ = -1;
     double sectionPosition_ = 0.0;

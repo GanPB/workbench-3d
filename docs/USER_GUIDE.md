@@ -80,6 +80,12 @@ a straight line; **Settings -> Sun and Shadows** shades the model from a directi
 its shadows across faces. Both are display styles only — they never change geometry, picking or
 the saved document — and both are remembered for the next session.
 
+**Settings -> Hide Rest of Model** keeps only the open component on screen while you edit it: its
+own faces and edges stay, while outer geometry, other components, linked copies, loose edges and
+guides are hidden. Clicking empty space cannot reach the hidden geometry, so the edit stays open
+until you press Escape (or Finish). It is a display cue only — the model, visibility and undo
+history are unchanged — and it is remembered for the next session.
+
 **Preferences -> Camera -> Direction** can invert orbit, pan and zoom independently. Each switch
 only reverses the sense of its gesture; the speed set above it is unchanged. All three are off by
 default, so the view behaves as it always has.

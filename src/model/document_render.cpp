@@ -95,10 +95,80 @@ void appendTransformedTriangle(RenderMesh& out, int triangle,
 
 }  // namespace
 
-RenderMesh renderDocument(const Document& document)
+RenderMesh renderDocument(const Document& document, int onlyComponent)
 {
     const Mesh& mesh = document.mesh();
     RenderMesh out = triangulate(mesh, document.faceGrainAxes());
+    if (onlyComponent >= 0) {
+        // Hide Rest of Model: keep only the open definition's own base faces
+        // and edges. Outer geometry, loose edges and every placement are left
+        // out of the render mesh only; the document is untouched.
+        const Component* component = nullptr;
+        for (const Component& candidate : document.components()) {
+            if (candidate.id == onlyComponent) {
+                component = &candidate;
+                break;
+            }
+        }
+        std::vector<char> keepFace(static_cast<std::size_t>(mesh.faceCount()), 0);
+        if (component) {
+            for (int member : component->faceIds) {
+                const int face = mesh.faceIndexById(member);
+                if (face >= 0 && face < mesh.faceCount())
+                    keepFace[static_cast<std::size_t>(face)] = 1;
+            }
+        }
+
+        RenderMesh filtered;
+        const int triangleCount = out.triangleCount();
+        for (int t = 0; t < triangleCount; ++t) {
+            const std::size_t index = static_cast<std::size_t>(t);
+            const int face = out.triangleFaces[index];
+            if (face < 0 || face >= static_cast<int>(keepFace.size()) ||
+                !keepFace[static_cast<std::size_t>(face)])
+                continue;
+            const std::size_t v = index * 3;
+            const std::size_t p = v * 3;
+            filtered.trianglePositions.insert(filtered.trianglePositions.end(),
+                                              out.trianglePositions.begin() +
+                                                  static_cast<std::ptrdiff_t>(p),
+                                              out.trianglePositions.begin() +
+                                                  static_cast<std::ptrdiff_t>(p + 9));
+            const auto copyFloats = [&](std::vector<float>& to, const std::vector<float>& from,
+                                        std::size_t start, std::size_t count) {
+                if (from.size() < start + count) return;
+                to.insert(to.end(), from.begin() + static_cast<std::ptrdiff_t>(start),
+                          from.begin() + static_cast<std::ptrdiff_t>(start + count));
+            };
+            copyFloats(filtered.triangleNormals, out.triangleNormals, v * 3, 9);
+            copyFloats(filtered.triangleColors, out.triangleColors, v * 4, 12);
+            copyFloats(filtered.triangleFinishes, out.triangleFinishes, v, 3);
+            if (!out.triangleFinishPoints.empty())
+                copyFloats(filtered.triangleFinishPoints, out.triangleFinishPoints, v * 3, 9);
+            if (!out.triangleFinishParams.empty())
+                copyFloats(filtered.triangleFinishParams, out.triangleFinishParams, v * 4, 12);
+            filtered.triangleFaces.push_back(face);
+        }
+
+        std::set<std::pair<int, int>> emitted;
+        const auto& halfEdges = mesh.halfEdges();
+        for (int h = 0; h < mesh.halfEdgeCount(); ++h) {
+            const HalfEdge& edge = halfEdges[static_cast<std::size_t>(h)];
+            if (edge.face < 0 || edge.face >= static_cast<int>(keepFace.size())) continue;
+            if (!keepFace[static_cast<std::size_t>(edge.face)] || edge.next < 0) continue;
+            if (mesh.isEdgeSmooth(h)) continue;
+            const int a = edge.origin;
+            const int b = halfEdges[static_cast<std::size_t>(edge.next)].origin;
+            if (a < 0 || b < 0 || a >= mesh.vertexCount() || b >= mesh.vertexCount()) continue;
+            const auto key = std::minmax(a, b);
+            if (!emitted.insert({key.first, key.second}).second) continue;
+            const Vec3& from = mesh.vertices()[static_cast<std::size_t>(a)].position;
+            const Vec3& to = mesh.vertices()[static_cast<std::size_t>(b)].position;
+            filtered.linePositions.insert(filtered.linePositions.end(),
+                                          {from.x, from.y, from.z, to.x, to.y, to.z});
+        }
+        return filtered;
+    }
     if (document.componentInstances().empty() || mesh.faceCount() == 0) return out;
 
     // Which face belongs to which component definition, and the definitions by

@@ -17,7 +17,6 @@ before it ships.
 | 10 | Sign the Windows builds (deferred) | distribution | S–M |
 | 12 | Component instancing (adopted; next milestone) | planned feature | L |
 | 14 | Nested annotations inside components and groups | `.skp` symmetry | M |
-| 16 | Hide rest of model while editing a component | editing UX | S–M |
 | 17 | Autosave and crash recovery | durability | M |
 | 20 | Board snapping and assembly movement | woodworking/interaction | M–L |
 | 21 | Scale tool interaction pass | interaction | M |
@@ -169,26 +168,6 @@ and guide endpoints, plus existing root annotation coverage.
 
 ---
 
-## 16. Hide rest of model while editing a component
-
-**Why.** Edit Component keeps the rest of the model visible for snapping, but on dense imported
-assemblies it gets in the way. A display toggle like SketchUp's "Hide Rest of Model" makes editing
-one definition much easier without changing the document.
-
-**What.** Add a persisted Settings toggle that, while a component edit is open, hides or dims
-faces and edges not belonging to the active definition (outer geometry and other placements),
-while keeping snapping/inference available if dimmed. It changes only rendering/picking cues, not
-model visibility or undo history. Leave the edit immediately and the model returns to normal.
-
-**Where.** `src/render/Viewport.{h,cpp}`, `src/model/document_render.{h,cpp}` if the render mesh
-needs a filter, `src/ui/MainWindow.cpp`/`SpanishText.cpp`, `tests/ui_test.cpp`, render smoke as
-needed.
-
-**Verify.** UI test toggles the action during a component edit and checks the render/render
-filter hides non-active geometry, that leaving edit restores it, and that inference still works
-when dimmed; persisted setting round-trips.
-
----
 
 ## 17. Autosave and crash recovery
 
