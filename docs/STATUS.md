@@ -1,5 +1,23 @@
 # Workbench — Status
 
+## Session 372 — Loose lines and vertices in selection (roadmap 15)
+
+- **Vertex box selection (`src/tools/tools.cpp`).** `SelectTool::boxSelect` now gathers mesh
+  vertices whose projected corner lies inside the drag box (within the active component scope),
+  merges them additively like faces and edges, and keeps them in the non-additive selection. Loose
+  lines were already hoverable, click-selectable, box-selectable, additive and wired into
+  Move/Rotate/Scale/copy/delete; grouped vertices resolve through their owning group's faces on
+  both click and box selection.
+- **Test (`tests/tools_test.cpp`).** New `selectionBoxesLooseLinesAndVertices` covers clicking and
+  Shift-clicking a loose line, selecting a corner vertex with a box, additive box selection with
+  an existing face/vertex/segment set, moving a selected loose line through the Move tool, and
+  whole-group resolution for a grouped vertex by click and box.
+- **Docs.** `USER_GUIDE.md` selection and limitations sections updated; `ROADMAP.md` item 15
+  removed.
+
+**Verified.** Debug build clean; `tools_test` passes; full `ctest --output-on-failure` on
+`DISPLAY=:1` passes **12/12**; `git diff --check` clean.
+
 ## Session 371 — Export scenes and hidden visibility to SketchUp (roadmap 13)
 
 - **Scene/hidden export (`src/io/export_skp.cpp`).** Saved Workbench scenes are now written as

@@ -1773,6 +1773,111 @@ void selectionPicksEdgesAndVertices()
     checkValid(document, "after moving a vertex");
 }
 
+/// Box selection takes drawn lines and vertices as well, Shift-click toggles
+/// them like faces and edges, and grouped geometry still resolves as a whole.
+void selectionBoxesLooseLinesAndVertices()
+{
+    wb::Document document;
+    Camera camera = testCamera();
+    document.addFace({wb::Vec3(0.0, 0.0, 0.0), wb::Vec3(2.0, 0.0, 0.0),
+                      wb::Vec3(2.0, 2.0, 0.0), wb::Vec3(0.0, 2.0, 0.0)});
+    check(document.addEdge(wb::Vec3(4.0, 0.0, 0.0), wb::Vec3(6.0, 0.0, 0.0)),
+          "a loose line is drawn next to the face");
+    document.clearHistory();
+
+    wb::SelectTool select(document);
+    select.activate();
+    check(select.click(queryAt(camera, document, wb::Vec3(5.0, 0.0, 0.0)), false),
+          "clicking the loose line selects it");
+    check(document.selection().segments == std::vector<int>{0} &&
+              document.selection().faces.empty(),
+          "the loose line is a segment selection");
+    check(select.click(queryAt(camera, document, wb::Vec3(5.0, 0.0, 0.0)), true),
+          "Shift-clicking the loose line deselects it");
+    check(select.selection().empty() && document.selection().segments.empty(),
+          "the loose line is toggled off");
+
+    check(select.click(queryAt(camera, document, wb::Vec3(1.0, 1.0, 0.0)), false),
+          "the face is selected first");
+    check(select.click(queryAt(camera, document, wb::Vec3(5.0, 0.0, 0.0)), true),
+          "Shift-clicking adds the loose line to the face");
+    check(document.selection().faces.size() == 1 && document.selection().segments.size() == 1,
+          "the face and the loose line are selected together");
+
+    // A small box over one corner catches the vertex as well as the face and
+    // its edges.
+    const wb::Vec3 corner(0.0, 0.0, 0.0);
+    glm::dvec2 cornerScreen{0.0};
+    check(camera.project(corner, cornerScreen), "the corner projects");
+    wb::InferQuery boxQuery = queryAtScreen(camera, document, cornerScreen);
+    boxQuery.screen = cornerScreen - glm::dvec2(6.0);
+    select.clearSelection();
+    check(select.boxSelect(boxQuery, cornerScreen + glm::dvec2(6.0), false),
+          "a box over a corner selects something");
+    check(!document.selection().vertices.empty() &&
+              select.vertexSelection() == document.selection().vertices,
+          "the box catches the corner vertex and reports it in the selection");
+    check(document.selection().faces.size() == 1, "the face owning the corner is also caught");
+
+    // An additive box over the line keeps the vertex/face selection and adds
+    // the segment.
+    glm::dvec2 lineEndScreen{0.0};
+    check(camera.project(wb::Vec3(4.0, 0.0, 0.0), lineEndScreen), "the line end projects");
+    boxQuery.screen = lineEndScreen - glm::dvec2(6.0);
+    const std::vector<int> keptVertices = document.selection().vertices;
+    const std::vector<int> keptFaces = document.selection().faces;
+    check(select.boxSelect(boxQuery, lineEndScreen + glm::dvec2(6.0), true),
+          "an additive box over the loose line adds it");
+    check(document.selection().segments == std::vector<int>{0} &&
+              document.selection().vertices == keptVertices &&
+              document.selection().faces == keptFaces,
+          "the additive box keeps the earlier face and vertex selection");
+
+    // The selected loose line moves through the same Move path as mesh lines.
+    wb::SelectTool lineSelect(document);
+    lineSelect.activate();
+    lineSelect.click(queryAt(camera, document, wb::Vec3(5.0, 0.0, 0.0)), false);
+    wb::MoveTool move(document);
+    move.activate();
+    move.setSelection(lineSelect.selection(), lineSelect.edgeSelection(),
+                      lineSelect.vertexSelection(), lineSelect.pointSelection(),
+                      lineSelect.segmentSelection());
+    check(move.segments().size() == 1, "Move receives the selected loose line");
+    check(!move.click(queryAt(camera, document, wb::Vec3(4.0, 0.0, 0.0))),
+          "the first click sets the loose line's base");
+    move.hover(queryAt(camera, document, wb::Vec3(5.0, 0.0, 0.0)));
+    check(move.applyDistance(1.0), "a typed move carries the loose line");
+    check(document.looseEdges().size() == 1 &&
+              near(document.looseEdges()[0].a.x, 5.0, 1e-6) &&
+              near(document.looseEdges()[0].b.x, 7.0, 1e-6),
+          "both ends of the loose line moved one metre");
+    check(document.undo(), "the loose line move is one undo step");
+    check(near(document.looseEdges()[0].a.x, 4.0, 1e-6),
+          "undo restores the loose line");
+
+    // Clicking or boxing a grouped vertex takes the whole group.
+    wb::Document grouped;
+    grouped.addFace({wb::Vec3(0.0, 0.0, 0.0), wb::Vec3(2.0, 0.0, 0.0),
+                     wb::Vec3(2.0, 2.0, 0.0), wb::Vec3(0.0, 2.0, 0.0)});
+    grouped.addFace({wb::Vec3(3.0, 0.0, 0.0), wb::Vec3(5.0, 0.0, 0.0),
+                     wb::Vec3(5.0, 2.0, 0.0), wb::Vec3(3.0, 2.0, 0.0)});
+    check(grouped.createGroup({0, 1}, "Pair") > 0, "two faces are grouped");
+    wb::SelectTool groupSelect(grouped);
+    groupSelect.activate();
+    check(groupSelect.click(queryAt(camera, grouped, wb::Vec3(0.0, 0.0, 0.0)), false),
+          "clicking a grouped vertex selects its object");
+    check(grouped.selection().faces.size() == 2,
+          "clicking a grouped vertex selects the whole group");
+    groupSelect.clearSelection();
+    wb::InferQuery groupBox = queryAtScreen(camera, grouped, cornerScreen);
+    groupBox.screen = cornerScreen - glm::dvec2(6.0);
+    check(groupSelect.boxSelect(groupBox, cornerScreen + glm::dvec2(6.0), false),
+          "a box over a grouped vertex selects its object");
+    check(grouped.selection().faces.size() == 2,
+          "boxing a grouped vertex selects the whole group");
+    checkValid(document, "after selecting loose lines and vertices");
+}
+
 /// Alt during a move leaves the source where it was and moves a duplicate: the
 /// duplicate-then-place gesture, on a key instead of a context entry.
 void altCopiesWhileMoving()
@@ -11317,6 +11422,7 @@ int main()
     selectionPicksAndBoxes();
     boxSelectTakesWhatItTouches();
     selectionPicksEdgesAndVertices();
+    selectionBoxesLooseLinesAndVertices();
     moveTranslatesFaces();
     aMoveDragsTheObjectWithTheCursor();
     altCopiesWhileMoving();

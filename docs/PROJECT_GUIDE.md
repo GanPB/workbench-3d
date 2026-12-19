@@ -411,8 +411,7 @@ written fixtures; 2) exercise the extra-data, scene-camera, hidden-visibility an
 mapping against more real SketchUp files and decide whether dotted guides, nested annotations, tags
 or scene hidden geometry need a representation too. The imported model remains a normal `.wb` file,
 so the project format stays the single source of truth. Items 13–17 in `ROADMAP.md` track the
-follow-ups: nested annotations, loose-line/vertex selection, component-edit hiding and autosave
-recovery.
+follow-ups: nested annotations, component-edit hiding and autosave recovery.
 
 ### 7.11 The saved file carries the mesh's vertex table
 
@@ -668,7 +667,7 @@ keep away from a live widget context. See `docs/STATUS.md`.
 | M2 | Kernel v1 **— done** | Half-edge mesh; welded face creation, coplanar merge (heal), triangulation; solids render with depth-biased edges. `splitFaceByLine` landed with M3, where drawing first needed it |
 | M3 | Draw **— done** | Inference (endpoint/midpoint/on-edge/axis/on-face/ground, mesh and loose edges), Line + Rectangle, face splitting on draw, loop closing into faces, typed dimensions over the canvas |
 | M4 | Push/Pull **— done** | Face picking + highlight, `extrudeFace` (free faces get walls, connected faces move), drag or typed distance (negative pushes), undo/redo, Circle, Polygon, Eraser, millimetre-first units (mm / m / in selector, typed `20,20`) |
-| M5 | Move **— done** | Selection (click, Shift toggle, box drag, edges and vertices), Move (base point, target, typed distance), Rotate, Scale, Tape Measure, Text, Offset; selection is stored with the document and restored by undo |
+| M5 | Move **— done** | Selection (click, Shift toggle, box drag, edges, vertices and drawn lines), Move (base point, target, typed distance), Rotate, Scale, Tape Measure, Text, Offset; selection is stored with the document and restored by undo |
 | M6 | Document **— done** | Save/load (mesh, loose edges, guides, labels, groups, components, colours), flat per-face colours, Zoom Extents on real bounds |
 
 M2 is the gate: if the box renders and push/pull works on a self-drawn rectangle at M4, the

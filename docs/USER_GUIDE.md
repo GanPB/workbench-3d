@@ -442,7 +442,7 @@ that is itself part of an opening's boundary is still refused.
 
 ## Selection and Move
 
-- Click a face, edge, or vertex to replace the selection. Inside a face the corners and edges
+- Click a face, edge, vertex, or drawn line to replace the selection. Inside a face the corners and edges
   only take the click near the boundary — a few pixels in, and a smaller share on a thin face — so
   a small or narrow face is picked by its middle instead of being swallowed by its own edges. Out
   in open space their reach is the full snap budget.
@@ -455,8 +455,8 @@ that is itself part of an opening's boundary is still refused.
 - Only what you can see is pickable: a face in front of an edge or a corner hides it, so clicking a
   solid's front face cannot take an edge of its back. Turn X-ray on to pick through surfaces.
 - Shift-click adds or removes an entity.
-- Dragging a selection box takes every face and drawn line it touches, as soon as any part of it
-  falls inside the box.
+- Dragging a selection box takes every face, edge, vertex, point and drawn line it touches, as
+  soon as any part of it falls inside the box.
 - The Properties panel on the right has two halves. **Selection** names what you hold — how many
   faces, edges, vertices and points — and measures it: area and perimeter for a face (with its
   side count, any openings, its normal and the group or component it belongs to), length and both
@@ -1153,8 +1153,6 @@ ground instead of letting it drop out around the model.
   stays closed, and the join edge carries three faces.
 - A line across the seam between two coplanar walls cuts every wall it crosses, including the
   bands of stacked Ctrl-pulled volumes; a line that stops short of a face stays a loose line.
-- Loose lines are inferable and can close into faces, but are not yet part of edge/vertex selection.
-- A box around faces takes the faces it touches and their edges, but not vertices.
 - Rotate turns about an edge, a face normal, or the vertical axis, and snaps to quarter turns. The
   click-pivot scale is uniform; the coloured box handles scale one axis at a time, and typed
   per-axis factors follow the world axes.

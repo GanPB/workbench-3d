@@ -2622,6 +2622,17 @@ bool SelectTool::boxSelect(const InferQuery& query, const glm::dvec2& other, boo
         }
     }
 
+    // Vertices are points too: the box catches the ones whose projected
+    // corner lies inside it, within the component being edited when scoped.
+    std::vector<int> vertexHits;
+    for (int vertex = 0; vertex < vertexCount; ++vertex) {
+        if (!projectedOk[vertex] || !vertexInScope(vertex)) continue;
+        const glm::dvec2 point = projected[vertex];
+        if (point.x < low.x || point.x > high.x) continue;
+        if (point.y < low.y || point.y > high.y) continue;
+        vertexHits.push_back(vertex);
+    }
+
     // Points sit on their own, so a box catches one whose dot is inside it.
     std::vector<int> pointHits;
     if (!scoped()) {
@@ -2729,26 +2740,36 @@ bool SelectTool::boxSelect(const InferQuery& query, const glm::dvec2& other, boo
             inSegments[segment] = 1;
             mergedSegments.push_back(segment);
         }
+        std::vector<int> mergedVertices = current.vertices;
+        std::vector<char> inVertices(static_cast<std::size_t>(vertexCount), 0);
+        for (int vertex : mergedVertices)
+            if (vertex >= 0 && vertex < vertexCount) inVertices[vertex] = 1;
+        for (int vertex : vertexHits) {
+            if (vertex < 0 || vertex >= vertexCount || inVertices[vertex]) continue;
+            inVertices[vertex] = 1;
+            mergedVertices.push_back(vertex);
+        }
         std::vector<int> mergedInstances = current.instances;
         for (int instance : instanceHits) {
             if (std::find(mergedInstances.begin(), mergedInstances.end(), instance) ==
                 mergedInstances.end())
                 mergedInstances.push_back(instance);
         }
-        if (sameSelection(merged, mergedEdges, current.vertices, mergedPoints, mergedSegments,
+        if (sameSelection(merged, mergedEdges, mergedVertices, mergedPoints, mergedSegments,
                           current.guides, mergedInstances))
             return false;
         current.faces = merged;
         current.edges = mergedEdges;
+        current.vertices = mergedVertices;
         current.points = mergedPoints;
         current.segments = mergedSegments;
         current.instances = mergedInstances;
         return true;
     }
 
-    if (sameSelection(hits, edgeHits, {}, pointHits, segmentHits, {}, instanceHits))
+    if (sameSelection(hits, edgeHits, vertexHits, pointHits, segmentHits, {}, instanceHits))
         return false;
-    current = Selection{hits, edgeHits, {}, pointHits, segmentHits, {}, {}, {}, instanceHits};
+    current = Selection{hits, edgeHits, vertexHits, pointHits, segmentHits, {}, {}, {}, instanceHits};
     return true;
 }
 

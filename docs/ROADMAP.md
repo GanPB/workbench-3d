@@ -17,7 +17,6 @@ before it ships.
 | 10 | Sign the Windows builds (deferred) | distribution | S–M |
 | 12 | Component instancing (adopted; next milestone) | planned feature | L |
 | 14 | Nested annotations inside components and groups | `.skp` symmetry | M |
-| 15 | Loose lines and vertices in selection | selection consistency | S–M |
 | 16 | Hide rest of model while editing a component | editing UX | S–M |
 | 17 | Autosave and crash recovery | durability | M |
 
@@ -164,24 +163,6 @@ endpoints. Root-level annotations stay on the root builder.
 **Verify.** A fixture with a group and a nested component each holding a label, dimension and
 bounded guide: round-trip export/import and check transformed anchors, text, dimension vectors
 and guide endpoints, plus existing root annotation coverage.
-
----
-
-## 15. Loose lines and vertices in selection
-
-**Why.** Loose lines are inferable and can be moved, copied, rotated and erased, but they are not
-part of edge/vertex selection, and box selection catches faces and edges but not vertices. That
-makes the selection rules inconsistent between tools.
-
-**What.** Let a click or box select loose line segments as segment selections and vertices as
-vertex selections, with the same whole-group resolution, hover cue and additive toggling faces
-and edges use. Keep copy/paste and Move/Rotate/Scale on the existing paths.
-
-**Where.** `src/tools/tools.cpp` (`SelectTool::hover`, `click`, `boxSelect`), `src/render/Viewport.cpp`
-if new hover cues are needed, `tests/tools_test.cpp`.
-
-**Verify.** Tools tests that click and box-select loose lines and vertices, toggle them
-additively, move/copy/delete them, and check that grouped geometry still selects as a whole.
 
 ---
 
