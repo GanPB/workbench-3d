@@ -34,6 +34,7 @@ enum class ToolKind {
     PushPull,
     Offset,
     Fillet,
+    Router,
     TapeMeasure,
     Protractor,
     Joint,
@@ -151,10 +152,30 @@ public:
     double jointWidth() const;
     double jointDepth() const;
     void setJointDimensions(double width, double depth);
+    wb::JointFamily jointFamily() const;
+    void setJointFamily(wb::JointFamily family);
+    int jointPatternCount() const;
+    double jointTailWidth() const;
+    double jointPinWidth() const;
+    double jointAngleDegrees() const;
+    bool jointFitEvenly() const;
+    void setJointPatternSettings(int count, double tailWidth, double pinWidth,
+                                 double angleDegrees, double depth, bool fitEvenly);
+    bool jointMateMode() const;
+    bool jointHasPrimaryCut() const;
+    void setJointMateMode(bool on);
+
+    /// Router bit settings for the router card. Setting them updates a live
+    /// preview and tells the shell to keep the card in step.
+    wb::RouterBit routerBit() const;
+    void setRouterBitKind(wb::RouterBitKind kind);
+    void setRouterBitBearing(bool bearing);
+    void setRouterBitDimensions(double size, double depth, double angleDegrees);
 
     wb::BoardPreset boardPreset() const { return boardTool_.preset(); }
     void setBoardPreset(wb::BoardPreset preset);
     double boardLength() const { return boardTool_.length(); }
+    void setBoardLength(double length);
 
     /// The material the Paint tool applies, chosen in the materials panel.
     void setPaintMaterial(const wb::Material& material) { paintTool_.setMaterial(material); }
@@ -271,6 +292,10 @@ signals:
     /// The Joint tool's preset or dimensions changed, including from a bracket
     /// key, so the joints card can follow it.
     void jointSettingsChanged();
+    /// The Board tool's stock or length changed, including from a bracket key.
+    void boardSettingsChanged();
+    /// The Router tool's bit or dimensions changed, including from a bracket key.
+    void routerSettingsChanged();
 
     /// Keystrokes typed over the canvas while a tool is active. The shell feeds
     /// them to the measurements box, so dimensions can be typed without
@@ -439,6 +464,7 @@ private:
     wb::PushPullTool pushPullTool_;
     wb::OffsetTool offsetTool_;
     wb::FilletTool filletTool_;
+    wb::RouterTool routerTool_;
     wb::JointTool jointTool_;
     wb::BoardTool boardTool_;
     wb::Unit unit_ = wb::Unit::Millimeter;

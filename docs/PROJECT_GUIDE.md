@@ -30,7 +30,7 @@ push a face and the side walls follow; erase an edge and two coplanar faces heal
 |---|---|
 | Navigation | orbit, pan, zoom-to-cursor, perspective ⇄ parallel, display styles (sketchy edges, sun and shadows) |
 | Draw | Line, Rectangle, Circle, Polygon, Arc |
-| Modify | Push/Pull (extrude a planar face), Joint (preset rabbet, groove, dado, half lap, dovetail), Board (quick stock-size solid), Erase, Move/Copy, Array, Rotate, Scale, Offset, Fillet |
+| Modify | Push/Pull (extrude a planar face), Joint (preset rabbet, groove, dado, half lap, dovetail; repeated dovetail and box joints with mate cuts), Board (quick stock-size solid), Router (round-over, chamfer, rabbeting bit profiles with reference/bearing face cues), Erase, Move/Copy, Array, Rotate, Scale, Offset, Fillet |
 | Annotate | Tape Measure (distance, guide line, and a saved dimension), Protractor (angle between two edges), Text (screen-facing leader) |
 | Core | Inference/snapping, numeric entry (VCB), selection, undo/redo |
 | Document | Groups, named components with linked and nested placements, saved scenes (named camera views), save/load own format, flat colours and procedural finishes, SketchUp `.skp` import/export |

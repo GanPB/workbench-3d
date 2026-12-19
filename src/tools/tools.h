@@ -6,6 +6,7 @@
 #include <vector>
 
 #include "infer/infer.h"
+#include "kernel/joint_pattern.h"
 #include "model/document.h"
 #include "units/units.h"
 
@@ -724,6 +725,62 @@ private:
     std::vector<Vec3> preview_;
 };
 
+/// Router bit names and starting settings for the bit catalog.
+const char* routerBitName(RouterBitKind kind);
+RouterBit defaultRouterBit(RouterBitKind kind);
+
+/// Router: hover or click a straight convex edge and cut a router-bit profile
+/// along it. The face the base rides on is the reference face; a bearing bit
+/// also shows its bearing face. Tab (or a click on the adjacent face) swaps the
+/// reference, [ and ] cycle bits, and the preview changes with the bit and its
+/// depth before the cut is committed.
+class RouterTool {
+public:
+    explicit RouterTool(Document& document) : document_(document) {}
+
+    void activate();
+    void cancel() { activate(); }
+
+    const RouterBit& bit() const { return bit_; }
+    void setBitKind(RouterBitKind kind);
+    void cycleBitKind(int step);
+    void setBearing(bool bearing);
+    bool previewDimensions(double size, double depth, double angleDegrees);
+
+    /// The hovered edge and the two faces beside it. `referenceFace` is the
+    /// face the router base rides on; `bearingFace` is the opposite face when
+    /// the bit has a bearing, otherwise -1.
+    bool hasEdge() const { return hoveredEdge_ >= 0; }
+    int hoveredEdge() const { return hoveredEdge_; }
+    int referenceFace() const { return referenceFace_; }
+    int bearingFace() const { return bit_.bearing ? otherFace_ : -1; }
+    int otherFace() const { return otherFace_; }
+    const RouterRefusal& refusal() const { return refusal_; }
+
+    void toggleReferenceFace();
+    void hover(const InferQuery& query);
+    bool click(const InferQuery& query);
+
+    const std::vector<Vec3>& previewLines() const { return preview_; }
+    Prompt prompt(Unit unit) const;
+
+private:
+    void pick(const InferQuery& query);
+    void updatePreview();
+    bool canPreview() const;
+    void clearHover();
+
+    Document& document_;
+    RouterBit bit_ = defaultRouterBit(RouterBitKind::RoundOver);
+    int hoveredEdge_ = -1;
+    int referenceFace_ = -1;
+    int otherFace_ = -1;
+    RouterRefusal refusal_ = RouterRefusal::None;
+    bool hasScreen_ = false;
+    glm::dvec2 lastScreen_{0.0};
+    std::vector<Vec3> preview_;
+};
+
 /// The standard joints the Joint tool can cut. Groove is stopped inside the
 /// face; the others are open along an edge, which is the kernel's open cut.
 enum class JointPreset { Groove, Rabbet, Dado, HalfLap, Dovetail };
@@ -748,6 +805,13 @@ const char* jointPresetName(JointPreset preset);
 double jointDefaultWidth(JointPreset preset);
 double jointDefaultDepth(JointPreset preset);
 
+/// Single cuts are the existing presets; the repeated families lay out a whole
+/// row across the board end and can cut the matching board's complement.
+enum class JointFamily { Single, ThroughDovetail, BoxJoint };
+inline constexpr int kJointFamilyCount = 3;
+
+const char* jointFamilyName(JointFamily family);
+
 /// Joint: hover a board face and click to cut a preset joint. The nearest face
 /// edge gives the joint its direction and its open side; the hovered point says
 /// where along the face it sits. Width and depth are remembered per preset and
@@ -767,6 +831,30 @@ public:
     void setPreset(JointPreset preset);
     /// Steps through the presets in order, wrapping at either end.
     void cyclePreset(int step);
+
+    JointFamily family() const { return family_; }
+    void setFamily(JointFamily family);
+    /// Multi-cut pattern settings. Count is the number of sockets on the
+    /// primary board; widths are at the reference face; angle is the dovetail
+    /// taper from the face normal; fitEvenly divides the face automatically.
+    int patternCount() const { return count_; }
+    double tailWidth() const { return tailWidth_; }
+    double pinWidth() const { return pinWidth_; }
+    double angleDegrees() const { return angleDegrees_; }
+    bool fitEvenly() const { return fitEvenly_; }
+    bool patternMode() const { return family_ != JointFamily::Single; }
+    void setPatternCount(int count);
+    void setFitEvenly(bool fitEvenly);
+    bool previewPattern(int count, double tailWidth, double pinWidth, double angleDegrees,
+                        double depth, bool fitEvenly);
+    /// Mating-board mode: the next multi-family cut is the complementary half
+    /// of the last pattern cut, at the same width, height and settings.
+    bool mateMode() const { return mateMode_; }
+    bool hasPrimaryCut() const { return hasPrimaryCut_; }
+    void setMateMode(bool on);
+    void toggleMateMode() { setMateMode(!mateMode_); }
+    /// The current pattern polygons in world space, empty for single cuts.
+    const std::vector<std::vector<Vec3>>& patternPolygons() const { return patternPolygons_; }
 
     double width() const { return width_; }
     double depth() const { return depth_; }
@@ -810,14 +898,41 @@ private:
     std::vector<Vec3> footprint(int face, const Vec3& point,
                                 std::vector<JointGap>* gaps = nullptr) const;
     bool cut(const Vec3& point);
+    /// Builds the pattern polygons for a multi-family cut on `face`, using the
+    /// face's nearest or turned reference edge. Empty on refusal.
+    std::vector<std::vector<Vec3>> patternAt(int face, const Vec3& point);
+    bool cutPattern(const Vec3& point);
     void updatePreview();
     /// Files the current width and depth under the current preset.
     void rememberDimensions();
 
     Document& document_;
     JointPreset preset_ = JointPreset::Rabbet;
+    JointFamily family_ = JointFamily::Single;
     double width_ = 0.012;
     double depth_ = 0.012;
+    int count_ = 4;
+    double tailWidth_ = 0.012;
+    double pinWidth_ = 0.012;
+    double angleDegrees_ = 10.0;
+    bool fitEvenly_ = true;
+    bool mateMode_ = false;
+    bool hasPrimaryCut_ = false;
+    JointFamily primaryFamily_ = JointFamily::ThroughDovetail;
+    double primaryWidth_ = 0.0;
+    double primaryHeight_ = 0.0;
+    int primaryCount_ = 4;
+    double primaryTailWidth_ = 0.012;
+    double primaryPinWidth_ = 0.012;
+    double primaryAngle_ = 10.0;
+    bool primaryFitEvenly_ = true;
+    std::vector<std::vector<Vec3>> patternPolygons_;
+    JointPatternRefusal patternRefusal_ = JointPatternRefusal::None;
+    bool patternMismatch_ = false;
+    /// Face spans recorded by the last patternAt call, for remembering the
+    /// primary board and checking the mating board against it.
+    mutable double patternWidth_ = 0.0;
+    mutable double patternHeight_ = 0.0;
     /// The width and depth each preset was last left at, indexed by preset, so
     /// switching preset and back keeps a typed size instead of the default.
     std::array<double, kJointPresetCount> presetWidth_{};

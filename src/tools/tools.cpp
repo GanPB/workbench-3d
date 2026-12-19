@@ -1,6 +1,7 @@
 #include "tools.h"
 
 #include "model/component_geometry.h"
+#include "kernel/joint_pattern.h"
 
 #include <algorithm>
 #include <cmath>
@@ -5115,6 +5116,331 @@ Prompt FilletTool::prompt(Unit unit) const
 }
 
 // ---------------------------------------------------------------------------
+// Router
+// ---------------------------------------------------------------------------
+
+const char* routerBitName(RouterBitKind kind)
+{
+    switch (kind) {
+        case RouterBitKind::RoundOver: return "Round-over";
+        case RouterBitKind::Chamfer: return "Chamfer";
+        case RouterBitKind::Rabbet: return "Rabbeting";
+    }
+    return "";
+}
+
+RouterBit defaultRouterBit(RouterBitKind kind)
+{
+    RouterBit bit;
+    bit.kind = kind;
+    switch (kind) {
+        case RouterBitKind::RoundOver:
+            bit.size = 0.006;
+            bit.depth = 0.006;
+            bit.angleDegrees = 45.0;
+            bit.bearing = true;
+            break;
+        case RouterBitKind::Chamfer:
+            bit.size = 0.008;
+            bit.depth = 0.008;
+            bit.angleDegrees = 45.0;
+            bit.bearing = true;
+            break;
+        case RouterBitKind::Rabbet:
+            bit.size = 0.012;
+            bit.depth = 0.010;
+            bit.angleDegrees = 45.0;
+            bit.bearing = true;
+            break;
+    }
+    return bit;
+}
+
+namespace {
+
+const char* routerRefusalText(RouterRefusal refusal)
+{
+    switch (refusal) {
+        case RouterRefusal::None:
+            return "";
+        case RouterRefusal::InvalidEdge:
+            return "Router: refused - that edge cannot take a router profile";
+        case RouterRefusal::BorderEdge:
+            return "Router: refused - an open edge has no second face to guide the cut";
+        case RouterRefusal::CoplanarFaces:
+            return "Router: refused - the faces beside that edge are coplanar";
+        case RouterRefusal::ConcaveEdge:
+            return "Router: refused - only a convex edge can be routed";
+        case RouterRefusal::CurvedEdge:
+            return "Router: refused - a curved segment cannot be routed";
+        case RouterRefusal::TooShort:
+            return "Router: refused - that edge is too short for the bit";
+        case RouterRefusal::RadiusTooLarge:
+            return "Router: refused - the bit or depth is too large for the faces beside the edge";
+        case RouterRefusal::OpeningBoundary:
+            return "Router: refused - an edge on an opening cannot be routed";
+        case RouterRefusal::RoundedCorner:
+            return "Router: refused - the edge ends at a rounded corner";
+        case RouterRefusal::RebuildFailed:
+            return "Router: refused - the profiled faces could not be built";
+    }
+    return "Router: refused - the profile could not be cut";
+}
+
+const char* faceSideName(const Vec3& normal)
+{
+    const double ax = std::abs(normal.x);
+    const double ay = std::abs(normal.y);
+    const double az = std::abs(normal.z);
+    if (ax >= ay && ax >= az) return normal.x >= 0.0 ? "right" : "left";
+    if (ay >= ax && ay >= az) return normal.y >= 0.0 ? "back" : "front";
+    return normal.z >= 0.0 ? "top" : "bottom";
+}
+
+}  // namespace
+
+void RouterTool::clearHover()
+{
+    hoveredEdge_ = -1;
+    referenceFace_ = -1;
+    otherFace_ = -1;
+    refusal_ = RouterRefusal::None;
+    preview_.clear();
+}
+
+void RouterTool::activate()
+{
+    bit_ = defaultRouterBit(RouterBitKind::RoundOver);
+    clearHover();
+    hasScreen_ = false;
+    lastScreen_ = glm::dvec2(0.0);
+}
+
+void RouterTool::setBitKind(RouterBitKind kind)
+{
+    bit_ = defaultRouterBit(kind);
+    updatePreview();
+}
+
+void RouterTool::cycleBitKind(int step)
+{
+    int index = static_cast<int>(bit_.kind) + (step < 0 ? -1 : 1);
+    index = (index % 3 + 3) % 3;
+    setBitKind(static_cast<RouterBitKind>(index));
+}
+
+void RouterTool::setBearing(bool bearing)
+{
+    bit_.bearing = bearing;
+    updatePreview();
+}
+
+bool RouterTool::previewDimensions(double size, double depth, double angleDegrees)
+{
+    if (!(size > kGeometryEpsilon) || !(depth > kGeometryEpsilon) ||
+        !(angleDegrees > 0.0 && angleDegrees < 90.0))
+        return false;
+    bit_.size = size;
+    bit_.depth = depth;
+    bit_.angleDegrees = angleDegrees;
+    updatePreview();
+    return true;
+}
+
+void RouterTool::toggleReferenceFace()
+{
+    if (hoveredEdge_ < 0 || referenceFace_ < 0 || otherFace_ < 0) return;
+    std::swap(referenceFace_, otherFace_);
+    updatePreview();
+}
+
+void RouterTool::pick(const InferQuery& query)
+{
+    if (!query.camera || !query.mesh) {
+        clearHover();
+        return;
+    }
+    const Mesh& mesh = document_.mesh();
+    const int picked = pickEdge(mesh, *query.camera, query.screen, 8.0, query.cache);
+    if (picked < 0) {
+        clearHover();
+        return;
+    }
+    if (picked >= mesh.halfEdgeCount()) {
+        clearHover();
+        return;
+    }
+    const HalfEdge& hA = mesh.halfEdges()[picked];
+    if (hA.twin < 0) {
+        clearHover();
+        refusal_ = RouterRefusal::BorderEdge;
+        return;
+    }
+    const HalfEdge& hB = mesh.halfEdges()[hA.twin];
+    const int faceA = hA.face;
+    const int faceB = hB.face;
+    if (faceA < 0 || faceB < 0 || faceA == faceB) {
+        clearHover();
+        refusal_ = RouterRefusal::InvalidEdge;
+        return;
+    }
+
+    // Keep a reference face the user already chose for this edge; otherwise
+    // prefer the more upward face, which is the one a router base usually
+    // rides on.
+    int reference = referenceFace_;
+    if (reference != faceA && reference != faceB) {
+        const Vec3 normalA = mesh.faceNormal(faceA);
+        const Vec3 normalB = mesh.faceNormal(faceB);
+        reference = normalA.z >= normalB.z ? faceA : faceB;
+    }
+    hoveredEdge_ = picked;
+    referenceFace_ = reference;
+    otherFace_ = reference == faceA ? faceB : faceA;
+    updatePreview();
+}
+
+void RouterTool::hover(const InferQuery& query)
+{
+    pick(query);
+    if (query.camera && query.mesh) {
+        hasScreen_ = true;
+        lastScreen_ = query.screen;
+    }
+    updatePreview();
+}
+
+bool RouterTool::canPreview() const
+{
+    return hoveredEdge_ >= 0 && hoveredEdge_ < document_.mesh().halfEdgeCount() &&
+           referenceFace_ >= 0 && otherFace_ >= 0;
+}
+
+void RouterTool::updatePreview()
+{
+    preview_.clear();
+    if (hoveredEdge_ < 0) return;
+    if (!canPreview()) {
+        hoveredEdge_ = -1;
+        return;
+    }
+    const Mesh& mesh = document_.mesh();
+    const HalfEdge& hA = mesh.halfEdges()[hoveredEdge_];
+    if (hA.twin < 0) {
+        hoveredEdge_ = -1;
+        return;
+    }
+    const int refHalf = hA.face == referenceFace_ ? hoveredEdge_ : hA.twin;
+    refusal_ = mesh.routerEdgeRefusal(refHalf, bit_);
+    if (refusal_ != RouterRefusal::None) return;
+
+    const std::vector<glm::dvec2> profile = routerProfile(bit_);
+    if (profile.size() < 2) return;
+
+    const HalfEdge& hRef = mesh.halfEdges()[refHalf];
+    const HalfEdge& hOther = mesh.halfEdges()[hRef.twin];
+    const Vec3 posA = mesh.vertices()[hRef.origin].position;
+    const Vec3 posB = mesh.vertices()[hOther.origin].position;
+    const Vec3 normalA = mesh.faceNormal(referenceFace_);
+    const Vec3 normalB = mesh.faceNormal(otherFace_);
+    const Vec3 edgeVec = posB - posA;
+    const double length = glm::length(edgeVec);
+    if (length <= kGeometryEpsilon) return;
+    const Vec3 E = edgeVec / length;
+    const Vec3 TA = glm::normalize(glm::cross(normalA, E));
+    const Vec3 TB = glm::normalize(glm::cross(E, normalB));
+
+    std::vector<Vec3> endA;
+    std::vector<Vec3> endB;
+    endA.reserve(profile.size());
+    endB.reserve(profile.size());
+    for (const glm::dvec2& point : profile) {
+        const Vec3 offset = TA * point.x + TB * point.y;
+        endA.push_back(posA + offset);
+        endB.push_back(posB + offset);
+    }
+    for (std::size_t k = 0; k + 1 < profile.size(); ++k) {
+        preview_.push_back(endA[k]);
+        preview_.push_back(endA[k + 1]);
+        preview_.push_back(endB[k]);
+        preview_.push_back(endB[k + 1]);
+    }
+    for (std::size_t k = 0; k < profile.size(); ++k) {
+        preview_.push_back(endA[k]);
+        preview_.push_back(endB[k]);
+    }
+}
+
+bool RouterTool::click(const InferQuery& query)
+{
+    if (!query.camera || !query.mesh) return false;
+    const Mesh& mesh = document_.mesh();
+
+    // Clicking the adjacent face away from the edge swaps which face the base
+    // rides on instead of cutting; a key (Tab) does the same thing.
+    if (hoveredEdge_ >= 0 && hoveredEdge_ < mesh.halfEdgeCount()) {
+        const int edgeAt = pickEdge(mesh, *query.camera, query.screen, 8.0, query.cache);
+        if (edgeAt < 0) {
+            const int faceAt = pickFace(mesh, *query.camera, query.screen, query.cache);
+            if (faceAt == referenceFace_ || faceAt == otherFace_) {
+                if (faceAt != referenceFace_) toggleReferenceFace();
+                else updatePreview();
+                return false;
+            }
+        }
+    }
+
+    hover(query);
+    if (hoveredEdge_ < 0) return false;
+    if (refusal_ != RouterRefusal::None) return false;
+    if (!canPreview()) return false;
+
+    const Mesh& current = document_.mesh();
+    if (hoveredEdge_ >= current.halfEdgeCount()) return false;
+    const HalfEdge& hA = current.halfEdges()[hoveredEdge_];
+    if (hA.twin < 0) return false;
+    const int refHalf = hA.face == referenceFace_ ? hoveredEdge_ : hA.twin;
+    RouterRefusal refusal = RouterRefusal::None;
+    const int first = document_.routerEdge(refHalf, bit_, &refusal);
+    if (first < 0) {
+        refusal_ = refusal;
+        preview_.clear();
+        return false;
+    }
+    const RouterBit kept = bit_;
+    activate();
+    bit_ = kept;
+    return true;
+}
+
+Prompt RouterTool::prompt(Unit unit) const
+{
+    if (refusal_ != RouterRefusal::None) {
+        Prompt refusal;
+        refusal.text = routerRefusalText(refusal_);
+        refusal.alert = true;
+        return refusal;
+    }
+    if (hoveredEdge_ < 0 || referenceFace_ < 0 || otherFace_ < 0)
+        return {"Router: hover a straight edge to preview a %1 cut - [ ] changes bit",
+                routerBitName(bit_.kind)};
+
+    const Mesh& mesh = document_.mesh();
+    const std::string reference =
+        std::string("base on the ") + faceSideName(mesh.faceNormal(referenceFace_)) + " face";
+    const std::string bearing =
+        bit_.bearing ? std::string(", bearing on the ") + faceSideName(mesh.faceNormal(otherFace_)) +
+                           " face"
+                     : std::string(", no bearing face");
+    Prompt result;
+    result.text = "Router: %1 at %2 - %3; click to cut, Tab swaps face, [ ] changes bit";
+    result.name = routerBitName(bit_.kind);
+    result.first = formatLength(bit_.depth, unit);
+    result.second = reference + bearing;
+    return result;
+}
+
+// ---------------------------------------------------------------------------
 // Rotate
 // ---------------------------------------------------------------------------
 
@@ -6337,6 +6663,16 @@ double jointDefaultDepth(JointPreset preset)
     return 0.012;
 }
 
+const char* jointFamilyName(JointFamily family)
+{
+    switch (family) {
+        case JointFamily::Single: return "Single";
+        case JointFamily::ThroughDovetail: return "Through dovetail";
+        case JointFamily::BoxJoint: return "Box/finger";
+    }
+    return "";
+}
+
 namespace {
 
 // A stopped groove leaves a shoulder at each end. 10 mm is a common router
@@ -6413,6 +6749,23 @@ const char* jointRefusalText(PushPullRefusal refusal)
     return "Joint: refused - the joint could not be cut";
 }
 
+const char* jointPatternRefusalText(JointPatternRefusal refusal)
+{
+    switch (refusal) {
+        case JointPatternRefusal::None:
+            return "";
+        case JointPatternRefusal::InvalidSettings:
+            return "Joint: refused - the pattern needs a positive count and widths";
+        case JointPatternRefusal::DoesNotFit:
+            return "Joint: refused - that pattern does not fit across this face - use fewer "
+                   "sockets or smaller widths";
+        case JointPatternRefusal::Overlap:
+            return "Joint: refused - the sockets would overlap at the far side - reduce the "
+                   "angle or count";
+    }
+    return "Joint: refused - the pattern could not be laid out";
+}
+
 }  // namespace
 
 JointTool::JointTool(Document& document) : document_(document)
@@ -6442,6 +6795,9 @@ void JointTool::activate()
     preview_.clear();
     depthPreview_.clear();
     gaps_.clear();
+    patternPolygons_.clear();
+    patternRefusal_ = JointPatternRefusal::None;
+    patternMismatch_ = false;
 }
 
 void JointTool::rememberDimensions()
@@ -6457,7 +6813,20 @@ void JointTool::setPreset(JointPreset preset)
     // The preset being left keeps the size it was last given, so stepping away
     // with [ ] and back returns to it rather than to the shipped default.
     if (preset != preset_) rememberDimensions();
+    const bool wasSingle = family_ == JointFamily::Single;
+    family_ = JointFamily::Single;
+    mateMode_ = false;
+    patternPolygons_.clear();
     preset_ = preset;
+    if (!wasSingle) {
+        // Returning to single cuts restores the width and depth they had, not
+        // the dimensions the repeated pattern last used.
+        const int index = static_cast<int>(preset_);
+        width_ = index >= 0 && index < kJointPresetCount ? presetWidth_[index]
+                                                        : jointDefaultWidth(preset_);
+        depth_ = index >= 0 && index < kJointPresetCount ? presetDepth_[index]
+                                                        : jointDefaultDepth(preset_);
+    }
     // A half lap's zero width asks footprint() for half the face, which is what
     // it removes; a typed width overrides it.
     const int index = static_cast<int>(preset);
@@ -6476,6 +6845,66 @@ void JointTool::cyclePreset(int step)
     int index = static_cast<int>(preset_) + (step < 0 ? -1 : 1);
     index = (index % kJointPresetCount + kJointPresetCount) % kJointPresetCount;
     setPreset(static_cast<JointPreset>(index));
+}
+
+void JointTool::setFamily(JointFamily family)
+{
+    if (family == family_) return;
+    if (family_ == JointFamily::Single) rememberDimensions();
+    family_ = family;
+    if (family_ != primaryFamily_) mateMode_ = false;
+    if (family_ == JointFamily::Single) {
+        const int index = static_cast<int>(preset_);
+        width_ = index >= 0 && index < kJointPresetCount ? presetWidth_[index]
+                                                        : jointDefaultWidth(preset_);
+        depth_ = index >= 0 && index < kJointPresetCount ? presetDepth_[index]
+                                                        : jointDefaultDepth(preset_);
+    } else if (depth_ <= kGeometryEpsilon) {
+        depth_ = 0.012;
+    }
+    refusal_ = PushPullRefusal::None;
+    tooBig_ = false;
+    centered_ = false;
+    patternRefusal_ = JointPatternRefusal::None;
+    patternMismatch_ = false;
+    patternPolygons_.clear();
+    updatePreview();
+}
+
+void JointTool::setPatternCount(int count)
+{
+    count_ = std::clamp(count, 1, 40);
+    updatePreview();
+}
+
+void JointTool::setFitEvenly(bool fitEvenly)
+{
+    fitEvenly_ = fitEvenly;
+    updatePreview();
+}
+
+bool JointTool::previewPattern(int count, double tailWidth, double pinWidth,
+                               double angleDegrees, double depth, bool fitEvenly)
+{
+    if (count < 1 || count > 40 || !(depth > kGeometryEpsilon) ||
+        !(angleDegrees > 0.0 && angleDegrees < 60.0))
+        return false;
+    if (!fitEvenly && (!(tailWidth > kGeometryEpsilon) || !(pinWidth > kGeometryEpsilon)))
+        return false;
+    count_ = count;
+    if (tailWidth > kGeometryEpsilon) tailWidth_ = tailWidth;
+    if (pinWidth > kGeometryEpsilon) pinWidth_ = pinWidth;
+    angleDegrees_ = angleDegrees;
+    depth_ = depth;
+    fitEvenly_ = fitEvenly;
+    updatePreview();
+    return true;
+}
+
+void JointTool::setMateMode(bool on)
+{
+    mateMode_ = on && hasPrimaryCut_ && family_ == primaryFamily_;
+    updatePreview();
 }
 
 void JointTool::hover(const InferQuery& query)
@@ -6498,6 +6927,9 @@ void JointTool::hover(const InferQuery& query)
     }
     refusal_ = PushPullRefusal::None;
     tooBig_ = false;
+    patternRefusal_ = JointPatternRefusal::None;
+    patternMismatch_ = false;
+    patternPolygons_.clear();
 
     centered_ = false;
     // A face with no loop has no plane to build a footprint on; `faceLoop`
@@ -6516,8 +6948,9 @@ void JointTool::hover(const InferQuery& query)
         // Dado, groove and dovetail are placed by where along the face they
         // sit, so the middle is a useful stop. The edge-flush joints span the
         // whole edge and gain nothing from it.
-        if (preset_ == JointPreset::Groove || preset_ == JointPreset::Dado ||
-            preset_ == JointPreset::Dovetail) {
+        if (family_ == JointFamily::Single &&
+            (preset_ == JointPreset::Groove || preset_ == JointPreset::Dado ||
+             preset_ == JointPreset::Dovetail)) {
             const Vec3 centre = query.mesh->faceCenter(face_);
             Vec3 toCentre = centre - point_;
             toCentre -= normal * glm::dot(toCentre, normal);
@@ -6596,6 +7029,7 @@ bool JointTool::applyDimensions()
 
 bool JointTool::cut(const Vec3& point)
 {
+    if (patternMode()) return cutPattern(point);
     const std::vector<Vec3> loop = footprint(face_, point);
     if (loop.size() < 3) {
         tooBig_ = true;
@@ -6631,7 +7065,31 @@ void JointTool::updatePreview()
     preview_.clear();
     depthPreview_.clear();
     gaps_.clear();
+    patternPolygons_.clear();
     if (face_ < 0) return;
+
+    if (patternMode()) {
+        patternPolygons_ = patternAt(face_, point_);
+        if (patternPolygons_.empty()) return;
+        const Mesh& mesh = document_.mesh();
+        const Vec3 intoBoard = mesh.faceNormal(face_) * -depth_;
+        for (const std::vector<Vec3>& loop : patternPolygons_) {
+            if (loop.size() < 3) continue;
+            for (std::size_t i = 0; i < loop.size(); ++i) {
+                preview_.push_back(loop[i]);
+                preview_.push_back(loop[(i + 1) % loop.size()]);
+            }
+            for (const Vec3& corner : loop) {
+                depthPreview_.push_back(corner);
+                depthPreview_.push_back(corner + intoBoard);
+            }
+            for (std::size_t i = 0; i < loop.size(); ++i) {
+                depthPreview_.push_back(loop[i] + intoBoard);
+                depthPreview_.push_back(loop[(i + 1) % loop.size()] + intoBoard);
+            }
+        }
+        return;
+    }
 
     const std::vector<Vec3> loop = footprint(face_, point_, &gaps_);
     if (loop.size() < 3) {
@@ -7069,6 +7527,234 @@ std::vector<Vec3> JointTool::footprint(int face, const Vec3& point,
     return corners;
 }
 
+std::vector<std::vector<Vec3>> JointTool::patternAt(int face, const Vec3& point)
+{
+    patternRefusal_ = JointPatternRefusal::None;
+    patternMismatch_ = false;
+    patternWidth_ = 0.0;
+    patternHeight_ = 0.0;
+    resolvedEdge_ = -1;
+    const Mesh& mesh = document_.mesh();
+    if (face < 0 || face >= mesh.faceCount()) return {};
+    const std::vector<std::vector<int>> loops = mesh.faceLoops(face);
+    if (loops.empty()) return {};
+    const std::vector<int> loop = loops.front();
+    if (loop.size() < 3) return {};
+
+    const Vec3 normal = mesh.faceNormal(face);
+    const Vec3 origin = mesh.vertices()[loop.front()].position;
+    Vec3 u = mesh.vertices()[loop[1]].position - origin;
+    const double uLength = glm::length(u);
+    if (uLength <= kGeometryEpsilon) return {};
+    u /= uLength;
+    const Vec3 v = glm::normalize(glm::cross(normal, u));
+    const auto to2D = [&](const Vec3& p) {
+        const Vec3 d = p - origin;
+        return glm::dvec2(glm::dot(d, u), glm::dot(d, v));
+    };
+
+    std::vector<glm::dvec2> points;
+    points.reserve(loop.size());
+    for (int vertex : loop) points.push_back(to2D(mesh.vertices()[vertex].position));
+    const glm::dvec2 cursor = to2D(point);
+
+    std::size_t edge = 0;
+    double best = std::numeric_limits<double>::infinity();
+    for (std::size_t i = 0; i < points.size(); ++i) {
+        const glm::dvec2 a = points[i];
+        const glm::dvec2 b = points[(i + 1) % points.size()];
+        const glm::dvec2 ab = b - a;
+        const double length2 = glm::dot(ab, ab);
+        const double t = length2 <= 1e-18
+                             ? 0.0
+                             : std::clamp(glm::dot(cursor - a, ab) / length2, 0.0, 1.0);
+        const double distance = glm::length(cursor - (a + ab * t));
+        if (distance < best) {
+            best = distance;
+            edge = i;
+        }
+    }
+
+    double twiceArea = 0.0;
+    for (std::size_t i = 0; i < points.size(); ++i) {
+        const glm::dvec2& p = points[i];
+        const glm::dvec2& q = points[(i + 1) % points.size()];
+        twiceArea += p.x * q.y - p.y * q.x;
+    }
+    const double windingSign = twiceArea < 0.0 ? -1.0 : 1.0;
+    const auto edgeInward = [&](std::size_t i) {
+        const glm::dvec2 d = points[(i + 1) % points.size()] - points[i];
+        const double length = glm::length(d);
+        if (length <= kGeometryEpsilon) return glm::dvec2(0.0);
+        return glm::dvec2(-d.y, d.x) / length * windingSign;
+    };
+
+    if (hasReference_ && referenceFaceId_ >= 0 && mesh.faceId(face) == referenceFaceId_) {
+        bool found = false;
+        std::size_t bestEdge = edge;
+        double bestDistance = std::numeric_limits<double>::infinity();
+        for (std::size_t i = 0; i < points.size(); ++i) {
+            const Vec3 a = mesh.vertices()[loop[i]].position;
+            const Vec3 b = mesh.vertices()[loop[(i + 1) % points.size()]].position;
+            const Vec3 run = b - a;
+            if (glm::length(run) <= kGeometryEpsilon) continue;
+            const Vec3 unit = glm::normalize(run);
+            if (std::abs(glm::dot(unit, referenceAlong_)) < 0.999) continue;
+            const Vec3 candidate = glm::normalize(glm::cross(normal, unit));
+            if (glm::dot(candidate, referenceInward_) < 0.999) continue;
+            const glm::dvec2 d = points[(i + 1) % points.size()] - points[i];
+            const double length2 = glm::dot(d, d);
+            const double t =
+                length2 <= 1e-18
+                    ? 0.0
+                    : std::clamp(glm::dot(cursor - points[i], d) / length2, 0.0, 1.0);
+            const double distance = glm::length(cursor - (points[i] + d * t));
+            if (distance < bestDistance) {
+                bestDistance = distance;
+                bestEdge = i;
+                found = true;
+            }
+        }
+        if (found) edge = bestEdge;
+    }
+    resolvedEdge_ = static_cast<int>(edge);
+
+    const glm::dvec2 edgeStart = points[edge];
+    const glm::dvec2 edgeEnd = points[(edge + 1) % points.size()];
+    glm::dvec2 along = edgeEnd - edgeStart;
+    const double edgeLength = glm::length(along);
+    if (edgeLength <= kGeometryEpsilon) return {};
+    along /= edgeLength;
+    const glm::dvec2 inward = edgeInward(edge);
+
+    double minAlong = std::numeric_limits<double>::infinity();
+    double maxAlong = -minAlong;
+    double minInward = minAlong;
+    double maxInward = -minAlong;
+    for (const glm::dvec2& p : points) {
+        const glm::dvec2 d = p - edgeStart;
+        const double a = glm::dot(d, along);
+        const double b = glm::dot(d, inward);
+        minAlong = std::min(minAlong, a);
+        maxAlong = std::max(maxAlong, a);
+        minInward = std::min(minInward, b);
+        maxInward = std::max(maxInward, b);
+    }
+    const double width = maxAlong - minAlong;
+    const double height = maxInward - minInward;
+    if (width <= kGeometryEpsilon || height <= kGeometryEpsilon) return {};
+
+    JointPatternSettings settings;
+    settings.kind = family_ == JointFamily::ThroughDovetail ? JointPatternKind::ThroughDovetail
+                                                           : JointPatternKind::BoxJoint;
+    settings.width = width;
+    settings.height = height;
+    settings.complement = mateMode_;
+    if (mateMode_) {
+        if (!hasPrimaryCut_ || family_ != primaryFamily_) {
+            patternMismatch_ = true;
+            return {};
+        }
+        if (std::abs(width - primaryWidth_) > 1e-4 || std::abs(height - primaryHeight_) > 1e-4) {
+            patternMismatch_ = true;
+            return {};
+        }
+        settings.count = primaryCount_;
+        settings.tailWidth = primaryTailWidth_;
+        settings.pinWidth = primaryPinWidth_;
+        settings.angleDegrees = primaryAngle_;
+        settings.fitEvenly = primaryFitEvenly_;
+    } else {
+        settings.count = count_;
+        settings.tailWidth = tailWidth_;
+        settings.pinWidth = pinWidth_;
+        settings.angleDegrees = angleDegrees_;
+        settings.fitEvenly = fitEvenly_;
+    }
+
+    JointPatternRefusal refusal = JointPatternRefusal::None;
+    const JointPattern pattern = jointPattern2D(settings, &refusal);
+    patternRefusal_ = refusal;
+    if (refusal != JointPatternRefusal::None || pattern.sockets.empty()) return {};
+
+    const Vec3 along3 = u * along.x + v * along.y;
+    const Vec3 inward3 = u * inward.x + v * inward.y;
+    const Vec3 edgeStart3 = mesh.vertices()[loop[edge]].position;
+
+    std::vector<std::vector<Vec3>> result;
+    result.reserve(pattern.sockets.size());
+    for (const std::vector<glm::dvec2>& socket : pattern.sockets) {
+        if (socket.size() < 3) continue;
+        std::vector<Vec3> world;
+        world.reserve(socket.size());
+        for (const glm::dvec2& p : socket) {
+            world.push_back(edgeStart3 + along3 * (minAlong + p.x) +
+                            inward3 * (minInward + p.y));
+        }
+        const Vec3 winding =
+            glm::cross(world[1] - world[0], world[world.size() - 1] - world[0]);
+        if (glm::dot(winding, normal) < 0.0) std::reverse(world.begin(), world.end());
+        for (const Vec3& corner : world) {
+            if (!mesh.pointWithinFace(face, corner)) {
+                patternRefusal_ = JointPatternRefusal::DoesNotFit;
+                return {};
+            }
+        }
+        result.push_back(std::move(world));
+    }
+    if (result.empty()) return {};
+    patternWidth_ = width;
+    patternHeight_ = height;
+    return result;
+}
+
+bool JointTool::cutPattern(const Vec3& point)
+{
+    const std::vector<std::vector<Vec3>> polygons = patternAt(face_, point);
+    if (polygons.empty()) {
+        preview_.clear();
+        depthPreview_.clear();
+        patternPolygons_.clear();
+        return false;
+    }
+
+    PushPullRefusal refusal = PushPullRefusal::None;
+    const std::vector<int> floors = document_.cutJoints(face_, polygons, depth_, &refusal);
+    if (floors.empty()) {
+        refusal_ = refusal;
+        updatePreview();
+        return false;
+    }
+
+    if (!mateMode_ && family_ != JointFamily::Single) {
+        hasPrimaryCut_ = true;
+        primaryFamily_ = family_;
+        primaryWidth_ = patternWidth_;
+        primaryHeight_ = patternHeight_;
+        primaryCount_ = count_;
+        primaryTailWidth_ = tailWidth_;
+        primaryPinWidth_ = pinWidth_;
+        primaryAngle_ = angleDegrees_;
+        primaryFitEvenly_ = fitEvenly_;
+    }
+
+    // Stay armed with the same pattern for the next board.
+    face_ = -1;
+    point_ = Vec3(0.0);
+    snap_ = SnapHit{};
+    refusal_ = PushPullRefusal::None;
+    tooBig_ = false;
+    centered_ = false;
+    resolvedEdge_ = -1;
+    preview_.clear();
+    depthPreview_.clear();
+    gaps_.clear();
+    patternPolygons_.clear();
+    patternRefusal_ = JointPatternRefusal::None;
+    patternMismatch_ = false;
+    return true;
+}
+
 Prompt JointTool::prompt(Unit unit) const
 {
     (void)unit;
@@ -7078,12 +7764,40 @@ Prompt JointTool::prompt(Unit unit) const
         refusal.alert = true;
         return refusal;
     }
+    if (patternMode() && patternMismatch_) {
+        Prompt refusal;
+        refusal.text = "Joint: refused - the mating face must match the first board's width "
+                       "and height";
+        refusal.alert = true;
+        return refusal;
+    }
+    if (patternMode() && patternRefusal_ != JointPatternRefusal::None) {
+        Prompt refusal;
+        refusal.text = jointPatternRefusalText(patternRefusal_);
+        refusal.alert = true;
+        return refusal;
+    }
     if (tooBig_) {
         Prompt refusal;
         refusal.text = "Joint: that joint does not fit on this face - move nearer an edge or "
                        "type smaller dimensions";
         refusal.alert = true;
         return refusal;
+    }
+
+    if (patternMode()) {
+        Prompt result;
+        if (mateMode_) {
+            result.text =
+                "Joint: click the mating board end to cut the complementary %1 pattern";
+            result.name = jointFamilyName(family_);
+        } else {
+            result.text =
+                "Joint: click a board end to cut a %1 pattern - the Joints card sets sockets "
+                "and spacing";
+            result.name = jointFamilyName(family_);
+        }
+        return result;
     }
 
     Prompt result;

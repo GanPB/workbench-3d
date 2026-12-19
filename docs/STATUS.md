@@ -1,5 +1,45 @@
 # Workbench — Status
 
+## Session 374 — Board stock picker, Router tool, and multi-tail joiner patterns
+
+- **Board stock card (`src/ui/BoardsPanel.{h,cpp}`, `src/render/Viewport.{h,cpp}`,
+  `src/ui/MainWindow.cpp`).** New right-side Board stock card lists all nine dressed stock sizes as
+  visible buttons with formatted dimensions plus an editable length in project units. Choosing
+  Board opens it automatically; clicking a size or editing length updates the live preview, and
+  the card stays in sync with `[`/`]` cycling and typed lengths. The Board preset and length are
+  remembered; `SpanishText.cpp` covers the card.
+- **Router tool (`src/kernel/mesh.{h,cpp}`, `src/model/document.{h,cpp}`,
+  `src/tools/tools.{h,cpp}`, `src/render/Viewport.{h,cpp}`, `src/ui/RouterPanel.{h,cpp}`,
+  `src/ui/MainWindow.cpp`).** Added `RouterBitKind` (RoundOver, Chamfer, Rabbet), `RouterBit`,
+  `routerProfile`, `RouterRefusal`, `Mesh::routerEdge`/`routerEdgeRefusal`, and an undoable
+  `Document::routerEdge` wrapper. The kernel sweeps the 2-D profile along a straight convex edge
+  into strip/cap faces with geometry-only results; shallow/deep round-over lands, chamfer clipping
+  and rabbet steps are modelled. `RouterTool` previews the sweep on hover, keeps reference/bearing
+  faces, swaps them with Tab or adjacent-face click, cycles bits with `[`/`]`, accepts typed
+  depth/size/angle, and refuses invalid/open/concave/coplanar/curved/too-short/over-large edges
+  with reasons. Viewport tints and labels reference/bearing faces and draws the profile preview;
+  command bar gets Router (U) and the Router bit card offers all bits, dimensions, angle and
+  bearing switch.
+- **Repeated joints and mate cuts (`src/kernel/joint_pattern.{h,cpp}`,
+  `src/model/document.{h,cpp}`, `src/tools/tools.{h,cpp}`, `src/ui/JointsPanel.{h,cpp}`).** Added
+  2-D `jointPattern2D` for through-dovetail and box/finger families with fit-evenly or custom
+  tail/finger and pin/gap widths, dovetail flare angle, and complementary mating patterns. Fixed
+  the complement edge-gap case for fit-evenly box joints. `Document::cutJoints` cuts all pattern
+  polygons as one undoable command with full rollback on failure; `JointTool` gained family mode,
+  pattern settings/preview, mate mode and primary-board memory. The Joints card offers One joint,
+  Dovetails and Box joint families with count/widths/angle/depth, Fit evenly and Mate cut (M)
+  controls; single presets and their remembered dimensions are preserved.
+- **Tests and docs.** Added kernel router-profile/sweep/volume/refusal tests, tool tests for
+  Router preview/reference/bearing/cut/undo/refusal and box/dovetail patterns plus mate
+  complement/undo, and UI tests for the Board stock card, Router bit card and Joint family
+  controls. Updated `USER_GUIDE.md`, `PROJECT_GUIDE.md`, removed roadmap items 18 and 19, and
+  added Spanish entries for the new cards/prompts. The Router reference/bearing face cues are drawn in
+the viewport overlay but have no dedicated offscreen pixel test yet; UI tests cover the card and
+state wiring only.
+
+**Verified.** Debug build clean; `kernel_test`, `tools_test` and `ui_test` pass; full
+`ctest --output-on-failure` on `DISPLAY=:1` passes **12/12**. Changes are uncommitted on `dev`.
+
 ## Session 373 — Woodworking direction; quick Add Board tool (roadmap prep)
 
 - **Roadmap/PROJECT_GUIDE.** Documented the woodworking direction with concrete, verifiable

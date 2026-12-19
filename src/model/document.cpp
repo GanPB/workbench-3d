@@ -2384,31 +2384,10 @@ int widenPocketAt(Mesh& mesh, const std::vector<Vec3>& footprint, double depth,
 
 }  // namespace
 
-int Document::cutJoint(int face, const std::vector<Vec3>& footprint, double depth,
-                       PushPullRefusal* refusal)
+int Document::cutJointFootprint(const std::vector<Vec3>& footprint, double depth,
+                                 const Vec3& faceNormal, PushPullRefusal* refusal)
 {
-    if (refusal) *refusal = PushPullRefusal::None;
-    if (face < 0 || face >= mesh_.faceCount()) {
-        if (refusal) *refusal = PushPullRefusal::InvalidFace;
-        return -1;
-    }
-    if (!(depth > kGeometryEpsilon)) {
-        if (refusal) *refusal = PushPullRefusal::NoDistance;
-        return -1;
-    }
-    if (footprint.size() < 3) {
-        if (refusal) *refusal = PushPullRefusal::RebuildFailed;
-        return -1;
-    }
-
-    // Drawing the footprint and pushing it are one edit: the history must not
-    // hold a face with no cut in it. The mesh is edited directly, not through
-    // addFace, so nothing is recorded until both steps have worked.
-    ScopedEdit edit(*this, EditMesh | EditLooseEdges | EditGroups | EditComponents | EditSelection);
-    const SelectionIds selected = selectionIds();
-
     if (!addFaceInternal(footprint)) {
-        edit.abort();
         if (refusal) *refusal = PushPullRefusal::RebuildFailed;
         return -1;
     }
@@ -2440,31 +2419,46 @@ int Document::cutJoint(int face, const std::vector<Vec3>& footprint, double dept
         }
     }
     if (cutFace < 0) {
-        edit.abort();
         if (refusal) *refusal = PushPullRefusal::RebuildFailed;
         return -1;
     }
 
     const int floor = mesh_.extrudeFace(cutFace, -depth, false, refusal);
+    if (floor >= 0) return floor;
+
+    // A footprint flush against an existing pocket's wall asks for a wall in
+    // that wall's own plane, which the push refuses as a fold. When the joint
+    // is exactly as deep as the pocket it touches, the same material comes
+    // away by widening that pocket instead.
+    return widenPocketAt(mesh_, footprint, depth, faceNormal);
+}
+
+int Document::cutJoint(int face, const std::vector<Vec3>& footprint, double depth,
+                       PushPullRefusal* refusal)
+{
+    if (refusal) *refusal = PushPullRefusal::None;
+    if (face < 0 || face >= mesh_.faceCount()) {
+        if (refusal) *refusal = PushPullRefusal::InvalidFace;
+        return -1;
+    }
+    if (!(depth > kGeometryEpsilon)) {
+        if (refusal) *refusal = PushPullRefusal::NoDistance;
+        return -1;
+    }
+    if (footprint.size() < 3) {
+        if (refusal) *refusal = PushPullRefusal::RebuildFailed;
+        return -1;
+    }
+
+    // Drawing the footprint and pushing it are one edit: the history must not
+    // hold a face with no cut in it. The mesh is edited directly, not through
+    // addFace, so nothing is recorded until both steps have worked.
+    ScopedEdit edit(*this, EditMesh | EditLooseEdges | EditGroups | EditComponents | EditSelection);
+    const SelectionIds selected = selectionIds();
+    const Vec3 faceNormal = mesh_.faceNormal(face);
+    const int floor = cutJointFootprint(footprint, depth, faceNormal, refusal);
     if (floor < 0) {
         edit.abort();
-        // A footprint flush against an existing pocket's wall asks for a wall in
-        // that wall's own plane, which the push refuses as a fold. When the joint
-        // is exactly as deep as the pocket it touches, the same material comes
-        // away by widening that pocket instead.
-        // A footprint butted against an existing pocket is refused by the push,
-        // whichever way the kernel says it: `widenPocketAt` checks the shape
-        // itself and leaves the mesh untouched when it is a different cut.
-        ScopedEdit widenEdit(*this,
-                             EditMesh | EditLooseEdges | EditGroups | EditComponents | EditSelection);
-        if (const int widened = widenPocketAt(mesh_, footprint, depth, mesh_.faceNormal(face));
-            widened >= 0) {
-            consumeLooseEdgesUnderFaces();
-            reconcileEntities(selected);
-            widenEdit.commit();
-            touch();
-            return widened;
-        }
         return -1;
     }
 
@@ -2473,6 +2467,50 @@ int Document::cutJoint(int face, const std::vector<Vec3>& footprint, double dept
     edit.commit();
     touch();
     return floor;
+}
+
+std::vector<int> Document::cutJoints(int face, const std::vector<std::vector<Vec3>>& footprints,
+                                     double depth, PushPullRefusal* refusal)
+{
+    if (refusal) *refusal = PushPullRefusal::None;
+    if (face < 0 || face >= mesh_.faceCount()) {
+        if (refusal) *refusal = PushPullRefusal::InvalidFace;
+        return {};
+    }
+    if (!(depth > kGeometryEpsilon)) {
+        if (refusal) *refusal = PushPullRefusal::NoDistance;
+        return {};
+    }
+    if (footprints.empty()) {
+        if (refusal) *refusal = PushPullRefusal::RebuildFailed;
+        return {};
+    }
+    for (const std::vector<Vec3>& footprint : footprints) {
+        if (footprint.size() < 3) {
+            if (refusal) *refusal = PushPullRefusal::RebuildFailed;
+            return {};
+        }
+    }
+
+    ScopedEdit edit(*this, EditMesh | EditLooseEdges | EditGroups | EditComponents | EditSelection);
+    const SelectionIds selected = selectionIds();
+    const Vec3 faceNormal = mesh_.faceNormal(face);
+    std::vector<int> floors;
+    floors.reserve(footprints.size());
+    for (const std::vector<Vec3>& footprint : footprints) {
+        const int floor = cutJointFootprint(footprint, depth, faceNormal, refusal);
+        if (floor < 0) {
+            edit.abort();
+            return {};
+        }
+        floors.push_back(floor);
+    }
+
+    consumeLooseEdgesUnderFaces();
+    reconcileEntities(selected);
+    edit.commit();
+    touch();
+    return floors;
 }
 
 int Document::offsetFace(int face, double distance)
@@ -2493,6 +2531,19 @@ int Document::filletEdge(int halfEdge, double radius, int segments, FilletRefusa
     ScopedEdit edit(*this, EditMesh | EditGroups | EditComponents | EditSelection);
     const SelectionIds selected = selectionIds();
     const int firstFace = mesh_.filletEdge(halfEdge, radius, segments, refusal);
+    if (firstFace < 0) return -1;
+
+    reconcileEntities(selected);
+    edit.commit();
+    touch();
+    return firstFace;
+}
+
+int Document::routerEdge(int halfEdge, const RouterBit& bit, RouterRefusal* refusal)
+{
+    ScopedEdit edit(*this, EditMesh | EditGroups | EditComponents | EditSelection);
+    const SelectionIds selected = selectionIds();
+    const int firstFace = mesh_.routerEdge(halfEdge, bit, refusal);
     if (firstFace < 0) return -1;
 
     reconcileEntities(selected);

@@ -47,6 +47,8 @@ set(WORKBENCH_KERNEL_SOURCES
     src/kernel/mesh.cpp
     src/kernel/shapes.h
     src/kernel/shapes.cpp
+    src/kernel/joint_pattern.h
+    src/kernel/joint_pattern.cpp
     src/kernel/triangulate.h
     src/kernel/triangulate.cpp
 )
@@ -188,6 +190,10 @@ set(WORKBENCH_SOURCES
     src/ui/FinishPanel.cpp
     src/ui/JointsPanel.h
     src/ui/JointsPanel.cpp
+    src/ui/BoardsPanel.h
+    src/ui/BoardsPanel.cpp
+    src/ui/RouterPanel.h
+    src/ui/RouterPanel.cpp
     src/ui/PreferencesDialog.h
     src/ui/PreferencesDialog.cpp
     src/ui/Language.h

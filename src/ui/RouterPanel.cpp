@@ -1,0 +1,252 @@
+#include "ui/RouterPanel.h"
+
+#include "ui/AppStyle.h"
+
+#include <QButtonGroup>
+#include <QCheckBox>
+#include <QDoubleSpinBox>
+#include <QFrame>
+#include <QGridLayout>
+#include <QHBoxLayout>
+#include <QLabel>
+#include <QPushButton>
+#include <QToolButton>
+#include <QVBoxLayout>
+
+#include <algorithm>
+
+namespace {
+
+constexpr wb::RouterBitKind kBits[] = {
+    wb::RouterBitKind::RoundOver,
+    wb::RouterBitKind::Chamfer,
+    wb::RouterBitKind::Rabbet,
+};
+
+}  // namespace
+
+void RouterPanel::applyStyle()
+{
+    setStyleSheet(themedStyleSheet(QStringLiteral(
+        "#routerPanel { background: @panel; border: 1px solid @panelBorder; "
+        "border-radius: 15px; }"
+        "QLabel#routerTitle { color: @ink; font-size: 14px; font-weight: 600; }"
+        "QLabel#routerHint { color: @hint; font-size: 11px; }"
+        "QLabel#routerField { color: @ink; font-size: 12px; }"
+        "QLabel#routerUnit { color: @hint; font-size: 11px; }"
+        "QPushButton { background: @control; border: 1px solid @border; border-radius: 7px; "
+        "color: @controlText; padding: 5px 8px; text-align: left; }"
+        "QPushButton:hover { background: @hover; }"
+        "QPushButton:checked { background: @selected; border: 1px solid @accent; }"
+        "QDoubleSpinBox { background: @control; border: 1px solid @border; border-radius: 6px; "
+        "color: @controlText; padding: 2px 4px; }"
+        "QDoubleSpinBox:disabled { color: @hint; }"
+        "QCheckBox { color: @ink; font-size: 12px; }"
+        "QToolButton { border: none; color: @muted; font-size: 16px; padding: 1px 6px; }"
+        "QToolButton:hover { background: @hover; border-radius: 4px; }")));
+}
+
+void RouterPanel::restyle() { applyStyle(); }
+
+RouterPanel::RouterPanel(QWidget* parent) : QWidget(parent)
+{
+    bit_ = wb::defaultRouterBit(wb::RouterBitKind::RoundOver);
+    setMinimumWidth(235);
+    setMaximumWidth(420);
+    setObjectName(QStringLiteral("routerPanel"));
+    setAttribute(Qt::WA_StyledBackground, true);
+    applyStyle();
+
+    auto* layout = new QVBoxLayout(this);
+    layout->setContentsMargins(14, 12, 14, 14);
+    layout->setSpacing(7);
+
+    auto* header = new QHBoxLayout();
+    header->setContentsMargins(0, 0, 0, 0);
+    auto* title = new QLabel(tr("Router bit"), this);
+    title->setObjectName(QStringLiteral("routerTitle"));
+    auto* collapse = new QToolButton(this);
+    collapse->setText(QStringLiteral("−"));
+    collapse->setToolTip(tr("Minimize router bit"));
+    collapse->setAccessibleName(tr("Minimize router bit"));
+    connect(collapse, &QToolButton::clicked, this, &RouterPanel::collapseRequested);
+    header->addWidget(title);
+    header->addStretch(1);
+    header->addWidget(collapse);
+    layout->addLayout(header);
+
+    auto* separator = new QFrame(this);
+    separator->setFrameShape(QFrame::HLine);
+    separator->setFrameShadow(QFrame::Plain);
+    layout->addWidget(separator);
+
+    choices_ = new QButtonGroup(this);
+    choices_->setExclusive(true);
+    auto* bits = new QGridLayout();
+    bits->setContentsMargins(0, 0, 0, 0);
+    bits->setHorizontalSpacing(4);
+    bits->setVerticalSpacing(4);
+    for (int i = 0; i < static_cast<int>(std::size(kBits)); ++i) {
+        const wb::RouterBitKind kind = kBits[i];
+        auto* button = new QPushButton(tr(wb::routerBitName(kind)), this);
+        button->setObjectName(QStringLiteral("routerBit%1").arg(i));
+        button->setCheckable(true);
+        button->setFocusPolicy(Qt::NoFocus);
+        button->setCursor(Qt::PointingHandCursor);
+        choices_->addButton(button);
+        buttons_.push_back(button);
+        // Three short names fit on one row; the grid wraps them to two columns.
+        bits->addWidget(button, i / 2, i % 2);
+        connect(button, &QPushButton::clicked, this, [this, kind] {
+            const wb::RouterBit chosen = wb::defaultRouterBit(kind);
+            bit_ = chosen;
+            updating_ = true;
+            setBit(chosen);
+            updating_ = false;
+            emit bitKindChosen(kind);
+        });
+    }
+    layout->addLayout(bits);
+
+    auto* fields = new QGridLayout();
+    fields->setContentsMargins(0, 4, 0, 0);
+    fields->setHorizontalSpacing(6);
+    fields->setVerticalSpacing(4);
+
+    sizeLabel_ = new QLabel(tr("Radius"), this);
+    sizeLabel_->setObjectName(QStringLiteral("routerField"));
+    size_ = new QDoubleSpinBox(this);
+    size_->setKeyboardTracking(false);
+    size_->setMinimum(0.0);
+    size_->setMaximum(1000.0);
+    size_->setObjectName(QStringLiteral("routerSize"));
+    size_->setFocusPolicy(Qt::ClickFocus);
+    sizeUnit_ = new QLabel(this);
+    sizeUnit_->setObjectName(QStringLiteral("routerUnit"));
+
+    depthLabel_ = new QLabel(tr("Depth"), this);
+    depthLabel_->setObjectName(QStringLiteral("routerField"));
+    depth_ = new QDoubleSpinBox(this);
+    depth_->setKeyboardTracking(false);
+    depth_->setMinimum(0.0);
+    depth_->setMaximum(1000.0);
+    depth_->setObjectName(QStringLiteral("routerDepth"));
+    depth_->setFocusPolicy(Qt::ClickFocus);
+    depthUnit_ = new QLabel(this);
+    depthUnit_->setObjectName(QStringLiteral("routerUnit"));
+
+    angleLabel_ = new QLabel(tr("Angle"), this);
+    angleLabel_->setObjectName(QStringLiteral("routerField"));
+    angle_ = new QDoubleSpinBox(this);
+    angle_->setKeyboardTracking(false);
+    angle_->setMinimum(5.0);
+    angle_->setMaximum(85.0);
+    angle_->setDecimals(1);
+    angle_->setSingleStep(1.0);
+    angle_->setObjectName(QStringLiteral("routerAngle"));
+    angle_->setFocusPolicy(Qt::ClickFocus);
+    angleUnit_ = new QLabel(tr("°"), this);
+    angleUnit_->setObjectName(QStringLiteral("routerUnit"));
+
+    fields->addWidget(sizeLabel_, 0, 0);
+    fields->addWidget(size_, 0, 1);
+    fields->addWidget(sizeUnit_, 0, 2);
+    fields->addWidget(depthLabel_, 1, 0);
+    fields->addWidget(depth_, 1, 1);
+    fields->addWidget(depthUnit_, 1, 2);
+    fields->addWidget(angleLabel_, 2, 0);
+    fields->addWidget(angle_, 2, 1);
+    fields->addWidget(angleUnit_, 2, 2);
+    fields->setColumnStretch(1, 1);
+    layout->addLayout(fields);
+
+    bearing_ = new QCheckBox(tr("Bearing-guided bit"), this);
+    bearing_->setObjectName(QStringLiteral("routerBearing"));
+    bearing_->setToolTip(tr("Show and follow the bearing face along the edge."));
+    bearing_->setFocusPolicy(Qt::NoFocus);
+    layout->addWidget(bearing_);
+
+    auto* hint = new QLabel(
+        tr("Hover a straight convex edge, then click to cut. Tab swaps the reference face, "
+           "[ and ] change bit; type a depth in the measurements box."),
+        this);
+    hint->setObjectName(QStringLiteral("routerHint"));
+    hint->setWordWrap(true);
+    layout->addWidget(hint);
+
+    connect(size_, &QDoubleSpinBox::valueChanged, this, [this] { emitBit(); });
+    connect(depth_, &QDoubleSpinBox::valueChanged, this, [this] { emitBit(); });
+    connect(angle_, &QDoubleSpinBox::valueChanged, this, [this] { emitBit(); });
+    connect(bearing_, &QCheckBox::toggled, this, [this] { emitBit(); });
+
+    updateFields();
+    setBit(bit_);
+}
+
+void RouterPanel::setUnit(wb::Unit unit)
+{
+    if (unit_ == unit) return;
+    unit_ = unit;
+    updateFields();
+    setBit(bit_);
+}
+
+void RouterPanel::updateFields()
+{
+    const bool millimetres = unit_ == wb::Unit::Millimeter;
+    const double scale = wb::unitInMeters(unit_);
+    updating_ = true;
+    for (QDoubleSpinBox* field : {size_, depth_}) {
+        field->setDecimals(millimetres ? 0 : 3);
+        field->setSingleStep(millimetres ? 1.0 : 0.125);
+        field->setMinimum(wb::kMetersPerMillimeter / scale);
+    }
+    updating_ = false;
+}
+
+void RouterPanel::syncUnitLabels()
+{
+    const QString unit = QString::fromLatin1(wb::unitSuffix(unit_));
+    if (sizeUnit_) sizeUnit_->setText(unit);
+    if (depthUnit_) depthUnit_->setText(unit);
+    const bool chamfer = bit_.kind == wb::RouterBitKind::Chamfer;
+    if (sizeLabel_) sizeLabel_->setText(chamfer ? tr("Leg") : tr("Width / radius"));
+    if (angleLabel_) angleLabel_->setVisible(chamfer);
+    if (angle_) angle_->setVisible(chamfer);
+    if (angleUnit_) angleUnit_->setVisible(chamfer);
+}
+
+void RouterPanel::setBit(const wb::RouterBit& bit)
+{
+    bit_ = bit;
+    for (int i = 0; i < static_cast<int>(buttons_.size()); ++i) {
+        buttons_[i]->setChecked(kBits[i] == bit_.kind);
+    }
+    const double scale = wb::unitInMeters(unit_);
+    updating_ = true;
+    size_->setValue(std::max(0.0, bit_.size / scale));
+    depth_->setValue(std::max(0.0, bit_.depth / scale));
+    angle_->setValue(std::clamp(bit_.angleDegrees, 5.0, 85.0));
+    bearing_->setChecked(bit_.bearing);
+    updating_ = false;
+    syncUnitLabels();
+}
+
+void RouterPanel::clearBit()
+{
+    choices_->setExclusive(false);
+    for (QPushButton* button : buttons_) button->setChecked(false);
+    choices_->setExclusive(true);
+}
+
+void RouterPanel::emitBit()
+{
+    if (updating_) return;
+    const double scale = wb::unitInMeters(unit_);
+    bit_.size = size_->value() * scale;
+    bit_.depth = depth_->value() * scale;
+    bit_.angleDegrees = angle_->value();
+    bit_.bearing = bearing_->isChecked();
+    syncUnitLabels();
+    emit bitChanged(bit_.size, bit_.depth, bit_.angleDegrees, bit_.bearing);
+}

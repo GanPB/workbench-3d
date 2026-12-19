@@ -302,6 +302,7 @@ Viewport::Viewport(QWidget* parent)
       pushPullTool_(document_),
       offsetTool_(document_),
       filletTool_(document_),
+      routerTool_(document_),
       jointTool_(document_),
       boardTool_(document_)
 {
@@ -729,6 +730,45 @@ void Viewport::paintGL()
         painter.setRenderHint(QPainter::Antialiasing, true);
         wb::drawJointPlacementLabels(painter, camera_, jointTool_.previewLines(), gaps, unit_,
                                      width(), height());
+    }
+
+    // Router face cues: the reference face the base rides on and, when the bit
+    // has a bearing, the bearing face it follows. Distinct tints make the swap
+    // from Tab readable before the cut, and the labels name each face.
+    if (tool_ == ToolKind::Router && routerTool_.hasEdge()) {
+        const wb::Mesh& mesh = document_.mesh();
+        QPainter painter(this);
+        painter.setRenderHint(QPainter::Antialiasing, true);
+        const glm::dvec2 viewport = camera_.viewportSize();
+        const double scaleX = viewport.x > 0.0 ? width() / viewport.x : 1.0;
+        const double scaleY = viewport.y > 0.0 ? height() / viewport.y : 1.0;
+        const auto paintFace = [&](int face, const QColor& fill, const QColor& border,
+                                   const QString& label) {
+            if (face < 0 || face >= mesh.faceCount()) return;
+            const std::vector<int> loop = mesh.faceLoop(face);
+            if (loop.size() < 3) return;
+            QPolygonF polygon;
+            for (int vertex : loop) {
+                if (vertex < 0 || vertex >= mesh.vertexCount()) return;
+                glm::dvec2 projected;
+                if (!camera_.project(mesh.vertices()[vertex].position, projected)) return;
+                polygon << QPointF(projected.x * scaleX, projected.y * scaleY);
+            }
+            painter.setPen(QPen(border, 1.6));
+            painter.setBrush(fill);
+            painter.drawPolygon(polygon);
+            glm::dvec2 centre;
+            if (camera_.project(mesh.faceCenter(face), centre)) {
+                const QPointF at(centre.x * scaleX + 6.0, centre.y * scaleY - 6.0);
+                painter.setPen(border.darker(130));
+                painter.drawText(at, label);
+            }
+        };
+        paintFace(routerTool_.referenceFace(), QColor(56, 189, 248, 64),
+                  QColor(3, 105, 161, 220), tr("Reference face"));
+        if (routerTool_.bearingFace() >= 0)
+            paintFace(routerTool_.bearingFace(), QColor(245, 158, 11, 76),
+                      QColor(180, 83, 9, 220), tr("Bearing face"));
     }
 
     // Guides go through the model's line buffer, which draws every edge in one
@@ -1174,6 +1214,7 @@ const std::vector<wb::Vec3>& Viewport::activePreview() const
     if (tool_ == ToolKind::Move) return moveTool_.previewLines();
     if (tool_ == ToolKind::Offset) return offsetTool_.previewLines();
     if (tool_ == ToolKind::Fillet) return filletTool_.previewLines();
+    if (tool_ == ToolKind::Router) return routerTool_.previewLines();
     if (tool_ == ToolKind::Rotate) return rotateTool_.previewLines();
     if (tool_ == ToolKind::Scale) return scaleTool_.previewLines();
     if (tool_ == ToolKind::TapeMeasure) return tapeTool_.previewLines();
@@ -1225,6 +1266,7 @@ void Viewport::resetToolActions()
     pushPullTool_.activate();
     offsetTool_.activate();
     filletTool_.activate();
+    routerTool_.activate();
     jointTool_.activate();
     boardTool_.activate();
     // Cancelling a camera mode (undo, reload, a tool change) must also take its
@@ -1410,6 +1452,99 @@ void Viewport::setJointDimensions(double width, double depth)
     emit jointSettingsChanged();
 }
 
+wb::JointFamily Viewport::jointFamily() const { return jointTool_.family(); }
+
+int Viewport::jointPatternCount() const { return jointTool_.patternCount(); }
+double Viewport::jointTailWidth() const { return jointTool_.tailWidth(); }
+double Viewport::jointPinWidth() const { return jointTool_.pinWidth(); }
+double Viewport::jointAngleDegrees() const { return jointTool_.angleDegrees(); }
+bool Viewport::jointFitEvenly() const { return jointTool_.fitEvenly(); }
+bool Viewport::jointMateMode() const { return jointTool_.mateMode(); }
+bool Viewport::jointHasPrimaryCut() const { return jointTool_.hasPrimaryCut(); }
+
+void Viewport::setJointFamily(wb::JointFamily family)
+{
+    if (jointTool_.family() == family) return;
+    jointTool_.setFamily(family);
+    if (tool_ == ToolKind::Joint)
+        refreshHoverAtCursor();
+    else {
+        updateOverlay();
+        emitToolStatus();
+        update();
+    }
+    emit jointSettingsChanged();
+}
+
+void Viewport::setJointPatternSettings(int count, double tailWidth, double pinWidth,
+                                       double angleDegrees, double depth, bool fitEvenly)
+{
+    if (!jointTool_.previewPattern(count, tailWidth, pinWidth, angleDegrees, depth, fitEvenly))
+        return;
+    if (tool_ == ToolKind::Joint)
+        refreshHoverAtCursor();
+    else {
+        updateOverlay();
+        emitToolStatus();
+        update();
+    }
+    emit jointSettingsChanged();
+}
+
+void Viewport::setJointMateMode(bool on)
+{
+    jointTool_.setMateMode(on);
+    if (tool_ == ToolKind::Joint)
+        refreshHoverAtCursor();
+    else {
+        updateOverlay();
+        emitToolStatus();
+        update();
+    }
+    emit jointSettingsChanged();
+}
+
+wb::RouterBit Viewport::routerBit() const { return routerTool_.bit(); }
+
+void Viewport::setRouterBitKind(wb::RouterBitKind kind)
+{
+    routerTool_.setBitKind(kind);
+    if (tool_ == ToolKind::Router)
+        refreshHoverAtCursor();
+    else {
+        updateOverlay();
+        emitToolStatus();
+        update();
+    }
+    emit routerSettingsChanged();
+}
+
+void Viewport::setRouterBitBearing(bool bearing)
+{
+    routerTool_.setBearing(bearing);
+    if (tool_ == ToolKind::Router)
+        refreshHoverAtCursor();
+    else {
+        updateOverlay();
+        emitToolStatus();
+        update();
+    }
+    emit routerSettingsChanged();
+}
+
+void Viewport::setRouterBitDimensions(double size, double depth, double angleDegrees)
+{
+    if (!routerTool_.previewDimensions(size, depth, angleDegrees)) return;
+    if (tool_ == ToolKind::Router)
+        refreshHoverAtCursor();
+    else {
+        updateOverlay();
+        emitToolStatus();
+        update();
+    }
+    emit routerSettingsChanged();
+}
+
 void Viewport::setBoardPreset(wb::BoardPreset preset)
 {
     boardTool_.setPreset(preset);
@@ -1420,6 +1555,21 @@ void Viewport::setBoardPreset(wb::BoardPreset preset)
         emitToolStatus();
         update();
     }
+    emit boardSettingsChanged();
+}
+
+void Viewport::setBoardLength(double length)
+{
+    if (std::abs(boardTool_.length() - length) <= 1e-9) return;
+    if (!boardTool_.previewLength(length)) return;
+    if (tool_ == ToolKind::Board)
+        refreshHoverAtCursor();
+    else {
+        updateOverlay();
+        emitToolStatus();
+        update();
+    }
+    emit boardSettingsChanged();
 }
 
 void Viewport::setUnit(wb::Unit unit)
@@ -2124,6 +2274,7 @@ void Viewport::hoverTool(const QPointF& position)
         case ToolKind::PushPull: pushPullTool_.hover(query); break;
         case ToolKind::Offset: offsetTool_.hover(query); break;
         case ToolKind::Fillet: filletTool_.hover(query); break;
+        case ToolKind::Router: routerTool_.hover(query); break;
         case ToolKind::TapeMeasure: tapeTool_.hover(query); break;
         case ToolKind::Protractor: protractorTool_.hover(query); break;
         case ToolKind::Joint: jointTool_.hover(query); break;
@@ -2648,6 +2799,8 @@ void Viewport::emitToolStatus()
             emitHint(QString::fromStdString(wb::formatLength(jointTool_.depth(), unit_)));
     } else if (tool_ == ToolKind::Board) {
         emitHint(QString::fromStdString(wb::formatLength(boardTool_.length(), unit_)));
+    } else if (tool_ == ToolKind::Router) {
+        emitHint(QString::fromStdString(wb::formatLength(routerTool_.bit().depth, unit_)));
     } else {
         emitHint(tr("type 20,20"));
     }
@@ -2674,6 +2827,7 @@ void Viewport::emitToolStatus()
         case ToolKind::PushPull: prompt = pushPullTool_.prompt(unit_); break;
         case ToolKind::Offset: prompt = offsetTool_.prompt(unit_); break;
         case ToolKind::Fillet: prompt = filletTool_.prompt(unit_); break;
+        case ToolKind::Router: prompt = routerTool_.prompt(unit_); break;
         case ToolKind::TapeMeasure: prompt = tapeTool_.prompt(unit_); break;
         case ToolKind::Protractor: prompt = protractorTool_.prompt(unit_); break;
         case ToolKind::Joint: prompt = jointTool_.prompt(unit_); break;
@@ -2878,6 +3032,22 @@ bool Viewport::previewMeasurement(const QString& text)
         case ToolKind::Board:
             previewed = values.size() == 1 && boardTool_.previewLength(values.front());
             break;
+        case ToolKind::Router: {
+            if (values.empty() || values.size() > 3) return false;
+            const wb::RouterBit current = routerTool_.bit();
+            double size = current.size;
+            double depth = current.depth;
+            double angle = current.angleDegrees;
+            if (values.size() == 1) {
+                depth = values.front();
+            } else {
+                size = values.front();
+                depth = values[1];
+                if (values.size() == 3) angle = values[2];
+            }
+            previewed = routerTool_.previewDimensions(size, depth, angle);
+            break;
+        }
         case ToolKind::Move:
             previewed = values.size() == 1 && moveTool_.previewDistance(values.front());
             break;
@@ -3106,6 +3276,28 @@ bool Viewport::submitMeasurement(const QString& text, QString* error)
             return fail(tr("Move over the ground or a face to place a board."));
         changed = boardTool_.applyLength(values.front());
         if (!changed) return fail(tr("That length was not usable."));
+        emit boardSettingsChanged();
+    } else if (tool_ == ToolKind::Router) {
+        if (values.empty() || values.size() > 3)
+            return fail(tr("Router takes a depth, or size,depth,angle."));
+        const wb::RouterBit current = routerTool_.bit();
+        double size = current.size;
+        double depth = current.depth;
+        double angle = current.angleDegrees;
+        if (values.size() == 1) {
+            depth = values.front();
+        } else {
+            size = values.front();
+            depth = values[1];
+            if (values.size() == 3) angle = values[2];
+        }
+        if (!routerTool_.previewDimensions(size, depth, angle))
+            return fail(tr("Those router dimensions were not usable."));
+        updateOverlay();
+        emitToolStatus();
+        emit routerSettingsChanged();
+        update();
+        return true;
     } else if (tool_ == ToolKind::Eraser || tool_ == ToolKind::Select) {
         return fail(tr("This tool takes no typed input."));
     } else {
@@ -3429,9 +3621,12 @@ void Viewport::mousePressEvent(QMouseEvent* event)
             case ToolKind::PushPull: changed = pushPullTool_.click(query); break;
             case ToolKind::Offset: changed = offsetTool_.click(query); break;
             case ToolKind::Fillet: changed = filletTool_.click(query); break;
+            case ToolKind::Router: changed = routerTool_.click(query); break;
             case ToolKind::None: break;
         }
         if (changed) rebuildModel();
+        if (changed && tool_ == ToolKind::Joint) emit jointSettingsChanged();
+        if (changed && tool_ == ToolKind::Board) emit boardSettingsChanged();
         // Move, Rotate and Scale pick their own target when nothing is selected
         // or a different component is pressed, writing it to the document
         // selection; the panels must hear about that even though no Select
@@ -4590,6 +4785,29 @@ void Viewport::keyPressEvent(QKeyEvent* event)
         return;
     }
 
+    // Tab swaps which face of a routed edge the router base rides on.
+    if (tool_ == ToolKind::Router && event->key() == Qt::Key_Tab) {
+        routerTool_.toggleReferenceFace();
+        updateOverlay();
+        emitToolStatus();
+        update();
+        event->accept();
+        return;
+    }
+
+    // M toggles cutting the mating half of the last repeated joint pattern.
+    if (tool_ == ToolKind::Joint && event->key() == Qt::Key_M &&
+        jointTool_.patternMode() && jointTool_.hasPrimaryCut()) {
+        jointTool_.toggleMateMode();
+        refreshHoverAtCursor();
+        emit jointSettingsChanged();
+        updateOverlay();
+        emitToolStatus();
+        update();
+        event->accept();
+        return;
+    }
+
     // Left and right turn the joint's reference edge, so a groove on a square
     // face can run along either axis instead of following whichever edge is
     // nearest the cursor. The choice holds while the cursor stays on that face.
@@ -4606,14 +4824,19 @@ void Viewport::keyPressEvent(QKeyEvent* event)
 
     // The joint and board presets cycle with the bracket keys, which the
     // measurements box never needs; digits stay reserved for dimensions.
-    if ((tool_ == ToolKind::Joint || tool_ == ToolKind::Board) &&
+    if ((tool_ == ToolKind::Joint || tool_ == ToolKind::Board ||
+         tool_ == ToolKind::Router) &&
         (event->key() == Qt::Key_BracketLeft || event->key() == Qt::Key_BracketRight)) {
         const int step = event->key() == Qt::Key_BracketRight ? 1 : -1;
         if (tool_ == ToolKind::Joint) {
             jointTool_.cyclePreset(step);
             emit jointSettingsChanged();
-        } else {
+        } else if (tool_ == ToolKind::Board) {
             boardTool_.cyclePreset(step);
+            emit boardSettingsChanged();
+        } else {
+            routerTool_.cycleBitKind(step);
+            emit routerSettingsChanged();
         }
         refreshHoverAtCursor();
         updateOverlay();

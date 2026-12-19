@@ -311,6 +311,13 @@ public:
     int cutJoint(int face, const std::vector<Vec3>& footprint, double depth,
                  PushPullRefusal* refusal = nullptr);
 
+    /// Cuts several sockets on `face` as one command and one undo step. All
+    /// footprints are in the face's plane; if any one cannot be cut the whole
+    /// edit is abandoned, so a pattern is never half cut. Returns the floor
+    /// face of each cut in order, or an empty list on refusal.
+    std::vector<int> cutJoints(int face, const std::vector<std::vector<Vec3>>& footprints,
+                               double depth, PushPullRefusal* refusal = nullptr);
+
     /// Offset: replaces `face` with an inner face and a ring of quads between
     /// the old and new boundary, as one undo step.
     int offsetFace(int face, double distance);
@@ -320,6 +327,11 @@ public:
     /// `refusal`, when given, says why the kernel said no.
     int filletEdge(int halfEdge, double radius, int segments = 4,
                    FilletRefusal* refusal = nullptr);
+
+    /// Router: sweeps `bit`'s profile along the edge at `halfEdge`, where the
+    /// half-edge's face is the reference face, as one undo step. `refusal`
+    /// says why a cut was refused.
+    int routerEdge(int halfEdge, const RouterBit& bit, RouterRefusal* refusal = nullptr);
 
     /// Move: translates the given faces by `delta` as one undo step. False when
     /// the kernel refuses it (a neighbour would be left non-planar).
@@ -855,6 +867,11 @@ private:
     /// as a face. Records no undo step, so an enclosing edit (a line whose loop
     /// just closed) keeps its own single step.
     bool addFaceInternal(const std::vector<Vec3>& polygon);
+
+    /// Cuts one footprint within an edit already open by the caller. Does not
+    /// consume loose edges, reconcile entities or record history.
+    int cutJointFootprint(const std::vector<Vec3>& footprint, double depth,
+                          const Vec3& faceNormal, PushPullRefusal* refusal);
 
     /// Cuts `face` with an edge between two points already on its boundary.
     bool cutFace(int face, const Vec3& a, const Vec3& b);

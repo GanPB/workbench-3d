@@ -12,6 +12,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <numbers>
 #include <string>
 #include <vector>
 
@@ -11471,8 +11472,236 @@ void boardToolPlacesQuickStock()
     check(!board.applyLength(0.0), "a zero typed length cannot place a board");
 }
 
+/// Router tool: hover shows the profile, changing bit/depth or swapping the
+/// reference face updates it without touching the model, and one click cuts the
+/// profile as one undoable command.
+void routerToolCutsEdgeProfiles()
+{
+    Camera camera = testCamera();
+    camera.orbit(-0.4, 0.4);
+
+    wb::Document document;
+    document.addFace({{0.0, 0.0, 0.0}, {1.0, 0.0, 0.0}, {1.0, 1.0, 0.0}, {0.0, 1.0, 0.0}});
+    document.extrudeFace(0, 1.0);
+    const double before = volume(document);
+
+    wb::RouterTool tool(document);
+    tool.activate();
+    check(!tool.hasEdge(), "router tool starts idle");
+    const wb::Vec3 edgeMid(1.0, 0.0, 0.5);
+    wb::InferQuery query = queryAt(camera, document, edgeMid, 8.0);
+    tool.hover(query);
+    check(tool.hasEdge(), "hovering a vertical edge picks it");
+    check(tool.refusal() == wb::RouterRefusal::None, "the edge takes the default round-over");
+    check(tool.referenceFace() >= 0 && tool.bearingFace() >= 0,
+          "the base and bearing faces are both known");
+
+    const std::vector<wb::Vec3> roundPreview = tool.previewLines();
+    check(roundPreview.size() > 4, "the round-over preview is drawn across the edge");
+
+    tool.setBitKind(wb::RouterBitKind::Chamfer);
+    check(tool.bit().kind == wb::RouterBitKind::Chamfer, "the chamfer bit is selected");
+    const std::vector<wb::Vec3> chamferPreview = tool.previewLines();
+    check(chamferPreview != roundPreview, "changing the bit changes the preview");
+    check(tool.previewDimensions(0.15, 0.08, 45.0), "typed bit dimensions are accepted");
+    check(tool.previewLines() != chamferPreview, "changing the depth and size changes the preview");
+
+    const int baseFace = tool.referenceFace();
+    tool.toggleReferenceFace();
+    check(tool.referenceFace() != baseFace, "Tab swaps which face the base rides on");
+    tool.toggleReferenceFace();
+    check(tool.referenceFace() == baseFace, "Tab swaps back");
+
+    tool.setBearing(false);
+    check(tool.bearingFace() < 0, "a bearingless bit has no bearing face cue");
+    tool.setBearing(true);
+    check(tool.bearingFace() >= 0, "the bearing face cue returns");
+
+    tool.setBitKind(wb::RouterBitKind::RoundOver);
+    check(tool.previewDimensions(0.1, 0.1, 45.0), "the round-over dimensions are set");
+    const auto revision = document.revision();
+    check(tool.click(query), "clicking the edge cuts the round-over");
+    check(document.revision() == revision + 1, "the router cut is one undo step");
+    checkValid(document, "after a router cut");
+    check(document.mesh().faceCount() == 14, "the box gains eight round-over strips");
+    const double after = volume(document);
+    check(after < before && near(before - after, (1.0 - std::numbers::pi / 4.0) * 0.01, 1e-4),
+          "the round-over removes the expected corner volume");
+
+    check(document.undo(), "the router cut undoes");
+    check(document.mesh().faceCount() == 6 && near(volume(document), before, 1e-9),
+          "undo restores the square edge");
+
+    // An over-large bit is refused and explained without changing the model.
+    tool.activate();
+    tool.hover(query);
+    check(tool.previewDimensions(1.5, 1.5, 45.0), "an over-large size is accepted for preview");
+    check(tool.refusal() == wb::RouterRefusal::RadiusTooLarge,
+          "the preview reports that the bit is too large");
+    check(!tool.click(query), "the over-large cut is refused");
+    const std::string refused = tool.prompt(wb::Unit::Millimeter).text;
+    check(refused.find("refused") != std::string::npos,
+          "the status line explains the refusal, got: " + refused);
+    check(document.mesh().faceCount() == 6, "a refused router cut changes nothing");
+    checkValid(document, "after a refused router cut");
+}
+
+/// Repeated box joints and dovetails: one cut makes every socket as a single
+/// undo step, changing the count recomputes the preview, too many tails refuse
+/// cleanly, and a mating board takes the complementary pattern.
+void jointPatternsCutAndMate()
+{
+    const auto makeBoard = [](wb::Document& document, double y) {
+        check(document.addFaceAndExtrude(
+                  {{0.0, y, 0.0}, {0.2, y, 0.0}, {0.2, y + 0.1, 0.0}, {0.0, y + 0.1, 0.0}}, 0.02),
+              "the pattern board is 20 mm thick");
+    };
+    Camera camera = testCamera();
+
+    {
+        // One board: box-joint fingers fit evenly across the 200 mm face.
+        wb::Document document;
+        makeBoard(document, 0.0);
+        wb::JointTool joint(document);
+        joint.setFamily(wb::JointFamily::BoxJoint);
+        check(joint.patternMode(), "the tool enters box-joint mode");
+        check(joint.previewPattern(4, 0.02, 0.02, 10.0, 0.012, true),
+              "fit-evenly box-joint settings are taken");
+        const wb::Vec3 point(0.1, 0.01, 0.02);
+        joint.hover(queryAt(camera, document, point));
+        check(joint.patternPolygons().size() == 4, "fit-evenly box joints cut four fingers");
+
+        double minX = 1e9, maxX = -1e9, minY = 1e9, maxY = -1e9;
+        for (const std::vector<wb::Vec3>& polygon : joint.patternPolygons()) {
+            for (const wb::Vec3& corner : polygon) {
+                minX = std::min(minX, corner.x);
+                maxX = std::max(maxX, corner.x);
+                minY = std::min(minY, corner.y);
+                maxY = std::max(maxY, corner.y);
+            }
+        }
+        check(minX >= -1e-9 && maxX <= 0.2 + 1e-9 && minY >= -1e-9 && maxY <= 0.1 + 1e-9,
+              "every finger stays inside the board end face");
+
+        check(joint.previewPattern(5, 0.02, 0.02, 10.0, 0.012, true),
+              "changing the count is accepted");
+        joint.hover(queryAt(camera, document, point));
+        check(joint.patternPolygons().size() == 5, "changing the count recomputes the sockets");
+
+        check(joint.previewPattern(10, 0.02, 0.02, 10.0, 0.012, false),
+              "a custom-width pattern can be previewed");
+        joint.hover(queryAt(camera, document, point));
+        check(joint.patternPolygons().empty(), "too many fingers are refused before cutting");
+        const std::string refusal = joint.prompt(wb::Unit::Millimeter).text;
+        check(refusal.find("refused") != std::string::npos,
+              "the status line explains the pattern refusal, got: " + refusal);
+
+        check(joint.previewPattern(4, 0.02, 0.02, 10.0, 0.012, true),
+              "a fitting count is restored");
+        joint.hover(queryAt(camera, document, point));
+        const double before = volume(document);
+        const auto revision = document.revision();
+        check(joint.click(queryAt(camera, document, point)), "the box-joint pattern is cut");
+        check(document.revision() == revision + 1,
+              "every finger on the board is cut as one undo step");
+        checkValid(document, "after a box-joint pattern");
+        // Four equal fingers cover half the 200 x 100 mm face: 10000 mm2 * 12 mm.
+        check(near(before - volume(document), 0.01 * 0.012, 1e-6),
+              "the box-joint fingers remove the expected volume");
+        check(joint.hasPrimaryCut(), "the tool remembers the primary pattern");
+        check(document.undo() && document.mesh().faceCount() == 6,
+              "one undo removes every finger on the board");
+        check(near(volume(document), before, 1e-9), "undo restores the box board's volume");
+        check(document.redo(), "redo restores the pattern");
+        checkValid(document, "after redoing the box-joint pattern");
+
+        // Switching back to a single joint restores its remembered dimensions.
+        joint.setPreset(wb::JointPreset::Rabbet);
+        joint.previewDimensions(0.015, 0.010);
+        joint.setFamily(wb::JointFamily::BoxJoint);
+        joint.setFamily(wb::JointFamily::Single);
+        check(near(joint.width(), 0.015) && near(joint.depth(), 0.010),
+              "single-cut dimensions are preserved across family switches");
+    }
+
+    {
+        // Two boards: the second takes the complement of the first's box joint.
+        wb::Document document;
+        makeBoard(document, 0.0);
+        makeBoard(document, 0.2);
+        wb::JointTool joint(document);
+        joint.setFamily(wb::JointFamily::BoxJoint);
+        joint.previewPattern(4, 0.02, 0.02, 10.0, 0.012, true);
+        joint.hover(queryAt(camera, document, wb::Vec3(0.1, 0.01, 0.02)));
+        const double totalBefore = volume(document);
+        check(joint.click(queryAt(camera, document, wb::Vec3(0.1, 0.01, 0.02))),
+              "the first board is cut with a box joint");
+        const double afterPrimary = volume(document);
+        check(joint.hasPrimaryCut(), "the primary board is recorded");
+        joint.setMateMode(true);
+        check(joint.mateMode(), "mate mode can be armed");
+
+        // A mating face with the same width and height takes the complement.
+        joint.hover(queryAt(camera, document, wb::Vec3(0.1, 0.21, 0.02)));
+        check(joint.patternPolygons().size() == 4,
+              "the mating board gets the four complementary sockets");
+        check(joint.click(queryAt(camera, document, wb::Vec3(0.1, 0.21, 0.02))),
+              "the mating board is cut");
+        checkValid(document, "after cutting both halves of a box joint");
+        check(near(afterPrimary - volume(document), 0.01 * 0.012, 1e-6),
+              "the mating board removes the matching volume");
+        check(near(totalBefore - volume(document), 2.0 * 0.01 * 0.012, 1e-6),
+              "the pair removes complementary material");
+        check(document.undo(), "the mating cut undoes");
+        check(near(volume(document), afterPrimary, 1e-9),
+              "undo restores only the second board, leaving the first cut intact");
+        check(document.undo() && near(volume(document), totalBefore, 1e-9),
+              "the primary pattern undoes as one step too");
+    }
+
+    {
+        // Dovetail flares narrow toward the roots and change with the angle.
+        wb::Document document;
+        makeBoard(document, 0.0);
+        wb::JointTool joint(document);
+        joint.setFamily(wb::JointFamily::ThroughDovetail);
+        check(joint.previewPattern(3, 0.02, 0.02, 8.0, 0.012, true),
+              "dovetail settings are taken");
+        joint.hover(queryAt(camera, document, wb::Vec3(0.1, 0.01, 0.02)));
+        check(joint.patternPolygons().size() == 3, "three tails are laid out");
+        double widestMouth = 0.0;
+        double narrowestRoot = 1e9;
+        for (const std::vector<wb::Vec3>& polygon : joint.patternPolygons()) {
+            if (polygon.size() != 4) continue;
+            // The first two corners lie at the reference edge; the far two are
+            // flared wider than the mouth.
+            const double mouth = glm::length(polygon[1] - polygon[0]);
+            const double root = glm::length(polygon[2] - polygon[3]);
+            widestMouth = std::max(widestMouth, mouth);
+            narrowestRoot = std::min(narrowestRoot, root);
+        }
+        check(narrowestRoot > widestMouth,
+              "each dovetail tail is wider at its root than at the mouth");
+
+        double steepMouth = 0.0;
+        {
+            joint.previewPattern(3, 0.02, 0.02, 12.0, 0.012, true);
+            joint.hover(queryAt(camera, document, wb::Vec3(0.1, 0.01, 0.02)));
+            for (const std::vector<wb::Vec3>& polygon : joint.patternPolygons()) {
+                if (polygon.size() == 4)
+                    steepMouth = std::max(steepMouth, glm::length(polygon[1] - polygon[0]));
+            }
+        }
+        check(steepMouth > 0.0 && steepMouth < widestMouth,
+              "a steeper angle narrows the tail mouth for the same root");
+        checkValid(document, "after previewing dovetails");
+    }
+}
+
 int main()
 {
+    routerToolCutsEdgeProfiles();
+    jointPatternsCutAndMate();
     boardToolPlacesQuickStock();
     jointCutsADadoOnACtrlExtrudedFoot();
     jointsOnACtrlExtrudedFootOpenAtTheRim();

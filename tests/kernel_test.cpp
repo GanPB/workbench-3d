@@ -12,6 +12,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <numbers>
 #include <limits>
 #include <random>
 #include <string>
@@ -1594,6 +1595,112 @@ void testErasingASplitVertex()
     checkValid(box, "a refused erase leaves the box alone");
 }
 
+/// Router profiles and edge sweeps: round-over, chamfer and rabbet each remove
+/// their own cross-section, refuse edges they cannot ride, and leave a valid
+/// closed solid behind.
+void testRoutingEdges()
+{
+    const auto profileContains = [](const std::vector<glm::dvec2>& points, double x, double y) {
+        for (const glm::dvec2& point : points) {
+            if (near(point.x, x, 1e-9) && near(point.y, y, 1e-9)) return true;
+        }
+        return false;
+    };
+
+    wb::RouterBit round;
+    round.kind = wb::RouterBitKind::RoundOver;
+    round.size = 0.1;
+    round.depth = 0.1;
+    const std::vector<glm::dvec2> roundProfile = wb::routerProfile(round);
+    check(roundProfile.size() == 9, "a full round-over sweeps its quarter circle in eight steps");
+    check(profileContains(roundProfile, 0.1, 0.0) &&
+              profileContains(roundProfile, 0.0, 0.1),
+          "the round-over runs between both faces at the radius");
+    bool quarterCircle = true;
+    for (const glm::dvec2& point : roundProfile) {
+        const double a = point.x - 0.1;
+        const double b = point.y - 0.1;
+        if (std::abs(std::hypot(a, b) - 0.1) > 1e-9) quarterCircle = false;
+    }
+    check(quarterCircle, "every round-over point sits on the quarter circle");
+    check(profileContains(wb::routerProfile({wb::RouterBitKind::RoundOver, 0.1, 0.04, 45.0, true}),
+                          0.0, 0.04),
+          "a shallow round-over stops at its depth with a land to the bearing face");
+    check(profileContains(wb::routerProfile({wb::RouterBitKind::RoundOver, 0.1, 0.16, 45.0, true}),
+                          0.0, 0.16),
+          "a deeper round-over leaves a straight land below the radius");
+
+    const std::vector<glm::dvec2> chamferProfile =
+        wb::routerProfile({wb::RouterBitKind::Chamfer, 0.1, 0.1, 45.0, true});
+    check(chamferProfile.size() == 2 && profileContains(chamferProfile, 0.1, 0.0) &&
+              profileContains(chamferProfile, 0.0, 0.1),
+          "a 45-degree chamfer reaches equal legs");
+
+    const std::vector<glm::dvec2> rabbetProfile =
+        wb::routerProfile({wb::RouterBitKind::Rabbet, 0.1, 0.05, 45.0, true});
+    check(rabbetProfile.size() == 3 && profileContains(rabbetProfile, 0.1, 0.0) &&
+              profileContains(rabbetProfile, 0.1, 0.05) &&
+              profileContains(rabbetProfile, 0.0, 0.05),
+          "a rabbet cuts a rectangular step");
+
+    const auto findVerticalEdge = [](const wb::Mesh& box, double x, double y) {
+        for (int h = 0; h < box.halfEdgeCount(); ++h) {
+            const wb::HalfEdge& edge = box.halfEdges()[h];
+            if (edge.twin < 0) continue;
+            const wb::Vec3& p0 = box.vertices()[edge.origin].position;
+            const wb::Vec3& p1 = box.vertices()[box.halfEdges()[edge.twin].origin].position;
+            if (near(p0.x, x) && near(p0.y, y) && near(p0.z, 0.0) &&
+                near(p1.x, x) && near(p1.y, y) && near(p1.z, 1.0))
+                return h;
+        }
+        return -1;
+    };
+
+    wb::Mesh box = wb::makeBox(1.0);
+    const int edge = findVerticalEdge(box, 1.0, 0.0);
+    check(edge >= 0, "found the vertical edge to route");
+    wb::RouterRefusal refusal = wb::RouterRefusal::None;
+    check(box.routerEdge(edge, {wb::RouterBitKind::RoundOver, 1.5, 1.5, 45.0, true}, &refusal) == -1,
+          "a bit larger than the faces is refused");
+    check(refusal == wb::RouterRefusal::RadiusTooLarge, "the refusal names the bit size");
+    checkValid(box, "after a refused router cut");
+    check(box.faceCount() == 6, "a refused router cut leaves the box alone");
+
+    check(box.routerEdge(edge, round, &refusal) >= 0, "the round-over edge cut succeeds");
+    check(refusal == wb::RouterRefusal::None, "the round-over has no refusal");
+    checkValid(box, "after a round-over");
+    check(box.faceCount() == 14, "six faces plus eight round-over strips");
+    const double roundVolume = volumeOf(wb::triangulate(box));
+    const double expected = 1.0 - (1.0 - std::numbers::pi / 4.0) * 0.1 * 0.1;
+    check(near(roundVolume, expected, 1e-4),
+          "the round-over removes the corner's square less its quarter circle, got " +
+              std::to_string(roundVolume));
+
+    wb::Mesh chamfered = wb::makeBox(1.0);
+    const int chamferEdge = findVerticalEdge(chamfered, 1.0, 0.0);
+    check(chamfered.routerEdge(chamferEdge, {wb::RouterBitKind::Chamfer, 0.1, 0.1, 45.0, true}) >= 0,
+          "the chamfer edge cut succeeds");
+    checkValid(chamfered, "after a chamfer");
+    check(near(volumeOf(wb::triangulate(chamfered)), 1.0 - 0.5 * 0.1 * 0.1, 1e-6),
+          "the chamfer removes a triangular prism");
+
+    wb::Mesh rabbeted = wb::makeBox(1.0);
+    const int rabbetEdge = findVerticalEdge(rabbeted, 1.0, 0.0);
+    check(rabbeted.routerEdge(rabbetEdge, {wb::RouterBitKind::Rabbet, 0.1, 0.05, 45.0, true}) >= 0,
+          "the rabbet edge cut succeeds");
+    checkValid(rabbeted, "after a rabbet");
+    check(near(volumeOf(wb::triangulate(rabbeted)), 1.0 - 0.1 * 0.05, 1e-6),
+          "the rabbet removes a rectangular step");
+
+    wb::Mesh sheet;
+    sheet.addFaceWelded({wb::Vec3(0.0, 0.0, 0.0), wb::Vec3(1.0, 0.0, 0.0),
+                         wb::Vec3(1.0, 1.0, 0.0), wb::Vec3(0.0, 1.0, 0.0)});
+    refusal = wb::RouterRefusal::None;
+    check(sheet.routerEdge(0, round, &refusal) == -1,
+          "an open border edge cannot be routed");
+    check(refusal == wb::RouterRefusal::BorderEdge, "the refusal names the border edge");
+}
+
 /// A face with an opening can be filleted on its outer boundary; the opening
 /// survives the rebuild.
 void testFilletingAHoledFace()
@@ -2394,6 +2501,7 @@ int main()
     testMovingFacesFreely();
     testSplittingAFaceWithAnInnerLoop();
     testFilletingEdges();
+    testRoutingEdges();
     testNoOpEditsAndRefusedFaces();
     testMultipleHoles();
     testOffsetAndPushOnAHoledFace();

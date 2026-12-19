@@ -31,6 +31,54 @@ enum class FilletRefusal {
     RebuildFailed
 };
 
+/// The router-bit shapes the Router tool offers. A round-over bit cuts a
+/// quarter-circle profile, a chamfer bit a sloped face, and a rabbeting or
+/// flush-trim bit a straight step guided by a bearing.
+enum class RouterBitKind { RoundOver, Chamfer, Rabbet };
+
+/// One router bit and the depth it is set to cut, in metres. `size` is the
+/// round-over radius, the chamfer's leg along the reference face, or the
+/// rabbet width. `depth` is how far the cutter enters the material from the
+/// reference face. `angleDegrees` is the chamfer angle from the reference
+/// face. `bearing` marks a bearing-guided bit, whose bearing face is the
+/// second face along the edge.
+struct RouterBit {
+    RouterBitKind kind = RouterBitKind::RoundOver;
+    double size = 0.006;
+    double depth = 0.006;
+    double angleDegrees = 45.0;
+    bool bearing = true;
+};
+
+/// Why `routerEdge` refused. `CurvedEdge` is a softened polyline segment,
+/// which is not a straight edge a bit can ride along; `RadiusTooLarge` also
+/// covers a bit or depth that does not fit the faces beside the edge.
+enum class RouterRefusal {
+    None,
+    InvalidEdge,
+    BorderEdge,
+    CoplanarFaces,
+    ConcaveEdge,
+    CurvedEdge,
+    TooShort,
+    RadiusTooLarge,
+    OpeningBoundary,
+    RoundedCorner,
+    RebuildFailed
+};
+
+/// The bit's shaped height along the bearing face. For a round-over that is
+/// its radius, for a chamfer the straight leg reached by the chamfer, and for
+/// a rabbet its width. Depth beyond this height leaves a straight land.
+double routerShapedHeight(const RouterBit& bit);
+
+/// The cross-section of the cut the bit makes, from the point on the reference
+/// face (first point, with the second coordinate zero) to the point on the
+/// bearing face (last point, with the first coordinate zero). Coordinates are
+/// metres along the two faces' inward tangents from the edge. Empty when the
+/// bit settings are unusable.
+std::vector<glm::dvec2> routerProfile(const RouterBit& bit);
+
 /// What a face is finished with, beside its flat colour. The four woods are
 /// procedural planks whose figure is a function of world position, so the faces
 /// of one solid share a board and its grain runs unbroken across their shared
@@ -321,6 +369,19 @@ public:
     /// Returns the face index of the first fillet face, or -1 on failure.
     int filletEdge(int halfEdge, double radius, int segments = 4,
                    FilletRefusal* refusal = nullptr);
+
+    /// Router: replaces the straight convex edge at `halfEdge` with the
+    /// profile `bit` cuts, in the same strip-and-cap construction as a fillet
+    /// but with the bit's own shape and depth. `halfEdge`'s face is the
+    /// reference face the router base rides on; its twin's face is the bearing
+    /// face when the bit has a bearing. Refuses open, concave, coplanar,
+    /// softened (curved) or too-short edges, and a profile larger than the
+    /// faces beside the edge. Returns the first new strip face, or -1.
+    int routerEdge(int halfEdge, const RouterBit& bit, RouterRefusal* refusal = nullptr);
+
+    /// Checks whether `routerEdge` would accept this edge and bit without
+    /// changing the mesh, so a tool can preview the cut or explain a refusal.
+    RouterRefusal routerEdgeRefusal(int halfEdge, const RouterBit& bit) const;
 
     /// The offset polygon for a planar closed loop, in its own plane. Empty when
     /// the loop is degenerate, the offset collapses, or the result would cross

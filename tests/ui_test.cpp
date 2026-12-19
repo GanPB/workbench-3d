@@ -9,6 +9,7 @@
 #include <QContextMenuEvent>
 #include <QCoreApplication>
 #include <QDoubleSpinBox>
+#include <QSpinBox>
 #include <QFile>
 #include <QFileInfo>
 #include <QFont>
@@ -52,7 +53,9 @@
 #include "ui/MainWindow.h"
 #include "ui/PreferencesDialog.h"
 #include "ui/FinishPanel.h"
+#include "ui/BoardsPanel.h"
 #include "ui/JointsPanel.h"
+#include "ui/RouterPanel.h"
 #include "ui/ProjectLibrary.h"
 #include "ui/PropertiesPanel.h"
 #include "ui/StartWindow.h"
@@ -129,9 +132,9 @@ int main(int argc, char** argv)
         // Save, Save As, Undo, Redo, Zoom Extents, X-ray, Position Camera, Look
         // Around, Orbit and Walk are commands; View, Joint, Board and Paint
         // share the bar as tools; the other sixteen tools float over the canvas.
-        check(commands == 10 + 4, "the bar holds its commands, View, Joint, Board and Paint");
-        check(tools == 9,
-              "the display toggle, camera modes and View/Joint/Board/Paint are checkable");
+        check(commands == 10 + 5, "the bar holds its commands, View, Joint, Board, Router and Paint");
+        check(tools == 10,
+              "the display toggle, camera modes and View/Joint/Board/Router/Paint are checkable");
         check(everyCommandHasAnIcon, "every entry on the bar has an icon");
         auto* xray = window.findChild<QAction*>(QStringLiteral("xrayAction"));
         check(xray != nullptr && bar->actions().contains(xray),
@@ -958,6 +961,109 @@ int main(int argc, char** argv)
             check(!finish->isHidden() && joints->isHidden(),
                   "choosing Paint switches to the materials card");
             finish->hide();
+        }
+    }
+
+    // The woodworking cards: Board opens with every stock size visible and the
+    // choice reaches the tool; Router opens with its bit catalog and fields;
+    // Joints switches between single cuts and repeated patterns, with mate mode
+    // waiting for a primary cut.
+    {
+        const auto actionByText = [&window](const QString& text) -> QAction* {
+            for (QAction* action : window.findChildren<QAction*>())
+                if (action->text() == text) return action;
+            return nullptr;
+        };
+        QAction* boardAction = actionByText(QStringLiteral("Board"));
+        QAction* routerAction = actionByText(QStringLiteral("Router"));
+        auto* boards = window.findChild<BoardsPanel*>();
+        auto* router = window.findChild<RouterPanel*>();
+        check(boardAction != nullptr && routerAction != nullptr,
+              "the command bar offers Board and Router");
+        check(boards != nullptr && router != nullptr,
+              "the window owns its board stock and router bit cards");
+        if (boardAction && routerAction && boards && router) {
+            boardAction->trigger();
+            check(!boards->isHidden() && boards->findChildren<QPushButton*>().size() >= 9,
+                  "choosing Board opens the card with every stock size visible");
+            check(window.viewport()->tool() == ToolKind::Board, "the Board tool runs");
+            auto* oneByTwo = boards->findChild<QPushButton*>(QStringLiteral("boardPreset0"));
+            if (oneByTwo) {
+                oneByTwo->click();
+                check(window.viewport()->boardPreset() == wb::BoardPreset::OneByTwo,
+                      "clicking a stock size arms the Board tool with it");
+                check(oneByTwo->isChecked(), "the chosen stock stays checked");
+            }
+            auto* length = boards->findChild<QDoubleSpinBox*>(QStringLiteral("boardLength"));
+            if (length) {
+                length->setValue(2000.0);
+                check(std::abs(window.viewport()->boardLength() - 2.0) < 1e-6,
+                      "editing the length field updates the board length in metres");
+            }
+
+            routerAction->trigger();
+            check(!router->isHidden() && boards->isHidden(),
+                  "choosing Router switches to the router bit card");
+            check(window.viewport()->tool() == ToolKind::Router, "the Router tool runs");
+            auto* chamfer = router->findChild<QPushButton*>(QStringLiteral("routerBit1"));
+            if (chamfer) {
+                chamfer->click();
+                check(window.viewport()->routerBit().kind == wb::RouterBitKind::Chamfer,
+                      "clicking a bit button switches the router bit");
+            }
+            auto* depth = router->findChild<QDoubleSpinBox*>(QStringLiteral("routerDepth"));
+            if (depth) {
+                depth->setValue(7.0);
+                check(std::abs(window.viewport()->routerBit().depth - 0.007) < 1e-6,
+                      "editing router depth updates the bit in metres");
+            }
+            auto* bearing = router->findChild<QCheckBox*>(QStringLiteral("routerBearing"));
+            if (bearing) {
+                bearing->setChecked(false);
+                check(!window.viewport()->routerBit().bearing,
+                      "the bearing switch reaches the router bit");
+            }
+
+            auto* joints = window.findChild<JointsPanel*>();
+            auto* dovetails = joints
+                                  ? joints->findChild<QToolButton*>(QStringLiteral("jointFamily1"))
+                                  : nullptr;
+            auto* boxJoint = joints
+                                 ? joints->findChild<QToolButton*>(QStringLiteral("jointFamily2"))
+                                 : nullptr;
+            auto* count = joints ? joints->findChild<QSpinBox*>(QStringLiteral("jointCount")) : nullptr;
+            auto* mate = joints ? joints->findChild<QCheckBox*>(QStringLiteral("jointMate")) : nullptr;
+            check(joints != nullptr && dovetails != nullptr && boxJoint != nullptr,
+                  "the Joints card offers the single, dovetail and box-joint families");
+            if (joints && dovetails && boxJoint) {
+                dovetails->click();
+                check(window.viewport()->tool() == ToolKind::Joint &&
+                          window.viewport()->jointFamily() == wb::JointFamily::ThroughDovetail,
+                      "choosing Dovetails arms the Joint tool in that family");
+                boxJoint->click();
+                check(window.viewport()->jointFamily() == wb::JointFamily::BoxJoint,
+                      "choosing Box joint changes the active family");
+                if (count) {
+                    count->setValue(6);
+                    check(window.viewport()->jointPatternCount() == 6,
+                          "the count field reaches the joint pattern");
+                }
+                check(mate != nullptr && !mate->isEnabled(),
+                      "mate mode waits until a primary pattern has been cut");
+                auto* single = joints->findChild<QToolButton*>(QStringLiteral("jointFamily0"));
+                if (single) {
+                    single->click();
+                    check(window.viewport()->jointFamily() == wb::JointFamily::Single,
+                          "choosing One joint restores the single-cut presets");
+                }
+            }
+
+            // Leave the shell as the next block expects it: Paint owns the
+            // swatches with Plain active, and its card is minimized again.
+            if (QAction* paintAction = actionByText(QStringLiteral("Paint")))
+                paintAction->trigger();
+            if (auto* finish = window.findChild<QWidget*>(QStringLiteral("finishPanel")))
+                finish->hide();
         }
     }
 

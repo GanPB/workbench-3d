@@ -448,6 +448,12 @@ const char* const kBoardData[] = {
     "M3 8l9 4 9-4",
     "M12 12v8",
 };
+const char* const kRouterData[] = {
+    "M3 6h18",
+    "M9 6v7h6V6",
+    "M12 6V3",
+    "M9 13h6v5H9z",
+};
 const char* const kCopyData[] = {
     "M10 8h10a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H10a2 2 0 0 1-2-2V10a2 2 0 0 1 2-2z",
     "M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2",
@@ -575,6 +581,10 @@ QPainterPath lucidePath(LucideGlyph glyph)
         case LucideGlyph::Board:
             data = kBoardData;
             count = static_cast<int>(sizeof(kBoardData) / sizeof(kBoardData[0]));
+            break;
+        case LucideGlyph::Router:
+            data = kRouterData;
+            count = static_cast<int>(sizeof(kRouterData) / sizeof(kRouterData[0]));
             break;
         case LucideGlyph::Copy:
             data = kCopyData;

@@ -40,6 +40,7 @@ enum class LucideGlyph {
     Protractor,
     Joint,
     Board,
+    Router,
     Copy,
     CornerDownRight,
     Type,

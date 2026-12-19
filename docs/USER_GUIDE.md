@@ -217,11 +217,11 @@ placements are hidden restores that visibility when you click it.
 
 Directly under the menu bar sits a row of icons for the commands used most often: Save and Save
 As, then Undo and Redo, then Zoom Extents and X-ray, then Position Camera, Look Around, Orbit,
-Walk and View, and finally Joint, Board and Paint. New and Open are left to the File menu. The icons are from
+Walk and View, and finally Joint, Board, Router and Paint. New and Open are left to the File menu. The icons are from
 [Lucide](https://lucide.dev) and are drawn by the program itself, so there are no image files to go
 missing. Commands that also have a menu entry carry the same action, shortcut, tooltip and enabled
-state there; the camera and Joint/Board/Paint entries live only on the bar. Undo and Redo are greyed out
-until there is something to undo. A camera mode, Joint, Board or Paint stays pressed while it is running,
+state there; the camera and Joint/Board/Router/Paint entries live only on the bar. Undo and Redo are greyed out
+until there is something to undo. A camera mode, Joint, Board, Router or Paint stays pressed while it is running,
 with the same selected shade and accent ring the floating palette uses, so the bar always shows what
 has the canvas.
 
@@ -250,6 +250,7 @@ tool to see its shortcut. The following shortcuts also select tools:
 | Protractor | D | Read the angle between two edges |
 | Joint | J | Cut a preset rabbet, groove, through dado or half-lap notch |
 | Board | K | Place a quick board in a standard stock size and length |
+| Router | U | Cut a round-over, chamfer or rabbet profile along a convex edge |
 | Offset | F | Shrink or grow a face's boundary, keeping the plane covered |
 | Fillet | I | Round an edge with a radius between the two faces it joins |
 | Text | X | Place a screen-facing text label |
@@ -755,6 +756,18 @@ click straight into the number. Choosing a preset there arms the Joint tool, so 
 found without knowing the bracket keys. The dovetail is a stopped socket with a floor: a socket that runs right through
 the board is refused until the kernel can cut through a solid's far side.
 
+The card also switches from one joint to a repeated **Dovetails** or **Box joint** family. Choose the
+family, then set the socket count, widths, depth and (for dovetails) the flare angle. **Fit evenly**
+spaces the fingers or tails automatically across the face; turn it off to use the explicit tail/finger
+and pin/gap widths. The preview shows every socket before you commit, changing the count or angle
+recomputes it, and one click cuts the whole pattern as a single undo step. A pattern that is too dense
+or too wide for the face is refused with the reason in the status line and leaves the board alone.
+After the first pattern is cut, the **Mate cut** box (or **M**) arms the complementary half: hover the
+mating board's end face at the same width and height and click to cut the matching fingers or gaps.
+Mating cuts need the same face size as the first board and use the same hovered edge direction, so
+hover the corresponding edge on both boards. Switching back to **One joint** restores the five single
+presets and the dimensions each one was last left at.
+
 The joint takes its direction from the face edge nearest the cursor, which on a square face can
 flip between two axes as you move around. While hovering, **←** and **→** turn the reference edge by
 one loop step, so a groove on a square board can be run the way you want; the choice holds while
@@ -794,8 +807,9 @@ readout sits just outside the face edge it measures, with a dotted leader back t
 box that would land on another steps further out along its own gap — so on a small piece the boxes
 stay clear of the joint preview instead of covering it.
 
-Choosing the Joint tool opens the Joints card; choosing Paint opens Materials. Closing a card while
-the tool is active does not change the tool, and choosing the tool again brings its card back.
+Choosing the Joint tool opens the Joints card, Board opens Board stock, Router opens Router bit and
+Paint opens Materials. Closing a card while the tool is active does not change the tool, and
+choosing the tool again brings its card back.
 
 Type `width,depth` (for example `12,8` in millimetres) while hovering to replace the preset's
 dimensions; one number changes the width and keeps the depth, and **Enter** cuts at the hovered
@@ -824,10 +838,33 @@ cycle the stock presets, which start from dressed sizes in millimetres:
 | 2x6 | 38 × 140 mm |
 | 4x4 | 89 × 89 mm |
 
-The default is 2x4 at 1.2 m long. Each placed board is a closed solid grouped under its stock name
-(for example `Board 2x4`), so clicking any face selects the whole board and Move, Rotate, Scale and
-Delete work on it like any other group. Creating a board is one undo step, and the tool stays armed
-with the last preset and length for laying out several pieces in a row.
+The default is 2x4 at 1.2 m long. Choosing **Board** opens the **Board stock** card in the right rail,
+where all nine sizes are visible buttons with their dressed thickness and width in the project's
+units, plus an editable length field. Clicking a stock size or editing the length updates the live
+preview; the card stays in step with `[` and `]` or a typed length. Each placed board is a closed
+solid grouped under its stock name (for example `Board 2x4`), so clicking any face selects the whole
+board and Move, Rotate, Scale and Delete work on it like any other group. Creating a board is one
+undo step, and the tool stays armed with the last preset and length for laying out several pieces in
+a row.
+
+### Router
+
+Press **U** (or choose **Router** on the command bar) to cut a router-bit profile along a straight
+convex edge. Choosing the tool opens the **Router bit** card: choose **Round-over**, **Chamfer** or
+**Rabbeting**, set the radius/width/leg, depth and (for a chamfer) angle in the project's units, and
+turn the bearing-guided switch on or off. `[` and `]` cycle the bits; typing a depth in the
+Measurements box updates the preview.
+
+Hover a straight convex edge to see the profile sweep along it before committing. The face the
+router base rides on is tinted and labelled **Reference face**, and for a bearing bit the face the
+bearing follows is tinted separately and labelled **Bearing face**. **Tab** (or clicking the other
+face away from the edge) swaps which face is the reference. The preview follows the bit and depth:
+a shallow round-over leaves a land at the cut depth, a full-depth round-over reaches the bearing
+face, a chamfer clips at its leg, and a rabbet cuts a straight rectangular step. Click the edge to
+cut; the profiled strips and end caps are one undoable command and ordinary geometry afterwards.
+
+A bit or depth that does not fit the two faces, or an open, concave, coplanar, curved or too-short
+edge, is refused with the reason in the status line and leaves the model unchanged.
 
 ### Text
 

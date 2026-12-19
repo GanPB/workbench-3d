@@ -3244,6 +3244,380 @@ int Mesh::filletEdge(int halfEdge, double radius, int segments, FilletRefusal* r
     return firstFilletFace;
 }
 
+double routerShapedHeight(const RouterBit& bit)
+{
+    switch (bit.kind) {
+        case RouterBitKind::RoundOver: return bit.size;
+        case RouterBitKind::Chamfer:
+            return bit.size * std::tan(std::clamp(bit.angleDegrees, 5.0, 85.0) *
+                                       std::numbers::pi / 180.0);
+        case RouterBitKind::Rabbet: return bit.size;
+    }
+    return bit.size;
+}
+
+std::vector<glm::dvec2> routerProfile(const RouterBit& bit)
+{
+    std::vector<glm::dvec2> points;
+    const double size = bit.size;
+    const double depth = bit.depth;
+    if (!(size > kGeometryEpsilon) || !(depth > kGeometryEpsilon)) return points;
+
+    const auto add = [&points](double across, double down) {
+        const glm::dvec2 point(std::max(0.0, across), std::max(0.0, down));
+        if (!points.empty() && glm::length(points.back() - point) <= 1e-9) return;
+        points.push_back(point);
+    };
+
+    switch (bit.kind) {
+        case RouterBitKind::RoundOver: {
+            const double radius = size;
+            const double cut = std::min(depth, radius);
+            const double maxPhi = cut >= radius
+                                      ? std::numbers::pi * 0.5
+                                      : std::acos(std::clamp(1.0 - cut / radius, -1.0, 1.0));
+            constexpr int kSegments = 8;
+            for (int i = 0; i <= kSegments; ++i) {
+                const double phi = maxPhi * static_cast<double>(i) / kSegments;
+                add(radius - radius * std::sin(phi), radius - radius * std::cos(phi));
+            }
+            if (depth < radius - 1e-9) {
+                // A shallow pass stops before the round reaches the bearing
+                // face; the leftover cutter leaves a straight land at that depth.
+                add(0.0, depth);
+            } else if (depth > radius + 1e-9) {
+                // Below the shaped height the bit runs straight, leaving a
+                // straight land extending the cut to the requested depth.
+                add(0.0, depth);
+            }
+            break;
+        }
+        case RouterBitKind::Chamfer: {
+            const double angle = std::clamp(bit.angleDegrees, 5.0, 85.0) *
+                                 std::numbers::pi / 180.0;
+            const double leg = size * std::tan(angle);
+            const double cut = std::min(depth, leg);
+            if (cut >= leg - 1e-9) {
+                add(size, 0.0);
+                add(0.0, leg);
+                if (depth > leg + 1e-9) add(0.0, depth);
+            } else {
+                add(size, 0.0);
+                const double t = cut / leg;
+                add(size * (1.0 - t), cut);
+                add(0.0, cut);
+            }
+            break;
+        }
+        case RouterBitKind::Rabbet: {
+            // A bearing-guided rabbeting bit cuts a rectangular step: the
+            // width comes off the reference face and the depth off the bearing
+            // face, leaving a straight land between them.
+            add(size, 0.0);
+            add(size, depth);
+            add(0.0, depth);
+            break;
+        }
+    }
+    return points;
+}
+
+RouterRefusal Mesh::routerEdgeRefusal(int halfEdge, const RouterBit& bit) const
+{
+    if (halfEdge < 0 || halfEdge >= halfEdgeCount()) return RouterRefusal::InvalidEdge;
+    const std::vector<glm::dvec2> profile = routerProfile(bit);
+    if (profile.size() < 2) return RouterRefusal::InvalidEdge;
+
+    const int hA = halfEdge;
+    const int hB = halfEdges_[hA].twin;
+    if (hB < 0) return RouterRefusal::BorderEdge;
+    const int faceA = halfEdges_[hA].face;
+    const int faceB = halfEdges_[hB].face;
+    if (faceA < 0 || faceB < 0 || faceA == faceB) return RouterRefusal::InvalidEdge;
+    if (isEdgeSmooth(hA) || isEdgeSmooth(hB)) return RouterRefusal::CurvedEdge;
+
+    const Vec3 normalA = faces_[faceA].normal;
+    const Vec3 normalB = faces_[faceB].normal;
+    const double normalDot = glm::dot(normalA, normalB);
+    if (normalDot > 1.0 - 1e-7 || normalDot < -1.0 + 1e-7)
+        return RouterRefusal::CoplanarFaces;
+
+    const int a = halfEdges_[hA].origin;
+    const int b = halfEdges_[hB].origin;
+    const Vec3 posA = vertices_[a].position;
+    const Vec3 posB = vertices_[b].position;
+    const Vec3 edgeVec = posB - posA;
+    const double edgeLength = glm::length(edgeVec);
+    if (edgeLength <= kGeometryEpsilon) return RouterRefusal::InvalidEdge;
+    if (edgeLength < 1e-4) return RouterRefusal::TooShort;
+    const Vec3 E = edgeVec / edgeLength;
+
+    if (glm::dot(glm::cross(normalA, normalB), E) <= 1e-7)
+        return RouterRefusal::ConcaveEdge;
+
+    const int prevA = halfEdges_[halfEdges_[hA].prev].origin;
+    const int hNextA = halfEdges_[hA].next;
+    if (hNextA < 0) return RouterRefusal::RebuildFailed;
+    const int nextB = halfEdges_[halfEdges_[hNextA].next].origin;
+    const int prevB = halfEdges_[halfEdges_[hB].prev].origin;
+    const int hNextB = halfEdges_[hB].next;
+    if (hNextB < 0) return RouterRefusal::RebuildFailed;
+    const int nextA = halfEdges_[halfEdges_[hNextB].next].origin;
+
+    const double lenPrevA = glm::length(posA - vertices_[prevA].position);
+    const double lenNextB = glm::length(vertices_[nextB].position - posB);
+    const double lenPrevB = glm::length(posB - vertices_[prevB].position);
+    const double lenNextA = glm::length(posA - vertices_[nextA].position);
+
+    double maxAcross = 0.0;
+    double maxDown = 0.0;
+    for (const glm::dvec2& point : profile) {
+        maxAcross = std::max(maxAcross, point.x);
+        maxDown = std::max(maxDown, point.y);
+    }
+    if (maxAcross <= kGeometryEpsilon || maxDown <= kGeometryEpsilon)
+        return RouterRefusal::InvalidEdge;
+    if (maxAcross >= std::min(lenPrevA, lenNextB) - 1e-7 ||
+        maxDown >= std::min(lenPrevB, lenNextA) - 1e-7)
+        return RouterRefusal::RadiusTooLarge;
+
+    const auto hasDirectedEdge = [](const std::vector<int>& loop, int from, int to) {
+        const int count = static_cast<int>(loop.size());
+        for (int i = 0; i < count; ++i) {
+            if (loop[i] == from && loop[(i + 1) % count] == to) return true;
+        }
+        return false;
+    };
+    if (!hasDirectedEdge(faceLoop(faceA), a, b) || !hasDirectedEdge(faceLoop(faceB), b, a))
+        return RouterRefusal::OpeningBoundary;
+
+    for (int f = 0; f < faceCount(); ++f) {
+        if (f == faceA || f == faceB) continue;
+        const std::vector<int> loop = faceLoop(f);
+        auto it = std::find(loop.begin(), loop.end(), b);
+        if (it != loop.end()) {
+            const int idx = static_cast<int>(it - loop.begin());
+            const int count = static_cast<int>(loop.size());
+            const int p = loop[(idx - 1 + count) % count];
+            const int s = loop[(idx + 1) % count];
+            if (!((p == nextB && s == prevB) || (p == prevB && s == nextB)))
+                return RouterRefusal::RoundedCorner;
+        }
+        it = std::find(loop.begin(), loop.end(), a);
+        if (it != loop.end()) {
+            const int idx = static_cast<int>(it - loop.begin());
+            const int count = static_cast<int>(loop.size());
+            const int p = loop[(idx - 1 + count) % count];
+            const int s = loop[(idx + 1) % count];
+            if (!((p == prevA && s == nextA) || (p == nextA && s == prevA)))
+                return RouterRefusal::RoundedCorner;
+        }
+    }
+    return RouterRefusal::None;
+}
+
+int Mesh::routerEdge(int halfEdge, const RouterBit& bit, RouterRefusal* refusal)
+{
+    const auto refuse = [refusal](RouterRefusal reason) {
+        if (refusal) *refusal = reason;
+        return -1;
+    };
+    if (refusal) *refusal = RouterRefusal::None;
+
+    if (halfEdge < 0 || halfEdge >= halfEdgeCount()) return refuse(RouterRefusal::InvalidEdge);
+    const std::vector<glm::dvec2> profile = routerProfile(bit);
+    if (profile.size() < 2) return refuse(RouterRefusal::InvalidEdge);
+
+    const int hA = halfEdge;
+    const int hB = halfEdges_[hA].twin;
+    if (hB < 0) return refuse(RouterRefusal::BorderEdge);
+
+    const int faceA = halfEdges_[hA].face;
+    const int faceB = halfEdges_[hB].face;
+    if (faceA < 0 || faceB < 0 || faceA == faceB) return refuse(RouterRefusal::InvalidEdge);
+
+    if (isEdgeSmooth(hA) || isEdgeSmooth(hB)) return refuse(RouterRefusal::CurvedEdge);
+
+    const Vec3 normalA = faces_[faceA].normal;
+    const Vec3 normalB = faces_[faceB].normal;
+    const double normalDot = glm::dot(normalA, normalB);
+    if (normalDot > 1.0 - 1e-7 || normalDot < -1.0 + 1e-7)
+        return refuse(RouterRefusal::CoplanarFaces);
+
+    const int a = halfEdges_[hA].origin;
+    const int b = halfEdges_[hB].origin;
+    const Vec3 posA = vertices_[a].position;
+    const Vec3 posB = vertices_[b].position;
+    const Vec3 edgeVec = posB - posA;
+    const double edgeLength = glm::length(edgeVec);
+    if (edgeLength <= kGeometryEpsilon) return refuse(RouterRefusal::InvalidEdge);
+    if (edgeLength < 1e-4) return refuse(RouterRefusal::TooShort);
+    const Vec3 E = edgeVec / edgeLength;
+
+    const Vec3 TA = glm::normalize(glm::cross(normalA, E));
+    const Vec3 TB = glm::normalize(glm::cross(E, normalB));
+
+    const Vec3 crossN = glm::cross(normalA, normalB);
+    if (glm::dot(crossN, E) <= 1e-7) return refuse(RouterRefusal::ConcaveEdge);
+
+    const int prevA = halfEdges_[halfEdges_[hA].prev].origin;
+    const int hNextA = halfEdges_[hA].next;
+    if (hNextA < 0) return refuse(RouterRefusal::RebuildFailed);
+    const int nextB = halfEdges_[halfEdges_[hNextA].next].origin;
+    const int prevB = halfEdges_[halfEdges_[hB].prev].origin;
+    const int hNextB = halfEdges_[hB].next;
+    if (hNextB < 0) return refuse(RouterRefusal::RebuildFailed);
+    const int nextA = halfEdges_[halfEdges_[hNextB].next].origin;
+
+    const double lenPrevA = glm::length(posA - vertices_[prevA].position);
+    const double lenNextB = glm::length(vertices_[nextB].position - posB);
+    const double lenPrevB = glm::length(posB - vertices_[prevB].position);
+    const double lenNextA = glm::length(vertices_[nextA].position - posA);
+
+    double maxAcross = 0.0;
+    double maxDown = 0.0;
+    for (const glm::dvec2& point : profile) {
+        maxAcross = std::max(maxAcross, point.x);
+        maxDown = std::max(maxDown, point.y);
+    }
+    if (maxAcross <= kGeometryEpsilon || maxDown <= kGeometryEpsilon)
+        return refuse(RouterRefusal::InvalidEdge);
+    if (maxAcross >= std::min(lenPrevA, lenNextB) - 1e-7 ||
+        maxDown >= std::min(lenPrevB, lenNextA) - 1e-7) {
+        return refuse(RouterRefusal::RadiusTooLarge);
+    }
+
+    std::vector<std::vector<int>> loops = allLoops();
+    const auto hasDirectedEdge = [](const std::vector<int>& loop, int from, int to) {
+        const int count = static_cast<int>(loop.size());
+        for (int i = 0; i < count; ++i) {
+            if (loop[i] == from && loop[(i + 1) % count] == to) return true;
+        }
+        return false;
+    };
+    if (!hasDirectedEdge(loops[faceA], a, b) || !hasDirectedEdge(loops[faceB], b, a))
+        return refuse(RouterRefusal::OpeningBoundary);
+
+    int endCapB = -1;
+    bool endCapBForward = false;
+    for (int f = 0; f < faceCount(); ++f) {
+        if (f == faceA || f == faceB) continue;
+        const std::vector<int>& loop = loops[f];
+        auto it = std::find(loop.begin(), loop.end(), b);
+        if (it == loop.end()) continue;
+        const int idx = static_cast<int>(it - loop.begin());
+        const int count = static_cast<int>(loop.size());
+        const int p = loop[(idx - 1 + count) % count];
+        const int s = loop[(idx + 1) % count];
+        if (p == nextB && s == prevB) {
+            if (endCapB >= 0) return refuse(RouterRefusal::RebuildFailed);
+            endCapB = f;
+            endCapBForward = true;
+        } else if (p == prevB && s == nextB) {
+            if (endCapB >= 0) return refuse(RouterRefusal::RebuildFailed);
+            endCapB = f;
+            endCapBForward = false;
+        } else {
+            return refuse(RouterRefusal::RoundedCorner);
+        }
+    }
+
+    int endCapA = -1;
+    bool endCapAForward = false;
+    for (int f = 0; f < faceCount(); ++f) {
+        if (f == faceA || f == faceB) continue;
+        const std::vector<int>& loop = loops[f];
+        auto it = std::find(loop.begin(), loop.end(), a);
+        if (it == loop.end()) continue;
+        const int idx = static_cast<int>(it - loop.begin());
+        const int count = static_cast<int>(loop.size());
+        const int p = loop[(idx - 1 + count) % count];
+        const int s = loop[(idx + 1) % count];
+        if (p == prevA && s == nextA) {
+            if (endCapA >= 0) return refuse(RouterRefusal::RebuildFailed);
+            endCapA = f;
+            endCapAForward = true;
+        } else if (p == nextA && s == prevA) {
+            if (endCapA >= 0) return refuse(RouterRefusal::RebuildFailed);
+            endCapA = f;
+            endCapAForward = false;
+        } else {
+            return refuse(RouterRefusal::RoundedCorner);
+        }
+    }
+
+    const auto pointAt = [&](const glm::dvec2& flat, const Vec3& origin) {
+        return origin + TA * flat.x + TB * flat.y;
+    };
+    std::vector<int> vA(profile.size());
+    std::vector<int> vB(profile.size());
+    for (std::size_t k = 0; k < profile.size(); ++k) {
+        vA[k] = addVertexWelded(pointAt(profile[k], posA));
+        vB[k] = addVertexWelded(pointAt(profile[k], posB));
+    }
+
+    auto replaceDirectedEdge = [](std::vector<int>& loop, int from, int to, int newFrom,
+                                  int newTo) {
+        const int count = static_cast<int>(loop.size());
+        for (int i = 0; i < count; ++i) {
+            if (loop[i] == from && loop[(i + 1) % count] == to) {
+                loop[i] = newFrom;
+                loop[(i + 1) % count] = newTo;
+                return true;
+            }
+        }
+        return false;
+    };
+    auto replaceVertexWithSequence = [](std::vector<int>& loop, int vertex,
+                                        const std::vector<int>& seq) {
+        auto it = std::find(loop.begin(), loop.end(), vertex);
+        if (it == loop.end()) return false;
+        const auto idx = it - loop.begin();
+        loop.erase(it);
+        loop.insert(loop.begin() + idx, seq.begin(), seq.end());
+        return true;
+    };
+
+    if (!replaceDirectedEdge(loops[faceA], a, b, vA.front(), vB.front()))
+        return refuse(RouterRefusal::RebuildFailed);
+    if (!replaceDirectedEdge(loops[faceB], b, a, vB.back(), vA.back()))
+        return refuse(RouterRefusal::RebuildFailed);
+
+    if (endCapB >= 0) {
+        std::vector<int> seq = vB;
+        if (!endCapBForward) std::reverse(seq.begin(), seq.end());
+        if (!replaceVertexWithSequence(loops[endCapB], b, seq))
+            return refuse(RouterRefusal::RebuildFailed);
+    }
+    if (endCapA >= 0) {
+        std::vector<int> seq = vA;
+        if (!endCapAForward) std::reverse(seq.begin(), seq.end());
+        if (!replaceVertexWithSequence(loops[endCapA], a, seq))
+            return refuse(RouterRefusal::RebuildFailed);
+    }
+
+    std::vector<int> faceIds;
+    faceIds.reserve(faces_.size() + profile.size());
+    for (const Face& existing : faces_) faceIds.push_back(existing.id);
+    const int firstRouterFace = faceCount();
+    for (std::size_t k = 0; k + 1 < profile.size(); ++k) {
+        loops.push_back({vA[k], vA[k + 1], vB[k + 1], vB[k]});
+        faceIds.push_back(nextFaceId_++);
+    }
+
+    if (!rebuildFromLoops(loops, faceIds)) return refuse(RouterRefusal::RebuildFailed);
+
+    if (hasFaceColor(faceA)) {
+        const Vec3 color = faceColor(faceA);
+        for (int f = firstRouterFace; f < faceCount(); ++f) setFaceColor(f, color);
+    }
+    const FaceFinish finish = faceFinish(faceA);
+    if (finish != FaceFinish::Plain) {
+        for (int f = firstRouterFace; f < faceCount(); ++f) setFaceFinish(f, finish);
+    }
+    return firstRouterFace;
+}
+
 bool Mesh::pointIsInsideFace(int face, const Vec3& point) const
 {
     const std::vector<int> loop = faceLoop(face);

@@ -3,12 +3,14 @@
 #include "ui/AppStyle.h"
 
 #include <QButtonGroup>
+#include <QCheckBox>
 #include <QDoubleSpinBox>
 #include <QFrame>
 #include <QGridLayout>
 #include <QHBoxLayout>
 #include <QLabel>
 #include <QPushButton>
+#include <QSpinBox>
 #include <QToolButton>
 #include <QVBoxLayout>
 
@@ -23,6 +25,22 @@ constexpr wb::JointPreset kPresets[] = {
     wb::JointPreset::Rabbet, wb::JointPreset::Groove, wb::JointPreset::Dado,
     wb::JointPreset::HalfLap, wb::JointPreset::Dovetail,
 };
+
+constexpr wb::JointFamily kFamilies[] = {
+    wb::JointFamily::Single,
+    wb::JointFamily::ThroughDovetail,
+    wb::JointFamily::BoxJoint,
+};
+
+QString familyName(wb::JointFamily family)
+{
+    switch (family) {
+        case wb::JointFamily::Single: return JointsPanel::tr("One joint");
+        case wb::JointFamily::ThroughDovetail: return JointsPanel::tr("Dovetails");
+        case wb::JointFamily::BoxJoint: return JointsPanel::tr("Box joint");
+    }
+    return QString();
+}
 
 }  // namespace
 
@@ -39,10 +57,16 @@ void JointsPanel::applyStyle()
         "color: @controlText; padding: 5px 8px; text-align: left; }"
         "QPushButton:hover { background: @hover; }"
         "QPushButton:checked { background: @selected; border: 1px solid @accent; }"
-        "QDoubleSpinBox { background: @control; border: 1px solid @border; border-radius: 6px; "
-        "color: @controlText; padding: 2px 4px; }"
-        "QToolButton { border: none; color: @muted; font-size: 16px; padding: 1px 6px; }"
-        "QToolButton:hover { background: @hover; border-radius: 4px; }")));
+        "QToolButton { background: @control; border: 1px solid @border; border-radius: 6px; "
+        "color: @controlText; padding: 4px 5px; font-size: 11px; }"
+        "QToolButton:hover { background: @hover; }"
+        "QToolButton:checked { background: @selected; border: 1px solid @accent; }"
+        "QDoubleSpinBox, QSpinBox { background: @control; border: 1px solid @border; "
+        "border-radius: 6px; color: @controlText; padding: 2px 4px; }"
+        "QCheckBox { color: @ink; font-size: 11px; }"
+        "QToolButton#jointsCollapse { background: transparent; border: none; color: @muted; "
+        "font-size: 16px; padding: 1px 6px; }"
+        "QToolButton#jointsCollapse:hover { background: @hover; border-radius: 4px; }")));
 }
 
 void JointsPanel::restyle() { applyStyle(); }
@@ -65,6 +89,7 @@ JointsPanel::JointsPanel(QWidget* parent)
     auto* title = new QLabel(tr("Joints"), this);
     title->setObjectName(QStringLiteral("jointsTitle"));
     auto* collapse = new QToolButton(this);
+    collapse->setObjectName(QStringLiteral("jointsCollapse"));
     collapse->setText(QStringLiteral("−"));
     collapse->setToolTip(tr("Minimize joints"));
     collapse->setAccessibleName(tr("Minimize joints"));
@@ -79,8 +104,41 @@ JointsPanel::JointsPanel(QWidget* parent)
     separator->setFrameShadow(QFrame::Plain);
     layout->addWidget(separator);
 
+    auto* families = new QGridLayout();
+    families->setContentsMargins(0, 0, 0, 0);
+    families->setHorizontalSpacing(4);
+    families->setVerticalSpacing(4);
+    QButtonGroup* familyGroup = new QButtonGroup(this);
+    familyGroup->setExclusive(true);
+    for (int i = 0; i < static_cast<int>(std::size(kFamilies)); ++i) {
+        const wb::JointFamily family = kFamilies[i];
+        auto* button = new QToolButton(this);
+        button->setObjectName(QStringLiteral("jointFamily%1").arg(i));
+        button->setText(familyName(family));
+        button->setCheckable(true);
+        button->setFocusPolicy(Qt::NoFocus);
+        button->setCursor(Qt::PointingHandCursor);
+        button->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
+        familyGroup->addButton(button);
+        familyButtons_.push_back(button);
+        families->addWidget(button, i / 2, i % 2);
+        connect(button, &QToolButton::clicked, this, [this, family] {
+            family_ = family;
+            updateVisibility();
+            emit familyChosen(family);
+        });
+    }
+    families->addWidget(new QLabel(this), 1, 1);
+    layout->addLayout(families);
+
     choices_ = new QButtonGroup(this);
     choices_->setExclusive(true);
+
+    auto* single = new QWidget(this);
+    singleFields_ = single;
+    auto* singleLayout = new QVBoxLayout(single);
+    singleLayout->setContentsMargins(0, 0, 0, 0);
+    singleLayout->setSpacing(7);
 
     auto* presets = new QGridLayout();
     presets->setContentsMargins(0, 0, 0, 0);
@@ -103,10 +161,10 @@ JointsPanel::JointsPanel(QWidget* parent)
             emit presetChosen(preset);
         });
     }
-    layout->addLayout(presets);
+    singleLayout->addLayout(presets);
 
     auto* fields = new QGridLayout();
-    fields->setContentsMargins(0, 4, 0, 0);
+    fields->setContentsMargins(0, 0, 0, 0);
     fields->setHorizontalSpacing(6);
     fields->setVerticalSpacing(4);
 
@@ -140,11 +198,109 @@ JointsPanel::JointsPanel(QWidget* parent)
     fields->addWidget(depth_, 1, 1);
     fields->addWidget(depthUnit_, 1, 2);
     fields->setColumnStretch(1, 1);
-    layout->addLayout(fields);
+    singleLayout->addLayout(fields);
+    layout->addWidget(single);
+
+    auto* pattern = new QWidget(this);
+    patternFields_ = pattern;
+    auto* patternLayout = new QVBoxLayout(pattern);
+    patternLayout->setContentsMargins(0, 0, 0, 0);
+    patternLayout->setSpacing(5);
+
+    auto* patternGrid = new QGridLayout();
+    patternGrid->setContentsMargins(0, 0, 0, 0);
+    patternGrid->setHorizontalSpacing(6);
+    patternGrid->setVerticalSpacing(4);
+
+    auto* countLabel = new QLabel(tr("Count"), pattern);
+    countLabel->setObjectName(QStringLiteral("jointsField"));
+    count_ = new QSpinBox(pattern);
+    count_->setObjectName(QStringLiteral("jointCount"));
+    count_->setKeyboardTracking(false);
+    count_->setMinimum(1);
+    count_->setMaximum(40);
+    count_->setValue(4);
+    count_->setFocusPolicy(Qt::ClickFocus);
+
+    tailLabel_ = new QLabel(tr("Tail width"), pattern);
+    tailLabel_->setObjectName(QStringLiteral("jointsField"));
+    tailWidth_ = new QDoubleSpinBox(pattern);
+    tailWidth_->setKeyboardTracking(false);
+    tailWidth_->setMinimum(0.0);
+    tailWidth_->setMaximum(1000.0);
+    tailWidth_->setFocusPolicy(Qt::ClickFocus);
+    tailUnit_ = new QLabel(pattern);
+    tailUnit_->setObjectName(QStringLiteral("jointsUnit"));
+
+    pinLabel_ = new QLabel(tr("Pin width"), pattern);
+    pinLabel_->setObjectName(QStringLiteral("jointsField"));
+    pinWidth_ = new QDoubleSpinBox(pattern);
+    pinWidth_->setKeyboardTracking(false);
+    pinWidth_->setMinimum(0.0);
+    pinWidth_->setMaximum(1000.0);
+    pinWidth_->setFocusPolicy(Qt::ClickFocus);
+    pinUnit_ = new QLabel(pattern);
+    pinUnit_->setObjectName(QStringLiteral("jointsUnit"));
+
+    angleLabel_ = new QLabel(tr("Angle"), pattern);
+    angleLabel_->setObjectName(QStringLiteral("jointsField"));
+    angle_ = new QDoubleSpinBox(pattern);
+    angle_->setKeyboardTracking(false);
+    angle_->setDecimals(1);
+    angle_->setSingleStep(1.0);
+    angle_->setMinimum(5.0);
+    angle_->setMaximum(45.0);
+    angle_->setFocusPolicy(Qt::ClickFocus);
+    auto* angleUnit = new QLabel(tr("°"), pattern);
+    angleUnit->setObjectName(QStringLiteral("jointsUnit"));
+
+    patternDepthLabel_ = new QLabel(tr("Depth"), pattern);
+    patternDepthLabel_->setObjectName(QStringLiteral("jointsField"));
+    patternDepth_ = new QDoubleSpinBox(pattern);
+    patternDepth_->setKeyboardTracking(false);
+    patternDepth_->setMinimum(0.0);
+    patternDepth_->setMaximum(1000.0);
+    patternDepth_->setFocusPolicy(Qt::ClickFocus);
+    patternDepthUnit_ = new QLabel(pattern);
+    patternDepthUnit_->setObjectName(QStringLiteral("jointsUnit"));
+
+    int row = 0;
+    patternGrid->addWidget(countLabel, row, 0);
+    patternGrid->addWidget(count_, row++, 1);
+    patternGrid->addWidget(tailLabel_, row, 0);
+    patternGrid->addWidget(tailWidth_, row, 1);
+    patternGrid->addWidget(tailUnit_, row++, 2);
+    patternGrid->addWidget(pinLabel_, row, 0);
+    patternGrid->addWidget(pinWidth_, row, 1);
+    patternGrid->addWidget(pinUnit_, row++, 2);
+    patternGrid->addWidget(angleLabel_, row, 0);
+    patternGrid->addWidget(angle_, row, 1);
+    patternGrid->addWidget(angleUnit, row++, 2);
+    patternGrid->addWidget(patternDepthLabel_, row, 0);
+    patternGrid->addWidget(patternDepth_, row, 1);
+    patternGrid->addWidget(patternDepthUnit_, row++, 2);
+    patternGrid->setColumnStretch(1, 1);
+    patternLayout->addLayout(patternGrid);
+
+    auto* options = new QHBoxLayout();
+    options->setContentsMargins(0, 0, 0, 0);
+    fitEvenly_ = new QCheckBox(tr("Fit evenly"), pattern);
+    fitEvenly_->setToolTip(tr("Space the tails and pins automatically across the face."));
+    fitEvenly_->setFocusPolicy(Qt::NoFocus);
+    mate_ = new QCheckBox(tr("Mate cut"), pattern);
+    mate_->setObjectName(QStringLiteral("jointMate"));
+    mate_->setToolTip(tr("Cut the matching half on the mating board (M)."));
+    mate_->setFocusPolicy(Qt::NoFocus);
+    mate_->setEnabled(false);
+    options->addWidget(fitEvenly_);
+    options->addWidget(mate_);
+    options->addStretch(1);
+    patternLayout->addLayout(options);
+    layout->addWidget(pattern);
 
     auto* hint = new QLabel(
         tr("Pick a joint, then click a board face. [ and ] cycle presets; while hovering, "
-           "\u2190 and \u2192 turn the joint, Shift+wheel sizes it and Ctrl+wheel deepens it."),
+           "\\u2190 and \\u2192 turn the joint, Shift+wheel sizes it and Ctrl+wheel deepens it."),
         this);
     hint->setObjectName(QStringLiteral("jointsHint"));
     hint->setWordWrap(true);
@@ -152,11 +308,20 @@ JointsPanel::JointsPanel(QWidget* parent)
 
     connect(width_, &QDoubleSpinBox::valueChanged, this, [this] { emitDimensions(); });
     connect(depth_, &QDoubleSpinBox::valueChanged, this, [this] { emitDimensions(); });
+    connect(count_, &QSpinBox::valueChanged, this, [this] { emitPattern(); });
+    for (QDoubleSpinBox* field : {tailWidth_, pinWidth_, angle_, patternDepth_})
+        connect(field, &QDoubleSpinBox::valueChanged, this, [this] { emitPattern(); });
+    connect(fitEvenly_, &QCheckBox::toggled, this, [this] { emitPattern(); });
+    connect(mate_, &QCheckBox::toggled, this, [this] {
+        if (!updating_) emit mateModeChanged(mate_->isChecked());
+    });
 
     updateFields();
     setPreset(wb::JointPreset::Rabbet);
     setDimensions(wb::jointDefaultWidth(wb::JointPreset::Rabbet),
                   wb::jointDefaultDepth(wb::JointPreset::Rabbet));
+    setPattern(4, 0.012, 0.012, 10.0, 0.012, true);
+    setFamily(wb::JointFamily::Single);
 }
 
 void JointsPanel::setUnit(wb::Unit unit)
@@ -165,11 +330,17 @@ void JointsPanel::setUnit(wb::Unit unit)
 
     // Convert what the fields show before changing their scale, so switching
     // units does not turn a 12 mm joint into a 12 inch one.
-    const double widthMetres = width_->value() * wb::unitInMeters(unit_);
-    const double depthMetres = depth_->value() * wb::unitInMeters(unit_);
+    const double oldScale = wb::unitInMeters(unit_);
+    const double widthMetres = width_->value() * oldScale;
+    const double depthMetres = depth_->value() * oldScale;
+    const double tailMetres = tailWidth_->value() * oldScale;
+    const double pinMetres = pinWidth_->value() * oldScale;
+    const double patternDepthMetres = patternDepth_->value() * oldScale;
     unit_ = unit;
     updateFields();
     setDimensions(widthMetres, depthMetres);
+    setPattern(count_->value(), tailMetres, pinMetres, angle_->value(), patternDepthMetres,
+               fitEvenly_->isChecked());
 }
 
 void JointsPanel::updateFields()
@@ -177,7 +348,7 @@ void JointsPanel::updateFields()
     const bool millimetres = unit_ == wb::Unit::Millimeter;
     const int decimals = millimetres ? 0 : 3;
     updating_ = true;
-    for (QDoubleSpinBox* field : {width_, depth_}) {
+    for (QDoubleSpinBox* field : {width_, depth_, tailWidth_, pinWidth_, patternDepth_}) {
         field->setDecimals(decimals);
         field->setSingleStep(millimetres ? 1.0 : 0.125);
     }
@@ -192,6 +363,22 @@ void JointsPanel::updateFields()
     // to miss the "mm" to reach the digits.
     syncUnitLabels();
     updating_ = false;
+}
+
+void JointsPanel::updateVisibility()
+{
+    const bool single = family_ == wb::JointFamily::Single;
+    if (singleFields_) singleFields_->setVisible(single);
+    if (patternFields_) patternFields_->setVisible(!single);
+    for (int i = 0; i < static_cast<int>(familyButtons_.size()); ++i)
+        familyButtons_[i]->setChecked(kFamilies[i] == family_);
+    const bool dovetail = family_ == wb::JointFamily::ThroughDovetail;
+    if (tailLabel_) tailLabel_->setText(dovetail ? tr("Tail width") : tr("Finger width"));
+    if (pinLabel_) pinLabel_->setText(dovetail ? tr("Pin width") : tr("Gap width"));
+    if (angleLabel_) angleLabel_->setText(tr("Flare angle"));
+    if (angleLabel_) angleLabel_->setVisible(dovetail);
+    if (angle_) angle_->setVisible(dovetail);
+    if (mate_) mate_->setEnabled(!single && mate_->property("available").toBool());
 }
 
 void JointsPanel::setPreset(wb::JointPreset preset)
@@ -222,10 +409,49 @@ void JointsPanel::setDimensions(double width, double depth)
     syncUnitLabels();
 }
 
+void JointsPanel::setFamily(wb::JointFamily family)
+{
+    family_ = family;
+    updateVisibility();
+}
+
+void JointsPanel::setPattern(int count, double tailWidth, double pinWidth, double angleDegrees,
+                             double depth, bool fitEvenly)
+{
+    const double scale = wb::unitInMeters(unit_);
+    updating_ = true;
+    count_->setValue(std::clamp(count, count_->minimum(), count_->maximum()));
+    tailWidth_->setValue(std::max(0.0, tailWidth / scale));
+    pinWidth_->setValue(std::max(0.0, pinWidth / scale));
+    angle_->setValue(std::clamp(angleDegrees, angle_->minimum(), angle_->maximum()));
+    patternDepth_->setValue(std::max(0.0, depth / scale));
+    fitEvenly_->setChecked(fitEvenly);
+    updating_ = false;
+    syncUnitLabels();
+}
+
+void JointsPanel::setMateMode(bool on)
+{
+    if (!mate_) return;
+    updating_ = true;
+    mate_->setChecked(on);
+    updating_ = false;
+}
+
+void JointsPanel::setMateAvailable(bool available)
+{
+    if (!mate_) return;
+    mate_->setProperty("available", available);
+    mate_->setEnabled(available && family_ != wb::JointFamily::Single);
+}
+
 void JointsPanel::syncUnitLabels()
 {
     const QString unit = QString::fromLatin1(wb::unitSuffix(unit_));
     if (depthUnit_) depthUnit_->setText(unit);
+    if (tailUnit_) tailUnit_->setText(unit);
+    if (pinUnit_) pinUnit_->setText(unit);
+    if (patternDepthUnit_) patternDepthUnit_->setText(unit);
     if (!widthUnit_) return;
     widthUnit_->setText(unit);
     widthUnit_->setVisible(!(preset_ == wb::JointPreset::HalfLap &&
@@ -238,4 +464,12 @@ void JointsPanel::emitDimensions()
     syncUnitLabels();
     emit dimensionsChanged(width_->value() * wb::unitInMeters(unit_),
                            depth_->value() * wb::unitInMeters(unit_));
+}
+
+void JointsPanel::emitPattern()
+{
+    if (updating_) return;
+    const double scale = wb::unitInMeters(unit_);
+    emit patternChanged(count_->value(), tailWidth_->value() * scale, pinWidth_->value() * scale,
+                        angle_->value(), patternDepth_->value() * scale, fitEvenly_->isChecked());
 }

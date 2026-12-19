@@ -1,0 +1,52 @@
+#pragma once
+
+#include "types.h"
+
+#include <vector>
+
+namespace wb {
+
+/// The repeated board-edge joint families. Through dovetail cuts a row of
+/// flared sockets across the end face; box/finger cuts alternating straight
+/// fingers. Both fill the face from the reference edge to the far edge, so the
+/// mating board can be cut with the exact complement.
+enum class JointPatternKind { ThroughDovetail, BoxJoint };
+
+enum class JointPatternRefusal {
+    None,
+    InvalidSettings,
+    DoesNotFit,
+    Overlap,
+};
+
+/// A repeated joint pattern laid out in 2D on the joint face: u runs along the
+/// reference edge from 0 to `width`, v runs inward from the reference edge to
+/// `height`. `tailWidth` is the socket width at the reference edge (or the
+/// finger width for a box joint); `pinWidth` is the gap between sockets when
+/// not fitting evenly. With `fitEvenly` the row is divided evenly across the
+/// face instead. `complement` returns the mating board's sockets: the gaps
+/// across the whole face, inset by the dovetail flare where the sockets flare.
+struct JointPatternSettings {
+    JointPatternKind kind = JointPatternKind::BoxJoint;
+    int count = 4;
+    double width = 0.0;
+    double height = 0.0;
+    double tailWidth = 0.0;
+    double pinWidth = 0.0;
+    double angleDegrees = 10.0;
+    bool fitEvenly = true;
+    bool complement = false;
+};
+
+struct JointPattern {
+    std::vector<std::vector<glm::dvec2>> sockets;
+};
+
+/// Generates the socket polygons for one board face. Each polygon is wound
+/// consistently in the (u, v) face frame and stays inside [0,width] x
+/// [0,height]. Returns no sockets with `refusal` set when the count, widths or
+/// angle cannot fit; never returns a partial pattern.
+JointPattern jointPattern2D(const JointPatternSettings& settings,
+                            JointPatternRefusal* refusal = nullptr);
+
+}  // namespace wb

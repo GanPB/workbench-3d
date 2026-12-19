@@ -19,8 +19,6 @@ before it ships.
 | 14 | Nested annotations inside components and groups | `.skp` symmetry | M |
 | 16 | Hide rest of model while editing a component | editing UX | S–M |
 | 17 | Autosave and crash recovery | durability | M |
-| 18 | Router tool with bit profiles and reference-face preview | woodworking | L |
-| 19 | Multi-tail dovetail and box/finger joints | woodworking | L |
 | 20 | Board snapping and assembly movement | woodworking/interaction | M–L |
 | 21 | Scale tool interaction pass | interaction | M |
 | 22 | Structural load check (exploratory, not committed) | research | L–XL |
@@ -213,66 +211,6 @@ restore without touching the original project file.
 
 ---
 
-## 18. Router tool with bit profiles and reference-face preview
-
-**Why.** Woodworkers think in router bits and depths: a round-over bit, a chamfer bit, a rabbeting
-or flush-trim bit with a bearing. Fillet only rounds a convex edge uniformly and does not show which
-face the router would ride on or which face a bearing would follow. Previewing the cut before
-committing is the point: changing the depth or bit should visibly change the resulting profile.
-
-**What.** Add a Router tool with a small built-in bit catalog (initially round-over, chamfer and a
-bearing-guided flush/rabbeting bit) and an explicit bit model: kind, radius or chamfer angle, depth,
-and whether it has a bearing. The user picks a target edge, and the tool shows the **reference
-face** (the face the router base rides on) and, for a bearing bit, the **bearing face** as distinct
-tinted face cues with a text readout; a key or click on the adjacent face switches the reference
-when the edge has two candidate faces. The profile is derived from the bit shape and depth rather
-than a fixed fillet: depth moves the cutter into the edge, the shaped part is clipped to the
-material, and a depth beyond the bit's shaped height leaves the resulting straight land visible, so
-more depth can produce a different pattern than a shallow pass. Preview the removed volume and
-finished profile before committing. The kernel operation is an edge-local profile sweep along a
-straight convex edge, replacing the corner with profile strips and healing coplanar neighbours; no
-CSG. Refuse concave, open, curved-segment or too-short edges with a clear reason. The cut is one
-undo step and an ordinary solid afterwards.
-
-**Where.** `src/kernel/` profile/extrude helpers and `src/model/document.{h,cpp}` command,
-`src/tools/tools.{h,cpp}` `RouterTool`, `src/render/Viewport.{h,cpp}` face cue overlays and preview,
-`src/ui/MainWindow.cpp` (bit picker/card if the catalog needs one), `tests/kernel_test.cpp`,
-`tests/tools_test.cpp`.
-
-**Verify.** Kernel tests cut round-over and chamfer profiles on box edges at shallow and deeper
-settings, check vertex bounds and volume, and assert refusal on open/concave/short edges; tool tests
-check reference/bearing face selection, preview changes with depth and bit, one-step undo, and a
-saved/reloaded model keeps the resulting geometry. Add rendering coverage for the face cues.
-
----
-
-## 19. Multi-tail dovetail and box/finger joints
-
-**Why.** The Joint tool cuts one socket at a time. Real dovetail and finger/box joints are repeated
-patterns fitted across a board end, and the mating board needs the complementary pattern. Making a
-user place every tail by hand defeats the point of a woodworking preset.
-
-**What.** Add board-edge joint families (through dovetail and box/finger joints) alongside the
-existing single-cut presets. Select a board face/end, choose the family, number of tails/pins, tail
-and pin widths (or "fit evenly"), dovetail angle and cut depth; preview the complete pattern across
-the face with live spacing and fit indicators before committing. Cut all sockets as one command/one
-undo step, with a clear refusal when the count or widths cannot fit. Then allow cutting the mating
-board from the same settings: pick the second board end (or let the tool find the nearest parallel
-board) and generate the complementary half at the matching spacing/half-pitch offset, previewing
-both boards. Preserve the existing single-cut presets and their remembered dimensions. Keep this
-geometry-only: after the cut the boards are ordinary solids, not parametric joint objects.
-
-**Where.** `src/kernel/` 2D joint-pattern footprint generator and `src/model/document.{h,cpp}`
-multi-cut command, `src/tools/tools.{h,cpp}` `JointTool` (or a sibling edge-joint tool),
-`src/ui/JointsPanel.{h,cpp}`, `tests/kernel_test.cpp`, `tests/tools_test.cpp`.
-
-**Verify.** Fixtures with one board and with two mating boards: changing the count changes the
-number of tails/sockets and keeps them inside the end face; widths/angle change the footprints;
-the mating pair's material and gaps complement; too many/too thin tails are refused cleanly; undo
-restores both boards in one step; mesh validation passes and the result survives `.wb` round-trip.
-
----
-
 ## 20. Board snapping and assembly movement
 
 **Why.** Once boards exist, the slow part of assembling a piece is putting one board exactly against
@@ -285,7 +223,7 @@ length/width/thickness and end/face centers; optional metadata stored when Add B
 never required to edit ordinary geometry). Expose board ends, face centers and edges to inference
 and make Move show snap candidates for: end-to-end placement, face-to-face stacking, flush side
 alignment and centered-width alignment, with an on-canvas preview and an offset readout before the
-click. When a board belongs to a joint pair from item 19, add a snap that seats the two cut ends
+click. When a board belongs to a repeated joint pattern, add a snap that seats the two cut ends
 together at the matching half-pitch position. Rotate/Move continue to work on whole grouped boards
 and keep every result one undo step; inference stays a pure function and no hidden constraint or
 parametric history is introduced.

@@ -57,6 +57,8 @@
 #include "ui/CollectionsPanel.h"
 #include "ui/ScenesPanel.h"
 #include "ui/JointsPanel.h"
+#include "ui/BoardsPanel.h"
+#include "ui/RouterPanel.h"
 #include "ui/FinishPanel.h"
 #include "ui/LucideIcons.h"
 #include "ui/PreferencesDialog.h"
@@ -99,6 +101,7 @@ const ToolEntry kTools[] = {
     {"Protractor", "", true, ToolKind::Protractor, "D"},
     {"Joint", "", true, ToolKind::Joint, "J"},
     {"Board", "", true, ToolKind::Board, "K"},
+    {"Router", "", true, ToolKind::Router, "U"},
     {"Offset", "", true, ToolKind::Offset, "F"},
     {"Fillet", "", true, ToolKind::Fillet, "I"},
     {"Text", "", true, ToolKind::Text, "X"},
@@ -194,6 +197,7 @@ QIcon toolIcon(ToolKind kind)
         case ToolKind::Protractor: glyph = wb::LucideGlyph::Protractor; break;
         case ToolKind::Joint: glyph = wb::LucideGlyph::Joint; break;
         case ToolKind::Board: glyph = wb::LucideGlyph::Board; break;
+        case ToolKind::Router: glyph = wb::LucideGlyph::Router; break;
         case ToolKind::Offset: glyph = wb::LucideGlyph::Copy; break;
         case ToolKind::Fillet: glyph = wb::LucideGlyph::CornerDownRight; break;
         case ToolKind::Text: glyph = wb::LucideGlyph::Type; break;
@@ -245,7 +249,7 @@ QIcon toolIcon(ToolKind kind)
 }
 
 /// Which side panel an icon stands for.
-enum class PanelIcon { Properties, Collections, Scenes, Finish, Joints };
+enum class PanelIcon { Properties, Collections, Scenes, Finish, Joints, Boards, Router };
 
 /// Icon for a side panel button: a list for properties, stacked cards for the
 /// groups and components, a grained board for the finish.
@@ -290,6 +294,20 @@ QIcon panelIcon(PanelIcon which)
             painter.drawPath(board);
             break;
         }
+        case PanelIcon::Boards:
+            // A stack of three boards seen from the end.
+            painter.drawRoundedRect(QRectF(4.0, 4.0, 16.0, 5.0), 1.2, 1.2);
+            painter.drawRoundedRect(QRectF(2.5, 10.0, 19.0, 5.0), 1.2, 1.2);
+            painter.drawRoundedRect(QRectF(4.0, 16.0, 16.0, 5.0), 1.2, 1.2);
+            break;
+        case PanelIcon::Router:
+            // A router bit: flat base, cutter body and a straight shank.
+            painter.drawLine(QPointF(3.0, 6.0), QPointF(21.0, 6.0));
+            painter.drawRoundedRect(QRectF(8.5, 6.0, 7.0, 7.0), 1.2, 1.2);
+            painter.drawLine(QPointF(12.0, 6.0), QPointF(12.0, 3.0));
+            painter.drawLine(QPointF(8.5, 16.5), QPointF(15.5, 16.5));
+            painter.drawLine(QPointF(12.0, 13.0), QPointF(12.0, 16.5));
+            break;
         case PanelIcon::Scenes:
             // A framed view: a small landscape with a sun inside a viewfinder.
             painter.drawRoundedRect(QRectF(3.0, 5.0, 18.0, 14.0), 2.5, 2.5);
@@ -834,6 +852,18 @@ void MainWindow::createActions()
     jointsAct_->setChecked(false);
     jointsAct_->setStatusTip(tr("Show the joint presets for the Joint tool."));
     connect(jointsAct_, &QAction::toggled, this, &MainWindow::setJointsVisible);
+
+    boardsAct_ = new QAction(tr("&Boards"), this);
+    boardsAct_->setCheckable(true);
+    boardsAct_->setChecked(false);
+    boardsAct_->setStatusTip(tr("Show the board stock sizes for the Board tool."));
+    connect(boardsAct_, &QAction::toggled, this, &MainWindow::setBoardsVisible);
+
+    routerAct_ = new QAction(tr("&Router"), this);
+    routerAct_->setCheckable(true);
+    routerAct_->setChecked(false);
+    routerAct_->setStatusTip(tr("Show the router bits for the Router tool."));
+    connect(routerAct_, &QAction::toggled, this, &MainWindow::setRouterVisible);
 
     scenesAct_ = new QAction(tr("&Scenes"), this);
     scenesAct_->setCheckable(true);
@@ -1380,6 +1410,8 @@ void MainWindow::applyInterfaceTheme()
     if (scenesPanel_) scenesPanel_->restyle();
     if (finishPanel_) finishPanel_->restyle();
     if (jointsPanel_) jointsPanel_->restyle();
+    if (boardsPanel_) boardsPanel_->restyle();
+    if (routerPanel_) routerPanel_->restyle();
     refreshIcons();
 }
 
@@ -1403,6 +1435,8 @@ void MainWindow::refreshIcons()
     if (scenesAct_) scenesAct_->setIcon(panelIcon(PanelIcon::Scenes));
     if (finishAct_) finishAct_->setIcon(panelIcon(PanelIcon::Finish));
     if (jointsAct_) jointsAct_->setIcon(panelIcon(PanelIcon::Joints));
+    if (boardsAct_) boardsAct_->setIcon(panelIcon(PanelIcon::Boards));
+    if (routerAct_) routerAct_->setIcon(panelIcon(PanelIcon::Router));
 
     for (const ToolEntry& entry : kTools) {
         QAction* action = toolActions_.value(QString::fromUtf8(entry.name), nullptr);
@@ -1592,7 +1626,7 @@ void MainWindow::createToolActions()
                                         QCoreApplication::translate("MainWindow", entry.milestone)));
         }
         if (kind == ToolKind::None || kind == ToolKind::Joint || kind == ToolKind::Board ||
-            kind == ToolKind::Paint) {
+            kind == ToolKind::Router || kind == ToolKind::Paint) {
             if (kind == ToolKind::None)
                 bar->insertAction(toolSeparator, action);
             else
@@ -1827,6 +1861,8 @@ void MainWindow::activateTool(ToolKind tool)
     // tool and its window cannot get out of step — including after the user
     // minimized the card while the tool stayed active.
     if (tool == ToolKind::Joint) setJointsVisible(true);
+    else if (tool == ToolKind::Board) setBoardsVisible(true);
+    else if (tool == ToolKind::Router) setRouterVisible(true);
     else if (tool == ToolKind::Paint) setFinishVisible(true);
 
     // The Paint tool always starts with the swatch shown as chosen, even if the
@@ -1842,6 +1878,20 @@ void MainWindow::activateTool(ToolKind tool)
             jointsPanel_->setPreset(jointsPanel_->preset());
         else
             jointsPanel_->clearPreset();
+    }
+    if (boardsPanel_) {
+        if (tool == ToolKind::Board) {
+            boardsPanel_->setPreset(viewport_->boardPreset());
+            boardsPanel_->setLength(viewport_->boardLength());
+        } else {
+            boardsPanel_->clearPreset();
+        }
+    }
+    if (routerPanel_) {
+        if (tool == ToolKind::Router)
+            routerPanel_->setBit(viewport_->routerBit());
+        else
+            routerPanel_->clearBit();
     }
     if (finishPanel_) {
         if (tool == ToolKind::Paint)
@@ -2015,6 +2065,8 @@ void MainWindow::createSidePanels()
     scenesAct_->setIcon(panelIcon(PanelIcon::Scenes));
     finishAct_->setIcon(panelIcon(PanelIcon::Finish));
     jointsAct_->setIcon(panelIcon(PanelIcon::Joints));
+    boardsAct_->setIcon(panelIcon(PanelIcon::Boards));
+    routerAct_->setIcon(panelIcon(PanelIcon::Router));
 
     const auto addButton = [this, rail](QAction* action, const QString& tooltip) {
         auto* button = new QToolButton(sidePalette_);
@@ -2032,6 +2084,8 @@ void MainWindow::createSidePanels()
     addButton(scenesAct_, tr("Scenes"));
     addButton(finishAct_, tr("Materials"));
     addButton(jointsAct_, tr("Joints"));
+    addButton(boardsAct_, tr("Boards"));
+    addButton(routerAct_, tr("Router"));
 
     collectionsPanel_ = new CollectionsPanel(viewport_);
     auto* panelShadow = new QGraphicsDropShadowEffect(collectionsPanel_);
@@ -2209,10 +2263,86 @@ void MainWindow::createSidePanels()
             [this](double width, double depth) {
                 viewport_->setJointDimensions(width, depth);
             });
+    connect(jointsPanel_, &JointsPanel::familyChosen, this, [this](wb::JointFamily family) {
+        viewport_->setJointFamily(family);
+        jointsPanel_->setFamily(viewport_->jointFamily());
+        activateTool(ToolKind::Joint);
+    });
+    connect(jointsPanel_, &JointsPanel::patternChanged, this,
+            [this](int count, double tailWidth, double pinWidth, double angleDegrees,
+                   double depth, bool fitEvenly) {
+                viewport_->setJointPatternSettings(count, tailWidth, pinWidth, angleDegrees,
+                                                   depth, fitEvenly);
+            });
+    connect(jointsPanel_, &JointsPanel::mateModeChanged, this,
+            [this](bool on) { viewport_->setJointMateMode(on); });
     connect(viewport_, &Viewport::jointSettingsChanged, this, [this] {
         jointsPanel_->setUnit(viewport_->unit());
+        jointsPanel_->setFamily(viewport_->jointFamily());
         jointsPanel_->setPreset(viewport_->jointPreset());
         jointsPanel_->setDimensions(viewport_->jointWidth(), viewport_->jointDepth());
+        jointsPanel_->setPattern(viewport_->jointPatternCount(), viewport_->jointTailWidth(),
+                                 viewport_->jointPinWidth(), viewport_->jointAngleDegrees(),
+                                 viewport_->jointDepth(), viewport_->jointFitEvenly());
+        jointsPanel_->setMateMode(viewport_->jointMateMode());
+        jointsPanel_->setMateAvailable(viewport_->jointHasPrimaryCut());
+    });
+    jointsPanel_->setFamily(viewport_->jointFamily());
+    jointsPanel_->setPattern(viewport_->jointPatternCount(), viewport_->jointTailWidth(),
+                             viewport_->jointPinWidth(), viewport_->jointAngleDegrees(),
+                             viewport_->jointDepth(), viewport_->jointFitEvenly());
+    jointsPanel_->setMateAvailable(viewport_->jointHasPrimaryCut());
+
+    boardsPanel_ = new BoardsPanel(viewport_);
+    auto* boardsShadow = new QGraphicsDropShadowEffect(boardsPanel_);
+    boardsShadow->setBlurRadius(22);
+    boardsShadow->setOffset(0, 5);
+    boardsShadow->setColor(QColor(28, 38, 58, 80));
+    boardsPanel_->setGraphicsEffect(boardsShadow);
+    boardsPanel_->setVisible(false);
+    boardsPanel_->setUnit(viewport_->unit());
+    boardsPanel_->setPreset(viewport_->boardPreset());
+    boardsPanel_->setLength(viewport_->boardLength());
+    connect(boardsPanel_, &BoardsPanel::collapseRequested, this,
+            [this] { setBoardsVisible(false); });
+    connect(boardsPanel_, &BoardsPanel::presetChosen, this, [this](wb::BoardPreset preset) {
+        viewport_->setBoardPreset(preset);
+        boardsPanel_->setPreset(preset);
+        boardsPanel_->setLength(viewport_->boardLength());
+        activateTool(ToolKind::Board);
+    });
+    connect(boardsPanel_, &BoardsPanel::lengthChanged, this,
+            [this](double length) { viewport_->setBoardLength(length); });
+    connect(viewport_, &Viewport::boardSettingsChanged, this, [this] {
+        boardsPanel_->setUnit(viewport_->unit());
+        boardsPanel_->setPreset(viewport_->boardPreset());
+        boardsPanel_->setLength(viewport_->boardLength());
+    });
+
+    routerPanel_ = new RouterPanel(viewport_);
+    auto* routerShadow = new QGraphicsDropShadowEffect(routerPanel_);
+    routerShadow->setBlurRadius(22);
+    routerShadow->setOffset(0, 5);
+    routerShadow->setColor(QColor(28, 38, 58, 80));
+    routerPanel_->setGraphicsEffect(routerShadow);
+    routerPanel_->setVisible(false);
+    routerPanel_->setUnit(viewport_->unit());
+    routerPanel_->setBit(viewport_->routerBit());
+    connect(routerPanel_, &RouterPanel::collapseRequested, this,
+            [this] { setRouterVisible(false); });
+    connect(routerPanel_, &RouterPanel::bitKindChosen, this, [this](wb::RouterBitKind kind) {
+        if (viewport_->tool() != ToolKind::Router) activateTool(ToolKind::Router);
+        viewport_->setRouterBitKind(kind);
+        routerPanel_->setBit(viewport_->routerBit());
+    });
+    connect(routerPanel_, &RouterPanel::bitChanged, this,
+            [this](double size, double depth, double angleDegrees, bool bearing) {
+                viewport_->setRouterBitDimensions(size, depth, angleDegrees);
+                viewport_->setRouterBitBearing(bearing);
+            });
+    connect(viewport_, &Viewport::routerSettingsChanged, this, [this] {
+        routerPanel_->setUnit(viewport_->unit());
+        routerPanel_->setBit(viewport_->routerBit());
     });
 
     viewport_->setPaintMaterial(activeMaterial_);
@@ -2224,7 +2354,8 @@ void MainWindow::toggleSidePanels()
 
     const auto open = [](QWidget* panel) { return panel && !panel->isHidden(); };
     const bool anyOpen = open(propertiesPanel_) || open(collectionsPanel_) ||
-                         open(scenesPanel_) || open(finishPanel_) || open(jointsPanel_);
+                         open(scenesPanel_) || open(finishPanel_) || open(jointsPanel_) ||
+                         open(boardsPanel_) || open(routerPanel_);
 
     if (anyOpen) {
         // Remember which card to bring back, then close it. The cards are
@@ -2235,11 +2366,15 @@ void MainWindow::toggleSidePanels()
         else if (open(finishPanel_)) lastSidePanel_ = 2;
         else if (open(jointsPanel_)) lastSidePanel_ = 3;
         else if (open(scenesPanel_)) lastSidePanel_ = 4;
+        else if (open(boardsPanel_)) lastSidePanel_ = 5;
+        else if (open(routerPanel_)) lastSidePanel_ = 6;
         if (open(propertiesPanel_)) setPropertiesVisible(false);
         if (open(collectionsPanel_)) setCollectionsVisible(false);
         if (open(scenesPanel_)) setScenesVisible(false);
         if (open(finishPanel_)) setFinishVisible(false);
         if (open(jointsPanel_)) setJointsVisible(false);
+        if (open(boardsPanel_)) setBoardsVisible(false);
+        if (open(routerPanel_)) setRouterVisible(false);
         return;
     }
 
@@ -2248,6 +2383,8 @@ void MainWindow::toggleSidePanels()
         case 2: setFinishVisible(true); break;
         case 3: setJointsVisible(true); break;
         case 4: setScenesVisible(true); break;
+        case 5: setBoardsVisible(true); break;
+        case 6: setRouterVisible(true); break;
         default: setPropertiesVisible(true); break;
     }
 }
@@ -2264,6 +2401,8 @@ void MainWindow::setPropertiesVisible(bool visible)
         if (scenesPanel_ && !scenesPanel_->isHidden()) setScenesVisible(false);
         if (finishPanel_ && !finishPanel_->isHidden()) setFinishVisible(false);
         if (jointsPanel_ && !jointsPanel_->isHidden()) setJointsVisible(false);
+        if (boardsPanel_ && !boardsPanel_->isHidden()) setBoardsVisible(false);
+        if (routerPanel_ && !routerPanel_->isHidden()) setRouterVisible(false);
     }
     propertiesPanel_->setVisible(visible);
     if (visible) {
@@ -2285,6 +2424,8 @@ void MainWindow::setCollectionsVisible(bool visible)
         if (scenesPanel_ && !scenesPanel_->isHidden()) setScenesVisible(false);
         if (finishPanel_ && !finishPanel_->isHidden()) setFinishVisible(false);
         if (jointsPanel_ && !jointsPanel_->isHidden()) setJointsVisible(false);
+        if (boardsPanel_ && !boardsPanel_->isHidden()) setBoardsVisible(false);
+        if (routerPanel_ && !routerPanel_->isHidden()) setRouterVisible(false);
     }
     collectionsPanel_->setVisible(visible);
     if (visible) refreshCollections();
@@ -2302,6 +2443,8 @@ void MainWindow::setScenesVisible(bool visible)
         if (collectionsPanel_ && !collectionsPanel_->isHidden()) setCollectionsVisible(false);
         if (finishPanel_ && !finishPanel_->isHidden()) setFinishVisible(false);
         if (jointsPanel_ && !jointsPanel_->isHidden()) setJointsVisible(false);
+        if (boardsPanel_ && !boardsPanel_->isHidden()) setBoardsVisible(false);
+        if (routerPanel_ && !routerPanel_->isHidden()) setRouterVisible(false);
     }
     scenesPanel_->setVisible(visible);
     if (visible) scenesPanel_->setDocument(&viewport_->document());
@@ -2318,6 +2461,8 @@ void MainWindow::setFinishVisible(bool visible)
         if (collectionsPanel_ && !collectionsPanel_->isHidden()) setCollectionsVisible(false);
         if (scenesPanel_ && !scenesPanel_->isHidden()) setScenesVisible(false);
         if (jointsPanel_ && !jointsPanel_->isHidden()) setJointsVisible(false);
+        if (boardsPanel_ && !boardsPanel_->isHidden()) setBoardsVisible(false);
+        if (routerPanel_ && !routerPanel_->isHidden()) setRouterVisible(false);
     }
     finishPanel_->setVisible(visible);
     if (visible) finishPanel_->setDocument(viewport_->document());
@@ -2334,6 +2479,8 @@ void MainWindow::setJointsVisible(bool visible)
         if (collectionsPanel_ && !collectionsPanel_->isHidden()) setCollectionsVisible(false);
         if (scenesPanel_ && !scenesPanel_->isHidden()) setScenesVisible(false);
         if (finishPanel_ && !finishPanel_->isHidden()) setFinishVisible(false);
+        if (boardsPanel_ && !boardsPanel_->isHidden()) setBoardsVisible(false);
+        if (routerPanel_ && !routerPanel_->isHidden()) setRouterVisible(false);
         jointsPanel_->setUnit(viewport_->unit());
         jointsPanel_->setPreset(viewport_->jointPreset());
         jointsPanel_->setDimensions(viewport_->jointWidth(), viewport_->jointDepth());
@@ -2342,6 +2489,45 @@ void MainWindow::setJointsVisible(bool visible)
     layoutSidePanels();
 
     if (jointsAct_ && jointsAct_->isChecked() != visible) jointsAct_->setChecked(visible);
+}
+
+void MainWindow::setBoardsVisible(bool visible)
+{
+    if (!boardsPanel_) return;
+    if (visible) {
+        if (propertiesPanel_ && !propertiesPanel_->isHidden()) setPropertiesVisible(false);
+        if (collectionsPanel_ && !collectionsPanel_->isHidden()) setCollectionsVisible(false);
+        if (scenesPanel_ && !scenesPanel_->isHidden()) setScenesVisible(false);
+        if (finishPanel_ && !finishPanel_->isHidden()) setFinishVisible(false);
+        if (jointsPanel_ && !jointsPanel_->isHidden()) setJointsVisible(false);
+        if (routerPanel_ && !routerPanel_->isHidden()) setRouterVisible(false);
+        boardsPanel_->setUnit(viewport_->unit());
+        boardsPanel_->setPreset(viewport_->boardPreset());
+        boardsPanel_->setLength(viewport_->boardLength());
+    }
+    boardsPanel_->setVisible(visible);
+    layoutSidePanels();
+
+    if (boardsAct_ && boardsAct_->isChecked() != visible) boardsAct_->setChecked(visible);
+}
+
+void MainWindow::setRouterVisible(bool visible)
+{
+    if (!routerPanel_) return;
+    if (visible) {
+        if (propertiesPanel_ && !propertiesPanel_->isHidden()) setPropertiesVisible(false);
+        if (collectionsPanel_ && !collectionsPanel_->isHidden()) setCollectionsVisible(false);
+        if (scenesPanel_ && !scenesPanel_->isHidden()) setScenesVisible(false);
+        if (finishPanel_ && !finishPanel_->isHidden()) setFinishVisible(false);
+        if (jointsPanel_ && !jointsPanel_->isHidden()) setJointsVisible(false);
+        if (boardsPanel_ && !boardsPanel_->isHidden()) setBoardsVisible(false);
+        routerPanel_->setUnit(viewport_->unit());
+        routerPanel_->setBit(viewport_->routerBit());
+    }
+    routerPanel_->setVisible(visible);
+    layoutSidePanels();
+
+    if (routerAct_ && routerAct_->isChecked() != visible) routerAct_->setChecked(visible);
 }
 
 void MainWindow::layoutSidePanels()
@@ -2380,6 +2566,8 @@ void MainWindow::layoutSidePanels()
         {scenesPanel_, 220, 0},
         {finishPanel_, 170, 0},
         {jointsPanel_, 220, 0},
+        {boardsPanel_, 250, 0},
+        {routerPanel_, 230, 0},
     };
 
     int open = 0;
@@ -2740,6 +2928,8 @@ void MainWindow::onUnitsChanged(int index)
     const auto unit = static_cast<wb::Unit>(units_->itemData(index).toInt());
     viewport_->setUnit(unit);
     if (jointsPanel_) jointsPanel_->setUnit(unit);
+    if (boardsPanel_) boardsPanel_->setUnit(unit);
+    if (routerPanel_) routerPanel_->setUnit(unit);
     if (measurements_) {
         measurements_->setToolTip(tr("Exact dimensions in %1. Enter applies them to the "
                                      "active tool.")
