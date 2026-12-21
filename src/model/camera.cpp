@@ -182,12 +182,15 @@ bool Camera::standAt(const glm::dvec3& point)
 
 void Camera::pan(double dxPixels, double dyPixels, const glm::dvec3* anchor)
 {
-    if (invertPan_) {
+    // An anchored pan is a grabbed point rather than free camera motion: it
+    // must stay under the dragged pointer even when pan speed or inversion
+    // would scale or reverse an ordinary view pan.
+    if (invertPan_ && !anchor) {
         dxPixels = -dxPixels;
         dyPixels = -dyPixels;
     }
-    const double worldPerPixel = anchor ? worldPerPixelAt(*anchor) : this->worldPerPixel();
-    const double scale = worldPerPixel * panSpeed_;
+    const double scale =
+        anchor ? worldPerPixelAt(*anchor) : worldPerPixel() * panSpeed_;
     target_ += (-right() * dxPixels + up() * dyPixels) * scale;
 }
 

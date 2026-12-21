@@ -1631,9 +1631,10 @@ public:
     bool hasLastDistance() const { return hasLast_ && activeFace_ < 0; }
 
     double offset() const { return offset_; }
-    /// The world point on the moving face at the current offset. A camera pan
-    /// can anchor on it so the preview stays with the pointer while the view
-    /// slides. Returns false when no face is being pulled.
+    /// The world point on the moving face plane that the drag is measured
+    /// against at the current preview offset. A camera pan can anchor on it so
+    /// the preview stays with the pointer while the view slides. Returns false
+    /// when no face is being pulled.
     bool previewPoint(Vec3* point) const;
     /// Why the last attempt did nothing, for the status line.
     PushPullRefusal refusal() const { return refusal_; }
@@ -1644,14 +1645,21 @@ public:
 
 private:
     void selectFace(const InferQuery& query);
-    /// Moves the free cursor offset by the cursor's step from `from`, at this
-    /// view's scale and at the current preview depth.
-    void measure(const InferQuery& query, const glm::dvec2& from);
+    /// Moves the free cursor offset to the cursor's projection onto the
+    /// normal's screen line, or by the cursor's step from `from` when a typed
+    /// distance is still holding the drag, at this view's scale and depth.
+    void measure(const InferQuery& query, const glm::dvec2& from, bool absolute);
     /// Screen pixels per metre of the face normal at `offset`, from the current
     /// camera. The direction is the normal's projected direction; the length
     /// carries the perspective depth of the preview point.
     bool screenDerivative(const InferQuery& query, double offset,
                           glm::dvec2* derivative) const;
+    /// Writes the point on the face's original plane whose offset copy sits
+    /// under the cursor ray at `offset`. The preview geometry is the boundary
+    /// translated by `offset` and does not move; this only keeps the drag
+    /// reference with the pointer through camera moves and sideways pointer
+    /// motion instead of leaving a permanent screen-space gap.
+    bool anchorOriginAtCursor(const InferQuery& query, double offset, Vec3* origin) const;
     /// If the cursor is over another face parallel to the moving face, returns
     /// the distance that brings the moving face onto that face's plane.
     bool measureToFace(const InferQuery& query, double* distance);
@@ -1667,7 +1675,15 @@ private:
     int activeFace_ = -1;
     int targetFace_ = -1;
     std::vector<Vec3> boundary_;
+    /// Measurement origin on the face's original plane. It stays on the
+    /// clicked point's normal line while the pointer drags, so the pull's distance
+    /// is path-independent; a camera gesture re-bases it under the pointer so
+    /// the drag resumes on the new view's normal line.
     Vec3 origin_{0.0};
+    /// The same plane point under the cursor, whose offset copy is the point the
+    /// preview and any camera pan are anchored on. This follows sideways pointer
+    /// motion without moving the measured distance or the preview boundary.
+    Vec3 cursorOrigin_{0.0};
     Vec3 normal_{0.0, 0.0, 1.0};
     /// The distance the cursor asks for before any snapping. Keeping it apart
     /// from the snapped `offset_` lets the preview leave a snap without drifting:
@@ -1681,6 +1697,9 @@ private:
     /// The cursor position measuring starts from: the click that selected the
     /// face, then wherever the last hover left it.
     glm::dvec2 lastScreen_{0.0};
+    /// A typed distance is a chosen pull, not a cursor position; until the pull
+    /// commits, pointer motion carries on from that distance by its step.
+    bool typedDistance_ = false;
     /// The just-finished push/pull, kept until the next click or tool change, so
     /// typed distances can retarget it. Undoing its own step and re-extruding
     /// the same face keeps the result one undo step.

@@ -2696,6 +2696,10 @@ void pushPullIgnoresCameraPanDrag()
     camera.setViewport(1000, 800);
     camera.setTarget(wb::Vec3(1.0, 1.0, 1.0));
     camera.setDistance(6.0);
+    // Preferences can slow or invert ordinary panning; the live pull still
+    // follows the pointer one-to-one while a pan is anchored on its preview.
+    camera.setPanSpeed(0.85);
+    camera.setInvertPan(true);
 
     int top = -1;
     for (int face = 0; face < document.mesh().faceCount(); ++face) {
@@ -2764,6 +2768,142 @@ void pushPullIgnoresCameraPanDrag()
     check(camera.project(preview, projected), "the resumed preview projects");
     check(glm::distance(projected, cursor) < 0.1,
           "the resumed pull tracks the pointer again, error " +
+              std::to_string(glm::distance(projected, cursor)) + " px");
+}
+
+/// An orbit drag turns the camera and moves the pointer at the same time. The
+/// pull keeps its distance, the preview follows the pointer at the new view, and
+/// the next drag step carries on from there rather than from an old screen axis.
+void pushPullTracksThePointerAfterAnOrbit()
+{
+    wb::Document document;
+    document.addFace({{0.0, 0.0, 0.0}, {2.0, 0.0, 0.0}, {2.0, 2.0, 0.0}, {0.0, 2.0, 0.0}});
+    check(document.extrudeFace(0, 2.0) >= 0, "the box is built");
+    Camera camera = testCamera();
+    camera.setViewport(1000, 800);
+    camera.setTarget(wb::Vec3(1.0, 1.0, 1.0));
+    camera.setDistance(6.0);
+
+    int top = -1;
+    for (int face = 0; face < document.mesh().faceCount(); ++face)
+        if (document.mesh().faceNormal(face).z > 0.99) top = face;
+    check(top >= 0, "the box has a top face");
+    const wb::Vec3 centre = document.mesh().faceCenter(top);
+    const wb::Vec3 normal = document.mesh().faceNormal(top);
+    glm::dvec2 start{0.0};
+    glm::dvec2 lifted{0.0};
+    check(camera.project(centre, start), "the face centre projects");
+    check(camera.project(centre + normal, lifted), "the normal projects");
+    const glm::dvec2 axis = glm::normalize(lifted - start);
+
+    wb::PushPullTool tool(document);
+    tool.activate();
+    tool.hover(queryAtScreen(camera, document, start));
+    check(!tool.click(queryAtScreen(camera, document, start)), "the top is selected");
+    glm::dvec2 cursor = start;
+    for (int px = 1; px <= 80; ++px) {
+        cursor += axis;
+        tool.hover(queryAtScreen(camera, document, cursor));
+    }
+    const double beforeOrbit = tool.offset();
+
+    // Middle-drag orbit: the camera turns and the pointer moves by the drag.
+    const glm::dvec2 orbitDelta(30.0, -20.0);
+    camera.orbit(orbitDelta.x, orbitDelta.y);
+    cursor += orbitDelta;
+    wb::InferQuery orbitQuery = queryAtScreen(camera, document, cursor);
+    orbitQuery.cameraGesture = true;
+    tool.hover(orbitQuery);
+    check(near(tool.offset(), beforeOrbit, 1e-12),
+          "the orbit leaves the pull distance alone, got " +
+              std::to_string(tool.offset()) + " against " + std::to_string(beforeOrbit));
+    wb::Vec3 preview;
+    check(tool.previewPoint(&preview), "the pull survives the orbit");
+    glm::dvec2 projected{0.0};
+    check(camera.project(preview, projected), "the preview projects after the orbit");
+    check(glm::distance(projected, cursor) < 0.1,
+          "the orbit keeps the preview under the pointer, error " +
+              std::to_string(glm::distance(projected, cursor)) + " px");
+
+    // The next ordinary step uses the new view's normal direction and stays on
+    // the pointer, with no leftover gap from the camera gesture.
+    glm::dvec2 resumedStart{0.0};
+    glm::dvec2 resumedLift{0.0};
+    check(camera.project(preview, resumedStart), "the preview projects for the new axis");
+    check(camera.project(preview + normal * 0.02, resumedLift), "a new normal step projects");
+    const glm::dvec2 resumedAxis = glm::normalize(resumedLift - resumedStart);
+    for (int px = 1; px <= 20; ++px) {
+        cursor += resumedAxis;
+        tool.hover(queryAtScreen(camera, document, cursor));
+    }
+    check(tool.offset() > beforeOrbit + 1e-4,
+          "dragging resumes outward after the orbit, got " + std::to_string(tool.offset()));
+    check(tool.previewPoint(&preview), "the resumed pull exposes its preview point");
+    check(camera.project(preview, projected), "the resumed preview projects");
+    check(glm::distance(projected, cursor) < 0.1,
+          "the resumed pull tracks the pointer again, error " +
+              std::to_string(glm::distance(projected, cursor)) + " px");
+}
+
+/// A pointer step across the normal's screen line asks for the same distance,
+/// but the preview still follows the pointer there instead of being left beside
+/// it. The measurement line itself stays path-independent.
+void pushPullFollowsSidewaysPointerMotion()
+{
+    wb::Document document;
+    document.addFace({{0.0, 0.0, 0.0}, {2.0, 0.0, 0.0}, {2.0, 2.0, 0.0}, {0.0, 2.0, 0.0}});
+    check(document.extrudeFace(0, 2.0) >= 0, "the box is built");
+    Camera camera = testCamera();
+    camera.setDistance(6.0);
+
+    int top = -1;
+    for (int face = 0; face < document.mesh().faceCount(); ++face)
+        if (document.mesh().faceNormal(face).z > 0.99) top = face;
+    check(top >= 0, "the box has a top face");
+    const wb::Vec3 centre = document.mesh().faceCenter(top);
+    const wb::Vec3 normal = document.mesh().faceNormal(top);
+    glm::dvec2 start{0.0};
+    glm::dvec2 lifted{0.0};
+    check(camera.project(centre, start), "the face centre projects");
+    check(camera.project(centre + normal, lifted), "the normal projects");
+    const glm::dvec2 axis = glm::normalize(lifted - start);
+    const glm::dvec2 sideways(-axis.y, axis.x);
+
+    wb::PushPullTool tool(document);
+    tool.activate();
+    tool.hover(queryAtScreen(camera, document, start));
+    check(!tool.click(queryAtScreen(camera, document, start)), "the top is selected");
+    glm::dvec2 cursor = start;
+    for (int px = 1; px <= 60; ++px) {
+        cursor += axis;
+        tool.hover(queryAtScreen(camera, document, cursor));
+    }
+    const double pulled = tool.offset();
+    for (int px = 1; px <= 40; ++px) {
+        cursor += sideways;
+        tool.hover(queryAtScreen(camera, document, cursor));
+    }
+    check(near(tool.offset(), pulled, 1e-12),
+          "sideways pointer motion asks for the same distance, at " +
+              std::to_string(tool.offset()) + " against " + std::to_string(pulled));
+    wb::Vec3 preview;
+    check(tool.previewPoint(&preview), "the sideways pull exposes its preview point");
+    glm::dvec2 projected{0.0};
+    check(camera.project(preview, projected), "the sideways preview projects");
+    check(glm::distance(projected, cursor) < 0.1,
+          "the preview follows the pointer sideways, error " +
+              std::to_string(glm::distance(projected, cursor)) + " px");
+
+    for (int px = 1; px <= 20; ++px) {
+        cursor += axis;
+        tool.hover(queryAtScreen(camera, document, cursor));
+    }
+    check(tool.offset() > pulled + 1e-4,
+          "a normal step after sideway motion still pulls, got " + std::to_string(tool.offset()));
+    check(tool.previewPoint(&preview), "the continued pull exposes its preview point");
+    check(camera.project(preview, projected), "the continued preview projects");
+    check(glm::distance(projected, cursor) < 0.1,
+          "the continued pull stays on the pointer, error " +
               std::to_string(glm::distance(projected, cursor)) + " px");
 }
 
@@ -12788,6 +12928,8 @@ int main()
     pushPullIgnoresNonParallelFaces();
     pushPullTracksThePointerInPerspective();
     pushPullIgnoresCameraPanDrag();
+    pushPullTracksThePointerAfterAnOrbit();
+    pushPullFollowsSidewaysPointerMotion();
     circleAndPolygon();
     curvesAreBornSoft();
     eraserRemovesGeometry();

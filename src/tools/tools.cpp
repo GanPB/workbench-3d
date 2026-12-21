@@ -4327,9 +4327,11 @@ void PushPullTool::activate()
     boundary_.clear();
     cursorOffset_ = 0.0;
     offset_ = 0.0;
+    cursorOrigin_ = origin_;
     createNew_ = false;
     hasScreen_ = false;
     lastScreen_ = {0.0, 0.0};
+    typedDistance_ = false;
     hasLast_ = false;
     lastFace_ = -1;
     lastBoundary_.clear();
@@ -4363,6 +4365,8 @@ void PushPullTool::hover(const InferQuery& query)
     if (query.cameraGesture) {
         lastScreen_ = query.screen;
         hasScreen_ = true;
+        if (!typedDistance_ && anchorOriginAtCursor(query, cursorOffset_, &origin_))
+            cursorOrigin_ = origin_;
         return;
     }
 
@@ -4386,8 +4390,11 @@ void PushPullTool::hover(const InferQuery& query)
     // Keep the free cursor distance following the pointer every time it moves,
     // even while a snap holds the preview. Otherwise leaving a snap resumed from
     // the snapped distance instead of the pointer's, and the preview stayed
-    // permanently offset from the cursor.
-    measure(query, from);
+    // permanently offset from the cursor. The measurement is absolute unless a
+    // typed distance is in charge, so an orbit, zoom or pan during the drag is
+    // corrected on the next real pointer move instead of leaving a permanent
+    // gap between the preview and the cursor.
+    measure(query, from, !typedDistance_);
 
     // Pointing at another face parallel to this one snaps the push/pull onto
     // that face's plane, the "push/pull to here" behaviour. Perpendicular or
@@ -4401,6 +4408,7 @@ void PushPullTool::hover(const InferQuery& query)
         snapToParallelPlane(query);
     }
     updatePreview();
+    if (!typedDistance_) anchorOriginAtCursor(query, cursorOffset_, &cursorOrigin_);
 }
 
 bool PushPullTool::screenDerivative(const InferQuery& query, double offset,
@@ -4426,6 +4434,25 @@ bool PushPullTool::screenDerivative(const InferQuery& query, double offset,
         return glm::dot(*derivative, *derivative) > 1e-12;
     }
     return false;
+}
+
+bool PushPullTool::anchorOriginAtCursor(const InferQuery& query, double offset,
+                                           Vec3* origin) const
+{
+    if (!query.camera || boundary_.empty() || origin == nullptr) return false;
+    const Ray ray = query.camera->rayThrough(query.screen);
+    const double denominator = glm::dot(ray.dir, normal_);
+    if (std::abs(denominator) <= 1e-6) return false;
+
+    // Intersect the cursor ray with the plane the face would occupy at
+    // `offset`, then subtract that offset to put the point back on the face's
+    // original plane. The boundary vertex is a stable plane origin, so repeated
+    // anchoring does not accumulate a normal-direction drift.
+    const Vec3 planeOrigin = boundary_.front() + normal_ * offset;
+    const double t = glm::dot(planeOrigin - ray.origin, normal_) / denominator;
+    if (!(t > 0.0) || !std::isfinite(t)) return false;
+    *origin = ray.origin + ray.dir * t - normal_ * offset;
+    return true;
 }
 
 void PushPullTool::snapToParallelPlane(const InferQuery& query)
@@ -4520,6 +4547,9 @@ void PushPullTool::selectFace(const InferQuery& query)
         if (t > 0.0) origin_ = ray.origin + ray.dir * t;
     }
 
+    // The measurement origin and the cursor anchor both start at the point
+    // actually clicked, so a click near a corner does not jump to the centroid.
+    cursorOrigin_ = origin_;
     cursorOffset_ = 0.0;
     offset_ = 0.0;
     refusal_ = PushPullRefusal::None;
@@ -4531,31 +4561,40 @@ void PushPullTool::selectFace(const InferQuery& query)
     updatePreview();
 }
 
-void PushPullTool::measure(const InferQuery& query, const glm::dvec2& from)
+void PushPullTool::measure(const InferQuery& query, const glm::dvec2& from, bool absolute)
 {
-    // Map the pointer step onto the normal's projected line through the current
-    // preview point. The derivative at the current depth gives the step's screen
-    // direction and speed; solving the screen projection itself (rather than
-    // assuming a constant pixels-per-metre) keeps the preview under the pointer
-    // through perspective, however fast the mouse moves or how many events the
-    // platform coalesces. Taking steps from the last pointer position also keeps
-    // the pull where the camera left it after a zoom or orbit: the next pixel is
-    // simply worth the new view's scale.
+    // Put the preview on the normal's projected line at the pointer's position
+    // along that line. The derivative at the current depth gives the line's
+    // screen direction and pixels-per-metre; solving the screen projection
+    // itself (rather than assuming a constant scale) keeps the preview under the
+    // pointer through perspective, however fast the mouse moves or how many
+    // events the platform coalesces. Working from where the preview already is
+    // rather than accumulating steps from the click means a camera gesture that
+    // moved the preview off the pointer is corrected on the next pointer move
+    // instead of leaving the gap in place for the rest of the drag.
     if (!query.camera) return;
-    const glm::dvec2 delta = query.screen - from;
-    if (!(glm::length(delta) > 0.0)) return;
 
     glm::dvec2 derivative{0.0};
     if (!screenDerivative(query, cursorOffset_, &derivative)) return;
     const double speed = glm::length(derivative);
     if (!(speed > 1e-9)) return;
     const glm::dvec2 direction = derivative / speed;
-    const double step = glm::dot(delta, direction);
-    if (std::abs(step) < 1e-12) return;
 
     const Camera& camera = *query.camera;
     glm::dvec2 base{0.0};
     if (!camera.project(origin_ + normal_ * cursorOffset_, base)) return;
+
+    double step = 0.0;
+    if (absolute) {
+        // The cursor may sit off the normal's screen line; use its projection
+        // onto the line so a sideways drag leaves the pull on the axis.
+        step = glm::dot(query.screen - base, direction);
+    } else {
+        const glm::dvec2 delta = query.screen - from;
+        if (!(glm::length(delta) > 0.0)) return;
+        step = glm::dot(delta, direction);
+    }
+    if (std::abs(step) < 1e-12) return;
 
     // Newton on the projected position along the normal line. The linear guess
     // is already close; perspective makes the true mapping converge in a few
@@ -4606,7 +4645,7 @@ bool PushPullTool::click(const InferQuery& query)
 bool PushPullTool::previewPoint(Vec3* point) const
 {
     if (activeFace_ < 0 || point == nullptr) return false;
-    *point = origin_ + normal_ * offset_;
+    *point = cursorOrigin_ + normal_ * offset_;
     return true;
 }
 
@@ -4675,6 +4714,7 @@ bool PushPullTool::previewDistance(double distance)
     if (activeFace_ >= 0) {
         cursorOffset_ = distance;
         offset_ = distance;
+        typedDistance_ = true;
         updatePreview();
         return true;
     }

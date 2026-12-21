@@ -74,9 +74,10 @@ public:
     /// turntable could not keep the eye on the point.
     bool standAt(const glm::dvec3& point);
     /// Slide the target in the view plane. Deltas are in pixels. When
-    /// `anchor` is given, the pan scale is taken at that point's depth so the
-    /// point moves across the screen by the drag delta even when it is not at
-    /// the target's depth.
+    /// `anchor` is given it is a grabbed point: the pan scale is taken at that
+    /// point's depth and follows the drag one pixel to one pixel, independent
+    /// of the pan speed and inversion preferences, so a camera pan during a
+    /// live drag keeps the grabbed preview under the pointer.
     void pan(double dxPixels, double dyPixels,
              const glm::dvec3* anchor = nullptr);
     /// Zoom by `steps` wheel notches while keeping the world point under

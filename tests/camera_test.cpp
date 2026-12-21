@@ -245,6 +245,24 @@ void testPanCanAnchorAtAPointDepth()
           "an anchored pan moves the anchor horizontally by the drag distance");
     check(std::abs((after.y - before.y) - dy) <= 1e-6,
           "an anchored pan moves the anchor vertically by the drag distance");
+
+    // A grabbed point follows the pointer even when ordinary panning is sped
+    // up or inverted from Preferences.
+    Camera tuned;
+    tuned.setViewport(kWidth, kHeight);
+    tuned.setPanSpeed(0.85);
+    tuned.setInvertPan(true);
+    const glm::dvec3 tunedForward = glm::normalize(tuned.target() - tuned.eye());
+    const glm::dvec3 tunedAnchor =
+        tuned.eye() + tunedForward * (tuned.distance() * 0.4);
+    glm::dvec2 tunedBefore{0.0};
+    check(tuned.project(tunedAnchor, tunedBefore), "the tuned pan anchor projects");
+    tuned.pan(dx, dy, &tunedAnchor);
+    glm::dvec2 tunedAfter{0.0};
+    check(tuned.project(tunedAnchor, tunedAfter), "the tuned pan anchor still projects");
+    check(std::abs((tunedAfter.x - tunedBefore.x) - dx) <= 1e-6 &&
+              std::abs((tunedAfter.y - tunedBefore.y) - dy) <= 1e-6,
+          "an anchored pan ignores pan speed and inversion");
 }
 
 void testZoomKeepsTheCursorAnchored(bool orthographic)

@@ -4858,9 +4858,13 @@ void Viewport::wheelEvent(QWheelEvent* event)
         case SwipeAction::Orbit:
             camera_.orbit(dx, dy);
             break;
-        case SwipeAction::Pan:
-            camera_.pan(dx, dy);
+        case SwipeAction::Pan: {
+            wb::Vec3 preview;
+            const bool anchorPan =
+                tool_ == ToolKind::PushPull && pushPullTool_.previewPoint(&preview);
+            camera_.pan(dx, dy, anchorPan ? &preview : nullptr);
             break;
+        }
         case SwipeAction::Zoom: {
             glm::dvec3 anchor;
             const bool hasAnchor = zoomAnchorAt(pos, anchor);
@@ -4876,8 +4880,9 @@ void Viewport::wheelEvent(QWheelEvent* event)
 
         // The stored snap was inferred for the old view. Recompute it here
         // instead of waiting for the next mouse move; the markers are also
-        // resized for the new scale.
-        refreshHoverAtCursor();
+        // resized for the new scale. A swipe moves the pointer's view, not the
+        // tool's drag, so Push/Pull treats it as a camera gesture.
+        refreshHoverAtCursor(true);
         emit viewChanged();
         update();
         event->accept();
@@ -4908,8 +4913,9 @@ void Viewport::wheelEvent(QWheelEvent* event)
                  hasAnchor ? &anchor : nullptr);
     // The stored snap was inferred for the old scale. Zooming magnifies its
     // pixel offset from the cursor, so recompute it here instead of waiting for
-    // the next mouse move; the markers are also resized for the new scale.
-    refreshHoverAtCursor();
+    // the next mouse move; the markers are also resized for the new scale. A
+    // wheel turn is a camera gesture, not pointer motion for a live drag.
+    refreshHoverAtCursor(true);
     emit viewChanged();
     update();
     event->accept();

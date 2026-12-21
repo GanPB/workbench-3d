@@ -1,5 +1,31 @@
 # Workbench — Status
 
+## Session 387 — Push/pull keeps its preview on the pointer through every camera gesture
+
+- **Anchored pans ignore the preferences (`src/model/camera.{h,cpp}`, `tests/camera_test.cpp`).**
+  An ordinary pan still follows the pan-speed slider and Invert Pan, but a pan anchored on a live
+  extrusion moves that grabbed point one pixel per pixel. This was the remaining drift in the
+  user's setup, where pan speed is 0.85 rather than the default.
+- **Preview and measurement are anchored separately (`src/tools/tools.{h,cpp}`).** The measured
+  distance still uses the clicked point's normal line, so crossing other geometry and returning
+  stays path-independent. A second plane point follows the cursor's projection onto that line, and
+  the preview/pan anchor is measured from it. Sideways pointer motion therefore no longer leaves
+  the preview permanently beside the cursor.
+- **Camera gestures re-base the drag (`src/tools/tools.{h,cpp}`, `src/render/Viewport.cpp`).**
+  On an orbit, pan or touchpad swipe the cursor moves with the gesture but the distance does not.
+  Push/pull now re-anchors its measurement line under the pointer at the held distance, so the
+  next drag step continues from the pointer instead of carrying the camera's screen-space gap.
+  Touchpad swipes use the same gesture flag, and a swipe pan during a live pull is anchored on the
+  preview like a middle-drag pan.
+- **Tests (`tests/tools_test.cpp`).** Added regressions for an orbit followed by a resumed drag and
+  for sideways pointer motion followed by a normal step, both checking the preview stays under the
+  pointer.
+
+**Verified.** Debug build clean; full `ctest --output-on-failure -j 4` passes **12/12**. A headless
+probe now reports zero preview/cursor error through orbit, pan at 0.5/0.85/1.5 pan speeds, inverted
+pan, orthographic pan, multi-direction panning, sideways drags, and the drags that resume after
+each.
+
 ## Session 386 — Camera pans do not drag the live extrusion off the pointer
 
 - **Camera gestures no longer feed pointer motion into Push/Pull (`src/infer/infer.h`,
