@@ -268,18 +268,22 @@ Vec3 principalAxis(const std::array<double, 6>& cov, const Vec3& fallback, doubl
             q = 2;
         }
         if (best <= 1e-18) break;
+        // Standard Jacobi rotation, written through tau so it stays stable when
+        // a tiny off-diagonal meets a large diagonal difference. A direct
+        // diff/(2*apq) denominator with the wrong sign cancels to a huge angle
+        // (and NaN) once FMA contraction leaves round-off off-diagonal terms.
         const double diff = a[q][q] - a[p][p];
-        const double t =
-            (std::abs(diff) <= 1e-18)
-                ? 1.0
-                : std::copysign(1.0, diff) /
-                      (std::abs(diff) / (2.0 * a[p][q]) +
-                       std::sqrt(1.0 + (diff * diff) / (4.0 * a[p][q] * a[p][q])));
+        const double apq = a[p][q];
+        double t = 1.0;
+        if (std::abs(diff) > 1e-18) {
+            const double tau = diff / (2.0 * apq);
+            t = std::copysign(1.0, tau) /
+                (std::abs(tau) + std::sqrt(1.0 + tau * tau));
+        }
         const double c = 1.0 / std::sqrt(1.0 + t * t);
         const double s = t * c;
         const double app = a[p][p];
         const double aqq = a[q][q];
-        const double apq = a[p][q];
         a[p][p] = app - t * apq;
         a[q][q] = aqq + t * apq;
         a[p][q] = a[q][p] = 0.0;

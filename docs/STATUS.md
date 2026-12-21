@@ -9,12 +9,21 @@
   for `std::numbers::pi` (MSVC did not get it transitively), `src/render/Viewport.cpp` includes
   `<QCoreApplication>` (Ubuntu 24.04/Qt 6.4 did not get it transitively), and `RouterCues.h`
   forward-declares `Mesh` as `class` to match its definition.
-- **CI diagnostics (`.github/workflows/ci.yml`).** The `linux-release` Test step now tees ctest
-  output to `ctest.log`, annotates the failing test names and failure lines as `::error::` lines,
-  and still exits with ctest's own status so the next run reports which check failed.
+- **CI diagnostics (`.github/workflows/ci.yml`).** The `linux-release` Test step tees ctest output
+  to `ctest.log`, emits one `::error` annotation per failed test with its output, and still exits
+  with ctest's own status. That exposed the two red checks: `kernel_test` (vertical post finish
+  axis) and `render_smoke` (stored grain direction).
+- **Linux Release finish-axis fix (`src/kernel/triangulate.cpp`).** FMA contraction leaves tiny
+  off-diagonal terms in the covariance matrix; the Jacobi rotation mishandled the sign of a tiny
+  `apq`, producing a huge angle and NaNs. The eigenvector ordering then collapsed to the per-face
+  fallback: the vertical post got an X grain axis and stored grain did not reach the shader. The
+  rotation now uses the standard stable `tau` formulation. Extended the vertical-post diagnostic
+  in `tests/kernel_test.cpp` with the observed finish parameter values.
 
 **Verified.** Debug and Release builds pass full `ctest --output-on-failure -j 4` **12/12**
-locally; workflow YAML parses. Push and next GitHub run pending.
+locally; `-march=native` (FMA) reproduced the `kernel_test`/`render_smoke` failures before the fix
+and passes both after it; workflow YAML parses; Windows CI is green on `353a87d`. Linux Release
+verification is in the pushed run for this fix.
 
 ## Session 379 — Persist board metadata across save and reload
 
