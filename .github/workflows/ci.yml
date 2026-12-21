@@ -78,16 +78,24 @@ jobs:
             python3 - <<'PY'
           import re
           lines = open('ctest.log', encoding='utf-8', errors='replace').read().splitlines()
-          keep = []
+          failed = {}
+          current = None
+          progress = re.compile(r'^\s*\d+/\d+ Test\s+#\d+:\s+(\S+)\s+\.+\s*(\*\*\*Failed|Failed|Passed)')
           for line in lines:
-              if re.match(r'^\s*Start\s+\d+:', line):
+              match = progress.match(line)
+              if match:
+                  current = match.group(1) if 'Failed' in match.group(2) else None
+                  if current:
+                      failed[current] = [line]
                   continue
-              if re.match(r'^\s*\d+/\d+ Test\s+#\d+:.*\bPassed\b', line):
-                  continue
-              keep.append(line)
-          message = '\n'.join(keep)[:60000]
-          escaped = message.replace('%', '%25').replace('\r', '%0D').replace('\n', '%0A')
-          print('::error title=Linux Release test failure::' + escaped)
+              if line.startswith('The following tests FAILED:'):
+                  current = None
+              if current:
+                  failed[current].append(line)
+          for name, block in failed.items():
+              message = '\n'.join(block)[:3500]
+              escaped = message.replace('%', '%25').replace('\r', '%0D').replace('\n', '%0A')
+              print('::error title=' + name + ' test failure::' + escaped)
           PY
           fi
           exit "$code"
