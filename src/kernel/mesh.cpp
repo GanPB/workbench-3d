@@ -2284,7 +2284,12 @@ int Mesh::splitFaceByPolygon(int face, const std::vector<Vec3>& polygon)
         return false;
     };
 
-    std::vector<std::vector<int>> kept;
+    struct KeptCell {
+        std::vector<int> cycle;
+        bool inFace = false;
+        bool inShape = false;
+    };
+    std::vector<KeptCell> kept;
     for (const std::vector<int>& cycle : cells) {
         const glm::dvec2 first = points[static_cast<std::size_t>(cycle[0])];
         const glm::dvec2 second = points[static_cast<std::size_t>(cycle[1])];
@@ -2298,13 +2303,37 @@ int Mesh::splitFaceByPolygon(int face, const std::vector<Vec3>& polygon)
         // cell crosses a solid's edge the edge itself now carries a third face;
         // the rebuild below permits that non-manifold edge instead of cutting
         // the drawn shape at the edge.
-        if (pointInFace(probe)) {
-            kept.push_back(cycle);
-        } else if (pointInPolygon2(shape2, probe) && !inOtherCoplanarFace(probe)) {
-            kept.push_back(cycle);
+        const bool inFace = pointInFace(probe);
+        const bool inShape = pointInPolygon2(shape2, probe);
+        if (inFace) {
+            kept.push_back({cycle, true, inShape});
+        } else if (inShape && !inOtherCoplanarFace(probe)) {
+            kept.push_back({cycle, false, true});
         }
     }
     if (kept.empty()) return -1;
+
+    // The old face's identity stays on a piece of the old face that survives
+    // the split. Prefer a piece outside the drawn polygon: a joint footprint
+    // added for a cut becomes its own face and is then removed by the push,
+    // while the board's remaining face must keep its id for selections, groups
+    // and finishes.
+    std::size_t anchor = kept.size();
+    for (std::size_t i = 0; i < kept.size(); ++i) {
+        if (kept[i].inFace && !kept[i].inShape) {
+            anchor = i;
+            break;
+        }
+    }
+    if (anchor == kept.size()) {
+        for (std::size_t i = 0; i < kept.size(); ++i) {
+            if (kept[i].inFace) {
+                anchor = i;
+                break;
+            }
+        }
+    }
+    if (anchor != kept.size() && anchor != 0) std::swap(kept[0], kept[anchor]);
 
     const bool hadColor = hasFaceColor(face);
     const Vec3 color = hadColor ? faceColor(face) : Vec3(0.0);
@@ -2367,8 +2396,8 @@ int Mesh::splitFaceByPolygon(int face, const std::vector<Vec3>& polygon)
     const std::size_t vertexMark = vertices_.size();
     for (std::size_t ci = 0; ci < kept.size(); ++ci) {
         std::vector<int> loop;
-        loop.reserve(kept[ci].size());
-        for (int index : kept[ci]) {
+        loop.reserve(kept[ci].cycle.size());
+        for (int index : kept[ci].cycle) {
             const int vertex = pointVertex[static_cast<std::size_t>(index)] >= 0
                                    ? pointVertex[static_cast<std::size_t>(index)]
                                    : addVertexWelded(

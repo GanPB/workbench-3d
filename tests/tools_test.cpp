@@ -11886,6 +11886,159 @@ void jointPatternsCutAndMate()
     }
 
     {
+        // Grouped boards: the cuts rebuild faces and add walls and floors, but
+        // every resulting face stays in its board's group. Moving a cut board
+        // through its group then carries the whole board, joints included.
+        wb::Document document;
+        const int primaryBoard = document.addBoard(wb::Vec3(0.0, 0.0, 0.0), 0.2, 0.02, 0.1,
+                                                   "Primary");
+        check(primaryBoard > 0, "the grouped primary board is placed");
+        const int beforeSecond = document.mesh().faceCount();
+        check(document.addFaceAndExtrude(
+                  {{0.4, 0.0, 0.0}, {0.42, 0.0, 0.0}, {0.42, 0.1, 0.0}, {0.4, 0.1, 0.0}}, 0.3),
+              "the grouped perpendicular board is built");
+        std::vector<int> secondFaces;
+        for (int face = beforeSecond; face < document.mesh().faceCount(); ++face)
+            secondFaces.push_back(face);
+        const int secondBoard = document.createGroup(secondFaces, "Perpendicular");
+        check(secondBoard > 0 && document.setGroupBoardTag(secondBoard, true),
+              "the perpendicular board is a tagged group");
+
+        wb::JointTool joint(document);
+        joint.setFamily(wb::JointFamily::ThroughDovetail);
+        joint.previewPattern(3, 0.02, 0.02, 10.0, 0.02, true);
+        const wb::Vec3 primaryPoint(0.2, 0.05, 0.001);
+        joint.hover(queryAt(camera, document, primaryPoint));
+        check(joint.click(queryAt(camera, document, primaryPoint)),
+              "the grouped primary end face is cut");
+        joint.setMateMode(true);
+        const wb::Vec3 matePoint(0.41, 0.05, 0.3);
+        joint.hover(queryAt(camera, document, matePoint));
+        check(joint.click(queryAt(camera, document, matePoint)),
+              "the grouped perpendicular board takes the through mate");
+        checkValid(document, "after cutting grouped dovetail boards");
+
+        bool primaryKeepAll = true;
+        bool secondKeepAll = true;
+        int primaryCount = 0;
+        int secondCount = 0;
+        for (int face = 0; face < document.mesh().faceCount(); ++face) {
+            const wb::Vec3 center = document.mesh().faceCenter(face);
+            if (center.x < 0.3) {
+                ++primaryCount;
+                if (document.groupIdForFace(face) != primaryBoard) primaryKeepAll = false;
+            } else {
+                ++secondCount;
+                if (document.groupIdForFace(face) != secondBoard) secondKeepAll = false;
+            }
+        }
+        auto groupFaceCount = [&document](int groupId) {
+            for (const wb::Group& group : document.groups())
+                if (group.id == groupId) return static_cast<int>(group.faceIds.size());
+            return -1;
+        };
+        check(primaryKeepAll && groupFaceCount(primaryBoard) == primaryCount,
+              "every face of the cut primary board stays in its group");
+        check(secondKeepAll && groupFaceCount(secondBoard) == secondCount &&
+                  secondCount > 6,
+              "every face and fragment the through cut creates joins the second board's group");
+        const int secondCutFaceCount = groupFaceCount(secondBoard);
+
+        std::vector<int> secondVertices;
+        for (const wb::Group& group : document.groups()) {
+            if (group.id != secondBoard) continue;
+            for (int faceId : group.faceIds) {
+                const int face = document.mesh().faceIndexById(faceId);
+                if (face < 0) continue;
+                for (int vertex : document.mesh().faceLoop(face))
+                    if (std::find(secondVertices.begin(), secondVertices.end(), vertex) ==
+                        secondVertices.end())
+                        secondVertices.push_back(vertex);
+            }
+        }
+        check(!secondVertices.empty() &&
+                  document.moveVertices(secondVertices, wb::Vec3(0.2, 0.0, 0.0)),
+              "the cut perpendicular board moves by its group");
+        checkValid(document, "after moving a cut board by its group");
+        bool straggler = false;
+        for (const wb::Vertex& vertex : document.mesh().vertices()) {
+            if (vertex.position.x > 0.3 && vertex.position.x < 0.55) straggler = true;
+        }
+        check(!straggler, "the move carries every vertex the through cut left in the board");
+        check(document.undo(), "the grouped cut-board move undoes");
+        checkValid(document, "after undoing the grouped cut-board move");
+        // The cut records new pitch metadata on this second grouped board as
+        // its own edit, so undo the metadata first and the cut next.
+        check(document.undo(), "the grouped board's new joint pitch undoes");
+        check(document.undo(), "the grouped through mate undoes");
+        check(groupFaceCount(secondBoard) == 6,
+              "undoing the grouped mate restores the board's six-face group");
+        checkValid(document, "after undoing the grouped mate");
+        check(document.redo(), "the grouped through mate redoes");
+        check(groupFaceCount(secondBoard) == secondCutFaceCount,
+              "redoing the grouped mate restores the cut faces to its group");
+        check(document.redo(), "the grouped board's joint pitch redoes");
+        checkValid(document, "after redoing the grouped mate");
+    }
+
+    {
+        // A through cut splits the mate's broad face and trims its side faces.
+        // Every original face has a surviving piece, and one piece must keep
+        // each original stable id rather than dropping it with the cut cell.
+        const double width = 0.3;
+        const double height = 0.14;
+        const double thickness = 0.019;
+        const double depth = 0.2;
+        wb::Document document;
+        const auto addUpright = [&](double x0, double x1, double y0, double y1) {
+            const int before = document.mesh().faceCount();
+            check(document.addFaceAndExtrude(
+                      {{x0, y0, 0.0}, {x1, y0, 0.0}, {x1, y1, 0.0}, {x0, y1, 0.0}}, height),
+                  "an upright joint board is built");
+            std::vector<int> faces;
+            std::vector<int> ids;
+            for (int face = before; face < document.mesh().faceCount(); ++face) {
+                faces.push_back(face);
+                ids.push_back(document.mesh().faceId(face));
+            }
+            const int group = document.createGroup(faces, "Joint board");
+            check(group > 0 && document.setGroupBoardTag(group, true),
+                  "the upright joint board is grouped and tagged");
+            return ids;
+        };
+        addUpright(0.0, width, 0.0, thickness);
+        const std::vector<int> leftIds =
+            addUpright(0.0, thickness, 4.0 * thickness, 4.0 * thickness + depth);
+        Camera wallCamera;
+        wallCamera.setViewport(1000, 800);
+        CameraView view;
+        view.target = wb::Vec3(0.0, 0.5 * thickness, 0.06);
+        view.distance = 1.0;
+        view.yaw = std::numbers::pi;
+        view.pitch = 0.0;
+        view.orthoHeight = 0.1;
+        view.orthographic = true;
+        check(wallCamera.setView(view), "the joint wall camera is set");
+        wb::JointTool joint(document);
+        joint.setFamily(wb::JointFamily::ThroughDovetail);
+        check(joint.previewPattern(4, 0.02, 0.02, 10.0, thickness, true),
+              "the wide dovetail pattern settings are taken");
+        check(joint.click(queryAt(wallCamera, document,
+                                  wb::Vec3(0.0, 0.004, 0.06), 6.0)),
+              "the first board takes the wide stopped tails");
+        joint.setMateMode(true);
+        check(joint.click(queryAt(wallCamera, document,
+                                  wb::Vec3(0.0, 4.0 * thickness + 0.005, 0.06), 6.0)),
+              "the perpendicular board takes the through gaps");
+        checkValid(document, "after the wide through dovetail mate");
+        bool everyOriginalFaceKept = true;
+        for (int id : leftIds)
+            if (document.mesh().faceIndexById(id) < 0) everyOriginalFaceKept = false;
+        check(everyOriginalFaceKept,
+              "each original face keeps its stable id on a surviving piece after a through cut");
+    }
+
+    {
         // Dovetail flares narrow toward the roots and change with the angle.
         wb::Document document;
         makeBoard(document, 0.0);

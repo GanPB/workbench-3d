@@ -1844,11 +1844,23 @@ void testShapeTouchingAFaceBoundaryStaysWatertight()
     check(top >= 0, "the box has a top face");
 
     // Both right-hand corners of the rectangle sit on the top face's +X edge.
+    const int topId = box.faceId(top);
     const int first = box.splitFaceByPolygon(
         top, {wb::Vec3(1.0, 0.5, 2.0), wb::Vec3(2.0, 0.5, 2.0), wb::Vec3(2.0, 1.5, 2.0),
               wb::Vec3(1.0, 1.5, 2.0)});
     check(first >= 0, "a rectangle touching the top edge splits the top face");
     check(box.faceCount() == 7, "the top becomes two faces, got " + topology(box));
+    const int keptTop = box.faceIndexById(topId);
+    check(keptTop >= 0, "the top face keeps its stable id on a split piece");
+    bool onOldRemainder = keptTop >= 0;
+    if (keptTop >= 0) {
+        bool reachesLeft = false;
+        for (int vertex : box.faceLoop(keptTop))
+            if (box.vertices()[static_cast<std::size_t>(vertex)].position.x < 0.5)
+                reachesLeft = true;
+        onOldRemainder = reachesLeft;
+    }
+    check(onOldRemainder, "the stable id stays on the old face outside the drawn shape");
     check(freeHalfEdges(box) == 0, "the wall is split with the top, " +
                                        std::to_string(freeHalfEdges(box)) + " free half-edges");
     check(near(volumeOf(wb::triangulate(box)), 8.0, 1e-9),

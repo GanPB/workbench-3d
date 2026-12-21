@@ -1,5 +1,30 @@
 # Workbench — Status
 
+## Session 383 — Through-dovetail box sample and cut face/group fixes
+
+- **Sample model (`projects/dovetail_box.wb`).** Built a 300 x 200 x 140 mm open box from four
+  19 mm walnut walls (Front/Back 300 mm, Left/Right 200 mm) joined at all four corners with through
+  dovetails cut by the Joint tool: four primary tails per end at 35 mm pitch and 10 degrees, with
+  complementary through-gap mates. The boards were cut on a non-overlapping rack, moved into place
+  with `moveVertices`, and an inset 6 mm pine bottom panel added. The saved project reloads with
+  five groups (four tagged boards with 35 mm joint pitch plus the bottom panel), a valid mesh, and
+  the expected cavity volume (0.002712504 m3; 158 faces, 296 vertices, 572 triangles).
+- **Stable face IDs through through-cuts (`src/kernel/mesh.cpp`).** `splitFaceByPolygon` now keeps
+  the original face ID on a surviving piece of the old face outside the drawn polygon (or another
+  surviving in-face piece) instead of assigning it to an arbitrary first cell that a through cut
+  could later remove. This keeps selections, groups and finishes attached to the surviving
+  remainder. `kernel_test` checks the ID lands on the old remainder after a boundary-touching split.
+- **Grouped boards keep cut geometry (`src/model/document.cpp`).** `cutJoint` and `cutJoints` adopt
+  the faces a cut adds into the cut face's group before reconciling, so split fragments, walls and
+  floors remain part of the board, move with it, and return to their group on undo/redo. Added
+  `tools_test` coverage for grouped through-dovetail cuts, moving the cut board through its group
+  vertices, and undo/redo restoring the group membership.
+
+**Verified.** Debug build clean; `ctest --output-on-failure -j 4` passes **12/12** including the
+extended `kernel_test` and `tools_test`; the generator checks mesh validity, exact removed volume
+at every corner, assembly bounds, final volume, finishes, and save/reload of the box. Committed on
+`dev`.
+
 ## Session 382 — Through cuts and dovetail corner mates
 
 - **Through-cut kernel (`src/kernel/mesh.{h,cpp}`).** Added `Mesh::extrudeFaceThrough(face)`:

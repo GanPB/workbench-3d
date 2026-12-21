@@ -2410,6 +2410,26 @@ int widenPocketAt(Mesh& mesh, const std::vector<Vec3>& footprint, double depth,
     return -1;
 }
 
+/// Adds the faces a joint cut created to the cut face's group. A cut both
+/// splits existing faces and adds walls and floors; the fragments and new
+/// faces belong to the same grouped board, so moving the board later carries
+/// the whole cut with it.
+void adoptNewFacesIntoGroup(std::vector<Group>& groups, const Mesh& mesh, int groupId,
+                            const std::set<int>& knownFaceIds)
+{
+    if (groupId < 0) return;
+    auto target = std::find_if(groups.begin(), groups.end(),
+                               [groupId](const Group& group) { return group.id == groupId; });
+    if (target == groups.end()) return;
+    for (int face = 0; face < mesh.faceCount(); ++face) {
+        const int id = mesh.faceId(face);
+        if (id < 0 || knownFaceIds.count(id) != 0) continue;
+        if (std::find(target->faceIds.begin(), target->faceIds.end(), id) ==
+            target->faceIds.end())
+            target->faceIds.push_back(id);
+    }
+}
+
 }  // namespace
 
 int Document::cutJointFootprint(const std::vector<Vec3>& footprint, double depth,
@@ -2485,6 +2505,11 @@ int Document::cutJoint(int face, const std::vector<Vec3>& footprint, double dept
     // addFace, so nothing is recorded until both steps have worked.
     ScopedEdit edit(*this, EditMesh | EditLooseEdges | EditGroups | EditComponents | EditSelection);
     const SelectionIds selected = selectionIds();
+    const int cutGroup = groupIdForFace(face);
+    std::set<int> knownFaceIds;
+    if (cutGroup >= 0) {
+        for (int f = 0; f < mesh_.faceCount(); ++f) knownFaceIds.insert(mesh_.faceId(f));
+    }
     const Vec3 faceNormal = mesh_.faceNormal(face);
     const int floor = cutJointFootprint(footprint, depth, faceNormal, refusal);
     if (floor < 0) {
@@ -2493,6 +2518,7 @@ int Document::cutJoint(int face, const std::vector<Vec3>& footprint, double dept
     }
 
     consumeLooseEdgesUnderFaces();
+    adoptNewFacesIntoGroup(groups_, mesh_, cutGroup, knownFaceIds);
     reconcileEntities(selected);
     edit.commit();
     touch();
@@ -2524,6 +2550,11 @@ std::vector<int> Document::cutJoints(int face, const std::vector<std::vector<Vec
 
     ScopedEdit edit(*this, EditMesh | EditLooseEdges | EditGroups | EditComponents | EditSelection);
     const SelectionIds selected = selectionIds();
+    const int cutGroup = groupIdForFace(face);
+    std::set<int> knownFaceIds;
+    if (cutGroup >= 0) {
+        for (int f = 0; f < mesh_.faceCount(); ++f) knownFaceIds.insert(mesh_.faceId(f));
+    }
     const Vec3 faceNormal = mesh_.faceNormal(face);
     std::vector<int> floors;
     floors.reserve(footprints.size());
@@ -2537,6 +2568,7 @@ std::vector<int> Document::cutJoints(int face, const std::vector<std::vector<Vec
     }
 
     consumeLooseEdgesUnderFaces();
+    adoptNewFacesIntoGroup(groups_, mesh_, cutGroup, knownFaceIds);
     reconcileEntities(selected);
     edit.commit();
     touch();
