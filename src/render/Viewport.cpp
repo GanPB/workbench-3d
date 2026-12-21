@@ -2253,13 +2253,14 @@ wb::InferQuery Viewport::inferQueryAt(const QPointF& position) const
     return query;
 }
 
-void Viewport::hoverTool(const QPointF& position)
+void Viewport::hoverTool(const QPointF& position, bool cameraGesture)
 {
     if (tool_ == ToolKind::None) return;
 
     pickCache_.clear();
     wb::InferQuery query = inferQueryAt(position);
     query.cache = &pickCache_;
+    query.cameraGesture = cameraGesture;
     if (tool_ == ToolKind::Select) {
         // Selection shows the marker for what it would pick; an axis guide
         // would advertise a snap the tool cannot use.
@@ -2310,10 +2311,10 @@ void Viewport::hoverTool(const QPointF& position)
     update();
 }
 
-void Viewport::refreshHoverAtCursor()
+void Viewport::refreshHoverAtCursor(bool cameraGesture)
 {
     if (hasCursor_ && tool_ != ToolKind::None)
-        hoverTool(cursorPosition_);
+        hoverTool(cursorPosition_, cameraGesture);
     else
         updateOverlay();
 }
@@ -3780,10 +3781,17 @@ void Viewport::mouseMoveEvent(QMouseEvent* event)
         const double sx = cameraPixels.x / std::max(1.0, static_cast<double>(width()));
         const double sy = cameraPixels.y / std::max(1.0, static_cast<double>(height()));
 
-        if (panning_)
-            camera_.pan(dx * sx, dy * sy);
-        else
+        if (panning_) {
+            // While an extrusion is live, pan at the preview point's depth so
+            // the preview stays under the pointer instead of sliding away
+            // with the perspective parallax between it and the orbit target.
+            wb::Vec3 preview;
+            const bool anchorPan =
+                tool_ == ToolKind::PushPull && pushPullTool_.previewPoint(&preview);
+            camera_.pan(dx * sx, dy * sy, anchorPan ? &preview : nullptr);
+        } else {
             camera_.orbit(dx * sx, dy * sy);
+        }
 
         // Snap markers are sized in world units for a constant screen size and
         // circles face the camera, so a camera move invalidates the overlay.
@@ -3798,7 +3806,7 @@ void Viewport::mouseMoveEvent(QMouseEvent* event)
             emitToolStatus();
             updateOverlay();
         } else {
-            refreshHoverAtCursor();
+            refreshHoverAtCursor(true);
         }
         emit viewChanged();
         update();
@@ -3977,7 +3985,7 @@ void Viewport::mouseReleaseEvent(QMouseEvent* event)
         // The drag is over but Walk stays armed for the next step.
         walkingDrag_ = false;
         applyToolCursor();
-        refreshHoverAtCursor();
+        refreshHoverAtCursor(true);
         updateOverlay();
         emit viewChanged();
         emitToolStatus();
@@ -3990,7 +3998,7 @@ void Viewport::mouseReleaseEvent(QMouseEvent* event)
         // The drag is over but Orbit stays armed for the next one.
         orbitDrag_ = false;
         applyToolCursor();
-        refreshHoverAtCursor();
+        refreshHoverAtCursor(true);
         updateOverlay();
         emit viewChanged();
         emitToolStatus();
@@ -4004,7 +4012,7 @@ void Viewport::mouseReleaseEvent(QMouseEvent* event)
         // Orbit and Walk.
         turningCamera_ = false;
         applyToolCursor();
-        refreshHoverAtCursor();
+        refreshHoverAtCursor(true);
         updateOverlay();
         emit viewChanged();
         emitToolStatus();
@@ -4141,7 +4149,7 @@ void Viewport::mouseReleaseEvent(QMouseEvent* event)
     if (event->button() == Qt::MiddleButton && (orbiting_ || panning_)) {
         orbiting_ = false;
         panning_ = false;
-        refreshHoverAtCursor();
+        refreshHoverAtCursor(true);
         update();
         event->accept();
         return;

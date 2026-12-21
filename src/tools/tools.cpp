@@ -4356,6 +4356,16 @@ void PushPullTool::hover(const InferQuery& query)
         return;
     }
 
+    // A pan or orbit drag moves the pointer across the view as well as moving
+    // the camera. That pointer motion belongs to the camera gesture, not to
+    // the pull: remember where the pointer ended so the next real move resumes
+    // from there, but leave the distance and snap alone.
+    if (query.cameraGesture) {
+        lastScreen_ = query.screen;
+        hasScreen_ = true;
+        return;
+    }
+
     // Camera motion can trigger a hover refresh without any cursor motion.
     // Push/pull is driven by the cursor's movement, so keep the current offset
     // while zooming, orbiting, or panning and measure again only after the
@@ -4591,6 +4601,13 @@ bool PushPullTool::click(const InferQuery& query)
     }
 
     return applyDistance(offset_);
+}
+
+bool PushPullTool::previewPoint(Vec3* point) const
+{
+    if (activeFace_ < 0 || point == nullptr) return false;
+    *point = origin_ + normal_ * offset_;
+    return true;
 }
 
 bool PushPullTool::applyDistance(double distance)

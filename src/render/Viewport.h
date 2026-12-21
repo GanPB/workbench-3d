@@ -392,10 +392,13 @@ private:
     /// the hover cue so an annotation reads as a pickable target.
     int hoveredDimension_ = -1;
 
-    void hoverTool(const QPointF& position);
+    /// `cameraGesture` marks a hover refresh caused by a pan or orbit drag,
+    /// which moves both the camera and the pointer and must not pull an active
+    /// extrusion along with it.
+    void hoverTool(const QPointF& position, bool cameraGesture = false);
     /// Re-runs inference at the cursor after the camera changed, so the stored
     /// snap belongs to the current view rather than the previous zoom level.
-    void refreshHoverAtCursor();
+    void refreshHoverAtCursor(bool cameraGesture = false);
     void updateOverlay();
     void scheduleSnapLabel();
     /// Whether the active tool places points, so an arrow key can lock it to an

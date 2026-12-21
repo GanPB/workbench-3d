@@ -1631,6 +1631,10 @@ public:
     bool hasLastDistance() const { return hasLast_ && activeFace_ < 0; }
 
     double offset() const { return offset_; }
+    /// The world point on the moving face at the current offset. A camera pan
+    /// can anchor on it so the preview stays with the pointer while the view
+    /// slides. Returns false when no face is being pulled.
+    bool previewPoint(Vec3* point) const;
     /// Why the last attempt did nothing, for the status line.
     PushPullRefusal refusal() const { return refusal_; }
     /// Face whose plane the push/pull is currently snapping to, or -1.

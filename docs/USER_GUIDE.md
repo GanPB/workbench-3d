@@ -362,9 +362,11 @@ the opening, the neighbours keep their shape, and the new top keeps the opening.
 
 While a push/pull is in progress the distance is shown at the cursor, in the same box the line tool
 uses for a length. A negative distance is a push and keeps its sign, so the readout also says which
-way the face is going. Orbiting, panning or zooming mid-drag leaves the distance where it is, and the
-next movement of the mouse carries on from it at the new view's scale, so the preview keeps up with
-the pointer after a wheel notch or an orbit.
+way the face is going. Orbiting, panning or zooming mid-drag leaves the distance where it is. A
+middle-button pan or orbit drag moves the pointer too, but that motion belongs to the camera and
+does not change the pull; a pan during a live pull is anchored on the preview point, so the preview
+stays with the pointer while the view slides. The next movement of the mouse carries on from there
+at the new view's scale, so the preview keeps up with the pointer after a wheel notch or an orbit.
 
 While a push/pull is in progress, the drag snaps onto the plane of any parallel face when it comes
 within a few pixels of it, and that face is tinted. This is how one half of a split face is pulled

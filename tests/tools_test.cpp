@@ -2683,6 +2683,90 @@ void pushPullTracksThePointerInPerspective()
                            std::to_string(worst) + " px");
 }
 
+/// A pan drag moves the pointer across the view as well as moving the camera.
+/// The camera gesture must not be measured as push/pull input, and anchoring
+/// the pan on the preview keeps the face under the pointer so the next drag is
+/// still precise.
+void pushPullIgnoresCameraPanDrag()
+{
+    wb::Document document;
+    document.addFace({{0.0, 0.0, 0.0}, {2.0, 0.0, 0.0}, {2.0, 2.0, 0.0}, {0.0, 2.0, 0.0}});
+    check(document.extrudeFace(0, 2.0) >= 0, "the box is built");
+    Camera camera = testCamera();
+    camera.setViewport(1000, 800);
+    camera.setTarget(wb::Vec3(1.0, 1.0, 1.0));
+    camera.setDistance(6.0);
+
+    int top = -1;
+    for (int face = 0; face < document.mesh().faceCount(); ++face) {
+        if (document.mesh().faceNormal(face).z > 0.99) top = face;
+    }
+    check(top >= 0, "the box has a top face");
+    const wb::Vec3 centre = document.mesh().faceCenter(top);
+    const wb::Vec3 normal = document.mesh().faceNormal(top);
+    glm::dvec2 start{0.0};
+    glm::dvec2 lifted{0.0};
+    check(camera.project(centre, start), "the face centre projects");
+    check(camera.project(centre + normal, lifted), "the normal projects");
+    const glm::dvec2 axis = glm::normalize(lifted - start);
+
+    wb::PushPullTool tool(document);
+    tool.activate();
+    tool.hover(queryAtScreen(camera, document, start));
+    check(!tool.click(queryAtScreen(camera, document, start)), "the top is selected");
+    glm::dvec2 cursor = start;
+    for (int px = 1; px <= 80; ++px) {
+        cursor += axis;
+        tool.hover(queryAtScreen(camera, document, cursor));
+    }
+    const double beforePan = tool.offset();
+    wb::Vec3 preview;
+    check(tool.previewPoint(&preview), "the live pull exposes its preview point");
+    glm::dvec2 projected{0.0};
+    check(camera.project(preview, projected), "the preview point projects");
+    check(glm::distance(projected, cursor) < 0.1, "the preview starts under the pointer");
+
+    // Shift+middle drag upward: the camera pans and the pointer moves four
+    // pixels per step. The pull distance must stay put and the preview must
+    // stay with the pointer.
+    for (int step = 0; step < 15; ++step) {
+        const double dx = 0.0;
+        const double dy = -4.0;
+        wb::Vec3 anchor;
+        check(tool.previewPoint(&anchor), "the pan has a preview anchor");
+        camera.pan(dx, dy, &anchor);
+        cursor += glm::dvec2(dx, dy);
+        wb::InferQuery panQuery = queryAtScreen(camera, document, cursor);
+        panQuery.cameraGesture = true;
+        tool.hover(panQuery);
+        check(near(tool.offset(), beforePan, 1e-12),
+              "panning the camera leaves the pull distance alone, got " +
+                  std::to_string(tool.offset()) + " against " + std::to_string(beforePan));
+        check(tool.previewPoint(&preview), "the preview point survives the pan");
+        check(camera.project(preview, projected), "the pan preview projects");
+        check(glm::distance(projected, cursor) < 0.1,
+              "anchoring the pan keeps the preview under the pointer, error " +
+                  std::to_string(glm::distance(projected, cursor)) + " px");
+    }
+
+    // The first ordinary pointer move after the pan resumes from the new
+    // pointer position and stays under it.
+    check(camera.project(preview, start), "the preview projects for the resumed axis");
+    check(camera.project(preview + normal * 0.02, lifted), "a small normal step projects");
+    const glm::dvec2 resumedAxis = glm::normalize(lifted - start);
+    for (int px = 1; px <= 20; ++px) {
+        cursor += resumedAxis;
+        tool.hover(queryAtScreen(camera, document, cursor));
+    }
+    check(tool.offset() > beforePan + 1e-4,
+          "dragging resumes outward after the pan, got " + std::to_string(tool.offset()));
+    check(tool.previewPoint(&preview), "the resumed pull exposes its preview point");
+    check(camera.project(preview, projected), "the resumed preview projects");
+    check(glm::distance(projected, cursor) < 0.1,
+          "the resumed pull tracks the pointer again, error " +
+              std::to_string(glm::distance(projected, cursor)) + " px");
+}
+
 /// Non-uniform scale works on an axis-aligned face and is refused when world-axis
 /// scaling would bend a tilted face.
 void nonUniformScale()
@@ -12703,6 +12787,7 @@ int main()
     pushPullWorksAtCloseZoom();
     pushPullIgnoresNonParallelFaces();
     pushPullTracksThePointerInPerspective();
+    pushPullIgnoresCameraPanDrag();
     circleAndPolygon();
     curvesAreBornSoft();
     eraserRemovesGeometry();

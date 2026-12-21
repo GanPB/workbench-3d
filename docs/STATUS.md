@@ -1,5 +1,28 @@
 # Workbench — Status
 
+## Session 386 — Camera pans do not drag the live extrusion off the pointer
+
+- **Camera gestures no longer feed pointer motion into Push/Pull (`src/infer/infer.h`,
+  `src/tools/tools.cpp`, `src/render/Viewport.{h,cpp}`).** A Shift+middle-drag pan or middle-drag
+  orbit moves both the camera and the pointer across the screen. The viewport now marks those hover
+  refreshes as camera gestures, and Push/Pull records the new pointer pixel as the baseline for the
+  next drag without measuring the gesture as pull distance. Before this, panning up and down while
+  extruding turned the vertical pan drag into push/pull motion and left the preview far from the
+  pointer.
+- **Panning stays anchored on the preview (`src/model/camera.{h,cpp}`, `src/render/Viewport.cpp`,
+  `src/tools/tools.{h,cpp}`).** `Camera::pan` can take an optional world anchor and scale its pan
+  by that point's depth, like zoom's surface anchor. During a live extrusion the viewport passes
+  the current preview point, so a pan slides the preview with the pointer instead of leaving a
+  depth-parallax gap; the pull distance itself does not change. Release refreshes after camera
+  drags also sync the pointer without pulling.
+- **Tests and docs (`tests/camera_test.cpp`, `tests/tools_test.cpp`, `docs/USER_GUIDE.md`).** Added
+  a camera test that an anchored pan moves the anchor by the drag pixels at a nearer depth, and a
+  Push/Pull test that a vertical pan keeps the distance fixed, keeps the preview under the pointer,
+  and resumes tracking after the pan. Updated the Push/Pull section of the guide.
+
+**Verified.** Debug build clean; full `ctest --output-on-failure -j 4` passes **12/12**; a headless
+pan probe shows the preview under the pointer through a 60 px upward pan and the next drag.
+
 ## Session 385 — Push/pull tracks the pointer smoothly through snaps and perspective
 
 - **Free and snapped distance kept apart (`src/tools/tools.h`, `src/tools/tools.cpp`).** The

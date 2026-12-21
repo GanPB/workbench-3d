@@ -180,13 +180,14 @@ bool Camera::standAt(const glm::dvec3& point)
     return true;
 }
 
-void Camera::pan(double dxPixels, double dyPixels)
+void Camera::pan(double dxPixels, double dyPixels, const glm::dvec3* anchor)
 {
     if (invertPan_) {
         dxPixels = -dxPixels;
         dyPixels = -dyPixels;
     }
-    const double scale = worldPerPixel() * panSpeed_;
+    const double worldPerPixel = anchor ? worldPerPixelAt(*anchor) : this->worldPerPixel();
+    const double scale = worldPerPixel * panSpeed_;
     target_ += (-right() * dxPixels + up() * dyPixels) * scale;
 }
 

@@ -119,6 +119,10 @@ struct InferQuery {
     /// picks and snaps may take geometry a face would otherwise hide. Without
     /// it a face covers everything behind it.
     bool seeThrough = false;
+    /// A camera gesture (pan or orbit drag) moved both the view and the
+    /// pointer. Tools that track a live drag by pointer steps must update
+    /// their pointer baseline without treating the gesture as drag input.
+    bool cameraGesture = false;
 };
 
 /// Finds the most specific piece of geometry under the cursor, falling back to

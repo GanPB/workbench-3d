@@ -222,6 +222,31 @@ void testPanMovesExactlyByPixels()
           "pan moves the view vertically by the drag distance in pixels");
 }
 
+void testPanCanAnchorAtAPointDepth()
+{
+    Camera camera;
+    camera.setViewport(kWidth, kHeight);
+
+    // A point nearer than the orbit target, so ordinary target-depth panning
+    // would slide it by a different number of pixels than the drag.
+    const glm::dvec3 forward = glm::normalize(camera.target() - camera.eye());
+    const glm::dvec3 anchor = camera.eye() + forward * (camera.distance() * 0.4);
+
+    glm::dvec2 before{0.0};
+    check(camera.project(anchor, before), "the pan anchor projects");
+
+    const double dx = 91.0;
+    const double dy = -47.0;
+    camera.pan(dx, dy, &anchor);
+
+    glm::dvec2 after{0.0};
+    check(camera.project(anchor, after), "the pan anchor still projects");
+    check(std::abs((after.x - before.x) - dx) <= 1e-6,
+          "an anchored pan moves the anchor horizontally by the drag distance");
+    check(std::abs((after.y - before.y) - dy) <= 1e-6,
+          "an anchored pan moves the anchor vertically by the drag distance");
+}
+
 void testZoomKeepsTheCursorAnchored(bool orthographic)
 {
     Camera camera;
@@ -713,6 +738,7 @@ int main()
     testPositionCameraStandsOnThePoint();
     testMovingTheEyeKeepsTheDirection();
     testPanMovesExactlyByPixels();
+    testPanCanAnchorAtAPointDepth();
     testZoomKeepsTheCursorAnchored(false);
     testZoomKeepsTheCursorAnchored(true);
     testZoomKeepsNearbyGeometryUnderTheCursor();
