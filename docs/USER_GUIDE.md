@@ -368,8 +368,10 @@ the pointer after a wheel notch or an orbit.
 
 While a push/pull is in progress, the drag snaps onto the plane of any parallel face when it comes
 within a few pixels of it, and that face is tinted. This is how one half of a split face is pulled
-to exactly the height of the half beside it. Pointing at a face also snaps to its plane ("push/pull
-to here"). Moving away, or typing a distance, restores the free cursor measurement. A solid cannot
+to exactly the height of the half beside it. Pointing at a parallel face also snaps to its plane
+("push/pull to here"); tilted or perpendicular faces do not capture the drag. The free cursor
+distance keeps following the pointer while a snap holds the preview, so moving away, or typing a
+distance, restores the measurement under the pointer without drifting. A solid cannot
 be collapsed onto its own opposite wall this way: the degenerate side faces are refused. The same
 guard stops a push from turning a solid inside out: pushing a box top past its bottom is refused and
 the box is unchanged. A refused push/pull says why in the status line: the faces beside it would

@@ -1,5 +1,28 @@
 # Workbench — Status
 
+## Session 385 — Push/pull tracks the pointer smoothly through snaps and perspective
+
+- **Free and snapped distance kept apart (`src/tools/tools.h`, `src/tools/tools.cpp`).** The
+  push/pull tool now keeps the pointer's free distance separate from the preview distance a
+  target face or parallel plane snaps to. The free distance keeps measuring while a snap is
+  active, so leaving a snap returns the preview to the pointer instead of continuing from the
+  snapped plane, and dragging steadily out of a parallel snap releases it instead of re-snapping
+  to the same plane every frame.
+- **Perspective-accurate tracking (`src/tools/tools.cpp`).** Pointer steps are mapped onto the
+  projected normal line through the current preview point, solving the projection at the current
+  depth instead of integrating a fixed scale from the click point. The preview stays under the
+  pointer through long perspective pulls and fast or coalesced mouse moves, while camera-only
+  refreshes still keep the current offset and a zoom continues from where it left off.
+- **Parallel-only snapping (`src/tools/tools.cpp`).** Target-face snapping now only accepts faces
+  parallel to the moving face; tilted and perpendicular faces no longer capture the drag with a
+  bogus intersection distance. The parallel-plane snap uses the local preview scale.
+- **Tests and docs (`tests/tools_test.cpp`, `docs/USER_GUIDE.md`).** Added regression coverage for
+  leaving a target face, ignoring a tilted face, perspective tracking along the normal, and
+  releasing a parallel snap with one-pixel drag steps. Updated the Push/Pull section of the guide.
+
+**Verified.** Debug build clean; full `ctest --output-on-failure -j 4` passes **12/12**; the
+dovetail value-variation harness passes and `projects/dovetail_box.wb` loads.
+
 ## Session 383 — Through-dovetail box sample and cut face/group fixes
 
 - **Sample model (`projects/dovetail_box.wb`).** Built a 300 x 200 x 140 mm open box from four

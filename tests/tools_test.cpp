@@ -2546,6 +2546,26 @@ void pushPullToFace()
     check(near(tool.offset(), 1.0, 1e-6),
           "the distance reaches the reference plane, got " + std::to_string(tool.offset()));
 
+    // Pointing away from the target must restore the free cursor distance,
+    // not continue from the target plane and leave the preview off the pointer.
+    const wb::InferQuery away = queryAtScreen(camera, document, glm::dvec2(40.0, 40.0));
+    wb::PushPullTool freeTool(document);
+    freeTool.activate();
+    freeTool.hover(queryAt(camera, document, wb::Vec3(0.5, 0.0, 0.5)));
+    check(!freeTool.click(queryAt(camera, document, wb::Vec3(0.5, 0.0, 0.5))),
+          "the free reference drag selects the wall");
+    freeTool.hover(away);
+    check(freeTool.targetFace() < 0, "the away cursor is not over a face");
+    const double freeAway = freeTool.offset();
+    tool.hover(away);
+    check(tool.targetFace() < 0, "moving away clears the target face");
+    check(near(tool.offset(), freeAway, 1e-4),
+          "leaving a target returns to the cursor distance, got " +
+              std::to_string(tool.offset()) + " against " + std::to_string(freeAway));
+    tool.hover(target);
+    check(tool.targetFace() >= 0 && near(tool.offset(), 1.0, 1e-6),
+          "returning to the target snaps to its plane again");
+
     check(tool.click(target), "clicking pushes the wall onto that plane");
 
     // The box wall (a Y-facing quad centred at x = 1, z = 1) is the one that
@@ -2567,6 +2587,100 @@ void pushPullToFace()
 
     check(document.undo(), "push/pull to a face is one undo step");
     check(near(wallY(), 0.0, 1e-9), "undo puts the wall back");
+}
+
+/// A tilted face is not a landing plane for a push/pull, and crossing it must
+/// not move the preview away from the pointer.
+void pushPullIgnoresNonParallelFaces()
+{
+    wb::Document document;
+    Camera camera = testCamera();
+    document.addFace({wb::Vec3(0.0, 0.0, 0.0), wb::Vec3(2.0, 0.0, 0.0),
+                      wb::Vec3(2.0, 2.0, 0.0), wb::Vec3(0.0, 2.0, 0.0)});
+    check(document.extrudeFace(0, 2.0) >= 0, "the box is built");
+    check(document.addFace({wb::Vec3(4.0, 0.0, 0.5), wb::Vec3(5.0, 0.0, 0.8),
+                            wb::Vec3(5.0, 1.0, 1.4), wb::Vec3(4.0, 1.0, 1.1)}),
+          "a tilted reference face exists");
+
+    int top = -1;
+    int tilted = -1;
+    for (int face = 0; face < document.mesh().faceCount(); ++face) {
+        const wb::Vec3 normal = document.mesh().faceNormal(face);
+        if (normal.z > 0.99 && document.mesh().faceCenter(face).z > 1.9) top = face;
+        if (normal.z > 0.3 && normal.z < 0.95) tilted = face;
+    }
+    check(top >= 0 && tilted >= 0, "the box top and tilted face are found");
+
+    const wb::Vec3 centre = document.mesh().faceCenter(top);
+    const wb::Vec3 normal = document.mesh().faceNormal(top);
+    glm::dvec2 start{0.0};
+    glm::dvec2 lifted{0.0};
+    check(camera.project(centre, start), "the box top projects");
+    check(camera.project(centre + normal, lifted), "the normal projects");
+    glm::dvec2 axis = lifted - start;
+    axis /= glm::length(axis);
+
+    wb::PushPullTool tool(document);
+    tool.activate();
+    tool.hover(queryAtScreen(camera, document, start));
+    check(!tool.click(queryAtScreen(camera, document, start)), "the top is selected");
+    for (int px = 1; px <= 60; ++px)
+        tool.hover(queryAtScreen(camera, document, start + axis * static_cast<double>(px)));
+    const double freeAt60 = tool.offset();
+
+    glm::dvec2 tiltScreen{0.0};
+    check(camera.project(document.mesh().faceCenter(tilted), tiltScreen),
+          "the tilted face projects");
+    tool.hover(queryAtScreen(camera, document, tiltScreen));
+    check(tool.targetFace() < 0, "a tilted face is not a push/pull target");
+    tool.hover(queryAtScreen(camera, document, start + axis * 60.0));
+    check(tool.targetFace() < 0, "the normal drag has no target");
+    check(near(tool.offset(), freeAt60, 1e-4),
+          "crossing a tilted face leaves the free distance alone, got " +
+              std::to_string(tool.offset()) + " against " + std::to_string(freeAt60));
+}
+
+/// The pull tracks the pointer through perspective: moving the cursor along the
+/// normal's projected line keeps the preview point under the cursor instead of
+/// running ahead or lagging as the moving face changes depth.
+void pushPullTracksThePointerInPerspective()
+{
+    wb::Document document;
+    document.addFace({{0.0, 0.0, 0.0}, {2.0, 0.0, 0.0}, {2.0, 2.0, 0.0}, {0.0, 2.0, 0.0}});
+    check(document.extrudeFace(0, 2.0) >= 0, "the box is built");
+    Camera camera = testCamera();
+    camera.setDistance(6.0);
+
+    int top = -1;
+    for (int face = 0; face < document.mesh().faceCount(); ++face) {
+        if (document.mesh().faceNormal(face).z > 0.99) top = face;
+    }
+    check(top >= 0, "the box has a top face");
+    const wb::Vec3 centre = document.mesh().faceCenter(top);
+    const wb::Vec3 normal = document.mesh().faceNormal(top);
+    glm::dvec2 start{0.0};
+    glm::dvec2 lifted{0.0};
+    check(camera.project(centre, start), "the face centre projects");
+    check(camera.project(centre + normal, lifted), "the normal projects");
+    glm::dvec2 axis = lifted - start;
+    axis /= glm::length(axis);
+
+    wb::PushPullTool tool(document);
+    tool.activate();
+    tool.hover(queryAtScreen(camera, document, start));
+    check(!tool.click(queryAtScreen(camera, document, start)), "the top is selected");
+
+    double worst = 0.0;
+    for (int px = 1; px <= 160; ++px) {
+        const glm::dvec2 cursor = start + axis * static_cast<double>(px);
+        tool.hover(queryAtScreen(camera, document, cursor));
+        const wb::Vec3 preview = centre + normal * tool.offset();
+        glm::dvec2 projected{0.0};
+        check(camera.project(preview, projected), "the preview point projects");
+        worst = std::max(worst, glm::distance(projected, cursor));
+    }
+    check(worst < 0.25, "the preview stays under the pointer, worst error " +
+                           std::to_string(worst) + " px");
 }
 
 /// Non-uniform scale works on an axis-aligned face and is refused when world-axis
@@ -3741,6 +3855,41 @@ void pushPullSnapsToAParallelPlane()
     check(std::abs(tool.offset() - 0.6) < 0.05,
           "away from the plane the drag is free, at " + std::to_string(tool.offset()));
     check(tool.targetFace() < 0, "no face is highlighted away from the plane");
+
+    // A snap must not hold the drag forever while the pointer keeps moving in
+    // small steps. The free distance keeps following the pointer under the snap,
+    // so dragging steadily away releases it once the pointer leaves the snap
+    // band instead of re-snapping to the same plane on every frame.
+    tool.hover(probe);
+    probe.screen = originScreen + axis * 0.19;
+    tool.hover(probe);
+    check(near(tool.offset(), 0.2, 1e-6), "returning near the plane snaps again");
+    const double pixelsPerMetre = glm::length(axis);
+    const glm::dvec2 pixelAxis = axis / pixelsPerMetre;
+    int releasedAfter = -1;
+    for (int px = 1; px <= 24; ++px) {
+        probe.screen += pixelAxis;
+        tool.hover(probe);
+        if (tool.targetFace() < 0) {
+            releasedAfter = px;
+            break;
+        }
+    }
+    check(releasedAfter > 0 && releasedAfter <= 20,
+          "small steady steps leave the parallel snap, released after " +
+              std::to_string(releasedAfter) + " px");
+    if (releasedAfter > 0) {
+        wb::PushPullTool freeTool(document);
+        freeTool.activate();
+        freeTool.hover(click);
+        check(!freeTool.click(click), "a free reference drag selects the face");
+        freeTool.hover(probe);
+        check(freeTool.targetFace() < 0, "the released cursor is away from the plane");
+        check(near(tool.offset(), freeTool.offset(), 1e-3),
+              "leaving the parallel snap lands at the cursor distance, got " +
+                  std::to_string(tool.offset()) + " against " +
+                  std::to_string(freeTool.offset()));
+    }
 }
 
 void lineAlongAnEdgeDoesNotDuplicateIt()
@@ -12528,6 +12677,8 @@ int main()
     pushPullKeepsTrackingTheCursorAfterAZoom();
     pushPullSnapsToAParallelPlane();
     pushPullWorksAtCloseZoom();
+    pushPullIgnoresNonParallelFaces();
+    pushPullTracksThePointerInPerspective();
     circleAndPolygon();
     curvesAreBornSoft();
     eraserRemovesGeometry();

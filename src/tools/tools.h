@@ -1640,10 +1640,16 @@ public:
 
 private:
     void selectFace(const InferQuery& query);
-    /// Moves the offset by the cursor's step from `from`, at this view's scale.
+    /// Moves the free cursor offset by the cursor's step from `from`, at this
+    /// view's scale and at the current preview depth.
     void measure(const InferQuery& query, const glm::dvec2& from);
-    /// If the cursor is over another face, returns the distance that brings the
-    /// moving face onto that face's plane.
+    /// Screen pixels per metre of the face normal at `offset`, from the current
+    /// camera. The direction is the normal's projected direction; the length
+    /// carries the perspective depth of the preview point.
+    bool screenDerivative(const InferQuery& query, double offset,
+                          glm::dvec2* derivative) const;
+    /// If the cursor is over another face parallel to the moving face, returns
+    /// the distance that brings the moving face onto that face's plane.
     bool measureToFace(const InferQuery& query, double* distance);
     /// Snaps the free cursor offset onto the plane of a parallel face when the
     /// drag comes within a few pixels of it, so an extrusion can be matched to
@@ -1659,6 +1665,12 @@ private:
     std::vector<Vec3> boundary_;
     Vec3 origin_{0.0};
     Vec3 normal_{0.0, 0.0, 1.0};
+    /// The distance the cursor asks for before any snapping. Keeping it apart
+    /// from the snapped `offset_` lets the preview leave a snap without drifting:
+    /// the free measurement keeps following the pointer while the snap holds it.
+    double cursorOffset_ = 0.0;
+    /// The distance shown in the preview and committed on click: the free
+    /// measurement unless a target face or parallel plane is snapping it.
     double offset_ = 0.0;
     bool createNew_ = false;
     bool hasScreen_ = false;

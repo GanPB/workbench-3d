@@ -4325,6 +4325,7 @@ void PushPullTool::activate()
     activeFace_ = -1;
     targetFace_ = -1;
     boundary_.clear();
+    cursorOffset_ = 0.0;
     offset_ = 0.0;
     createNew_ = false;
     hasScreen_ = false;
@@ -4372,17 +4373,49 @@ void PushPullTool::hover(const InferQuery& query)
     // refusal no longer describes what this pull would do.
     refusal_ = PushPullRefusal::None;
 
-    // Pointing at another face snaps the push/pull onto that face's plane, the
-    // "push/pull to here" behaviour. Typed distances still win when entered.
+    // Keep the free cursor distance following the pointer every time it moves,
+    // even while a snap holds the preview. Otherwise leaving a snap resumed from
+    // the snapped distance instead of the pointer's, and the preview stayed
+    // permanently offset from the cursor.
+    measure(query, from);
+
+    // Pointing at another face parallel to this one snaps the push/pull onto
+    // that face's plane, the "push/pull to here" behaviour. Perpendicular or
+    // tilted faces have no meaningful landing plane along the normal, so they
+    // never capture the drag.
     double toFace = 0.0;
     if (measureToFace(query, &toFace)) {
         offset_ = toFace;
     } else {
         targetFace_ = -1;
-        measure(query, from);
         snapToParallelPlane(query);
     }
     updatePreview();
+}
+
+bool PushPullTool::screenDerivative(const InferQuery& query, double offset,
+                                    glm::dvec2* derivative) const
+{
+    if (!query.camera) return false;
+    const Camera& camera = *query.camera;
+    const Vec3 point = origin_ + normal_ * offset;
+    // One pixel of this depth gives a local difference small enough to be the
+    // true derivative, but large enough not to lose precision in screen space.
+    const double probe = std::max(camera.worldPerPixelAt(point), 1e-9);
+    glm::dvec2 centre{0.0};
+    if (!camera.project(point, centre)) return false;
+    glm::dvec2 lifted{0.0};
+    if (camera.project(point + normal_ * probe, lifted)) {
+        *derivative = (lifted - centre) / probe;
+        return glm::dot(*derivative, *derivative) > 1e-12;
+    }
+    // Near the eye the forward probe can cross behind the camera; the backward
+    // difference has the same derivative with the opposite sign.
+    if (camera.project(point - normal_ * probe, lifted)) {
+        *derivative = (centre - lifted) / probe;
+        return glm::dot(*derivative, *derivative) > 1e-12;
+    }
+    return false;
 }
 
 void PushPullTool::snapToParallelPlane(const InferQuery& query)
@@ -4391,20 +4424,16 @@ void PushPullTool::snapToParallelPlane(const InferQuery& query)
 
     // The snap works in screen space: a few pixels of motion along the normal,
     // the same scale measure() uses, so it feels the same at every zoom level.
-    const double probe = std::max(query.camera->worldPerPixelAt(origin_) * 16.0, 1e-7);
-    glm::dvec2 centre;
-    glm::dvec2 lifted;
-    if (!query.camera->project(origin_, centre) ||
-        !query.camera->project(origin_ + normal_ * probe, lifted)) {
-        return;
-    }
-    const double pixelsPerMetre = glm::length(lifted - centre) / probe;
+    offset_ = cursorOffset_;
+    glm::dvec2 derivative{0.0};
+    if (!screenDerivative(query, cursorOffset_, &derivative)) return;
+    const double pixelsPerMetre = glm::length(derivative);
     if (!(pixelsPerMetre > 1e-9)) return;
     const double tolerance = kPushPullSnapPixels / pixelsPerMetre;
 
     const Mesh& mesh = *query.mesh;
     double bestDifference = tolerance;
-    double snapped = offset_;
+    double snapped = cursorOffset_;
     int bestFace = -1;
 
     for (int face = 0; face < mesh.faceCount(); ++face) {
@@ -4418,7 +4447,7 @@ void PushPullTool::snapToParallelPlane(const InferQuery& query)
         const double along = glm::dot(point - origin_, normal_);
         if (std::abs(along) <= kWeldTolerance) continue;  // this face's own plane
 
-        const double difference = std::abs(along - offset_);
+        const double difference = std::abs(along - cursorOffset_);
         if (difference >= bestDifference) continue;
         bestDifference = difference;
         snapped = along;
@@ -4436,6 +4465,10 @@ bool PushPullTool::measureToFace(const InferQuery& query, double* distance)
     if (targetFace_ < 0 || targetFace_ == activeFace_) return false;
 
     const Vec3 targetNormal = query.mesh->faceNormal(targetFace_);
+    // Only a parallel face is a landing plane for a face moving along its
+    // normal. A tilted or perpendicular face would give a meaningless
+    // intersection distance and yank the preview far away from the pointer.
+    if (std::abs(glm::dot(normal_, targetNormal)) < 1.0 - 1e-6) return false;
     const double denominator = glm::dot(normal_, targetNormal);
     if (std::abs(denominator) <= 1e-9) return false;
 
@@ -4477,6 +4510,7 @@ void PushPullTool::selectFace(const InferQuery& query)
         if (t > 0.0) origin_ = ray.origin + ray.dir * t;
     }
 
+    cursorOffset_ = 0.0;
     offset_ = 0.0;
     refusal_ = PushPullRefusal::None;
     // The click pixel is where measuring starts, so the first mouse move pulls
@@ -4489,33 +4523,52 @@ void PushPullTool::selectFace(const InferQuery& query)
 
 void PushPullTool::measure(const InferQuery& query, const glm::dvec2& from)
 {
-    // The normal's screen length is the scale: projecting the cursor offset onto
-    // it gives a distance that tracks the mouse in both projections, and stays
-    // stable when the view is looking straight down the normal.
-    //
-    // Probe only a few pixels' worth of the normal, not a full world unit. At
-    // the close-up floor a one-unit normal ends behind the camera, project()
-    // fails, and push/pull silently stays at zero. A view-sized probe keeps
-    // both endpoints in front of the eye and makes the pixels-per-metre scale
-    // meaningful at every zoom level.
-    const double probe = std::max(query.camera->worldPerPixelAt(origin_) * 16.0, 1e-7);
-    glm::dvec2 centre;
-    glm::dvec2 lifted;
-    if (!query.camera->project(origin_, centre) ||
-        !query.camera->project(origin_ + normal_ * probe, lifted)) {
-        return;
+    // Map the pointer step onto the normal's projected line through the current
+    // preview point. The derivative at the current depth gives the step's screen
+    // direction and speed; solving the screen projection itself (rather than
+    // assuming a constant pixels-per-metre) keeps the preview under the pointer
+    // through perspective, however fast the mouse moves or how many events the
+    // platform coalesces. Taking steps from the last pointer position also keeps
+    // the pull where the camera left it after a zoom or orbit: the next pixel is
+    // simply worth the new view's scale.
+    if (!query.camera) return;
+    const glm::dvec2 delta = query.screen - from;
+    if (!(glm::length(delta) > 0.0)) return;
+
+    glm::dvec2 derivative{0.0};
+    if (!screenDerivative(query, cursorOffset_, &derivative)) return;
+    const double speed = glm::length(derivative);
+    if (!(speed > 1e-9)) return;
+    const glm::dvec2 direction = derivative / speed;
+    const double step = glm::dot(delta, direction);
+    if (std::abs(step) < 1e-12) return;
+
+    const Camera& camera = *query.camera;
+    glm::dvec2 base{0.0};
+    if (!camera.project(origin_ + normal_ * cursorOffset_, base)) return;
+
+    // Newton on the projected position along the normal line. The linear guess
+    // is already close; perspective makes the true mapping converge in a few
+    // steps and a residual check keeps a bad solve from moving the preview.
+    double offset = cursorOffset_ + step / speed;
+    for (int iteration = 0; iteration < 12; ++iteration) {
+        glm::dvec2 projected{0.0};
+        if (!camera.project(origin_ + normal_ * offset, projected)) return;
+        const double error = glm::dot(projected - base, direction) - step;
+        if (std::abs(error) < 1e-10) break;
+        glm::dvec2 localDerivative{0.0};
+        if (!screenDerivative(query, offset, &localDerivative)) return;
+        const double localSpeed = glm::dot(localDerivative, direction);
+        if (!(std::abs(localSpeed) > 1e-9)) return;
+        offset -= error / localSpeed;
+        if (!std::isfinite(offset)) return;
     }
 
-    const glm::dvec2 axis = lifted - centre;
-    const double lengthSquared = glm::dot(axis, axis);
-    if (lengthSquared < 1e-12) return;
-
-    // Project the step the cursor took since the last hover onto the normal's
-    // screen direction and add it. Taking steps rather than re-deriving the
-    // whole distance keeps the pull where the camera left it - a zoom only
-    // changes what the next pixel is worth - so dragging on from there is a
-    // continuation of the gesture, not a jump.
-    offset_ += glm::dot(query.screen - from, axis) / lengthSquared * probe;
+    glm::dvec2 checkProjected{0.0};
+    if (!camera.project(origin_ + normal_ * offset, checkProjected)) return;
+    const double residual = std::abs(glm::dot(checkProjected - base, direction) - step);
+    if (!(residual <= std::max(1e-4, std::abs(step) * 1e-4))) return;
+    cursorOffset_ = offset;
 }
 
 void PushPullTool::updatePreview()
@@ -4603,6 +4656,7 @@ bool PushPullTool::previewDistance(double distance)
     if (std::abs(distance) <= kWeldTolerance) return false;
 
     if (activeFace_ >= 0) {
+        cursorOffset_ = distance;
         offset_ = distance;
         updatePreview();
         return true;
