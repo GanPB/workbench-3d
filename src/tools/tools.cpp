@@ -2827,6 +2827,10 @@ void MoveTool::activate()
     movingVertexIndices_.clear();
     preDragValid_ = false;
     selectionLowestZ_ = 0.0;
+    movingBoard_ = BoardShape{};
+    movingBoardGroup_ = -1;
+    boardSnap_ = BoardSnapCandidate{};
+    boardSnapPreview_.clear();
     clearArrayState();
 }
 
@@ -2925,7 +2929,19 @@ void MoveTool::setSelection(const std::vector<int>& faces, const std::vector<int
 
     mirrorSelection(document_, faces_, edges_, vertexIndices_, pointIndices_, segmentIndices_,
                     instanceIds_);
+    updateMovingBoard();
     preview_.clear();
+}
+
+void MoveTool::updateMovingBoard()
+{
+    movingBoard_ = BoardShape{};
+    movingBoardGroup_ = -1;
+    if (faces_.empty() || !edges_.empty() || !vertexIndices_.empty() || !pointIndices_.empty() ||
+        !segmentIndices_.empty() || !instanceIds_.empty())
+        return;
+    movingBoard_ = boardShapeForSelection(document_, faces_);
+    if (movingBoard_.valid) movingBoardGroup_ = movingBoard_.groupId;
 }
 
 bool MoveTool::hitIsMovingGeometry(const SnapHit& snap) const
@@ -3038,6 +3054,26 @@ void MoveTool::hover(const InferQuery& query)
         }
     }
 
+    boardSnap_ = BoardSnapCandidate{};
+    boardSnapPreview_.clear();
+    if (hasBase_ && movingBoard_.valid && query.lockedAxis < 0) {
+        const Vec3 rawTarget = hit.point;
+        const Vec3 rawDelta = rawTarget - base_;
+        BoardSnapCandidate candidate = findBoardSnap(document_, movingBoard_, rawTarget, rawDelta,
+                                                     *query.camera, query.screen);
+        if (candidate.valid) {
+            const double floorZ = std::min(selectionLowestZ_, 0.0);
+            if (allowBelowGround_ || selectionLowestZ_ + candidate.translation.z >= floorZ - 1e-9) {
+                boardSnap_ = std::move(candidate);
+                boardSnapPreview_ = boardSnap_.preview;
+                hit.point = base_ + boardSnap_.translation;
+                hit.kind = SnapKind::None;
+                hit.valid = true;
+                hit.hasReference = false;
+            }
+        }
+    }
+
     snap_ = hit;
     target_ = hit.point;
 
@@ -3122,6 +3158,7 @@ void MoveTool::beginDrag()
 {
     // Inference reads the model as it stood when the drag began, so it is
     // captured before the first step.
+    updateMovingBoard();
     preDrag_ = document_.mesh();
     preDragValid_ = true;
     document_.beginMove(movingVertexIndices_, segmentIndices_, pointIndices_, instanceIds_);
@@ -3220,6 +3257,7 @@ bool MoveTool::click(const InferQuery& query)
         hasBase_ = true;
         clearArrayState();
         preview_.clear();
+        updateMovingBoard();
         // A move drags the real geometry from here, so the drag itself is the
         // preview; a copy leaves it alone and travels as a ghost.
         if (!copying()) beginDrag();
@@ -3328,6 +3366,8 @@ bool MoveTool::commit(const Vec3& delta)
     }
     hasBase_ = false;
     preDragValid_ = false;
+    boardSnap_ = BoardSnapCandidate{};
+    boardSnapPreview_.clear();
     preview_.clear();
     if (changed) {
         if (wasCopy) {
@@ -8040,6 +8080,9 @@ bool JointTool::cutPattern(const Vec3& point)
         updatePreview();
         return false;
     }
+
+    if (cutGroup >= 0 && patternWidth_ > kGeometryEpsilon && count_ > 0)
+        document_.setGroupJointPitch(cutGroup, patternWidth_ / static_cast<double>(count_));
 
     if (!mateMode_ && family_ != JointFamily::Single) {
         hasPrimaryCut_ = true;

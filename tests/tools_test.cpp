@@ -11966,6 +11966,249 @@ void scaleTypedTargetSizeAndSnapping()
     }
 }
 
+/// Board snapping: grouped boards are recognised by shape or by the Add Board
+/// tag, Move offers end-to-end, face-to-face, flush-side, centered-width and
+/// joint-seat candidates near another board, free dragging still works, and
+/// each snapped move is one undo step that leaves the target alone.
+void boardSnappingAssemblesBoards()
+{
+    Camera camera = testCamera();
+    const auto groupFaces = [](const wb::Document& document, int groupId) {
+        std::vector<int> faces;
+        for (const wb::Group& group : document.groups()) {
+            if (group.id != groupId) continue;
+            for (int id : group.faceIds) {
+                const int index = document.mesh().faceIndexById(id);
+                if (index >= 0) faces.push_back(index);
+            }
+        }
+        return faces;
+    };
+    const auto groupBounds = [&](const wb::Document& document, int groupId, wb::Vec3& low,
+                                 wb::Vec3& high) {
+        low = wb::Vec3(1e9);
+        high = wb::Vec3(-1e9);
+        for (int face : groupFaces(document, groupId)) {
+            for (int vertex : document.mesh().faceLoop(face)) {
+                const wb::Vec3& point = document.mesh().vertices()[vertex].position;
+                for (int axis = 0; axis < 3; ++axis) {
+                    low[axis] = std::min(low[axis], point[axis]);
+                    high[axis] = std::max(high[axis], point[axis]);
+                }
+            }
+        }
+    };
+
+    wb::Document document;
+    const int target = document.addBoard(wb::Vec3(0.0, 0.0, 0.0), 1.0, 0.05, 0.10, "Target");
+    const int moving = document.addBoard(wb::Vec3(0.3, 0.55, 0.0), 0.6, 0.05, 0.10, "Moving");
+    check(target > 0 && moving > 0, "two boards are added");
+    wb::Vec3 targetLow;
+    wb::Vec3 targetHigh;
+    groupBounds(document, target, targetLow, targetHigh);
+
+    const wb::BoardShape shape =
+        wb::boardShapeForSelection(document, groupFaces(document, moving));
+    check(shape.valid && near(shape.half[0], 0.3) && near(shape.half[1], 0.05) &&
+              near(shape.half[2], 0.025),
+          "the grouped board is recognised with its length, width and thickness");
+    check(near(shape.center.x, 0.6) && near(shape.center.y, 0.6) && near(shape.center.z, 0.025),
+          "the board bounds give the right centre");
+
+    const wb::Vec3 basePoint(0.3, 0.55, 0.05);
+    const auto startDrag = [&](wb::MoveTool& tool) {
+        tool.activate();
+        tool.setSelection(groupFaces(document, moving));
+        tool.hover(queryAt(camera, document, basePoint));
+        check(!tool.click(queryAt(camera, document, basePoint)), "the board base is set");
+    };
+    const auto targetUnchanged = [&]() {
+        wb::Vec3 low;
+        wb::Vec3 high;
+        groupBounds(document, target, low, high);
+        return near(low.x, targetLow.x) && near(low.y, targetLow.y) && near(low.z, targetLow.z) &&
+               near(high.x, targetHigh.x) && near(high.y, targetHigh.y) &&
+               near(high.z, targetHigh.z);
+    };
+
+    // End-to-end: the moving board meets the target's +X end, centred on width
+    // and thickness.
+    {
+        wb::MoveTool move(document);
+        startDrag(move);
+        const wb::Vec3 targetEnd(1.0, 0.05, 0.025);
+        move.hover(queryAt(camera, document, targetEnd));
+        check(move.boardSnap().valid && move.boardSnap().kind == wb::BoardSnapKind::EndToEnd &&
+                  move.boardSnap().targetGroup == target,
+              "moving near a board end offers the end-to-end candidate");
+        check(!move.boardSnapPreview().empty(),
+              "the board snap previews the landing box before the click");
+        check(near(move.boardSnap().offset, glm::length(move.boardSnap().translation)),
+              "the board snap reports its offset");
+        check(move.click(queryAt(camera, document, targetEnd)), "the end-to-end move commits");
+        wb::Vec3 low;
+        wb::Vec3 high;
+        groupBounds(document, moving, low, high);
+        check(near(low.x, 1.0, 1e-6) && near(high.x, 1.6, 1e-6) && near(low.y, 0.0, 1e-6) &&
+                  near(high.y, 0.1, 1e-6) && near(low.z, 0.0, 1e-6) && near(high.z, 0.05, 1e-6),
+              "the moving board lands exactly end to end");
+        check(targetUnchanged(), "only the selected board moves");
+        checkValid(document, "after an end-to-end board move");
+        check(document.undo(), "the board snap move is one undo step");
+        groupBounds(document, moving, low, high);
+        check(near(low.x, 0.3, 1e-6) && near(low.y, 0.55, 1e-6),
+              "undo restores the moving board to its start");
+    }
+
+    // Face-to-face stacking: the moving board sits centred on the target top.
+    {
+        wb::MoveTool move(document);
+        startDrag(move);
+        const wb::Vec3 topCenter(0.5, 0.05, 0.05);
+        move.hover(queryAt(camera, document, topCenter));
+        check(move.boardSnap().valid && move.boardSnap().kind == wb::BoardSnapKind::FaceToFace,
+              "moving near a board top offers face-to-face stacking");
+        check(move.click(queryAt(camera, document, topCenter)), "the stacking move commits");
+        wb::Vec3 low;
+        wb::Vec3 high;
+        groupBounds(document, moving, low, high);
+        check(near(low.x, 0.2, 1e-6) && near(high.x, 0.8, 1e-6) && near(low.y, 0.0, 1e-6) &&
+                  near(high.y, 0.1, 1e-6) && near(low.z, 0.05, 1e-6) &&
+                  near(high.z, 0.10, 1e-6),
+              "the moving board stacks face to face, centred on the target");
+        check(targetUnchanged(), "stacking leaves the target alone");
+        checkValid(document, "after a stacked board move");
+        check(document.undo(), "the stack move is one undo step");
+    }
+
+    // Flush-side alignment: side faces touch, bottom faces sit flush and the
+    // length centres line up.
+    {
+        wb::MoveTool move(document);
+        startDrag(move);
+        const wb::Vec3 sideCenter(0.5, 0.1, 0.025);
+        move.hover(queryAt(camera, document, sideCenter));
+        check(move.boardSnap().valid && move.boardSnap().kind == wb::BoardSnapKind::FlushSide,
+              "moving near a board side offers flush-side alignment");
+        check(move.click(queryAt(camera, document, sideCenter)), "the flush-side move commits");
+        wb::Vec3 low;
+        wb::Vec3 high;
+        groupBounds(document, moving, low, high);
+        check(near(low.x, 0.2, 1e-6) && near(high.x, 0.8, 1e-6) && near(low.y, 0.1, 1e-6) &&
+                  near(high.y, 0.2, 1e-6) && near(low.z, 0.0, 1e-6) && near(high.z, 0.05, 1e-6),
+              "the moving board lands side by side with flush bottoms");
+        check(targetUnchanged(), "flush-side alignment leaves the target alone");
+        checkValid(document, "after a flush-side board move");
+        check(document.undo(), "the flush-side move is one undo step");
+    }
+
+    // Centered-width alignment: the moving board's width centre snaps to the
+    // target's width centre without snapping its height or length.
+    {
+        wb::MoveTool move(document);
+        startDrag(move);
+        const wb::Vec3 targetCenter(0.5, 0.05, 0.025);
+        move.hover(queryAt(camera, document, targetCenter));
+        check(move.boardSnap().valid && move.boardSnap().kind == wb::BoardSnapKind::CenteredWidth,
+              "near a board centre Move offers centered-width alignment");
+        check(move.click(queryAt(camera, document, targetCenter)),
+              "the centered-width move commits");
+        wb::Vec3 low;
+        wb::Vec3 high;
+        groupBounds(document, moving, low, high);
+        check(near((low.y + high.y) * 0.5, 0.05, 1e-6),
+              "the moving board is centred on the target's width");
+        check(near(low.z, 0.0, 1e-6),
+              "centered-width alignment does not stack the board");
+        checkValid(document, "after a centered-width board move");
+        check(document.undo(), "the centered-width move is one undo step");
+    }
+
+    // Joint seat: with a repeated pattern pitch on both boards, the end snap
+    // shifts the cut ends by the matching half pitch along the width.
+    {
+        check(document.setGroupJointPitch(target, 0.04), "the target board records its joint pitch");
+        check(document.setGroupJointPitch(moving, 0.04), "the moving board records its joint pitch");
+        document.clearHistory();
+        wb::MoveTool move(document);
+        startDrag(move);
+        const wb::Vec3 targetEnd(1.0, 0.05, 0.025);
+        move.hover(queryAt(camera, document, targetEnd));
+        check(move.boardSnap().valid && move.boardSnap().kind == wb::BoardSnapKind::JointSeat,
+              "two cut boards offer the joint-seat candidate");
+        check(move.click(queryAt(camera, document, targetEnd)), "the joint-seat move commits");
+        wb::Vec3 low;
+        wb::Vec3 high;
+        groupBounds(document, moving, low, high);
+        check(near(low.x, 1.0, 1e-6) && near(high.x, 1.6, 1e-6), "the cut ends meet at the joint");
+        check(near(low.y, 0.02, 1e-6) && near(high.y, 0.12, 1e-6),
+              "the joint seat lands at the matching half pitch");
+        check(targetUnchanged(), "the joint seat leaves the target alone");
+        checkValid(document, "after a joint-seat board move");
+        check(document.undo(), "the joint-seat move is one undo step");
+    }
+
+    // Away from the other board, dragging is still free.
+    {
+        document.clearHistory();
+        wb::MoveTool move(document);
+        startDrag(move);
+        const wb::Vec3 farPoint(0.3, 2.0, 0.0);
+        move.hover(queryAt(camera, document, farPoint));
+        check(!move.boardSnap().valid, "far from another board the drag is free");
+        check(move.click(queryAt(camera, document, farPoint)), "the free move commits");
+        wb::Vec3 low;
+        wb::Vec3 high;
+        groupBounds(document, moving, low, high);
+        check(!near(low.y, 0.55, 1e-6), "the free move actually moved the board");
+        check(document.undo(), "the free move is one undo step");
+    }
+
+    // Grouped non-board solids and open geometry keep their ordinary behaviour.
+    {
+        wb::Document other;
+        Camera otherCamera = testCamera();
+        other.addBoard(wb::Vec3(0.0, 0.0, 0.0), 1.0, 0.05, 0.10, "Target");
+        check(other.addFace({wb::Vec3(2.0, 0.0, 0.0), wb::Vec3(3.0, 0.0, 0.0),
+                             wb::Vec3(3.0, 0.5, 0.0), wb::Vec3(2.0, 0.5, 0.0)}),
+              "the non-board panel is drawn");
+        const int panel = other.createGroup({0}, "Panel");
+        check(panel > 0 && !wb::boardShapeForGroup(other, panel).valid,
+              "a grouped flat panel is not recognised as a board");
+        check(!wb::boardShapeForSelection(other, {0}).valid,
+              "open geometry is not recognised as a board");
+        wb::MoveTool plain(other);
+        plain.activate();
+        plain.setSelection({0});
+        const wb::Vec3 panelPoint(2.5, 0.25, 0.0);
+        plain.hover(queryAt(otherCamera, other, panelPoint));
+        check(!plain.click(queryAt(otherCamera, other, panelPoint)), "the panel base is set");
+        plain.hover(queryAt(otherCamera, other, wb::Vec3(1.0, 0.05, 0.025)));
+        check(!plain.boardSnap().valid, "a grouped panel does not board-snap");
+    }
+
+    // A rotated board keeps its principal axes: length is still the long axis.
+    {
+        wb::Document turned;
+        const int id = turned.addBoard(wb::Vec3(0.0, 0.0, 0.0), 1.0, 0.05, 0.10, "Turning");
+        std::vector<int> vertices;
+        for (int face : groupFaces(turned, id)) {
+            for (int vertex : turned.mesh().faceLoop(face)) {
+                if (std::find(vertices.begin(), vertices.end(), vertex) == vertices.end())
+                    vertices.push_back(vertex);
+            }
+        }
+        check(turned.rotateVertices(vertices, wb::Vec3(0.0), wb::Vec3(0.0, 0.0, 1.0),
+                                    std::numbers::pi * 0.5),
+              "the board is turned a quarter turn");
+        const wb::BoardShape turnedShape = wb::boardShapeForGroup(turned, id);
+        check(turnedShape.valid && near(turnedShape.half[0], 0.5) &&
+                  near(turnedShape.half[1], 0.05) && near(turnedShape.half[2], 0.025) &&
+                  std::abs(turnedShape.axis[0].y) > 0.99,
+              "a rotated board is recognised with its rotated principal axes");
+    }
+}
+
 int main()
 {
     routerToolCutsEdgeProfiles();
@@ -12154,6 +12397,7 @@ int main()
     scaleHandleCanMirrorThroughThePivot();
     scaleHandleScalesOneAxis();
     scaleTypedTargetSizeAndSnapping();
+    boardSnappingAssemblesBoards();
     aCameraMoveDoesNotChangeALiveDrag();
     drawnLinesTransformWithTheSelection();
     typedArcBulge();

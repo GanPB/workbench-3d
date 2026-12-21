@@ -68,6 +68,8 @@ set(WORKBENCH_MODEL_SOURCES
     src/model/document_render.cpp
     src/infer/infer.h
     src/infer/infer.cpp
+    src/infer/board.h
+    src/infer/board.cpp
     src/tools/tools.h
     src/tools/tools.cpp
     src/io/document_io.h

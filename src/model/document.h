@@ -100,6 +100,12 @@ struct Group {
     /// one connected solid with no single long axis, so this is how it gets the
     /// grain of the boards it was made from.
     Vec3 grain{0.0};
+    /// Set when Add Board made the group, so a board keeps being recognised
+    /// after a joint or router cut gives it more than six faces.
+    bool isBoard = false;
+    /// Full pitch of the last repeated joint pattern cut on this board, zero
+    /// when none. Used to seat two cut ends at the matching half-pitch position.
+    double jointPitch = 0.0;
 };
 
 /// A component definition: one named face set in the shared mesh, which is the
@@ -564,6 +570,9 @@ public:
     /// is unknown or already carries that direction.
     bool setGroupGrain(int id, const Vec3& direction);
     bool setComponentGrain(int id, const Vec3& direction);
+    /// Records the repeated joint pattern pitch on a group after a multi-socket
+    /// cut. Zero clears it. One undo step with the cut when called inside it.
+    bool setGroupJointPitch(int id, double pitch);
 
     /// The grain direction the face's group or component carries, zero when it
     /// has none or the face is in no collection. A face override is separate;

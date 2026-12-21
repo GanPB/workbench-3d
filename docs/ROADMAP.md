@@ -16,7 +16,6 @@ before it ships.
 |---|---|---|---|
 | 10 | Sign the Windows builds (deferred) | distribution | S–M |
 | 12 | Component instancing (adopted; next milestone) | planned feature | L |
-| 20 | Board snapping and assembly movement | woodworking/interaction | M–L |
 | 22 | Structural load check (exploratory, not committed) | research | L–XL |
 
 ---
@@ -146,34 +145,6 @@ import/export round-trips; `perf_test` guards edit/pick costs with many instance
 
 ---
 
-## 20. Board snapping and assembly movement
-
-**Why.** Once boards exist, the slow part of assembling a piece is putting one board exactly against
-another. Move and Rotate can snap to arbitrary vertices and faces, but they do not know that a
-selected group is a board with a length, width, thickness and end faces, so flush/end-to-end
-placement and joint alignment stay manual.
-
-**What.** Add lightweight board recognition for grouped box-shaped solids (bounds, principal axes,
-length/width/thickness and end/face centers; optional metadata stored when Add Board created it,
-never required to edit ordinary geometry). Expose board ends, face centers and edges to inference
-and make Move show snap candidates for: end-to-end placement, face-to-face stacking, flush side
-alignment and centered-width alignment, with an on-canvas preview and an offset readout before the
-click. When a board belongs to a repeated joint pattern, add a snap that seats the two cut ends
-together at the matching half-pitch position. Rotate/Move continue to work on whole grouped boards
-and keep every result one undo step; inference stays a pure function and no hidden constraint or
-parametric history is introduced.
-
-**Where.** `src/infer/` candidates/helpers, `src/model/document.{h,cpp}` recognition if needed,
-`src/tools/tools.{h,cpp}` (`MoveTool`, `RotateTool`), `src/render/Viewport.{h,cpp}` overlay cues,
-`tests/tools_test.cpp`.
-
-**Verify.** Tool tests move a board near a second board and assert each snap mode lands exactly
-flush/centered/end-to-end, that the preview/candidate kind is reported, that unsnapped dragging is
-still free, that undo restores the start, and that only the selected board moves. Grouped
-non-board solids and open geometry keep their current behaviour.
-
----
-
 ## 22. Structural load check — exploratory, not committed
 
 **Why.** A woodworker wants to know whether a shelf, bench or TV stand will sag or fail under a
@@ -186,9 +157,9 @@ thickness/width/grain, an elastic modulus and density), joints become semi-rigid
 springs with simple capacity limits, supports are user-placed constraints, and point or distributed
 loads are solved linearly. Results would be deflection and utilisation per member, shown as an
 overlay and a table ("estimated sag at this load"), compared with textbook beam cases and simple
-shelf/bench fixtures. This is realistic only after boards, joint definitions/pairs and a material
-model exist (items 19–20), and would live as an optional analysis module outside the core geometry
-kernel so sketches stay fast and unchanged.
+shelf/bench fixtures. Boards, joint patterns and board snapping are now in place; this remains a
+later optional analysis module outside the core geometry kernel so sketches stay fast and
+unchanged, and needs a material model first.
 
 **What is not realistic now.** Predicting real failure precisely (fastener pull-out, glue lines,
 grain defects, local crushing), nonlinear buckling/racking, arbitrary mesh or mixed-material

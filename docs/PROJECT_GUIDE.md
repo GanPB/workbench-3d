@@ -552,8 +552,12 @@ Boards, joint arrays and router-bit cuts must stay inside the existing invariant
 generates and heals geometry UI-free and GPU-free, document mutations are commands, and the result
 is editable like any other faces. Do not introduce a parametric feature history, a constraint
 solver, or persistent board/joint dependencies into the kernel to support them. Any optional
-metadata (such as a board's nominal stock size or a joint pair) is a convenience for tools and
-snapping; deleting it or opening an older file must leave ordinary geometry untouched. Router
+metadata (such as a board's nominal stock size, the Add Board tag that keeps a cut board
+recognisable, or a repeated joint pattern's pitch) is a convenience for tools and snapping;
+delete it or open an older file and ordinary geometry must remain untouched. Board snapping in
+`src/infer/board.{h,cpp}` is a pure read-only helper over board shapes; it never stores a
+constraint or parametric relationship, and a grouped closed six-face box is recognised without
+any tag. Router
 profiles are edge-local operations, not CSG, and their reference/bearing faces are preview and
 overlay state, not hidden constraints. A future structural estimate belongs in a separate optional
 analysis layer and must not gate ordinary editing or undo.

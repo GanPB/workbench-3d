@@ -864,6 +864,26 @@ board and Move, Rotate, Scale and Delete work on it like any other group. Creati
 undo step, and the tool stays armed with the last preset and length for laying out several pieces in
 a row.
 
+Moving a grouped board near another board with **Move** (M) offers board-to-board snaps. The
+board is recognised from its box shape (closed six-face grouped boxes, rotated or not) or from
+its Add Board tag after joints and router cuts have added faces. Drag the selected board near a
+second board and the snap is named at the cursor with its move offset, while a dashed outline
+shows where the board will land:
+
+- **End to end** — the facing end meets the other board's end, centred on width and thickness.
+- **Face to face** — the board stacks on the top or bottom face, centred across the other board.
+- **Flush side** — the boards sit side by side and touch along their width, with their bottom
+  faces flush and their length centres lined up.
+- **Centered width** — the board's width centre snaps to the other board's width centre, leaving
+  its height and length under the pointer.
+- **Joint seat** — when a repeated box-joint or dovetail pattern was cut on both boards, an end
+  snap shifts the joined ends by the pattern's half pitch across the width so the fingers seat
+  together.
+
+Each snapped move is still one undo step and only the selected board moves; dragging away from
+other boards stays completely free. Grouped non-board solids and open geometry do not offer board
+snaps.
+
 ### Router
 
 Press **U** (or choose **Router** on the command bar) to cut a router-bit profile along a straight

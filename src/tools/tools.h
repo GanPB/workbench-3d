@@ -5,6 +5,7 @@
 #include <string>
 #include <vector>
 
+#include "infer/board.h"
 #include "infer/infer.h"
 #include "kernel/joint_pattern.h"
 #include "model/document.h"
@@ -550,6 +551,9 @@ public:
     /// The point the selection would land on, following the cursor in plan
     /// and in height.
     const SnapHit& snap() const { return snap_; }
+    /// Board-to-board snap active during a drag, or an invalid candidate.
+    const BoardSnapCandidate& boardSnap() const { return boardSnap_; }
+    const std::vector<Vec3>& boardSnapPreview() const { return boardSnapPreview_; }
     int hoveredFace() const { return hoveredFace_; }
     int hoveredEdge() const { return hoveredEdge_; }
     int hoveredVertex() const { return hoveredVertex_; }
@@ -585,6 +589,7 @@ private:
     /// the model as it stands is kept for inference to read.
     void beginDrag();
     void clearArrayState();
+    void updateMovingBoard();
 
     Document& document_;
     std::vector<int> faces_;
@@ -623,6 +628,10 @@ private:
     /// Lowest point of the selection as it stands, so a plain lift stops at the
     /// ground instead of sinking the object through it.
     double selectionLowestZ_ = 0.0;
+    BoardShape movingBoard_;
+    int movingBoardGroup_ = -1;
+    BoardSnapCandidate boardSnap_;
+    std::vector<Vec3> boardSnapPreview_;
     std::vector<Vec3> preview_;
 };
 

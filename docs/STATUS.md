@@ -1,5 +1,38 @@
 # Workbench — Status
 
+## Session 378 — Board snapping and assembly movement (roadmap 20)
+
+- **Board recognition (`src/infer/board.{h,cpp}`).** Added `BoardShape` (groupId, centre,
+  sorted principal axes for length/width/thickness, half extents and half-pitch) and
+  `boardShapeForGroup`/`boardShapeForMesh`/`boardShapeForSelection`. Closed six-face eight-corner
+  grouped boxes are recognised from geometry; Add Board tags its group (`Group::isBoard`) so a
+  board keeps being recognised after joint or router cuts add faces. Principal axes come from the
+  face normals with the best-aligned, smallest-volume orthogonal triple, so rotated boards keep
+  their length/width/thickness axes. Added `BoardShape::extentAlong`, `previewAt` and a board-snap
+  candidate helper `findBoardSnap` covering end-to-end, face-to-face stacking, flush-side
+  alignment, centered-width alignment and joint-seat placement.
+- **Joint pitch metadata.** `Group::jointPitch` stores the repeated pattern pitch;
+  `Document::setGroupJointPitch` records it when `JointTool::cutPattern` cuts a multi-socket
+  pattern, and `BoardSnapKind::JointSeat` uses half the pitch along the width when seating two cut
+  boards end to end.
+- **Move and viewport.** `MoveTool` recognises a fully selected grouped board, computes board
+  snap candidates against all other boards during a drag (skipping the moving group), lands the
+  board at the snapped translation and exposes the candidate kind, target, anchor, offset and
+  landing-box preview. Viewport draws the dashed landing outline and a cursor readout naming the
+  snap kind and move offset, and adds the snap name to the status line. Free dragging elsewhere,
+  Ctrl below-ground, Alt-copy, arrow-axis lock and one-step undo remain intact. Spanish entries
+  added for the snap labels and readout format.
+- **Tests (`tests/tools_test.cpp`).** New `boardSnappingAssemblesBoards` checks board recognition
+  and rotated principal axes, end-to-end/flush-side/centered-width/face-to-face landing bounds,
+  joint-seat half-pitch placement, candidate kind/preview/offset reporting, target board
+  unchanged, undo restoring the moving board, free dragging away from boards, and that grouped
+  non-board panels and open geometry do not board-snap.
+- **Docs.** `USER_GUIDE.md` Board section covers board snapping; `PROJECT_GUIDE.md` §7.17 notes
+  the optional board/joint hints; roadmap item 20 removed.
+
+**Verified.** Debug build clean; full `ctest --output-on-failure -j 4` passes **12/12** (including
+`tools_test` with the new board snapping coverage).
+
 ## Session 377 — Nested annotations, autosave recovery, Scale tool pass (roadmap 14, 17, 21)
 
 - **Nested annotations (roadmap 14).** Added `AnnotationOwner` (`None`/`Group`/`Component`)

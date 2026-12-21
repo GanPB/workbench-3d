@@ -1808,6 +1808,21 @@ bool Document::setGroupGrain(int id, const Vec3& direction)
     return setCollectionGrain(groups_, id, direction);
 }
 
+bool Document::setGroupJointPitch(int id, double pitch)
+{
+    if (!std::isfinite(pitch) || pitch < 0.0) return false;
+    auto it = std::find_if(groups_.begin(), groups_.end(),
+                           [id](const Group& group) { return group.id == id; });
+    if (it == groups_.end()) return false;
+    const double wanted = pitch > kGeometryEpsilon ? pitch : 0.0;
+    if (std::abs(it->jointPitch - wanted) <= kGeometryEpsilon) return false;
+    ScopedEdit edit(*this, EditGroups);
+    it->jointPitch = wanted;
+    edit.commit();
+    touch();
+    return true;
+}
+
 bool Document::setComponentGrain(int id, const Vec3& direction)
 {
     return setCollectionGrain(components_, id, direction);
@@ -2225,6 +2240,7 @@ int Document::addBoard(const Vec3& origin, double length, double thickness, doub
     const std::string wanted = name.empty() ? "Board" : name;
     group.name = uniqueCollectionName(wanted, -1, -1);
     group.faceIds = std::move(faceIds);
+    group.isBoard = true;
     groups_.push_back(std::move(group));
 
     consumeLooseEdgesUnderFaces();

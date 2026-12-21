@@ -825,6 +825,12 @@ const Entry kSpanish[] = {
     {"On Face", "En cara", nullptr},
     {"On Guide", "En guía", nullptr},
     {"Ground Plane", "Plano de suelo", nullptr},
+    {"End to end", "Extremo con extremo", nullptr},
+    {"Face to face", "Cara con cara", nullptr},
+    {"Flush side", "Lado enrasado", nullptr},
+    {"Centered width", "Ancho centrado", nullptr},
+    {"Joint seat", "Asiento de unión", nullptr},
+    {"%1 · %2", "%1 · %2", nullptr},
 
     // --- Drawing tools' status lines -------------------------------------------
     {"Line: click the start point", "Línea: haz clic en el punto de inicio", nullptr},

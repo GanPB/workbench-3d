@@ -31,6 +31,7 @@ namespace {
 // Defined below, beside the status line that uses them: the typed-input path
 // needs both to report a tool's sentence long before that point in the file.
 QString snapName(wb::SnapKind kind);
+QString boardSnapName(wb::BoardSnapKind kind);
 QString promptText(const wb::Prompt& prompt);
 
 constexpr float kInk[] = {0.13f, 0.14f, 0.17f};
@@ -556,6 +557,17 @@ void Viewport::paintGL()
         if (degrees.endsWith(QLatin1String(".0"))) degrees.chop(2);
         drawCursorLabel(cursorPosition_, degrees + QStringLiteral("\u00b0"),
                         QColor::fromRgbF(kInk[0], kInk[1], kInk[2]));
+    }
+
+    // Board snapping names the alignment and its offset at the cursor, so the
+    // placement is readable while the board is still travelling.
+    if (tool_ == ToolKind::Move && moveTool_.boardSnap().valid) {
+        const wb::BoardSnapCandidate& boardSnap = moveTool_.boardSnap();
+        const QString label =
+            QStringLiteral("%1 · %2")
+                .arg(boardSnapName(boardSnap.kind),
+                     QString::fromStdString(wb::formatLength(boardSnap.offset, unit_)));
+        drawCursorLabel(cursorPosition_, label, QColor::fromRgbF(0.06f, 0.55f, 0.58f));
     }
 
     // Scale reads out the live resulting size at the cursor while a handle or
@@ -2671,6 +2683,13 @@ void Viewport::updateOverlay()
         for (std::size_t i = 0; i + 1 < preview.size(); i += 2)
             appendLine(overlay, renderReference_, preview[i], preview[i + 1], color);
 
+        if (tool_ == ToolKind::Move && !moveTool_.boardSnapPreview().empty()) {
+            const std::vector<wb::Vec3>& boardPreview = moveTool_.boardSnapPreview();
+            const glm::vec3 boardColor(0.06f, 0.55f, 0.58f);
+            for (std::size_t i = 0; i + 1 < boardPreview.size(); i += 2)
+                appendDashedLine(boardPreview[i], boardPreview[i + 1], boardColor);
+        }
+
         if (tool_ == ToolKind::Rectangle) {
             // A typed box shades its walls and top while the height is being
             // typed. Twelve lines alone read as three overlapping rectangles,
@@ -2791,6 +2810,11 @@ QString snapName(wb::SnapKind kind)
     return QCoreApplication::translate("Viewport", "Ground Plane");
 }
 
+QString boardSnapName(wb::BoardSnapKind kind)
+{
+    return QCoreApplication::translate("Viewport", wb::boardSnapLabel(kind));
+}
+
 /// A prompt from a tool, translated. The tools are Qt-free, so the sentence
 /// arrives in English with its arguments already formatted: the placeholders are
 /// filled in the order the sentence lists them, which lets a language put them
@@ -2889,6 +2913,8 @@ void Viewport::emitToolStatus()
         status += tr("  ·  %1").arg(snapName(snap.kind));
         status += tr(" (inferred)");
     }
+    if (tool_ == ToolKind::Move && moveTool_.boardSnap().valid)
+        status += tr("  ·  %1").arg(boardSnapName(moveTool_.boardSnap().kind));
     if (axisLock_ >= 0) {
         static const char* const names[3] = {"red (X)", "green (Y)", "blue (Z)"};
         status += tr("  ·  %1 axis locked, press the arrow again to release")

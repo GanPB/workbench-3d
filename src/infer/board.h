@@ -1,0 +1,85 @@
+#pragma once
+
+#include <array>
+#include <vector>
+
+#include "kernel/types.h"
+#include "model/camera.h"
+
+namespace wb {
+
+class Document;
+class Mesh;
+struct Group;
+
+/// A recognised board: an oriented box grouped as one solid, with its axes
+/// sorted longest to shortest (length, width, thickness). `half` holds the
+/// half extents along `axis`. `halfPitch` is half of the repeated joint pitch
+/// stored when a multi-socket joint pattern was cut on the board, or zero.
+struct BoardShape {
+    bool valid = false;
+    int groupId = -1;
+    Vec3 center{0.0};
+    std::array<Vec3, 3> axis{Vec3(1.0, 0.0, 0.0), Vec3(0.0, 1.0, 0.0), Vec3(0.0, 0.0, 1.0)};
+    std::array<double, 3> half{0.0, 0.0, 0.0};
+    double halfPitch = 0.0;
+
+    /// Centre of the face on `axis[which]` facing `sign` (+1 or -1).
+    Vec3 faceCenter(int which, int sign) const
+    {
+        return center + axis[static_cast<std::size_t>(which)] *
+                            (half[static_cast<std::size_t>(which)] * static_cast<double>(sign));
+    }
+
+    /// Half extent of the box along an arbitrary direction: the support of the
+    /// box from its centre toward `direction`.
+    double extentAlong(const Vec3& direction) const;
+
+    /// The twelve box edges at `translation` from the board's current place,
+    /// as paired endpoints, for drawing a preview of where it will land.
+    std::vector<Vec3> previewAt(const Vec3& translation) const;
+};
+
+/// Why a board snap candidate was offered. Order is implementation-free; the
+/// interface names the kind directly.
+enum class BoardSnapKind { None, EndToEnd, FaceToFace, FlushSide, CenteredWidth, JointSeat };
+
+/// English name for the candidate, used by prompts and status text.
+const char* boardSnapLabel(BoardSnapKind kind);
+
+/// One board-to-board snap candidate.
+struct BoardSnapCandidate {
+    bool valid = false;
+    BoardSnapKind kind = BoardSnapKind::None;
+    int targetGroup = -1;
+    /// Target feature point the cursor snapped near, in world coordinates.
+    Vec3 anchor{0.0};
+    /// Translation from the moving board's start position to the snapped one.
+    Vec3 translation{0.0};
+    /// Distance the board moves from its start, for the offset readout.
+    double offset = 0.0;
+    /// The moving board's outline at the snapped position, as paired endpoints.
+    std::vector<Vec3> preview;
+};
+
+/// Recognises a grouped box solid as a board. A group created by Add Board is
+/// tagged and stays recognised after joints or router cuts add faces; otherwise
+/// a group is recognised only when it is a closed six-face eight-corner box.
+BoardShape boardShapeForGroup(const Document& document, int groupId);
+
+/// The same recognition against an arbitrary mesh, for pre-drag snapshots.
+BoardShape boardShapeForMesh(const Mesh& mesh, const Group& group, int groupId);
+
+/// The moving board when `faces` is exactly every face of one grouped board.
+BoardShape boardShapeForSelection(const Document& document, const std::vector<int>& faces);
+
+/// Finds the best board-to-board snap for `moving` against every other board
+/// in `document`. `rawTarget` is the free cursor target, `rawDelta` the free
+/// translation from the drag's base point, and `screen` the cursor position
+/// used to choose whose board feature is near enough. Pure: it reads the
+/// document and changes nothing.
+BoardSnapCandidate findBoardSnap(const Document& document, const BoardShape& moving,
+                                 const Vec3& rawTarget, const Vec3& rawDelta, const Camera& camera,
+                                 const glm::dvec2& screen);
+
+}  // namespace wb
