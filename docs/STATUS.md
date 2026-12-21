@@ -22,8 +22,8 @@
 
 **Verified.** Debug and Release builds pass full `ctest --output-on-failure -j 4` **12/12**
 locally; `-march=native` (FMA) reproduced the `kernel_test`/`render_smoke` failures before the fix
-and passes both after it; workflow YAML parses; Windows CI is green on `353a87d`. Linux Release
-verification is in the pushed run for this fix.
+and passes both after it; workflow YAML parses. GitHub CI run 50730802932 on `1c6d83f` passed all
+jobs (`linux`, `linux-release`, `windows`, `sanitizers`).
 
 ## Session 379 — Persist board metadata across save and reload
 
