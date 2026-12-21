@@ -70,7 +70,16 @@ jobs:
       - name: Test
         env:
           LIBGL_ALWAYS_SOFTWARE: "1"
-        run: xvfb-run -a -s "-screen 0 1280x800x24" ctest --test-dir build-release --output-on-failure
+        run: |
+          set +e
+          xvfb-run -a -s "-screen 0 1280x800x24" ctest --test-dir build-release --output-on-failure 2>&1 | tee ctest.log
+          code=${PIPESTATUS[0]}
+          if [ "$code" -ne 0 ]; then
+            grep -E '^ *[0-9]+/[0-9]+ Test|FAIL|Failed|error' ctest.log | head -80 | while IFS= read -r line; do
+              echo "::error::${line}"
+            done
+          fi
+          exit "$code"
 
   windows:
     runs-on: windows-2022

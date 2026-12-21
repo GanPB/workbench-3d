@@ -1,5 +1,21 @@
 # Workbench — Status
 
+## Session 380 — CI portability fixes and failure reporting
+
+- **What failed on GitHub.** Run 50711722471 on `9a70166` had `windows` fail at Build and
+  `linux-release` fail at Test. The `linux-release` job has been red since it was introduced in
+  `a7dab45`, while `linux` (Debug), `sanitizers` and the local Debug/Release builds pass.
+- **Portability includes.** `src/kernel/joint_pattern.cpp` now includes `<numbers>` explicitly
+  for `std::numbers::pi` (MSVC did not get it transitively), `src/render/Viewport.cpp` includes
+  `<QCoreApplication>` (Ubuntu 24.04/Qt 6.4 did not get it transitively), and `RouterCues.h`
+  forward-declares `Mesh` as `class` to match its definition.
+- **CI diagnostics (`.github/workflows/ci.yml`).** The `linux-release` Test step now tees ctest
+  output to `ctest.log`, annotates the failing test names and failure lines as `::error::` lines,
+  and still exits with ctest's own status so the next run reports which check failed.
+
+**Verified.** Debug and Release builds pass full `ctest --output-on-failure -j 4` **12/12**
+locally; workflow YAML parses. Push and next GitHub run pending.
+
 ## Session 379 — Persist board metadata across save and reload
 
 - **Board metadata persistence (`src/io/document_io.cpp`, `src/model/document.{h,cpp}`).**
@@ -18,7 +34,7 @@
 
 **Verified.** Debug build clean (existing unrelated missing-field-initializer warnings remain);
 full `ctest --output-on-failure -j 4` passes **12/12**, including `io_test` with the new board
-metadata coverage. Changes uncommitted on `dev`.
+metadata coverage. Committed on `dev`.
 
 ## Session 378 — Board snapping and assembly movement (roadmap 20)
 

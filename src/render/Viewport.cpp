@@ -2,6 +2,7 @@
 
 #include <QColorDialog>
 #include <QContextMenuEvent>
+#include <QCoreApplication>
 #include <QDebug>
 #include <QLineEdit>
 #include <QKeyEvent>

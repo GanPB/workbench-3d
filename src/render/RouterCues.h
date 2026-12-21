@@ -8,7 +8,7 @@ class Camera;
 
 namespace wb {
 
-struct Mesh;
+class Mesh;
 
 /// Paints the Router tool's reference and bearing face cues: a tinted polygon
 /// over each face and a small label at the face centre. `width` and `height` are
