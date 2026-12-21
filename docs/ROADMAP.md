@@ -16,10 +16,7 @@ before it ships.
 |---|---|---|---|
 | 10 | Sign the Windows builds (deferred) | distribution | S–M |
 | 12 | Component instancing (adopted; next milestone) | planned feature | L |
-| 14 | Nested annotations inside components and groups | `.skp` symmetry | M |
-| 17 | Autosave and crash recovery | durability | M |
 | 20 | Board snapping and assembly movement | woodworking/interaction | M–L |
-| 21 | Scale tool interaction pass | interaction | M |
 | 22 | Structural load check (exploratory, not committed) | research | L–XL |
 
 ---
@@ -149,47 +146,6 @@ import/export round-trips; `perf_test` guards edit/pick costs with many instance
 
 ---
 
-## 14. Nested annotations inside components and groups
-
-**Why.** Root-level guides, points, dimensions and labeled text map to SketchUp entities, but
-annotations owned by a component or group definition are still dropped on import and export.
-**What.** First decide how Workbench represents annotation ownership (a definition-owned
-annotation list or a link from root annotations to the owning definition). Then write definition
-annotations inside that definition's builder in definition-local coordinates and import them back
-with the definition transform, preserving leader text, dimension anchors/offset vectors and guide
-endpoints. Root-level annotations stay on the root builder.
-
-**Where.** `src/model/document.{h,cpp}` (if ownership is added), `src/io/import_skp.cpp`,
-`src/io/export_skp.cpp`, `tests/io_test.cpp`.
-
-**Verify.** A fixture with a group and a nested component each holding a label, dimension and
-bounded guide: round-trip export/import and check transformed anchors, text, dimension vectors
-and guide endpoints, plus existing root annotation coverage.
-
----
-
-
-## 17. Autosave and crash recovery
-
-**Why.** Workbench owns the user's model in `.wb`; an unexpected close currently loses every
-change since the last manual Save. The roadmap's ordering rule puts file durability before new
-content.
-
-**What.** While a document has unsaved changes, write a recovery snapshot on an interval (to a
-per-document recovery path, distinct from the user's file) and clean it up after a successful
-Save or normal close. On the next launch, detect a stale recovery snapshot and offer to restore
-it as an unsaved document bearing the original path/name. The snapshot is the existing `.wb`
-serialization; undo history need not survive.
-
-**Where.** `src/io/document_io.{h,cpp}`, `src/ui/MainWindow.{h,cpp}`, `tests/io_test.cpp` and a
-small recovery-selection helper testable without a window.
-
-**Verify.** IO tests round-trip a snapshot, refuse/keep malformed recovery files safely, and check
-stale-vs-clean cleanup logic; a UI test simulates a dirty document, writes a snapshot and offers
-restore without touching the original project file.
-
----
-
 ## 20. Board snapping and assembly movement
 
 **Why.** Once boards exist, the slow part of assembling a piece is putting one board exactly against
@@ -215,32 +171,6 @@ parametric history is introduced.
 flush/centered/end-to-end, that the preview/candidate kind is reported, that unsnapped dragging is
 still free, that undo restores the start, and that only the selected board moves. Grouped
 non-board solids and open geometry keep their current behaviour.
-
----
-
-## 21. Scale tool interaction pass
-
-**Why.** The Scale tool currently grows from a click-chosen pivot with a reference point and has
-box handles that edit one axis at a time, but woodworking work needs exact sizes more often than
-factors: turning a 2x4 into a 900 mm shelf should be typed as a length, and a handle should land on
-nearby geometry. The user also reports the tool feeling unrefined.
-
-**What.** Start with a short interaction audit, then improve in small steps while preserving the
-existing factor syntax and planar/refusal rules: (1) show the live resulting size (and axis being
-scaled) in the status/hint while dragging or typing; (2) add snapping of the reference point and
-box-handle drags to inferred points, edges, faces and grid steps, with a visible snap marker;
-(3) allow typing an absolute target dimension for the active handle axis, e.g. `900mm` or the
-project unit's bare number in handle mode, with an unambiguous rule against the existing factor
-syntax (document the rule in the prompt and User Guide), updating the preview before Enter;
-(4) tighten handle hit targets and feedback, keep opposite-side anchoring obvious, and make a
-refused planar edit explain itself. Keep group/placement scaling undoable as one step.
-
-**Where.** `src/tools/tools.{h,cpp}` `ScaleTool`, `src/render/Viewport.{h,cpp}` handle drawing,
-input and hints, `tests/tools_test.cpp`, `docs/USER_GUIDE.md`.
-
-**Verify.** Tool tests cover snapping a handle/reference to a nearby vertex or edge, typing an
-absolute size on an axis and checking the resulting extent, factor syntax still working, mirroring,
-refused planar edits, grouped boards and undo; a visual check covers handle cues and readouts.
 
 ---
 

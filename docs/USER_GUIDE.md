@@ -665,8 +665,17 @@ selection; with nothing selected, the first click picks the entity under the cur
   pivot is set; typing three, such as `2,1,1`, scales X, Y and Z separately. With something
   selected the tool also draws six handles on the bounding box — red for X, green for Y and blue
   for Z — at both ends of each axis: drag one to scale along that axis only, with the opposite side
-  of the box held still. Dragging an end past the opposite side mirrors the selection. The
-  click-pivot flow above stays for uniform scaling.
+  of the box held still. A dashed stem and small pivot marker show the side that stays anchored,
+  and the dragged handle and its live position are highlighted. Dragging an end past the opposite
+  side mirrors the selection. The click-pivot flow above stays for uniform scaling.
+  Both the pivot/reference clicks and handle drags snap to inferred vertices, edges, faces and the
+  grid step, with the usual snap marker; the live resulting size (with the axis, such as `X:
+  900 mm`) is shown at the cursor and in the status bar. While a handle is active, typing a bare
+  number (in the project unit) or a number with a unit suffix, such as `900mm` or `900`, sets the
+  absolute target size along that axis and previews it before Enter; a number with a trailing `x`,
+  such as `1.5x`, is still a factor, and `2,3`-style per-axis factors remain for the click flow.
+  A refusal — including a scale that would bend a face out of its plane — explains itself in the
+  measurements box instead of changing anything.
 
 Both tools keep connected faces planar; an edit that would bend one is refused and changes
 nothing. Each committed rotation or scale is one undo step.
@@ -936,15 +945,17 @@ As picks a new path. A project started with New project in the start window alre
 folder chosen. Saving and opening a project add it to the start window's recent list, and the
 preview there is refreshed from the viewport when the project is saved and when the window closes
 without unsaved changes. The file stores faces, loose edges, guide lines, text labels, groups,
-components, linked and nested component placements, and face-less assembly definitions (`.wb` format
-version 18); undo history is not saved. Opening a malformed file leaves the current document
+components, linked and nested component placements, face-less assembly definitions, and which group
+or component owns each guide, point, dimension and label (`.wb` format version 21); undo history
+is not saved. Opening a malformed file leaves the current document
 untouched.
 
 **File -> Open also accepts SketchUp `.skp` files.** A SketchUp model opens as an unsaved Workbench
 document, converted from SketchUp's inches to metres; Save then asks for a `.wb` name and the
 original `.skp` is never overwritten. Faces, holes, flat material colours, soft/smooth edges,
 transforms, groups, component definitions, top-level and nested component placements, saved
-scenes and the root-level guides, points, dimensions, labels and loose edges come across.
+scenes, loose edges and guides, points, dimensions and labels — including those owned by a group
+or component definition — come across.
 Repeated instances of one definition become one Workbench component with linked placements: the
 first occurrence's geometry becomes the definition's base, one nested first
 occurrence is the structural base placement, and later nested and top-level occurrences store
@@ -961,27 +972,30 @@ placements are restored; hidden SketchUp placements are imported hidden as well.
 SketchUp's up vector (world Z stays up), so a rolled camera cannot be reproduced exactly. Texture
 images and UVs, back-face materials, tags, layers, styles, section planes, unbounded construction
 lines, dotted-guide styling and hidden flags on faces, edges or a base occurrence are not imported.
+Guides, points, dimensions and labels owned by a group or component are exported into that
+definition in SketchUp, so other placements of the same component show them too.
 A malformed or unsupported `.skp` is refused with a message and leaves the open document alone.
 
 The title bar shows the file name and a `*` while the model has unsaved changes. New, Open and
 closing the window ask whether to save, discard, or cancel first.
 
 Every save is confirmed over the canvas: a small toast with the file name appears at the top right
-for a few seconds after Save or Save As, and the same toast says "Auto-saved" for a background
-write. The auto-save toast can be turned off in Preferences; the one for a manual save always shows,
-because the user asked for that write.
+for a few seconds after Save or Save As, and the same toast says "Auto-saved a recovery copy" for a
+background write. The auto-save toast can be turned off in Preferences; the one for a manual save
+always shows, because the user asked for that write.
 
-A document that has unsaved changes is also written to its own file on a timer: **Preferences ->
-General -> Saving -> Auto-save the document** turns it on and off, and **Every** picks one, three,
-five or ten minutes (five by default); the interval is only shown while auto-save is on. The
-auto-save is the same file Save writes, so a crash or a power cut costs at most one interval of
-work; it never puts a dialog over the canvas, and a document that has never been saved has no file
-to write to, so it waits for Save As. Before each background write the version it is about to
-replace is copied beside the document as `<name>.bak`, so the auto-save is never the only copy —
-rename that file back if a write ever lands on work you wanted to keep. A manual save leaves no
-such file. A save writes the new document beside the old one and replaces it only once the whole
-file is there, so an interrupted save (a full disk, a closed lid) leaves the previous version
-intact rather than a half-written file.
+A document that has unsaved changes is also written to a recovery snapshot on a timer:
+**Preferences -> General -> Saving -> Auto-save the document** turns it on and off, and **Every**
+picks one, three, five or ten minutes (five by default); the interval is only shown while auto-save
+is on. The snapshot is a separate `.wb` copy kept in Workbench 3D's per-user recovery folder, not
+the user's own file: Save is the only thing that replaces the project file, and an untitled
+document still gets a snapshot. A crash or power cut therefore costs at most one interval of work.
+Saving, Save As, New, Open and closing the window normally remove the document's snapshot. If a
+snapshot is still there next time Workbench 3D starts, it offers to **Restore** it (as an unsaved
+document still attached to the original path, marked with `*`) or **Discard** it; closing that
+prompt without choosing keeps the snapshot for the next launch. A save writes the new document
+beside the old one and replaces it only once the whole file is there, so an interrupted save (a
+full disk, a closed lid) leaves the previous version intact rather than a half-written file.
 
 **File -> Export…** writes the model out for another program: binary STL (`model.stl`), Wavefront
 OBJ (`model.obj`), or a SketchUp model (`model.skp`). STL and OBJ write every face as triangles, in

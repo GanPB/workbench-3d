@@ -7,6 +7,7 @@
 #include <cstdio>
 #include <cstring>
 #include <filesystem>
+#include <fstream>
 #include <sstream>
 #include <string>
 
@@ -312,8 +313,8 @@ void componentInstancesRoundTrip()
     std::string error;
     check(wb::saveDocument(original, stream, &error),
           "saving linked placements succeeds: " + error);
-    check(stream.str().find("workbench 20") != std::string::npos,
-          "linked placement names are written at format version 20");
+    check(stream.str().find("workbench 21") != std::string::npos,
+          "linked placement names are written at format version 21");
     check(stream.str().find("Left panel") != std::string::npos,
           "the placement name is written on its instance line");
 
@@ -371,8 +372,8 @@ void nestedComponentsRoundTrip()
     std::string error;
     check(wb::saveDocument(original, stream, &error),
           "saving nested components succeeds: " + error);
-    check(stream.str().find("workbench 20") != std::string::npos,
-          "nested components are written at format version 20");
+    check(stream.str().find("workbench 21") != std::string::npos,
+          "nested components are written at format version 21");
     check(stream.str().find("component - Assembly") != std::string::npos,
           "the face-less assembly is written with a dash membership");
     const std::string text = stream.str();
@@ -511,8 +512,8 @@ void faceGrainRoundTrips()
     std::stringstream stream;
     std::string error;
     check(wb::saveDocument(original, stream, &error), "saving face grain succeeds: " + error);
-    check(stream.str().find("workbench 20") != std::string::npos,
-          "the face grain format is written at the current version 20");
+    check(stream.str().find("workbench 21") != std::string::npos,
+          "the face grain format is written at the current version 21");
     check(stream.str().find("facegrain ") != std::string::npos,
           "the face override is written beside the face data");
 
@@ -1508,8 +1509,8 @@ void scenesRoundTrip()
     std::stringstream stream;
     std::string error;
     check(wb::saveDocument(original, stream, &error), "saving scenes succeeds: " + error);
-    check(stream.str().find("workbench 20") != std::string::npos,
-          "scenes are written at format version 20");
+    check(stream.str().find("workbench 21") != std::string::npos,
+          "scenes are written at format version 21");
     check(stream.str().find("scene ") != std::string::npos,
           "a scene is written as its own line");
     check(stream.str().find("scenehidden ") != std::string::npos,
@@ -2240,6 +2241,289 @@ void sketchUpExportKeepsSoftenedEdges()
     std::filesystem::remove(path, ignored);
 }
 
+/// Annotations imported from a component definition or a group carry that
+/// owner, survive `.wb` save/load, and export back inside the same SketchUp
+/// definition (never at the root).
+void nestedAnnotationsRoundTrip()
+{
+    const std::filesystem::path skpPath =
+        std::filesystem::temp_directory_path() / "workbench_skp_nested_annotations.skp";
+    const std::filesystem::path exportedPath =
+        std::filesystem::temp_directory_path() / "workbench_skp_nested_annotations_out.skp";
+    std::error_code ignored;
+    std::filesystem::remove(skpPath, ignored);
+    std::filesystem::remove(exportedPath, ignored);
+
+    // A component holding a label, dimension and bounded guide, placed at a
+    // translated position, plus a root leaf group holding its own annotations.
+    try {
+        auto builder = openskp::create();
+        auto& panel = builder->add_component_definition("Panel");
+        panel.add_face({{0, 0, 0}, {10, 0, 0}, {10, 10, 0}, {0, 10, 0}});
+        panel.add_construction_line({0, 0, 0}, openskp::Point3{0, 0, 10});
+        panel.add_dimension({0, 0, 0}, {10, 0, 0}, {0, 0, 5});
+        openskp::TextOptions panelText;
+        panelText.display_leader = true;
+        panel.add_text("Panel label", {5, 5, 0}, {15, 15, 0}, panelText);
+        panel.close();
+
+        openskp::GroupOptions groupOptions;
+        groupOptions.name = "Board";
+        auto& board = builder->add_group(groupOptions);
+        board.add_face({{0, 50, 0}, {10, 50, 0}, {10, 60, 0}, {0, 60, 0}});
+        board.add_construction_line({0, 50, 1}, openskp::Point3{10, 50, 1});
+        board.add_dimension({0, 50, 0}, {10, 50, 0}, {0, 0, 5});
+        openskp::TextOptions boardText;
+        boardText.display_leader = false;
+        board.add_text("Board label", {5, 55, 0}, {5, 55, 0}, boardText);
+        board.close();
+
+        openskp::InstanceOptions placement;
+        placement.name = "Panel placement";
+        placement.translation = {100, 200, 0};
+        builder->add_instance(panel, placement);
+        builder->save(skpPath);
+    } catch (const std::exception& exception) {
+        check(false, std::string("building the nested-annotation fixture failed: ") +
+                        exception.what());
+        return;
+    }
+
+    wb::Document loaded;
+    std::string error;
+    check(wb::loadSkpFile(loaded, skpPath.string(), &error),
+          "the nested-annotation model loads: " + error);
+    check(loaded.components().size() == 1, "the component definition imports");
+    check(loaded.groups().size() == 1, "the leaf group imports");
+    check(loaded.texts().size() == 2, "both nested labels import, got " +
+                                         std::to_string(loaded.texts().size()));
+    check(loaded.dimensions().size() == 2, "both nested dimensions import, got " +
+                                              std::to_string(loaded.dimensions().size()));
+    check(loaded.guides().size() == 2, "both nested guides import, got " +
+                                          std::to_string(loaded.guides().size()));
+
+    const int componentId = loaded.components().empty() ? -1 : loaded.components().front().id;
+    const int groupId = loaded.groups().empty() ? -1 : loaded.groups().front().id;
+    int componentLabels = 0;
+    int groupLabels = 0;
+    for (const wb::TextLabel& label : loaded.texts()) {
+        if (label.owner.kind == wb::AnnotationOwner::Kind::Component &&
+            label.owner.id == componentId) {
+            ++componentLabels;
+            check(label.text == "Panel label", "the component label keeps its text");
+            // Local (5,5,0) + leader (15,15,0) = (20,20,0) in, shifted by the
+            // placement (100,200,0) in and converted to metres.
+            check(near(label.position.x, 120.0 * 0.0254, 1e-6) &&
+                      near(label.position.y, 220.0 * 0.0254, 1e-6),
+                  "the component label is transformed by the definition placement");
+            check(label.hasLeader && near(label.anchor.x, 105.0 * 0.0254, 1e-6) &&
+                      near(label.anchor.y, 205.0 * 0.0254, 1e-6),
+                  "the component label leader anchor is transformed too");
+        } else if (label.owner.kind == wb::AnnotationOwner::Kind::Group &&
+                   label.owner.id == groupId) {
+            ++groupLabels;
+            check(label.text == "Board label", "the group label keeps its text");
+            check(near(label.position.x, 5.0 * 0.0254, 1e-6) &&
+                      near(label.position.y, 55.0 * 0.0254, 1e-6),
+                  "the group label sits at the transformed anchor");
+        }
+    }
+    check(componentLabels == 1, "one label is owned by the component");
+    check(groupLabels == 1, "one label is owned by the group");
+    for (const wb::Dimension& dimension : loaded.dimensions()) {
+        if (dimension.owner.kind == wb::AnnotationOwner::Kind::Component) {
+            check(dimension.owner.id == componentId,
+                  "the dimension is owned by the component");
+            check(near(dimension.a.x, 100.0 * 0.0254, 1e-6) &&
+                      near(dimension.a.y, 200.0 * 0.0254, 1e-6) &&
+                      near(dimension.offset.z, 5.0 * 0.0254, 1e-6),
+                  "the component dimension anchors and offset are transformed");
+        } else {
+            check(dimension.owner.kind == wb::AnnotationOwner::Kind::Group &&
+                      dimension.owner.id == groupId,
+                  "the dimension is owned by the group");
+        }
+    }
+    for (const wb::Segment& guide : loaded.guides()) {
+        if (guide.owner.kind == wb::AnnotationOwner::Kind::Component) {
+            check(guide.owner.id == componentId, "the guide is owned by the component");
+            check(near(guide.a.x, 100.0 * 0.0254, 1e-6) &&
+                      near(guide.b.z, 10.0 * 0.0254, 1e-6),
+                  "the component guide endpoints are transformed");
+        } else {
+            check(guide.owner.kind == wb::AnnotationOwner::Kind::Group &&
+                      guide.owner.id == groupId,
+                  "the guide is owned by the group");
+            check(near(guide.a.y, 50.0 * 0.0254, 1e-6) &&
+                      near(guide.b.x, 10.0 * 0.0254, 1e-6),
+                  "the group guide endpoints keep their position");
+        }
+    }
+
+    // The ownership survives the Workbench format as well.
+    {
+        std::stringstream stream;
+        check(wb::saveDocument(loaded, stream, &error), "saving owned annotations: " + error);
+        check(stream.str().find("workbench 21") != std::string::npos &&
+                  stream.str().find("owner text") != std::string::npos,
+              "annotations are written with owners at format version 21");
+        wb::Document reloaded;
+        check(wb::loadDocument(reloaded, stream, &error),
+              "loading owned annotations: " + error);
+        check(reloaded.texts().size() == 2 && reloaded.dimensions().size() == 2 &&
+                  reloaded.guides().size() == 2,
+              "the owned annotations come back from .wb");
+        if (reloaded.texts().size() == 2) {
+            check(reloaded.texts()[0].owner == loaded.texts()[0].owner &&
+                      reloaded.texts()[1].owner == loaded.texts()[1].owner,
+                  "the annotation owners come back from .wb");
+        }
+        // A malformed owner line is refused without touching an open document.
+        std::stringstream badStream("workbench 21\nowner text 0 group 3\n");
+        wb::Document untouched;
+        untouched.addFace({wb::Vec3(0.0, 0.0, 0.0), wb::Vec3(1.0, 0.0, 0.0),
+                           wb::Vec3(1.0, 1.0, 0.0)});
+        std::string badError;
+        check(!wb::loadDocument(untouched, badStream, &badError),
+              "an owner line with no annotation is refused");
+        check(untouched.mesh().faceCount() == 1,
+              "the refused owner line leaves the open document untouched");
+    }
+
+    // Exporting writes the annotations inside their definitions and not at the root.
+    check(wb::exportSkpFile(loaded, exportedPath.string(), &error),
+          "exporting owned annotations succeeds: " + error);
+    try {
+        openskp::SkpFile file = openskp::SkpFile::open(exportedPath);
+        openskp::SkpModel parsed = file.parse();
+        check(parsed.root().texts.empty() && parsed.root().dimensions.empty() &&
+                  parsed.root().construction_lines.empty() &&
+                  parsed.root().construction_points.empty(),
+              "owned annotations are not written at the SketchUp root");
+        int definitionTexts = 0;
+        int definitionDimensions = 0;
+        int definitionGuides = 0;
+        for (const auto& [definitionId, definition] : parsed.definitions) {
+            (void)definitionId;
+            definitionTexts += static_cast<int>(definition.texts.size());
+            definitionDimensions += static_cast<int>(definition.dimensions.size());
+            definitionGuides += static_cast<int>(definition.construction_lines.size());
+        }
+        check(definitionTexts == 2 && definitionDimensions == 2 && definitionGuides == 2,
+              "the exported definitions hold both labels, dimensions and guides");
+    } catch (const std::exception& exception) {
+        check(false, std::string("reading back the nested-annotation export failed: ") +
+                        exception.what());
+    }
+
+    wb::Document reimported;
+    check(wb::loadSkpFile(reimported, exportedPath.string(), &error),
+          "the exported nested annotations load back: " + error);
+    check(reimported.texts().size() == 2 && reimported.dimensions().size() == 2 &&
+              reimported.guides().size() == 2,
+          "the nested annotations survive the SketchUp round trip");
+    std::string validation;
+    check(reimported.mesh().validate(&validation),
+          "the nested-annotation round-trip mesh validates: " + validation);
+
+    std::filesystem::remove(skpPath, ignored);
+    std::filesystem::remove(exportedPath, ignored);
+}
+
+/// Autosave recovery snapshots live apart from the user's document, round-trip
+/// the model, and a malformed snapshot is refused without touching an open
+/// document or being deleted behind the user's back.
+void recoverySnapshotsRoundTrip()
+{
+    const std::filesystem::path directory =
+        std::filesystem::temp_directory_path() / "workbench_recovery_test";
+    std::error_code ignored;
+    std::filesystem::remove_all(directory, ignored);
+
+    wb::Document original;
+    check(original.addFace({wb::Vec3(0.0, 0.0, 0.0), wb::Vec3(1.0, 0.0, 0.0),
+                            wb::Vec3(1.0, 1.0, 0.0), wb::Vec3(0.0, 1.0, 0.0)}),
+          "the recovery document has a face");
+    check(original.addText(wb::Vec3(0.5, 0.5, 0.0), "Unsaved label"),
+          "the recovery document has a label");
+
+    std::string error;
+    const std::string projectPath = "/tmp/workbench_recovery_project.wb";
+    check(wb::writeRecoverySnapshot(original, directory.string(), projectPath, &error),
+          "writing a recovery snapshot succeeds: " + error);
+    check(!std::filesystem::exists(projectPath),
+          "writing a recovery snapshot does not create the project file");
+    std::vector<wb::RecoverySnapshot> snapshots = wb::findRecoverySnapshots(directory.string());
+    check(snapshots.size() == 1, "the written snapshot is found, got " +
+                                         std::to_string(snapshots.size()));
+    if (!snapshots.empty()) {
+        check(snapshots.front().originalPath == projectPath,
+              "the snapshot remembers the original project path");
+        check(snapshots.front().snapshotPath ==
+                  wb::recoverySnapshotPath(directory.string(), projectPath),
+              "the snapshot path is derived from the original path");
+        wb::Document loaded;
+        check(wb::loadRecoverySnapshot(snapshots.front(), loaded, &error),
+              "the recovery snapshot loads: " + error);
+        check(loaded.mesh().faceCount() == 1 && loaded.texts().size() == 1 &&
+                  loaded.texts().front().text == "Unsaved label",
+              "the recovery snapshot keeps the model");
+    }
+
+    // An untitled document has no file path, yet still gets one recovery slot.
+    check(wb::writeRecoverySnapshot(original, directory.string(), "", &error),
+          "an untitled recovery snapshot writes");
+    snapshots = wb::findRecoverySnapshots(directory.string());
+    check(snapshots.size() == 2, "both the named and untitled snapshots are found");
+    bool hasUntitled = false;
+    for (const wb::RecoverySnapshot& snapshot : snapshots)
+        if (snapshot.originalPath.empty()) hasUntitled = true;
+    check(hasUntitled, "the untitled snapshot is recognised");
+
+    check(wb::clearRecoverySnapshot(directory.string(), projectPath),
+          "clearing the named snapshot succeeds");
+    check(wb::findRecoverySnapshots(directory.string()).size() == 1,
+          "only the untitled snapshot remains after clearing the named one");
+    check(wb::clearRecoverySnapshot(directory.string(), ""),
+          "clearing the untitled snapshot succeeds");
+    check(wb::findRecoverySnapshots(directory.string()).empty(),
+          "no snapshots remain after clearing both");
+
+    // A malformed snapshot is listed so it can be reported, but loading refuses
+    // safely and leaves the open document untouched.
+    const std::string badPath = wb::recoverySnapshotPath(directory.string(), "/broken.wb");
+    {
+        std::ofstream bad(badPath, std::ios::binary | std::ios::trunc);
+        bad << "this is not a workbench document\n";
+    }
+    {
+        std::filesystem::path metadata(badPath);
+        metadata.replace_extension(".path");
+        std::ofstream meta(metadata, std::ios::binary | std::ios::trunc);
+        meta << "/broken.wb";
+    }
+    snapshots = wb::findRecoverySnapshots(directory.string());
+    check(snapshots.size() == 1, "the malformed snapshot is still listed");
+    if (!snapshots.empty()) {
+        wb::Document keep;
+        keep.addFace({wb::Vec3(0.0, 0.0, 0.0), wb::Vec3(2.0, 0.0, 0.0),
+                      wb::Vec3(2.0, 2.0, 0.0)});
+        wb::Document untouched = keep;
+        std::string badError;
+        check(!wb::loadRecoverySnapshot(snapshots.front(), untouched, &badError),
+              "a malformed recovery snapshot is refused");
+        check(untouched.mesh().faceCount() == keep.mesh().faceCount(),
+              "a refused recovery snapshot leaves the open document untouched");
+        check(std::filesystem::exists(badPath),
+              "a malformed snapshot file is kept rather than silently deleted");
+        wb::removeRecoverySnapshot(snapshots.front());
+        check(wb::findRecoverySnapshots(directory.string()).empty(),
+              "removing a snapshot deletes its files");
+    }
+
+    std::filesystem::remove_all(directory, ignored);
+}
+
 int main()
 {
     roundTrip();
@@ -2270,6 +2554,8 @@ int main()
     sketchUpScenesAndTextureAverage();
     sketchUpExportRoundTripsScenesAndHidden();
     sketchUpExportKeepsSoftenedEdges();
+    nestedAnnotationsRoundTrip();
+    recoverySnapshotsRoundTrip();
 
     if (g_failures == 0) {
         std::printf("io_test: all checks passed\n");

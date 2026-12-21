@@ -558,6 +558,21 @@ void Viewport::paintGL()
                         QColor::fromRgbF(kInk[0], kInk[1], kInk[2]));
     }
 
+    // Scale reads out the live resulting size at the cursor while a handle or
+    // reference is being dragged, naming the axis for a single-axis handle.
+    if (tool_ == ToolKind::Scale && scaleTool_.currentSize() > 0.0) {
+        const QString size = QString::fromStdString(
+            wb::formatLength(scaleTool_.currentSize(), unit_));
+        const QString label =
+            scaleTool_.handleMode() && scaleTool_.handleAxis() >= 0
+                ? QStringLiteral("%1: %2")
+                      .arg(QLatin1Char("XYZ"[scaleTool_.handleAxis()]))
+                      .arg(size)
+                : size;
+        drawCursorLabel(cursorPosition_, label,
+                        QColor::fromRgbF(kInk[0], kInk[1], kInk[2]));
+    }
+
     // The protractor's live angle sits at the cursor, like Rotate's. The
     // status line carries the same number and keeps the finished reading.
     if (tool_ == ToolKind::Protractor && protractorTool_.hasBase()) {
@@ -1177,7 +1192,9 @@ const wb::SnapHit& Viewport::activeSnap() const
     if (tool_ == ToolKind::Joint) return jointTool_.snap();
     if (tool_ == ToolKind::Board) return boardTool_.snap();
     if (tool_ == ToolKind::Text) return textTool_.snap();
-    return kNone;  // push/pull, rotate and scale have no snap marker
+    if (tool_ == ToolKind::Scale)
+        return draggingScaleHandle_ ? hoverSnap_ : scaleTool_.snap();
+    return kNone;  // push/pull and rotate have no snap marker
 }
 
 const std::vector<wb::Vec3>& Viewport::activePreview() const
@@ -2246,7 +2263,10 @@ void Viewport::hoverTool(const QPointF& position)
         case ToolKind::Select: selectTool_.hover(query); break;
         case ToolKind::Move: moveTool_.hover(query); break;
         case ToolKind::Rotate: rotateTool_.hover(query); break;
-        case ToolKind::Scale: scaleTool_.hover(query); break;
+        case ToolKind::Scale:
+            scaleTool_.setGridStep(Grid::spacingFor(camera_.viewHeight()));
+            scaleTool_.hover(query);
+            break;
         case ToolKind::Line: lineTool_.hover(query); break;
         case ToolKind::Rectangle: rectangleTool_.hover(query); break;
         case ToolKind::Circle: circleTool_.hover(query); break;
@@ -2556,12 +2576,38 @@ void Viewport::updateOverlay()
 
         if (tool_ == ToolKind::Scale) {
             const std::vector<ScaleHandle> handles = buildScaleHandles();
-            for (const ScaleHandle& handle : handles) {
+            const int hoverIndex = !draggingScaleHandle_ && hasCursor_
+                                       ? scaleHandleAt(cursorPosition_)
+                                       : -1;
+            for (int index = 0; index < static_cast<int>(handles.size()); ++index) {
+                const ScaleHandle& handle = handles[static_cast<std::size_t>(index)];
                 const glm::vec3 color = handle.axis == 0   ? glm::vec3(0.82f, 0.22f, 0.22f)
                                         : handle.axis == 1 ? glm::vec3(0.20f, 0.66f, 0.28f)
                                                            : glm::vec3(0.24f, 0.38f, 0.86f);
+                const bool active = draggingScaleHandle_ &&
+                                    handle.axis == scaleHandleAxis_ &&
+                                    glm::distance(handle.position, scaleHandlePosition_) <=
+                                        wb::kWeldTolerance;
+                // The dashed stem to the small pivot marker shows which side
+                // stays put while the handle moves, so the anchoring is visible
+                // before the drag as well as during it.
+                appendDashedLine(handle.position, handle.pivot, color);
+                appendPointMarker(handle.pivot,
+                                  kAnchorMarkerPixels * 0.75 *
+                                      camera_.worldPerPixelAt(handle.pivot),
+                                  viewNormal, color);
+                const double scale = active ? 2.0 : (index == hoverIndex ? 1.8 : 1.4);
+                if (active) {
+                    const wb::Vec3 live =
+                        scaleTool_.pivot() +
+                        (handle.position - scaleTool_.pivot()) * scaleTool_.factors();
+                    appendPointMarker(live,
+                                      kAnchorMarkerPixels * 1.8 *
+                                          camera_.worldPerPixelAt(live),
+                                      viewNormal, color);
+                }
                 appendPointMarker(handle.position,
-                                  kAnchorMarkerPixels * 1.4 *
+                                  kAnchorMarkerPixels * scale *
                                       camera_.worldPerPixelAt(handle.position),
                                   viewNormal, color);
             }
@@ -2784,6 +2830,8 @@ void Viewport::emitToolStatus()
         emitHint(QString::fromStdString(wb::formatLength(boardTool_.length(), unit_)));
     } else if (tool_ == ToolKind::Router) {
         emitHint(QString::fromStdString(wb::formatLength(routerTool_.bit().depth, unit_)));
+    } else if (tool_ == ToolKind::Scale && scaleTool_.currentSize() > 0.0) {
+        emitHint(QString::fromStdString(wb::formatLength(scaleTool_.currentSize(), unit_)));
     } else {
         emitHint(tr("type 20,20"));
     }
@@ -2932,6 +2980,24 @@ bool Viewport::previewMeasurement(const QString& text)
     }
 
     if (tool_ == ToolKind::Rotate || tool_ == ToolKind::Scale) {
+        if (tool_ == ToolKind::Scale && draggingScaleHandle_ && scaleTool_.handleMode()) {
+            bool isLength = false;
+            double value = 0.0;
+            if (!wb::ScaleTool::parseHandleTyped(text.trimmed().toStdString(), unit_, &isLength,
+                                                 &value))
+                return false;
+            const bool previewed = isLength
+                                       ? scaleTool_.previewHandleLength(value)
+                                       : scaleTool_.previewHandleFactor(scaleHandleAxis_, value);
+            if (!previewed) {
+                emitToolStatus();
+                return false;
+            }
+            updateOverlay();
+            emitToolStatus();
+            update();
+            return true;
+        }
         const std::vector<std::string> parts = wb::splitMeasurement(text.toStdString());
         if (parts.empty() || parts.size() > 3) return false;
 
@@ -3160,6 +3226,29 @@ bool Viewport::submitMeasurement(const QString& text, QString* error)
     }
 
     if (tool_ == ToolKind::Scale) {
+        if (draggingScaleHandle_ && scaleTool_.handleMode()) {
+            bool isLength = false;
+            double value = 0.0;
+            if (!wb::ScaleTool::parseHandleTyped(text.trimmed().toStdString(), unit_, &isLength,
+                                                 &value))
+                return fail(tr("Type a target size like 900 mm, or a factor like 1.5x."));
+            const bool changed =
+                isLength
+                    ? scaleTool_.applyHandleLength(value)
+                    : (scaleTool_.previewHandleFactor(scaleHandleAxis_, value) &&
+                       scaleTool_.commitHandle());
+            if (!changed) {
+                const QString message = promptText(scaleTool_.prompt(unit_));
+                return fail(message.isEmpty() ? tr("That size was not usable.") : message);
+            }
+            draggingScaleHandle_ = false;
+            hoverSnap_ = wb::SnapHit{};
+            rebuildModel();
+            updateHighlight();
+            updateOverlay();
+            emitToolStatus();
+            return true;
+        }
         const std::vector<std::string> parts = wb::splitMeasurement(text.toStdString());
         if (parts.empty() || parts.size() > 3)
             return fail(tr("Type a factor, or x,y,z for per-axis scaling."));
@@ -3175,7 +3264,10 @@ bool Viewport::submitMeasurement(const QString& text, QString* error)
             parts.size() == 1
                 ? scaleTool_.applyFactor(numbers[0])
                 : scaleTool_.applyFactors(wb::Vec3(numbers[0], numbers[1], numbers[2]));
-        if (!changed) return fail(tr("That factor was not usable."));
+        if (!changed) {
+            const QString message = promptText(scaleTool_.prompt(unit_));
+            return fail(message.isEmpty() ? tr("That factor was not usable.") : message);
+        }
         rebuildModel();
         updateHighlight();
         updateOverlay();
@@ -3506,9 +3598,13 @@ void Viewport::mousePressEvent(QMouseEvent* event)
             scaleHandleAxis_ = handle.axis;
             scaleHandlePivot_ = handle.pivot;
             scaleHandlePosition_ = handle.position;
-            draggingScaleHandle_ = scaleTool_.beginHandle(handle.pivot);
+            draggingScaleHandle_ = scaleTool_.beginHandle(
+                handle.pivot, handle.axis,
+                std::abs(handle.position[handle.axis] - handle.pivot[handle.axis]));
             if (draggingScaleHandle_) {
+                hoverSnap_ = wb::SnapHit{};
                 updateOverlay();
+                emitToolStatus();
                 update();
                 event->accept();
                 return;
@@ -3746,18 +3842,39 @@ void Viewport::mouseMoveEvent(QMouseEvent* event)
     }
 
     if (draggingScaleHandle_) {
-        const wb::InferQuery query = inferQueryAt(event->position());
+        wb::InferQuery query = inferQueryAt(event->position());
+        query.allowAxis = false;
         const Ray ray = camera_.rayThrough(query.screen);
         const wb::Vec3 axis = scaleHandlePosition_ - scaleHandlePivot_;
         const double axisLength = glm::length(axis);
         if (axisLength > 1e-12) {
             const wb::Vec3 direction = axis / axisLength;
-            const wb::Vec3 offset = ray.origin - scaleHandlePivot_;
-            const wb::Vec3 cross = glm::cross(direction, ray.dir);
-            const double denominator = glm::dot(cross, cross);
+            const wb::SnapHit snap = wb::infer(query);
             double parameter = 0.0;
-            if (denominator > 1e-12) {
-                parameter = glm::dot(glm::cross(offset, ray.dir), cross) / denominator;
+            if (snap.valid && snap.kind != wb::SnapKind::None) {
+                // Snap the handle to the inferred point, edge or face point,
+                // projected onto the scale axis through the pivot.
+                parameter = glm::dot(snap.point - scaleHandlePivot_, direction);
+                hoverSnap_ = snap;
+            } else {
+                const wb::Vec3 offset = ray.origin - scaleHandlePivot_;
+                const wb::Vec3 cross = glm::cross(direction, ray.dir);
+                const double denominator = glm::dot(cross, cross);
+                if (denominator > 1e-12) {
+                    parameter = glm::dot(glm::cross(offset, ray.dir), cross) / denominator;
+                }
+                // Off geometry the drag lands on whole grid steps along the axis.
+                const double step = Grid::spacingFor(camera_.viewHeight());
+                if (step > 1e-12) {
+                    parameter = std::round(parameter / step) * step;
+                    wb::SnapHit grid;
+                    grid.valid = true;
+                    grid.kind = wb::SnapKind::None;
+                    grid.point = scaleHandlePivot_ + direction * parameter;
+                    hoverSnap_ = grid;
+                } else {
+                    hoverSnap_ = wb::SnapHit{};
+                }
             }
             // Crossing the opposite side of the box mirrors the selection, so
             // the factor is allowed to go negative. The small dead band keeps
@@ -3766,6 +3883,7 @@ void Viewport::mouseMoveEvent(QMouseEvent* event)
             if (std::abs(factor) < 0.01) factor = factor < 0.0 ? -0.01 : 0.01;
             scaleTool_.previewHandleFactor(scaleHandleAxis_, factor);
         }
+        scheduleSnapLabel();
         updateOverlay();
         emitToolStatus();
         update();
@@ -3925,6 +4043,9 @@ void Viewport::mouseReleaseEvent(QMouseEvent* event)
 
     if (event->button() == Qt::LeftButton && draggingScaleHandle_) {
         draggingScaleHandle_ = false;
+        hoverSnap_ = wb::SnapHit{};
+        snapLabelTimer_.stop();
+        snapLabelVisible_ = false;
         if (scaleTool_.commitHandle()) rebuildModel();
         updateHighlight();
         updateOverlay();
@@ -4197,13 +4318,19 @@ int Viewport::scaleHandleAt(const QPointF& position) const
     const double scaleX = width() / viewport.x;
     const double scaleY = height() / viewport.y;
 
+    int best = -1;
+    double bestDistance = 9.0;
     for (int index = 0; index < static_cast<int>(handles.size()); ++index) {
         glm::dvec2 projected;
         if (!camera_.project(handles[index].position, projected)) continue;
         const QPointF point(projected.x * scaleX, projected.y * scaleY);
-        if (QLineF(point, position).length() <= 10.0) return index;
+        const double distance = QLineF(point, position).length();
+        if (distance <= bestDistance) {
+            bestDistance = distance;
+            best = index;
+        }
     }
-    return -1;
+    return best;
 }
 
 void Viewport::contextMenuEvent(QContextMenuEvent* event)

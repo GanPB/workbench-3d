@@ -37,6 +37,7 @@
 #include <QSettings>
 #include <QScrollArea>
 #include <QShowEvent>
+#include <QStandardPaths>
 #include <QStatusBar>
 #include <QStyleHints>
 #include <QTimer>
@@ -1149,45 +1150,96 @@ void MainWindow::applyAutoSaveInterval()
     autoSaveTimer_->start(autoSaveMinutes_ * 60 * 1000);
 }
 
+QString MainWindow::recoveryDirectory() const
+{
+    // The environment override keeps tests (and portable runs) away from the
+    // machine's real per-user data directory.
+    const QByteArray override = qgetenv("WB_RECOVERY_DIR");
+    if (!override.isEmpty()) return QString::fromLocal8Bit(override);
+    return QStandardPaths::writableLocation(QStandardPaths::AppDataLocation) +
+           QStringLiteral("/recovery");
+}
+
+std::vector<wb::RecoverySnapshot> MainWindow::recoverySnapshots() const
+{
+    return wb::findRecoverySnapshots(recoveryDirectory().toStdString());
+}
+
+bool MainWindow::restoreRecoverySnapshot(const wb::RecoverySnapshot& snapshot, QString* error)
+{
+    if (!viewport_) return false;
+    std::string message;
+    wb::Document restored;
+    if (!wb::loadRecoverySnapshot(snapshot, restored, &message)) {
+        if (error) *error = QString::fromStdString(message);
+        return false;
+    }
+    setSectionAxis(-1);
+    viewport_->document() = std::move(restored);
+    currentPath_ = QString::fromStdString(snapshot.originalPath);
+    // Recovered work has not been saved by the user yet, so it opens modified:
+    // the title keeps its star and Save writes it to the original path.
+    savedRevision_ = 0;
+    viewport_->reloadDocument();
+    updateWindowTitle();
+    refreshProperties();
+    if (!currentPath_.isEmpty()) noteRecentProject(currentPath_);
+    wb::removeRecoverySnapshot(snapshot);
+    return true;
+}
+
+void MainWindow::discardRecoverySnapshot(const wb::RecoverySnapshot& snapshot)
+{
+    wb::removeRecoverySnapshot(snapshot);
+}
+
+void MainWindow::offerRecovery()
+{
+    for (const wb::RecoverySnapshot& snapshot : recoverySnapshots()) {
+        const QString name =
+            snapshot.originalPath.empty()
+                ? tr("Untitled")
+                : QFileInfo(QString::fromStdString(snapshot.originalPath)).fileName();
+        QMessageBox box(QMessageBox::Question, tr("Workbench 3D"),
+                        tr("Workbench 3D found unsaved work for %1 from a previous session. "
+                           "Restore it?")
+                            .arg(name),
+                        QMessageBox::NoButton, this);
+        QAbstractButton* restore = box.addButton(tr("Restore"), QMessageBox::AcceptRole);
+        box.addButton(tr("Discard"), QMessageBox::DestructiveRole);
+        box.setDefaultButton(qobject_cast<QPushButton*>(restore));
+        box.exec();
+        if (box.clickedButton() == restore) {
+            if (restoreRecoverySnapshot(snapshot))
+                showStatusMessage(tr("Restored unsaved changes for %1").arg(name), 4000);
+        } else if (box.clickedButton() != nullptr) {
+            discardRecoverySnapshot(snapshot);
+        } else {
+            break;  // closed without choosing: keep the snapshot for next launch
+        }
+    }
+}
+
 void MainWindow::autoSave()
 {
     // Off means off: a timeout that arrives after the switch was turned off, or a
     // slot called by hand, must not write.
-    if (!autoSaveEnabled_) return;
-    // An untitled document has no file to save to, and Save As is a question only
-    // the user can answer, so both are left to the next manual save.
-    if (currentPath_.isEmpty() || viewport_ == nullptr) return;
+    if (!autoSaveEnabled_ || viewport_ == nullptr) return;
     if (!isModified()) return;
 
-    // The write below replaces the only copy of the work, so the version it is
-    // about to replace is kept first.
-    keepPreviousVersion(currentPath_);
-
-    // Straight to the file rather than through saveDocument: that one asks for a
-    // path and puts a dialog up when the write fails, and a background save must
-    // not take the canvas away. A failure here leaves the document marked
-    // modified, so the next tick tries again and a manual save still reports it.
+    // The snapshot is a separate recovery file: the user's own document is only
+    // ever replaced by an explicit Save or Save As. A failed write leaves the
+    // document modified so the next tick tries again and a manual save still
+    // reports it.
     std::string error;
-    if (!wb::saveDocumentFile(viewport_->document(), currentPath_.toStdString(), &error)) return;
-
-    savedRevision_ = viewport_->document().revision();
-    updateWindowTitle();
-    noteRecentProject(currentPath_);
-    capturePreview();
+    if (!wb::writeRecoverySnapshot(viewport_->document(), recoveryDirectory().toStdString(),
+                                   currentPath_.toStdString(), &error))
+        return;
     if (autoSaveNotificationEnabled_)
-        showSaveToast(tr("Auto-saved %1").arg(QFileInfo(currentPath_).fileName()));
-}
-
-void MainWindow::keepPreviousVersion(const QString& path)
-{
-    // One file, replaced on every tick: the state before the last background
-    // write, which is all a recovery copy is for. Manual saves do not go through
-    // here — the user chose those, and a folder of backups beside a document is
-    // not what a Save does.
-    if (path.isEmpty() || !QFileInfo::exists(path)) return;
-    const QString backup = path + QStringLiteral(".bak");
-    if (QFileInfo::exists(backup) && !QFile::remove(backup)) return;
-    QFile::copy(path, backup);
+        showSaveToast(
+            tr("Auto-saved a recovery copy of %1")
+                .arg(currentPath_.isEmpty() ? tr("Untitled")
+                                            : QFileInfo(currentPath_).fileName()));
 }
 
 void MainWindow::applyChromeTranslucency()
@@ -2695,6 +2747,7 @@ void MainWindow::makeComponent()
 void MainWindow::newDocument()
 {
     if (!maybeSave()) return;
+    wb::clearRecoverySnapshot(recoveryDirectory().toStdString(), currentPath_.toStdString());
 
     viewport_->document().clear();
     viewport_->document().clearHistory();
@@ -2711,6 +2764,7 @@ void MainWindow::newDocument()
 bool MainWindow::openProject(const QString& path)
 {
     if (path.isEmpty() || !maybeSave()) return false;
+    wb::clearRecoverySnapshot(recoveryDirectory().toStdString(), currentPath_.toStdString());
 
     const QFileInfo info(path);
     const bool sketchUp = info.suffix().compare(QLatin1String("skp"), Qt::CaseInsensitive) == 0;
@@ -2740,6 +2794,7 @@ bool MainWindow::openProject(const QString& path)
 bool MainWindow::createProject(const QString& path)
 {
     if (path.isEmpty() || !maybeSave()) return false;
+    wb::clearRecoverySnapshot(recoveryDirectory().toStdString(), currentPath_.toStdString());
 
     viewport_->document().clear();
     viewport_->document().clearHistory();
@@ -2787,6 +2842,7 @@ bool MainWindow::saveDocument()
         return false;
     }
     savedRevision_ = viewport_->document().revision();
+    wb::clearRecoverySnapshot(recoveryDirectory().toStdString(), currentPath_.toStdString());
     updateWindowTitle();
     noteRecentProject(currentPath_);
     capturePreview();
@@ -2804,6 +2860,7 @@ bool MainWindow::saveDocumentAs()
 
     // Only remember the new path once the file is really on disk, so a failed
     // write does not leave the window claiming a file that is not there.
+    const QString previousPath = currentPath_;
     std::string error;
     if (!wb::saveDocumentFile(viewport_->document(), path.toStdString(), &error)) {
         QMessageBox::warning(this, tr("Workbench 3D"),
@@ -2812,6 +2869,9 @@ bool MainWindow::saveDocumentAs()
         return false;
     }
 
+    if (previousPath != path)
+        wb::clearRecoverySnapshot(recoveryDirectory().toStdString(), previousPath.toStdString());
+    wb::clearRecoverySnapshot(recoveryDirectory().toStdString(), path.toStdString());
     currentPath_ = path;
     savedRevision_ = viewport_->document().revision();
     updateWindowTitle();
@@ -2913,6 +2973,9 @@ void MainWindow::closeEvent(QCloseEvent* event)
 
     // A discarded edit must not replace the preview of what is still on disk.
     if (!isModified()) capturePreview();
+    // Saved, discarded or never modified: no recovery copy should outlive the
+    // window for this document.
+    wb::clearRecoverySnapshot(recoveryDirectory().toStdString(), currentPath_.toStdString());
     event->accept();
 }
 

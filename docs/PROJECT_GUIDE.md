@@ -364,8 +364,10 @@ are restored when the instance has a persistent id the page references; hidden f
 edges or a base occurrence with no separate placement, and hidden flags in pre-2017 files with no
 persistent ids, still have no Workbench counterpart. Deliberately dropped for now: texture images
 and UVs (only a texture's average colour is used as a flat fallback), tags/layers, styles, section
-planes, unbounded construction lines, dotted-guide styling, and annotations inside component
-definitions or groups.
+planes, unbounded construction lines and dotted-guide styling. Guides, points, dimensions and
+labels owned by a group or component definition are read from the definition, transformed by its
+base occurrence into Workbench's world frame and tagged with an `AnnotationOwner`; that ownership
+survives `.wb` format v21 and is written back into the definition's builder on export.
 
 `src/io/export_skp.{h,cpp}` is the export boundary and writes a classic SketchUp v17 file through
 OpenSKP's `SkpBuilder`: File > Export accepts `.skp` beside STL and OBJ. Faces, holes, quantised
@@ -385,8 +387,9 @@ visible height, world Z up); hidden placements are written as hidden SketchUp in
 scene's hidden-instance set is written into the page's hidden-entity list. For that the vendored
 OpenSKP builder returns instance handles from `add_instance`/`add_group_instance` and accepts
 them in `SceneOptions::hidden_instances`; hidden entity refs are stored as archive object slots.
-Textures, tags, guides and annotations inside component definitions or groups have no mapping in
-this direction. The export is tested by writing models with holes, colours, groups, flat/nested
+Textures, tags and unbounded construction lines have no mapping in this direction; guides, points,
+dimensions and labels owned by a group or component are written into that definition's builder
+alongside its faces. The export is tested by writing models with holes, colours, groups, flat/nested
 component placements, softened edges, scenes, hidden placements and the extra entities and
 reading them back through `loadSkpFile`.
 
@@ -418,10 +421,10 @@ reverse-id lookups are linear scans.
 
 **Next steps.** 1) test against real exports from current SketchUp (2021+ and classic) beyond the
 written fixtures; 2) exercise the extra-data, scene-camera, hidden-visibility and textured-average
-mapping against more real SketchUp files and decide whether dotted guides, nested annotations, tags
-or scene hidden geometry need a representation too. The imported model remains a normal `.wb` file,
-so the project format stays the single source of truth. Items 13–17 in `ROADMAP.md` track the
-follow-ups: nested annotations, component-edit hiding and autosave recovery.
+mapping against more real SketchUp files and decide whether dotted guides, tags or scene hidden
+geometry need a representation too. Nested annotations, component-edit hiding and autosave recovery
+have landed; the imported model remains a normal `.wb` file, so the project format stays the single
+source of truth. `ROADMAP.md` item 12 tracks the remaining SketchUp smoke tests.
 
 ### 7.11 The saved file carries the mesh's vertex table
 

@@ -9,6 +9,7 @@
 
 #include <cstdint>
 
+#include "io/document_io.h"
 #include "model/document.h"
 #include "units/units.h"
 #include "ui/AppStyle.h"
@@ -58,6 +59,22 @@ public:
     /// recent-projects list. Offers to save the current model first. Returns
     /// false (and leaves the model alone) when the file cannot be read.
     bool openProject(const QString& path);
+
+    /// The per-user directory that autosave recovery snapshots are kept in.
+    QString recoveryDirectory() const;
+    /// Every recovery snapshot currently on disk.
+    std::vector<wb::RecoverySnapshot> recoverySnapshots() const;
+    /// Replaces the open document with a recovery snapshot, marking it modified
+    /// and reattaching the original path; removes the snapshot once loaded.
+    /// Returns false and leaves the open document untouched for a malformed
+    /// snapshot.
+    bool restoreRecoverySnapshot(const wb::RecoverySnapshot& snapshot,
+                                 QString* error = nullptr);
+    /// Deletes one recovery snapshot (never the user's original file).
+    void discardRecoverySnapshot(const wb::RecoverySnapshot& snapshot);
+    /// Offers to restore every recovery snapshot found on disk. Called once at
+    /// startup after the window is shown.
+    void offerRecovery();
 
     /// Draws the window in `choice` from now on and stores it, which is what
     /// accepting a theme in Preferences does. The icons are redrawn with it,
@@ -118,8 +135,8 @@ private slots:
     /// like the ordinary grey prompt.
     void showStatusMessage(const QString& text, int milliseconds, bool alert = false);
     void editPreferences();
-    /// Writes a modified document to its own file on the auto-save timer. Silent
-    /// on failure: a background save must not put a dialog over the canvas.
+    /// Writes a modified document's recovery snapshot on the auto-save timer.
+    /// Silent on failure: a background save must not put a dialog over the canvas.
     void autoSave();
     void toolGuide();
     void about();
@@ -189,10 +206,6 @@ private:
     void updateSectionStrip();
     /// Starts, restarts or stops the auto-save timer to match the preference.
     void applyAutoSaveInterval();
-    /// Keeps the version an auto-save is about to overwrite beside the document,
-    /// as `<name>.bak`, so the background write is never the only copy of the
-    /// work. Best effort: a folder that refuses the copy simply has no backup.
-    void keepPreviousVersion(const QString& path);
     /// Applies tool keys to the palette actions and keeps their tooltips in
     /// step. `shortcuts` is (tool name, key sequence) in palette order.
     void applyToolShortcuts(const QVector<QPair<QString, QString>>& shortcuts);

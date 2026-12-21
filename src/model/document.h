@@ -68,6 +68,7 @@ struct TextLabel {
     std::string text;
     Vec3 anchor{0.0};
     bool hasLeader = false;
+    AnnotationOwner owner;
 
     /// Where the leader starts: the point being described, or the text itself
     /// for a label that sits on its point and has no line.
@@ -497,7 +498,8 @@ public:
     /// file whose loose edges are already known not to bound a face.
     bool addLooseSegments(const std::vector<Segment>& segments);
 
-    bool addGuide(const Vec3& a, const Vec3& b, bool dotted = false);
+    bool addGuide(const Vec3& a, const Vec3& b, bool dotted = false,
+                  const AnnotationOwner& owner = {});
     bool eraseGuide(int index);
     const std::vector<Segment>& guides() const { return guides_; }
 
@@ -505,7 +507,8 @@ public:
     /// `offset`. Reference geometry like a guide: it never cuts or pushes, and
     /// it is drawn at the labels' pass with its length in the project unit.
     /// Returns false for a span no longer than the weld tolerance.
-    bool addDimension(const Vec3& a, const Vec3& b, const Vec3& offset);
+    bool addDimension(const Vec3& a, const Vec3& b, const Vec3& offset,
+                      const AnnotationOwner& owner = {});
     bool eraseDimension(int index);
     /// Replaces a dimension's anchors and lift as one undo step. Returns false
     /// for an unknown index, a span no longer than the weld tolerance, or a
@@ -516,23 +519,30 @@ public:
     /// A point on its own, as one undo step. Returns its index, or -1 when a
     /// point is already at that position (within the weld tolerance) or when
     /// the position is not finite.
-    int addPoint(const Vec3& position);
+    int addPoint(const Vec3& position, const AnnotationOwner& owner = {});
     /// Moves the given points by `delta`, as one undo step.
     bool movePoints(const std::vector<int>& points, const Vec3& delta);
     bool erasePoint(int index);
     const std::vector<PointMarker>& points() const { return points_; }
 
     /// Text: a screen-facing label anchored at a model point.
-    bool addText(const Vec3& position, const std::string& text);
+    bool addText(const Vec3& position, const std::string& text,
+                 const AnnotationOwner& owner = {});
     /// A label whose text sits at `position` and is joined to `anchor` by a
     /// leader line, so it can stand clear of the geometry it names. Coincident
     /// points make an ordinary label with no line.
-    bool addText(const Vec3& anchor, const Vec3& position, const std::string& text);
+    bool addText(const Vec3& anchor, const Vec3& position, const std::string& text,
+                 const AnnotationOwner& owner = {});
     bool eraseText(int index);
     /// Rewrites a label's text or moves its anchor, as one undo step.
     bool setText(int index, const std::string& text);
     bool moveText(int index, const Vec3& position);
     const std::vector<TextLabel>& texts() const { return texts_; }
+
+    /// Attaches an annotation to its owning group or component definition.
+    /// Restoring a saved file uses this after the collections exist; interactive
+    /// annotations are created with the owner already set.
+    bool setAnnotationOwner(AnnotationKind kind, int index, const AnnotationOwner& owner);
 
     /// Groups. `createGroup` takes face indices and records one undo step;
     /// `removeGroup` ungroups without touching the faces themselves.

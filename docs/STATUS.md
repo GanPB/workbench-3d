@@ -1,5 +1,49 @@
 # Workbench — Status
 
+## Session 377 — Nested annotations, autosave recovery, Scale tool pass (roadmap 14, 17, 21)
+
+- **Nested annotations (roadmap 14).** Added `AnnotationOwner` (`None`/`Group`/`Component`)
+  to `src/kernel/types.h` and stored it on guides (`Segment`), points, dimensions and text
+  labels; `Document::addGuide/addPoint/addDimension/addText` accept an optional owner,
+  `setAnnotationOwner` sets one after the fact, and `.wb` format **v21** writes `owner` lines
+  mapping annotations to the written group/component collections. The SketchUp exporter writes
+  each owner's guides, points, dimensions and leader texts into that definition's builder, and
+  the root gets only document-level annotations; the importer reads annotations from each
+  definition's local records, transforms points and vectors by the base occurrence transform and
+  tags them with the owning group or component. A single-placement group also picks up annotations
+  collected at top-level. `io_test` round-trips a group and a nested component each holding a
+  label, dimension, guide and point, checking transformed anchors, offsets and endpoints.
+- **Autosave and crash recovery (roadmap 17).** Auto-save no longer overwrites the user's file
+  or leaves `.bak` copies; it writes a serialized `.wb` recovery snapshot plus a `.path` metadata
+  file into a per-user recovery directory (`WB_RECOVERY_DIR` overrides it for tests/portable
+  runs) through `writeRecoverySnapshot`/`clearRecoverySnapshot`/`findRecoverySnapshots`/
+  `loadRecoverySnapshot`/`removeRecoverySnapshot` in `src/io/document_io.{h,cpp}`. Untitled
+  dirty documents get a snapshot too. Saving, Save As (old and new path), New, Open and normal
+  window close clear the document's snapshot; on startup `MainWindow::offerRecovery()` prompts
+  Restore or Discard for each snapshot (closing the prompt keeps it), and restoring loads the
+  document modified with the original path attached and removes the snapshot. `io_test` covers
+  snapshot round-trip, malformed metadata/removal and untitled slots; `ui_test` covers auto-save
+  writing only the snapshot, cleanup after save, and restoring after a simulated crash.
+- **Scale tool interaction pass (roadmap 21).** `ScaleTool` now exposes the reference snap,
+  handle axis/span/mode, live resulting size and refusal reason; `parseHandleTyped` reads a bare
+  number or unit-suffixed length as an absolute target size while keeping a trailing `x` as
+  factor syntax. Handle drags carry axis and span so typed sizes preview and commit on that axis;
+  `previewHandleLength`/`applyHandleLength` support imports and tests. Reference points and handle
+  drags use inference snapping with grid-step fallback and expose the snap marker. The viewport
+  adds a cursor readout of the live axis/size, status/hint size input, larger hovered/active
+  handles, a pivot stem and anchor marker, live handle markers, and surfaces refusal explanations
+  in the measurement box; the prompt names the active axis and size. Tests cover axis/span,
+  absolute size in mm and project units, factor syntax, snap marker, prompt text, resulting
+  extents, undo, identity refusal and planar-bend refusal. `SpanishText.cpp` covers the new prompts
+  and refusal strings.
+- **Docs.** `USER_GUIDE.md` updated for Scale interaction, autosave recovery and nested SketchUp
+  annotations; `PROJECT_GUIDE.md` nested-annotation mapping notes updated; roadmap items 14, 17
+  and 21 removed.
+
+**Verified.** Debug build clean; full `ctest --output-on-failure -j 4` passes **12/12** (including
+`io_test`, `tools_test`, `ui_test`, `language_test`, `render_smoke` and screenshot checks).
+Changes are uncommitted on `dev`.
+
 ## Session 376 — Hide rest of model while editing a component (roadmap 16)
 
 - **Render filter (`src/model/document_render.{h,cpp}`).** `renderDocument(document, onlyComponent)`

@@ -100,8 +100,8 @@ PreferencesDialog::PreferencesDialog(const Settings& current, QWidget* parent)
     autoSaveEnabled_ = new QCheckBox(tr("Auto-save the document"), savingBox);
     autoSaveEnabled_->setChecked(current.autoSaveEnabled);
     autoSaveEnabled_->setObjectName(QStringLiteral("autoSaveEnabled"));
-    autoSaveEnabled_->setToolTip(tr("Writes a modified document to its own file while you work.\n"
-                                    "An untitled document is never written automatically."));
+    autoSaveEnabled_->setToolTip(tr("Writes a recovery copy of a modified document while you work.\n"
+                                    "The saved document file is only replaced by Save."));
     savingLayout->addWidget(autoSaveEnabled_);
 
     autoSaveNotification_ = new QCheckBox(tr("Show auto-save notification"), savingBox);
@@ -122,7 +122,7 @@ PreferencesDialog::PreferencesDialog(const Settings& current, QWidget* parent)
     autoSave_->setCurrentIndex(chosenInterval >= 0 ? chosenInterval
                                                    : autoSave_->findData(kDefaultAutoSaveMinutes));
     autoSave_->setObjectName(QStringLiteral("autoSaveMinutes"));
-    autoSave_->setToolTip(tr("How often the document is written."));
+    autoSave_->setToolTip(tr("How often the recovery copy is written."));
     savingForm->addRow(tr("Every:"), autoSave_);
     savingLayout->addLayout(savingForm);
     const auto showInterval = [savingForm, this](bool on) {

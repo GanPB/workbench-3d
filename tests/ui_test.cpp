@@ -100,6 +100,9 @@ int main(int argc, char** argv)
     QSettings::setPath(QSettings::IniFormat, QSettings::UserScope, scratch.path());
     QCoreApplication::setApplicationName(QStringLiteral("Workbench"));
     QCoreApplication::setOrganizationName(QStringLiteral("Workbench"));
+    // Recovery snapshots go to the scratch directory as well, never to the
+    // machine's real per-user data directory.
+    qputenv("WB_RECOVERY_DIR", scratch.filePath(QStringLiteral("recovery")).toUtf8());
 
     // Building the shell is the check that matters: loading the preferences
     // raises a status message, and that once reached a label the constructor had
@@ -693,32 +696,39 @@ int main(int argc, char** argv)
         viewport->setTool(ToolKind::Select);
     }
 
-    // Auto-save writes a modified document to its own file, with no dialog. The
-    // timer is private and would take minutes, so the slot it fires is called the
-    // way the timer would.
+    // Auto-save writes a recovery snapshot, separate from the user's file, with no
+    // dialog. The timer is private and would take minutes, so the slot it fires is
+    // called the way the timer would.
     check(viewport->document().texts().size() == 1, "the canvas has the label to save");
-    check(QMetaObject::invokeMethod(&window, "autoSave"), "the auto-save runs");
-    wb::Document reloaded;
     std::string reloadError;
-    check(wb::loadDocumentFile(reloaded, path.toStdString(), &reloadError),
-          "the auto-saved file can be read back");
-    check(reloaded.texts().size() == 1 &&
-              !reloaded.texts().empty() && reloaded.texts().front().text == std::string("Sign"),
-          "the auto-save wrote the label that was on the canvas");
+    check(QMetaObject::invokeMethod(&window, "autoSave"), "the auto-save runs");
+    wb::Document originalFile;
+    check(wb::loadDocumentFile(originalFile, path.toStdString(), &reloadError),
+          "the document's own file can still be read after the auto-save");
+    check(originalFile.texts().empty(),
+          "the auto-save leaves the user's document file untouched");
+    const std::vector<wb::RecoverySnapshot> snapshots = window.recoverySnapshots();
+    check(snapshots.size() == 1, "the auto-save writes one recovery snapshot");
+    if (!snapshots.empty()) {
+        check(snapshots.front().originalPath == path.toStdString(),
+              "the snapshot remembers the original document path");
+        check(QFileInfo(QString::fromStdString(snapshots.front().snapshotPath))
+                      .absoluteFilePath() != QFileInfo(path).absoluteFilePath(),
+              "the snapshot is a separate file from the document");
+        wb::Document snapshotDocument;
+        check(wb::loadRecoverySnapshot(snapshots.front(), snapshotDocument, &reloadError),
+              "the recovery snapshot can be read back");
+        check(snapshotDocument.texts().size() == 1 &&
+                  !snapshotDocument.texts().empty() &&
+                  snapshotDocument.texts().front().text == std::string("Sign"),
+              "the recovery snapshot holds the label that was on the canvas");
+    }
+    check(!QFileInfo::exists(path + QStringLiteral(".bak")),
+          "auto-save no longer writes a backup beside the document");
 
-    // The auto-save replaced the document's only copy, so the version it
-    // overwrote is kept beside it. The file was an empty document when it was
-    // written, so the backup must still be that, while the document holds the
-    // label.
-    const QString backup = path + QStringLiteral(".bak");
-    check(QFileInfo::exists(backup), "the auto-save keeps the version it overwrote");
-    wb::Document previous;
-    check(wb::loadDocumentFile(previous, backup.toStdString(), &reloadError),
-          "the copy beside the document can be read back");
-    check(previous.texts().empty(), "the copy is the document as it was before the write");
-
-    // A manual save confirms itself over the canvas: the same toast as the
-    // background write, reading "Saved <file>" rather than "Auto-saved".
+    // A manual save writes the document itself and confirms itself over the
+    // canvas: the same toast as the background write, reading "Saved <file>"
+    // rather than "Auto-saved".
     {
         check(QMetaObject::invokeMethod(&window, "saveDocument"), "the manual save runs");
         auto* toast = window.findChild<QFrame*>(QStringLiteral("saveToast"));
@@ -729,6 +739,52 @@ int main(int argc, char** argv)
             check(toastText->text() ==
                       QStringLiteral("Saved %1").arg(QFileInfo(path).fileName()),
                   "the toast names the file that was saved");
+        }
+        wb::Document saved;
+        check(wb::loadDocumentFile(saved, path.toStdString(), &reloadError),
+              "the manually saved file can be read back");
+        check(saved.texts().size() == 1 && !saved.texts().empty() &&
+                  saved.texts().front().text == std::string("Sign"),
+              "the manual save writes the label to the document's file");
+        check(window.recoverySnapshots().empty(),
+              "a successful save removes the recovery snapshot");
+        if (!snapshots.empty())
+            check(!QFileInfo::exists(QString::fromStdString(snapshots.front().snapshotPath)),
+                  "the recovery file is gone after saving");
+    }
+
+    // A crash leaves the recovery snapshot behind: the next window can restore
+    // it as an unsaved document bearing the original path, without touching the
+    // original project file.
+    {
+        wb::Document& doc = viewport->document();
+        check(doc.addText(wb::Vec3(2.0, 2.0, 0.0), "Recovered"),
+              "the crash test adds an unsaved label");
+        check(QMetaObject::invokeMethod(&window, "autoSave"), "the crash test auto-saves");
+        const std::vector<wb::RecoverySnapshot> pending = window.recoverySnapshots();
+        check(pending.size() == 1, "a recovery snapshot is waiting");
+        if (!pending.empty()) {
+            // Work done after the snapshot is lost in a crash; the snapshot wins.
+            check(doc.addText(wb::Vec3(3.0, 3.0, 0.0), "After snapshot"),
+                  "more work is added after the snapshot");
+            QString restoreError;
+            check(window.restoreRecoverySnapshot(pending.front(), &restoreError),
+                  "the waiting recovery snapshot is restored");
+            check(viewport->document().texts().size() == 2 &&
+                      viewport->document().texts().back().text == std::string("Recovered"),
+                  "the restored document holds the snapshot's work");
+            check(window.windowTitle().contains(QStringLiteral("*")),
+                  "recovered work opens marked as unsaved");
+            wb::Document kept;
+            check(wb::loadDocumentFile(kept, path.toStdString(), &reloadError) &&
+                      kept.texts().size() == 1,
+                  "restoring does not touch the original project file");
+            check(window.recoverySnapshots().empty(),
+                  "restoring consumes the recovery snapshot");
+            // Put the document back the way later checks expect it.
+            check(viewport->document().eraseText(1), "the recovered test label is removed");
+            check(QMetaObject::invokeMethod(&window, "saveDocument"),
+                  "the restored document is saved clean again");
         }
     }
 

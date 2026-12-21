@@ -9,6 +9,7 @@
 #include <QSettings>
 #include <QStringList>
 #include <QSurfaceFormat>
+#include <QTimer>
 
 #ifdef Q_OS_WIN
 #include <QStyleFactory>
@@ -125,6 +126,9 @@ int main(int argc, char** argv)
     else if (!project.isEmpty())
         window.openProject(project);
     window.show();
+    // After the window is up, offer any recovery snapshot left by an unexpected
+    // close; the document opens modified with its original path attached.
+    QTimer::singleShot(0, &window, [&window] { window.offerRecovery(); });
 
     return app.exec();
 }

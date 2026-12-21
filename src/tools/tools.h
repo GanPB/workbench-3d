@@ -1143,6 +1143,9 @@ private:
     std::vector<Vec3> preview_;
 };
 
+/// Why the last scale attempt was refused, for the prompt's explanation.
+enum class ScaleRefusal { None, NoSelection, InvalidFactor, NoChange, NonPlanar, NoAxis };
+
 /// Scale: a pivot, then a reference point that defines the original size, then
 /// a target point (or a typed factor) that defines the new size. Uniform, so a
 /// face stays planar and a solid stays similar.
@@ -1180,6 +1183,25 @@ public:
     int hoveredSegment() const { return hoveredSegment_; }
     int hoveredInstance() const { return hoveredInstance_; }
     SelectionKind hoveredKind() const { return hoveredKind_; }
+    /// The snap the pivot/reference point landed on, for the on-canvas marker.
+    const SnapHit& snap() const { return snap_; }
+    /// True while a handle drag is active (handle axis and span are known).
+    bool handleMode() const { return handleActive_; }
+    int handleAxis() const { return handleAxis_; }
+    double handleSpan() const { return handleSpan_; }
+    /// The resulting size along the active axis (handle mode) or of the
+    /// reference span (click flow); zero when no size is established yet.
+    double currentSize() const;
+    ScaleRefusal refusal() const { return refusal_; }
+    /// Grid step used as the last-resort snap for unsnapped points.
+    void setGridStep(double step) { gridStep_ = step; }
+
+    /// Parses typed input in handle mode. A single number with a trailing `x`
+    /// (for example `1.5x`) is a factor; anything else is an absolute target
+    /// size in the project unit, with or without a unit suffix (`900` or
+    /// `900mm`). Returns false when the text is neither.
+    static bool parseHandleTyped(const std::string& text, Unit unit, bool* isLength,
+                                 double* value);
 
     void hover(const InferQuery& query);
     bool click(const InferQuery& query);
@@ -1190,16 +1212,24 @@ public:
     bool previewFactors(const Vec3& factors);
 
     /// Handle drag: fix the pivot at the opposite side of the bounding box and
-    /// preview/commit a one-axis factor. The viewport draws the handles.
-    bool beginHandle(const Vec3& pivot);
+    /// preview/commit a one-axis factor. `axis` and `span` name the full box
+    /// extent in that axis (the handle and its opposite pivot), so a typed
+    /// absolute size can turn into a factor.
+    bool beginHandle(const Vec3& pivot, int axis = -1, double span = 0.0);
     bool previewHandleFactor(int axis, double factor);
+    /// Previews an absolute target size along the active handle axis.
+    bool previewHandleLength(double targetLength);
     bool commitHandle();
+    /// Previews and commits an absolute target size along the active handle axis.
+    bool applyHandleLength(double targetLength);
 
     const std::vector<Vec3>& previewLines() const { return preview_; }
     Prompt prompt(Unit unit) const;
 
 private:
     void updatePreview();
+    double handleSpanFromBoundary(int axis) const;
+    void resetTransformState();
 
     Document& document_;
     std::vector<int> faces_;
@@ -1225,6 +1255,12 @@ private:
     /// pointer reaches a new screen point keeps a live factor from jumping.
     bool hasScreen_ = false;
     glm::dvec2 lastScreen_{0.0};
+    SnapHit snap_;
+    bool handleActive_ = false;
+    int handleAxis_ = -1;
+    double handleSpan_ = 0.0;
+    double gridStep_ = 0.0;
+    ScaleRefusal refusal_ = ScaleRefusal::None;
     std::vector<Vec3> preview_;
 };
 

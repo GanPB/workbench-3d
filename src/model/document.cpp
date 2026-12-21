@@ -2819,13 +2819,14 @@ bool Document::addLooseSegments(const std::vector<Segment>& segments)
     return true;
 }
 
-bool Document::addGuide(const Vec3& a, const Vec3& b, bool dotted)
+bool Document::addGuide(const Vec3& a, const Vec3& b, bool dotted, const AnnotationOwner& owner)
 {
     if (glm::distance(a, b) <= kWeldTolerance) return false;
 
     ScopedEdit edit(*this, EditGuides);
     Segment guide{a, b};
     guide.dotted = dotted;
+    guide.owner = owner;
     guides_.push_back(guide);
     edit.commit();
     touch();
@@ -2843,7 +2844,8 @@ bool Document::eraseGuide(int index)
     return true;
 }
 
-bool Document::addDimension(const Vec3& a, const Vec3& b, const Vec3& offset)
+bool Document::addDimension(const Vec3& a, const Vec3& b, const Vec3& offset,
+                            const AnnotationOwner& owner)
 {
     if (glm::distance(a, b) <= kWeldTolerance) return false;
     const auto finite = [](const Vec3& point) {
@@ -2852,7 +2854,9 @@ bool Document::addDimension(const Vec3& a, const Vec3& b, const Vec3& offset)
     if (!finite(a) || !finite(b) || !finite(offset)) return false;
 
     ScopedEdit edit(*this, EditDimensions);
-    dimensions_.push_back(Dimension{a, b, offset});
+    Dimension dimension{a, b, offset};
+    dimension.owner = owner;
+    dimensions_.push_back(dimension);
     edit.commit();
     touch();
     return true;
@@ -2891,18 +2895,21 @@ bool Document::setDimension(int index, const Dimension& dimension)
     return true;
 }
 
-int Document::addPoint(const Vec3& position)
+int Document::addPoint(const Vec3& position, const AnnotationOwner& owner)
 {
     if (!std::isfinite(position.x) || !std::isfinite(position.y) ||
         !std::isfinite(position.z))
         return -1;
     for (std::size_t i = 0; i < points_.size(); ++i) {
-        if (glm::distance(points_[i].position, position) <= kWeldTolerance)
+        if (points_[i].owner == owner &&
+            glm::distance(points_[i].position, position) <= kWeldTolerance)
             return -1;
     }
 
     ScopedEdit edit(*this, EditPoints);
-    points_.push_back(PointMarker{position});
+    PointMarker marker{position};
+    marker.owner = owner;
+    points_.push_back(marker);
     edit.commit();
     touch();
     return static_cast<int>(points_.size()) - 1;
@@ -2945,18 +2952,22 @@ bool Document::erasePoint(int index)
     return true;
 }
 
-bool Document::addText(const Vec3& position, const std::string& text)
+bool Document::addText(const Vec3& position, const std::string& text,
+                       const AnnotationOwner& owner)
 {
     if (text.empty()) return false;
 
     ScopedEdit edit(*this, EditTexts);
-    texts_.push_back(TextLabel{position, text});
+    TextLabel label{position, text};
+    label.owner = owner;
+    texts_.push_back(label);
     edit.commit();
     touch();
     return true;
 }
 
-bool Document::addText(const Vec3& anchor, const Vec3& position, const std::string& text)
+bool Document::addText(const Vec3& anchor, const Vec3& position, const std::string& text,
+                       const AnnotationOwner& owner)
 {
     if (text.empty()) return false;
 
@@ -2964,6 +2975,7 @@ bool Document::addText(const Vec3& anchor, const Vec3& position, const std::stri
     TextLabel label;
     label.position = position;
     label.text = text;
+    label.owner = owner;
     // Only a label that was dragged away from its point has a line: one placed
     // on the point itself keeps the plain look it always had.
     if (glm::distance(anchor, position) > kWeldTolerance) {
@@ -2974,6 +2986,30 @@ bool Document::addText(const Vec3& anchor, const Vec3& position, const std::stri
     edit.commit();
     touch();
     return true;
+}
+
+bool Document::setAnnotationOwner(AnnotationKind kind, int index,
+                                  const AnnotationOwner& owner)
+{
+    switch (kind) {
+    case AnnotationKind::Guide:
+        if (index < 0 || index >= static_cast<int>(guides_.size())) return false;
+        guides_[index].owner = owner;
+        return true;
+    case AnnotationKind::Point:
+        if (index < 0 || index >= static_cast<int>(points_.size())) return false;
+        points_[index].owner = owner;
+        return true;
+    case AnnotationKind::Text:
+        if (index < 0 || index >= static_cast<int>(texts_.size())) return false;
+        texts_[index].owner = owner;
+        return true;
+    case AnnotationKind::Dimension:
+        if (index < 0 || index >= static_cast<int>(dimensions_.size())) return false;
+        dimensions_[index].owner = owner;
+        return true;
+    }
+    return false;
 }
 
 bool Document::eraseText(int index)

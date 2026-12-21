@@ -202,6 +202,38 @@ bool exportSkpFile(const Document& document, const std::string& path, std::strin
             return true;
         };
 
+        // Writes the annotations that belong to one collection into its SketchUp
+        // builder. All Workbench annotations are in world coordinates, and a
+        // definition's own base geometry is baked in world coordinates too, so
+        // the definition-local coordinates are the same numbers: other
+        // placements transform the annotations the way they transform the faces.
+        const auto addOwnedAnnotations = [&](auto& target, const AnnotationOwner& wanted) {
+            for (const Segment& guide : document.guides()) {
+                if (guide.owner != wanted || glm::distance(guide.a, guide.b) <= kWeldTolerance)
+                    continue;
+                target.add_construction_line(pointInInches(guide.a), pointInInches(guide.b));
+            }
+            for (const PointMarker& point : document.points()) {
+                if (point.owner != wanted) continue;
+                target.add_construction_point(pointInInches(point.position));
+            }
+            for (const Dimension& dimension : document.dimensions()) {
+                if (dimension.owner != wanted ||
+                    glm::distance(dimension.a, dimension.b) <= kWeldTolerance)
+                    continue;
+                target.add_dimension(pointInInches(dimension.a), pointInInches(dimension.b),
+                                     pointInInches(dimension.offset));
+            }
+            for (const TextLabel& label : document.texts()) {
+                if (label.owner != wanted || label.text.empty()) continue;
+                const Vec3 start = label.leaderStart();
+                openskp::TextOptions textOptions;
+                textOptions.display_leader = label.hasLeader;
+                target.add_text(label.text, pointInInches(start),
+                                pointInInches(label.position - start), textOptions);
+            }
+        };
+
         // Claim each face once, in the same order the old flat exporter used:
         // components first (in document order), then groups, then root faces.
         std::vector<char> assigned(static_cast<std::size_t>(mesh.faceCount()), 0);
@@ -314,6 +346,10 @@ bool exportSkpFile(const Document& document, const std::string& path, std::strin
             auto& target = builder->add_component_definition(name, definitionOptions);
             addSmoothEdges(target, componentFaces[component->id]);
             for (int face : componentFaces[component->id]) addFace(target, face);
+            AnnotationOwner componentOwner;
+            componentOwner.kind = AnnotationOwner::Kind::Component;
+            componentOwner.id = component->id;
+            addOwnedAnnotations(target, componentOwner);
             const auto children = nestedChildren.find(component->id);
             if (children != nestedChildren.end()) {
                 for (const ComponentInstance* instance : children->second) {
@@ -344,6 +380,10 @@ bool exportSkpFile(const Document& document, const std::string& path, std::strin
             auto& target = builder->add_group(options);
             addSmoothEdges(target, faces);
             for (int face : faces) addFace(target, face);
+            AnnotationOwner groupOwner;
+            groupOwner.kind = AnnotationOwner::Kind::Group;
+            groupOwner.id = group.id;
+            addOwnedAnnotations(target, groupOwner);
             target.close();
         }
 
@@ -356,28 +396,12 @@ bool exportSkpFile(const Document& document, const std::string& path, std::strin
 
         // Root-level annotations and loose geometry map onto SketchUp's own
         // entities. A dotted Workbench guide has no dashed SketchUp counterpart,
-        // so it is written as an ordinary bounded construction line.
+        // so it is written as an ordinary bounded construction line. Only
+        // document-level annotations stay at the root; owned annotations were
+        // written into their definition builders above.
         for (const Segment& edge : document.looseEdges())
             builder->add_polyline({pointInInches(edge.a), pointInInches(edge.b)});
-        for (const Segment& guide : document.guides()) {
-            if (glm::distance(guide.a, guide.b) <= kWeldTolerance) continue;
-            builder->add_construction_line(pointInInches(guide.a), pointInInches(guide.b));
-        }
-        for (const PointMarker& point : document.points())
-            builder->add_construction_point(pointInInches(point.position));
-        for (const Dimension& dimension : document.dimensions()) {
-            if (glm::distance(dimension.a, dimension.b) <= kWeldTolerance) continue;
-            builder->add_dimension(pointInInches(dimension.a), pointInInches(dimension.b),
-                                   pointInInches(dimension.offset));
-        }
-        for (const TextLabel& label : document.texts()) {
-            if (label.text.empty()) continue;
-            const Vec3 start = label.leaderStart();
-            openskp::TextOptions textOptions;
-            textOptions.display_leader = label.hasLeader;
-            builder->add_text(label.text, pointInInches(start),
-                              pointInInches(label.position - start), textOptions);
-        }
+        addOwnedAnnotations(*builder, AnnotationOwner{});
 
         // Root: the implicit base placement at identity unless the base
         // occurrence belongs to a parent definition, plus every explicit

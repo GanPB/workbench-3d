@@ -83,6 +83,14 @@ struct Transform {
                     (m[6] * point[0] + m[7] * point[1] + m[8] * point[2] + m[11]) *
                         kInchesToMetres);
     }
+
+    /// Transforms a direction (a leader or dimension offset): no translation.
+    Vec3 applyVector(const openskp::Vec3& vector) const
+    {
+        return Vec3((m[0] * vector[0] + m[1] * vector[1] + m[2] * vector[2]) * kInchesToMetres,
+                    (m[3] * vector[0] + m[4] * vector[1] + m[5] * vector[2]) * kInchesToMetres,
+                    (m[6] * vector[0] + m[7] * vector[1] + m[8] * vector[2]) * kInchesToMetres);
+    }
 };
 
 Transform compose(const Transform& parent, const Transform& child)
@@ -347,10 +355,82 @@ struct Importer {
         std::optional<openskp::EntityId> persistentId;
     };
 
+    struct ImportedAnnotations {
+        std::vector<Segment> guides;
+        std::vector<PointMarker> points;
+        std::vector<Dimension> dimensions;
+        std::vector<TextLabel> texts;
+    };
+
     std::map<openskp::EntityId, ComponentRecord> componentsByDefinition;
     std::vector<PendingNested> nestedPlacements;
     std::vector<PendingTopLevel> topLevelPlacements;
     std::vector<std::pair<int, Vec3>> pendingFaceGrains;
+    /// Annotations defined inside a SketchUp definition, already transformed
+    /// into Workbench's world frame for its base occurrence.
+    std::map<openskp::EntityId, ImportedAnnotations> definitionAnnotations;
+    /// The Workbench group created for a single-placement leaf group definition.
+    std::map<openskp::EntityId, int> groupIdByDefinition;
+
+    /// Reads a definition's guides, points, dimensions and labels in its local
+    /// space and stores them in world coordinates, transformed by `world`.
+    void collectAnnotations(openskp::EntityId definitionId, const openskp::Definition& definition,
+                            const Transform& world)
+    {
+        ImportedAnnotations annotations;
+        for (const openskp::ConstructionLine& guide : definition.construction_lines) {
+            if (!guide.start || !guide.end) continue;
+            const Vec3 a = world.apply(*guide.start);
+            const Vec3 b = world.apply(*guide.end);
+            if (!finitePoint(a) || !finitePoint(b) ||
+                glm::distance(a, b) <= kWeldTolerance)
+                continue;
+            Segment segment{a, b};
+            annotations.guides.push_back(segment);
+        }
+        for (const openskp::ConstructionPoint& point : definition.construction_points) {
+            const Vec3 position = world.apply(point.position);
+            if (!finitePoint(position)) continue;
+            PointMarker marker{position};
+            annotations.points.push_back(marker);
+        }
+        for (const openskp::Dimension& dimension : definition.dimensions) {
+            if (!dimension.a || !dimension.b) continue;
+            const Vec3 a = world.apply(*dimension.a);
+            const Vec3 b = world.apply(*dimension.b);
+            Vec3 offset(0.0);
+            if (dimension.offset_vector) offset = world.applyVector(*dimension.offset_vector);
+            if (!finitePoint(a) || !finitePoint(b) || !finitePoint(offset) ||
+                glm::distance(a, b) <= kWeldTolerance)
+                continue;
+            Dimension item;
+            item.a = a;
+            item.b = b;
+            item.offset = offset;
+            annotations.dimensions.push_back(item);
+        }
+        for (const openskp::TextEntity& text : definition.texts) {
+            if (!text.point || text.text.empty()) continue;
+            const Vec3 anchor = world.apply(*text.point);
+            Vec3 position = anchor;
+            if (text.display_leader && text.leader && text.leader_type == 2)
+                position = anchor + world.applyVector(*text.leader);
+            if (!finitePoint(anchor) || !finitePoint(position)) continue;
+            TextLabel label;
+            label.text = text.text;
+            label.position = position;
+            if (text.display_leader && glm::distance(anchor, position) > kWeldTolerance) {
+                label.anchor = anchor;
+                label.hasLeader = true;
+            } else {
+                label.position = anchor;
+            }
+            annotations.texts.push_back(label);
+        }
+        if (!annotations.guides.empty() || !annotations.points.empty() ||
+            !annotations.dimensions.empty() || !annotations.texts.empty())
+            definitionAnnotations[definitionId] = std::move(annotations);
+    }
 
     /// Adds `definition`'s own vertices and faces, transformed by `world`. New
     /// face indices are appended to `outFaces`.
@@ -737,6 +817,7 @@ struct Importer {
 
         std::vector<int> ownFaces;
         appendOwnFaces(definition, base, ownFaces);
+        collectAnnotations(definitionId, definition, base);
 
         ComponentRecord& ownRecord = componentsByDefinition.at(definitionId);
         Vec3 grain(0.0);
@@ -873,8 +954,11 @@ bool loadSkpFile(Document& document, const std::string& path, std::string* error
                         hasGrain = parseVectorText(
                             workbenchAttribute(instance.attribute_dictionaries, "grain")->text,
                             &grain);
-                    if (groupId > 0 && hasGrain)
-                        imported.setGroupGrain(groupId, grain);
+                    if (groupId > 0) {
+                        if (hasGrain) imported.setGroupGrain(groupId, grain);
+                        importer.groupIdByDefinition[*instance.ref_idx] = groupId;
+                        importer.collectAnnotations(*instance.ref_idx, definition, world);
+                    }
                 }
                 continue;
             }
@@ -950,6 +1034,42 @@ bool loadSkpFile(Document& document, const std::string& path, std::string* error
             Importer::ComponentRecord& record = entry.second;
             if (record.componentId >= 0 || !record.needsEmpty) continue;
             record.componentId = imported.createEmptyComponent(record.name);
+        }
+
+        // Annotations defined inside a component or leaf group are stored once
+        // at the base occurrence in world coordinates and owned by that
+        // collection, so the exporter writes them back into its definition.
+        const auto applyAnnotations = [&imported](const Importer::ImportedAnnotations& annotations,
+                                                  const AnnotationOwner& owner) {
+            for (const Segment& guide : annotations.guides)
+                imported.addGuide(guide.a, guide.b, guide.dotted, owner);
+            for (const PointMarker& point : annotations.points)
+                imported.addPoint(point.position, owner);
+            for (const Dimension& dimension : annotations.dimensions)
+                imported.addDimension(dimension.a, dimension.b, dimension.offset, owner);
+            for (const TextLabel& label : annotations.texts) {
+                if (label.hasLeader)
+                    imported.addText(label.anchor, label.position, label.text, owner);
+                else
+                    imported.addText(label.position, label.text, owner);
+            }
+        };
+        for (const auto& [definitionId, record] : importer.componentsByDefinition) {
+            if (record.componentId < 0) continue;
+            const auto found = importer.definitionAnnotations.find(definitionId);
+            if (found == importer.definitionAnnotations.end()) continue;
+            AnnotationOwner owner;
+            owner.kind = AnnotationOwner::Kind::Component;
+            owner.id = record.componentId;
+            applyAnnotations(found->second, owner);
+        }
+        for (const auto& [definitionId, groupId] : importer.groupIdByDefinition) {
+            const auto found = importer.definitionAnnotations.find(definitionId);
+            if (found == importer.definitionAnnotations.end()) continue;
+            AnnotationOwner owner;
+            owner.kind = AnnotationOwner::Kind::Group;
+            owner.id = groupId;
+            applyAnnotations(found->second, owner);
         }
 
         std::vector<int> modelHidden;

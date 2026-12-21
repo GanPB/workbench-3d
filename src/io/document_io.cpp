@@ -10,8 +10,10 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdint>
 #include <fstream>
 #include <iomanip>
+#include <iterator>
 #include <sstream>
 #include <vector>
 
@@ -40,8 +42,11 @@ namespace {
 // <ortho 0|1> <name>`; 20 adds hidden placements, written as
 // `scenehidden <instance line>` after a scene and `hidden <instance line>` for
 // the document, where the ordinal is the 0-based index of the written instance
-// line.
-constexpr int kFormatVersion = 20;
+// line; 21 adds annotation ownership, written as
+// `owner <annotation kind> <index> <group|component> <ordinal>` where the index
+// is into that kind's annotation list and the ordinal is the collection's place
+// among the written `group` or `component` lines.
+constexpr int kFormatVersion = 21;
 
 /// The path handed in is UTF-8, which is what QString::toStdString() produces.
 /// Building the filesystem path from char8_t keeps that meaning on Windows too,
@@ -285,7 +290,12 @@ bool saveDocument(const Document& document, std::ostream& out, std::string* erro
         const Vec3 grain = glm::normalize(collection.grain);
         out << "grain " << grain.x << ' ' << grain.y << ' ' << grain.z << "\n";
     };
-    for (const Group& group : document.groups()) writeCollection("group", group, false);
+    std::vector<int> writtenGroups;
+    for (const Group& group : document.groups()) {
+        if (group.faceIds.empty()) continue;
+        writeCollection("group", group, false);
+        writtenGroups.push_back(group.id);
+    }
     std::vector<int> writtenComponents;
     for (const Component& component : document.components()) {
         writeCollection("component", component, true);
@@ -317,6 +327,36 @@ bool saveDocument(const Document& document, std::ostream& out, std::string* erro
         out << "\n";
         instanceLineOrdinal[instance.id] = instanceLine++;
     }
+
+    // Annotations owned by a group or component are written inside that
+    // object's SketchUp definition, so the ownership is recorded once with the
+    // collection's ordinal. Document-level annotations have no owner line.
+    const auto writeOwner = [&](const char* kind, int index, const AnnotationOwner& owner) {
+        if (owner.kind == AnnotationOwner::Kind::None || owner.id < 0) return;
+        int ordinal = -1;
+        if (owner.kind == AnnotationOwner::Kind::Group) {
+            for (std::size_t i = 0; i < writtenGroups.size(); ++i)
+                if (writtenGroups[i] == owner.id) ordinal = static_cast<int>(i);
+        } else {
+            ordinal = componentOrdinal(owner.id);
+        }
+        if (ordinal < 0) return;
+        out << "owner " << kind << ' ' << index << ' '
+            << (owner.kind == AnnotationOwner::Kind::Group ? "group" : "component") << ' '
+            << ordinal << "\n";
+    };
+    const std::vector<Segment>& guides = document.guides();
+    for (int index = 0; index < static_cast<int>(guides.size()); ++index)
+        writeOwner("guide", index, guides[static_cast<std::size_t>(index)].owner);
+    const std::vector<PointMarker>& points = document.points();
+    for (int index = 0; index < static_cast<int>(points.size()); ++index)
+        writeOwner("point", index, points[static_cast<std::size_t>(index)].owner);
+    const std::vector<TextLabel>& texts = document.texts();
+    for (int index = 0; index < static_cast<int>(texts.size()); ++index)
+        writeOwner("text", index, texts[static_cast<std::size_t>(index)].owner);
+    const std::vector<Dimension>& dimensions = document.dimensions();
+    for (int index = 0; index < static_cast<int>(dimensions.size()); ++index)
+        writeOwner("dimension", index, dimensions[static_cast<std::size_t>(index)].owner);
 
     // A scene is its camera view plus a free-form name, so the nine numbers
     // come first and the name runs to the end of the line. Hidden placements
@@ -375,6 +415,13 @@ bool loadDocument(Document& document, std::istream& in, std::string* error)
         std::string name;
         Vec3 grain{0.0};
     };
+    struct PendingOwner {
+        AnnotationKind kind = AnnotationKind::Guide;
+        int index = -1;
+        bool group = false;
+        int ordinal = -1;
+    };
+    std::vector<PendingOwner> pendingOwners;
     struct PendingInstance {
         int componentOrdinal = -1;
         int parentOrdinal = -1;
@@ -661,6 +708,31 @@ bool loadDocument(Document& document, std::istream& in, std::string* error)
             if (!(stream >> ordinal) || ordinal < 0 || !atEnd(stream))
                 return bad("malformed hidden placement.");
             pendingHidden.push_back(ordinal);
+        } else if (kind == "owner") {
+            if (version < 21) return bad("an annotation owner in an older file.");
+            std::string annotationKind;
+            std::string collectionKind;
+            PendingOwner owner;
+            if (!(stream >> annotationKind >> owner.index >> collectionKind >> owner.ordinal) ||
+                owner.index < 0 || owner.ordinal < 0 || !atEnd(stream))
+                return bad("malformed annotation owner.");
+            if (annotationKind == "guide")
+                owner.kind = AnnotationKind::Guide;
+            else if (annotationKind == "point")
+                owner.kind = AnnotationKind::Point;
+            else if (annotationKind == "text")
+                owner.kind = AnnotationKind::Text;
+            else if (annotationKind == "dimension")
+                owner.kind = AnnotationKind::Dimension;
+            else
+                return bad("an unknown annotation kind.");
+            if (collectionKind == "group")
+                owner.group = true;
+            else if (collectionKind == "component")
+                owner.group = false;
+            else
+                return bad("an unknown annotation owner kind.");
+            pendingOwners.push_back(owner);
         } else {
             return bad("unknown entry \"" + kind + "\".");
         }
@@ -702,6 +774,7 @@ bool loadDocument(Document& document, std::istream& in, std::string* error)
     // that have no nested children yet, while an assembly's children are only
     // linked once every definition exists.
     std::vector<int> createdComponents(static_cast<std::size_t>(componentOrdinalCount), -1);
+    std::vector<int> createdGroups;
     for (const PendingCollection& pending : pendingCollections) {
         if (pending.component && (pending.empty || pending.ordinals.empty())) continue;
         std::vector<int> faces;
@@ -718,6 +791,8 @@ bool loadDocument(Document& document, std::istream& in, std::string* error)
                                           : "A group could not be rebuilt.");
         if (pending.component)
             createdComponents[static_cast<std::size_t>(pending.componentOrdinal)] = created;
+        else
+            createdGroups.push_back(created);
         if (glm::length(pending.grain) > kGeometryEpsilon) {
             if (pending.component)
                 loaded.setComponentGrain(created, pending.grain);
@@ -732,6 +807,27 @@ bool loadDocument(Document& document, std::istream& in, std::string* error)
         createdComponents[static_cast<std::size_t>(pending.componentOrdinal)] = created;
         if (glm::length(pending.grain) > kGeometryEpsilon)
             loaded.setComponentGrain(created, pending.grain);
+    }
+
+    for (const PendingOwner& pending : pendingOwners) {
+        int ownerId = -1;
+        if (pending.group) {
+            if (pending.ordinal >= static_cast<int>(createdGroups.size()))
+                return fail("An annotation owner refers to a group that does not exist.");
+            ownerId = createdGroups[static_cast<std::size_t>(pending.ordinal)];
+        } else {
+            if (pending.ordinal >= static_cast<int>(createdComponents.size()))
+                return fail("An annotation owner refers to a component that does not exist.");
+            ownerId = createdComponents[static_cast<std::size_t>(pending.ordinal)];
+        }
+        if (ownerId < 0)
+            return fail("An annotation owner refers to a collection that does not exist.");
+        AnnotationOwner owner;
+        owner.kind = pending.group ? AnnotationOwner::Kind::Group
+                                   : AnnotationOwner::Kind::Component;
+        owner.id = ownerId;
+        if (!loaded.setAnnotationOwner(pending.kind, pending.index, owner))
+            return fail("An annotation owner refers to an annotation that does not exist.");
     }
 
     std::vector<int> createdInstanceIds;
@@ -862,6 +958,135 @@ bool loadDocumentFile(Document& document, const std::string& path, std::string* 
         return false;
     }
     return loadDocument(document, in, error);
+}
+
+namespace {
+
+std::string pathToUtf8(const std::filesystem::path& path)
+{
+    const std::u8string text = path.u8string();
+    return std::string(reinterpret_cast<const char*>(text.data()), text.size());
+}
+
+/// A stable, filesystem-safe key for the original document path.
+std::string recoveryKey(const std::string& originalPath)
+{
+    std::uint64_t hash = 1469598103934665603ull;
+    for (unsigned char byte : originalPath) {
+        hash ^= byte;
+        hash *= 1099511628211ull;
+    }
+    std::ostringstream out;
+    out << std::hex << std::setfill('0') << std::setw(16) << hash;
+    return out.str();
+}
+
+std::filesystem::path recoveryBase(const std::string& directory, const std::string& originalPath)
+{
+    return fromUtf8(directory) / ("recovery-" + recoveryKey(originalPath));
+}
+
+std::filesystem::path metadataPathFor(const std::filesystem::path& snapshotPath)
+{
+    std::filesystem::path metadata = snapshotPath;
+    metadata.replace_extension(".path");
+    return metadata;
+}
+
+}  // namespace
+
+std::string recoverySnapshotPath(const std::string& directory, const std::string& originalPath)
+{
+    return pathToUtf8(recoveryBase(directory, originalPath)) + ".wb";
+}
+
+bool writeRecoverySnapshot(const Document& document, const std::string& directory,
+                           const std::string& originalPath, std::string* error)
+{
+    std::error_code ignored;
+    const std::filesystem::path dir = fromUtf8(directory);
+    std::filesystem::create_directories(dir, ignored);
+    const std::filesystem::path base = recoveryBase(directory, originalPath);
+    const std::string snapshotPath = pathToUtf8(base) + ".wb";
+    const std::string metadataPath = pathToUtf8(base) + ".path";
+
+    if (!saveDocumentFile(document, snapshotPath, error)) return false;
+
+    std::ofstream metadata(fromUtf8(metadataPath), std::ios::binary | std::ios::trunc);
+    if (!metadata) {
+        if (error) *error = "Could not write the recovery information.";
+        std::filesystem::remove(fromUtf8(snapshotPath), ignored);
+        return false;
+    }
+    metadata << originalPath;
+    metadata.flush();
+    if (!metadata) {
+        metadata.close();
+        std::filesystem::remove(fromUtf8(snapshotPath), ignored);
+        std::filesystem::remove(fromUtf8(metadataPath), ignored);
+        if (error) *error = "Could not write the recovery information.";
+        return false;
+    }
+    return true;
+}
+
+bool clearRecoverySnapshot(const std::string& directory, const std::string& originalPath)
+{
+    std::error_code ignored;
+    const std::filesystem::path base = recoveryBase(directory, originalPath);
+    std::filesystem::remove(pathToUtf8(base) + ".wb", ignored);
+    std::filesystem::remove(pathToUtf8(base) + ".path", ignored);
+    return true;
+}
+
+std::vector<RecoverySnapshot> findRecoverySnapshots(const std::string& directory)
+{
+    std::vector<RecoverySnapshot> snapshots;
+    std::error_code failure;
+    const std::filesystem::path dir = fromUtf8(directory);
+    if (!std::filesystem::is_directory(dir, failure)) return snapshots;
+
+    for (const std::filesystem::directory_entry& entry :
+         std::filesystem::directory_iterator(dir, failure)) {
+        if (failure) break;
+        if (!entry.is_regular_file(failure)) continue;
+        const std::filesystem::path path = entry.path();
+        if (path.extension() != ".wb") continue;
+        const std::string name = pathToUtf8(path.filename());
+        if (name.rfind("recovery-", 0) != 0) continue;
+        const std::filesystem::path metadata = metadataPathFor(path);
+        if (!std::filesystem::exists(metadata, failure)) continue;
+        std::ifstream in(metadata, std::ios::binary);
+        if (!in) continue;
+        std::string originalPath((std::istreambuf_iterator<char>(in)),
+                                 std::istreambuf_iterator<char>());
+        while (!originalPath.empty() &&
+               (originalPath.back() == '\n' || originalPath.back() == '\r'))
+            originalPath.pop_back();
+        snapshots.push_back(RecoverySnapshot{pathToUtf8(path), originalPath});
+    }
+    std::sort(snapshots.begin(), snapshots.end(),
+              [](const RecoverySnapshot& a, const RecoverySnapshot& b) {
+                  return a.originalPath < b.originalPath;
+              });
+    return snapshots;
+}
+
+bool loadRecoverySnapshot(const RecoverySnapshot& snapshot, Document& document,
+                          std::string* error)
+{
+    Document loaded;
+    if (!loadDocumentFile(loaded, snapshot.snapshotPath, error)) return false;
+    document = std::move(loaded);
+    return true;
+}
+
+void removeRecoverySnapshot(const RecoverySnapshot& snapshot)
+{
+    std::error_code ignored;
+    const std::filesystem::path path = fromUtf8(snapshot.snapshotPath);
+    std::filesystem::remove(path, ignored);
+    std::filesystem::remove(metadataPathFor(path), ignored);
 }
 
 }  // namespace wb

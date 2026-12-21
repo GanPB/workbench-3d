@@ -11841,6 +11841,131 @@ void jointPatternsCutAndMate()
     }
 }
 
+/// Scale handle mode knows its axis and span, accepts an absolute target size
+/// (`900mm`, or a bare number in the project unit) while keeping `1.5x` as
+/// factor syntax, reports the live axis and size in the prompt, snaps the
+/// reference point, and explains a refused planar edit.
+void scaleTypedTargetSizeAndSnapping()
+{
+    Camera camera = testCamera();
+    wb::Document document;
+    document.addFace({wb::Vec3(0.0, 0.0, 0.0), wb::Vec3(2.0, 0.0, 0.0),
+                      wb::Vec3(2.0, 2.0, 0.0), wb::Vec3(0.0, 2.0, 0.0)});
+    check(document.extrudeFace(0, 2.0) >= 0, "the plate becomes a box");
+
+    const auto allFaces = [&document]() {
+        std::vector<int> faces;
+        for (int face = 0; face < document.mesh().faceCount(); ++face) faces.push_back(face);
+        return faces;
+    };
+    const auto extents = [&document](wb::Vec3& low, wb::Vec3& high) {
+        low = wb::Vec3(std::numeric_limits<double>::max());
+        high = wb::Vec3(-std::numeric_limits<double>::max());
+        for (const wb::Vertex& vertex : document.mesh().vertices())
+            for (int axis = 0; axis < 3; ++axis) {
+                low[axis] = std::min(low[axis], vertex.position[axis]);
+                high[axis] = std::max(high[axis], vertex.position[axis]);
+            }
+    };
+
+    wb::ScaleTool tool(document);
+    tool.activate();
+    tool.setSelection(allFaces(), {}, {});
+
+    // The reference point snaps to geometry, exposed for the on-canvas marker.
+    tool.hover(queryAt(camera, document, wb::Vec3(0.0, 0.0, 2.0)));
+    check(tool.snap().valid && tool.snap().kind == wb::SnapKind::Endpoint,
+          "the scale reference point snaps to a vertex");
+
+    check(tool.beginHandle(wb::Vec3(0.0, 0.0, 0.0), 0, 2.0),
+          "an X handle drag starts with its axis and span");
+    check(tool.handleMode() && tool.handleAxis() == 0 && near(tool.handleSpan(), 2.0),
+          "handle mode knows the axis and full span");
+    check(near(tool.currentSize(), 2.0), "the live size starts at the box extent");
+
+    bool isLength = false;
+    double value = 0.0;
+    check(wb::ScaleTool::parseHandleTyped("900mm", wb::Unit::Millimeter, &isLength, &value) &&
+              isLength && near(value, 0.9),
+          "a unit suffix in handle mode is an absolute target size");
+    check(wb::ScaleTool::parseHandleTyped("900", wb::Unit::Millimeter, &isLength, &value) &&
+              isLength && near(value, 0.9),
+          "a bare number in handle mode is a size in the project unit");
+    check(wb::ScaleTool::parseHandleTyped("1.5x", wb::Unit::Millimeter, &isLength, &value) &&
+              !isLength && near(value, 1.5),
+          "a trailing x is a factor, keeping the factor syntax unambiguous");
+    check(!wb::ScaleTool::parseHandleTyped("2,3", wb::Unit::Millimeter, &isLength, &value),
+          "per-axis factors are not a handle-mode size");
+
+    check(tool.previewHandleLength(0.9), "typing a target size previews on the handle axis");
+    check(near(tool.currentSize(), 0.9, 1e-9), "the preview updates the live resulting size");
+    const wb::Prompt sizing = tool.prompt(wb::Unit::Millimeter);
+    check(std::string(sizing.text).find("Scale %1") != std::string::npos && sizing.name != nullptr &&
+              sizing.name[0] == 'X' && sizing.first.find("900") != std::string::npos,
+          "the prompt names the axis and the live size");
+    check(tool.commitHandle(), "the typed target size commits");
+    {
+        wb::Vec3 low;
+        wb::Vec3 high;
+        extents(low, high);
+        check(near(high.x - low.x, 0.9, 1e-9), "the box is now 900 mm wide, got " +
+                                                     std::to_string(high.x - low.x));
+        check(near(high.y - low.y, 2.0, 1e-9) && near(high.z - low.z, 2.0, 1e-9),
+              "the other axes keep their size");
+        checkValid(document, "after a typed target size");
+    }
+    check(document.undo(), "the typed target size is one undo step");
+    checkValid(document, "after undoing the typed target size");
+
+    // Factor syntax in handle mode still scales the single axis.
+    tool.activate();
+    tool.setSelection(allFaces(), {}, {});
+    check(tool.beginHandle(wb::Vec3(0.0, 0.0, 0.0), 0, 2.0), "a factor handle drag starts");
+    check(tool.previewHandleFactor(0, 2.0), "a factor still previews in handle mode");
+    check(near(tool.currentSize(), 4.0, 1e-9), "the live size follows the factor");
+    check(tool.commitHandle(), "the factor handle scale commits");
+    check(document.undo(), "the factor handle scale is one undo step");
+
+    // Scaling one corner of the box off the faces' plane bends those faces and
+    // must be refused with an explanation rather than silently doing nothing.
+    int cornerVertex = -1;
+    for (int index = 0; index < document.mesh().vertexCount(); ++index) {
+        const wb::Vec3& position = document.mesh().vertices()[static_cast<std::size_t>(index)].position;
+        if (near(position.x, 0.0, 1e-9) && near(position.y, 0.0, 1e-9) &&
+            near(position.z, 0.0, 1e-9))
+            cornerVertex = index;
+    }
+    check(cornerVertex >= 0, "the bottom corner is found");
+    if (cornerVertex >= 0) {
+        wb::ScaleTool bent(document);
+        bent.activate();
+        bent.setSelection({}, {}, {cornerVertex});
+        check(!bent.click(queryAt(camera, document, wb::Vec3(0.0, 0.0, 2.0))),
+              "the pivot click arms the vertex scale");
+        const std::uint64_t revision = document.revision();
+        check(!bent.applyFactors(wb::Vec3(1.0, 1.0, 2.0)),
+              "scaling one corner out of the faces' plane is refused");
+        check(document.revision() == revision, "the refused scale records nothing");
+        const wb::Prompt refused = bent.prompt(wb::Unit::Millimeter);
+        check(refused.alert && std::string(refused.text).find("plane") != std::string::npos,
+              "the refusal explains that the face would leave its plane");
+        checkValid(document, "after the refused planar scale");
+    }
+
+    // A scale that changes nothing is refused with its own explanation.
+    {
+        wb::ScaleTool unchanged(document);
+        unchanged.activate();
+        unchanged.setSelection(allFaces(), {}, {});
+        check(!unchanged.click(queryAt(camera, document, wb::Vec3(0.0, 0.0, 2.0))),
+              "the identity test picks a pivot");
+        check(unchanged.applyFactor(1.0) == false, "an identity scale is refused");
+        const wb::Prompt refused = unchanged.prompt(wb::Unit::Millimeter);
+        check(refused.alert && std::string(refused.text).find("not change") != std::string::npos,
+              "the identity refusal says the size would not change");
+    }
+}
+
 int main()
 {
     routerToolCutsEdgeProfiles();
@@ -12028,6 +12153,7 @@ int main()
     offsetCanBeCorrectedAfterCommit();
     scaleHandleCanMirrorThroughThePivot();
     scaleHandleScalesOneAxis();
+    scaleTypedTargetSizeAndSnapping();
     aCameraMoveDoesNotChangeALiveDrag();
     drawnLinesTransformWithTheSelection();
     typedArcBulge();
