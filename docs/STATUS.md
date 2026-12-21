@@ -23,6 +23,21 @@
 **Verified.** Debug build clean; full `ctest --output-on-failure -j 4` passes **12/12**; the
 dovetail value-variation harness passes and `projects/dovetail_box.wb` loads.
 
+## Session 384 — Dovetail corner mates can pick either end of the broad face
+
+- **Dovetail mate end selection (`src/tools/tools.cpp`).** The corner-mate search for a Dovetails
+  family always laid the complementary band at one fixed end edge of the perpendicular board's
+  broad face, regardless of where the pointer was. It now checks both end edges and picks the one
+  nearest the pointer, reversing the pattern's inward direction when the far end is chosen. Hovering
+  near either end of that board now previews and cuts the mate there.
+- **Tests and docs (`tests/tools_test.cpp`, `docs/USER_GUIDE.md`).** Extended the corner-dovetail
+  test to hover the broad face near both ends and check the preview band lands at the low end and
+  at the high end respectively before cutting. Documented the pointer-based end choice in the Joint
+  section.
+
+**Verified.** Debug build clean; full `ctest --output-on-failure -j 4` passes **12/12**; the
+value-variation harness passes; box generator still validates and saves `projects/dovetail_box.wb`.
+
 ## Session 383 — Through-dovetail box sample and cut face/group fixes
 
 - **Sample model (`projects/dovetail_box.wb`).** Built a 300 x 200 x 140 mm open box from four

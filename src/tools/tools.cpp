@@ -7959,30 +7959,48 @@ std::vector<std::vector<Vec3>> JointTool::patternAt(int face, const Vec3& point)
                 if (std::abs(cWidth - primaryWidth_) > tol) return result;
                 if (cInwardExtent <= primaryHeight_ + tol) return result;
 
-                double edgeMinAlong = cMinAlong;
-                double edgeMaxAlong = -cMinAlong;
-                int onEdge = 0;
-                for (int vertex : candidateLoop) {
-                    const Vec3& p = mesh.vertices()[vertex].position;
-                    const double b = glm::dot(p, primaryInward3_);
-                    if (std::abs(b - cMinInward) > 1e-6) continue;
-                    const double a = glm::dot(p, primaryAlong3_);
-                    edgeMinAlong = std::min(edgeMinAlong, a);
-                    edgeMaxAlong = std::max(edgeMaxAlong, a);
-                    ++onEdge;
-                }
-                if (onEdge < 2 || edgeMaxAlong - edgeMinAlong < cWidth - 1e-6) return result;
+                // The band can sit at either end edge of the broad face. Pick
+                // the end nearest the pointer so hovering either end of the
+                // board chooses that corner; fall back to the other end if only
+                // one edge spans the face.
+                const auto endHasEdge = [&](double endInward) {
+                    double edgeMinAlong = cMinAlong;
+                    double edgeMaxAlong = -cMinAlong;
+                    int onEdge = 0;
+                    for (int vertex : candidateLoop) {
+                        const Vec3& p = mesh.vertices()[vertex].position;
+                        const double b = glm::dot(p, primaryInward3_);
+                        if (std::abs(b - endInward) > 1e-6) continue;
+                        const double a = glm::dot(p, primaryAlong3_);
+                        edgeMinAlong = std::min(edgeMinAlong, a);
+                        edgeMaxAlong = std::max(edgeMaxAlong, a);
+                        ++onEdge;
+                    }
+                    return onEdge >= 2 && edgeMaxAlong - edgeMinAlong >= cWidth - 1e-6;
+                };
+                const bool minEnd = endHasEdge(cMinInward);
+                const bool maxEnd = endHasEdge(cMaxInward);
+                if (!minEnd && !maxEnd) return result;
+                const double pointerInward = glm::dot(point, primaryInward3_);
+                const bool useMaxEnd =
+                    minEnd && maxEnd
+                        ? std::abs(pointerInward - cMaxInward) <
+                              std::abs(pointerInward - cMinInward)
+                        : maxEnd;
+                const double endInward = useMaxEnd ? cMaxInward : cMinInward;
+                const Vec3 inwardDirection =
+                    useMaxEnd ? -primaryInward3_ : primaryInward3_;
 
                 const Vec3& p0 = mesh.vertices()[candidateLoop.front()].position;
                 const Vec3 anchor =
                     p0 + primaryAlong3_ * (cMinAlong - glm::dot(p0, primaryAlong3_)) +
-                    primaryInward3_ * (cMinInward - glm::dot(p0, primaryInward3_));
+                    primaryInward3_ * (endInward - glm::dot(p0, primaryInward3_));
                 result.face = candidate;
                 result.width = primaryWidth_;
                 result.height = primaryHeight_;
                 result.anchor = anchor;
                 result.along = primaryAlong3_;
-                result.inward = primaryInward3_;
+                result.inward = inwardDirection;
                 result.score = score;
                 return result;
             };

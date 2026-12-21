@@ -789,8 +789,9 @@ test face; the mate still finds it as long as the two faces share the pattern's 
 the complement out in that face's own frame. Set the pattern depth to the mating board's thickness
 so the fingers reach through each other, then seat the boards with the **Corner joint** board snap.
 For a **Dovetails** corner mate, the tool finds the perpendicular board's broad face parallel to
-the first end face and lays the complement out in the band from its end edge, then cuts it right
-through that board's thickness so the tails can pass through. Set the primary dovetail depth to
+the first end face and lays the complement out in the band at the end edge nearest the pointer,
+then cuts it right through that board's thickness so the tails can pass through. Hover either end
+of that broad face to choose which end of the board takes the corner. Set the primary dovetail depth to
 the mating board's thickness so the two halves meet; the through mate ignores the depth. A
 **Box joint** corner mate stays a stopped cut, so set its depth to the mating board's thickness.
 Switching back to **One joint** restores the five single presets and the dimensions each one was

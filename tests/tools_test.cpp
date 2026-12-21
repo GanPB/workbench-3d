@@ -12015,6 +12015,30 @@ void jointPatternsCutAndMate()
               "the primary dovetail end face is cut");
         const double afterPrimary = volume(document);
         joint.setMateMode(true);
+        const auto patternZRange = [&joint]() {
+            double low = 1e9;
+            double high = -1e9;
+            for (const std::vector<wb::Vec3>& polygon : joint.patternPolygons())
+                for (const wb::Vec3& corner : polygon) {
+                    low = std::min(low, corner.z);
+                    high = std::max(high, corner.z);
+                }
+            return std::make_pair(low, high);
+        };
+        const wb::Vec3 lowMate(0.42, 0.05, 0.03);
+        joint.hover(queryAt(camera, document, lowMate));
+        check(joint.patternPolygons().size() == 4,
+              "the low end of the broad face takes the complementary gaps");
+        const auto lowRange = patternZRange();
+        check(lowRange.first >= -1e-9 && lowRange.second <= 0.02 + 1e-9,
+              "hovering near the low end puts the mate band at that end");
+        const wb::Vec3 highMate(0.42, 0.05, 0.27);
+        joint.hover(queryAt(camera, document, highMate));
+        check(joint.patternPolygons().size() == 4,
+              "the high end of the broad face also takes the complementary gaps");
+        const auto highRange = patternZRange();
+        check(highRange.first >= 0.28 - 1e-9 && highRange.second <= 0.3 + 1e-9,
+              "hovering near the high end puts the mate band at that end");
         const wb::Vec3 matePoint(0.41, 0.05, 0.3);
         joint.hover(queryAt(camera, document, matePoint));
         check(joint.patternThrough(), "the dovetail mate is a through cut");
