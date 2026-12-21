@@ -45,8 +45,10 @@ namespace {
 // line; 21 adds annotation ownership, written as
 // `owner <annotation kind> <index> <group|component> <ordinal>` where the index
 // is into that kind's annotation list and the ordinal is the collection's place
-// among the written `group` or `component` lines.
-constexpr int kFormatVersion = 21;
+// among the written `group` or `component` lines; 22 adds board metadata after
+// a group line, written as `board 1` for the Add Board tag and `jointpitch
+// <pitch>` for a repeated joint pattern's pitch, both in metres.
+constexpr int kFormatVersion = 22;
 
 /// The path handed in is UTF-8, which is what QString::toStdString() produces.
 /// Building the filesystem path from char8_t keeps that meaning on Windows too,
@@ -273,7 +275,7 @@ bool saveDocument(const Document& document, std::ostream& out, std::string* erro
     // the entry means "the object just written" and the free-form name needs no
     // escaping or id table.
     const auto writeCollection = [&out, &mesh](const char* kind, const Group& collection,
-                                               bool allowEmpty) {
+                                               bool allowEmpty, bool isGroup) {
         if (collection.faceIds.empty() && !allowEmpty) return;
         out << kind;
         bool first = true;
@@ -286,6 +288,9 @@ bool saveDocument(const Document& document, std::ostream& out, std::string* erro
         }
         if (first) out << " -";
         out << ' ' << cleanText(collection.name) << "\n";
+        if (isGroup && collection.isBoard) out << "board 1\n";
+        if (isGroup && collection.jointPitch > kGeometryEpsilon)
+            out << "jointpitch " << collection.jointPitch << "\n";
         if (glm::length(collection.grain) <= kGeometryEpsilon) return;
         const Vec3 grain = glm::normalize(collection.grain);
         out << "grain " << grain.x << ' ' << grain.y << ' ' << grain.z << "\n";
@@ -293,12 +298,12 @@ bool saveDocument(const Document& document, std::ostream& out, std::string* erro
     std::vector<int> writtenGroups;
     for (const Group& group : document.groups()) {
         if (group.faceIds.empty()) continue;
-        writeCollection("group", group, false);
+        writeCollection("group", group, false, true);
         writtenGroups.push_back(group.id);
     }
     std::vector<int> writtenComponents;
     for (const Component& component : document.components()) {
-        writeCollection("component", component, true);
+        writeCollection("component", component, true, false);
         writtenComponents.push_back(component.id);
     }
     const auto componentOrdinal = [&writtenComponents](int componentId) {
@@ -410,10 +415,12 @@ bool loadDocument(Document& document, std::istream& in, std::string* error)
     struct PendingCollection {
         bool component = false;
         bool empty = false;
+        bool board = false;
         int componentOrdinal = -1;
         std::vector<int> ordinals;
         std::string name;
         Vec3 grain{0.0};
+        double jointPitch = 0.0;
     };
     struct PendingOwner {
         AnnotationKind kind = AnnotationKind::Guide;
@@ -615,6 +622,22 @@ bool loadDocument(Document& document, std::istream& in, std::string* error)
             if (pendingCollections.empty())
                 return bad("a grain direction with no object to belong to.");
             pendingCollections.back().grain = direction;
+        } else if (kind == "board") {
+            if (version < 22) return bad("a board tag in an older file.");
+            int flag = 0;
+            if (!(stream >> flag) || (flag != 0 && flag != 1) || !atEnd(stream))
+                return bad("malformed board tag.");
+            if (pendingCollections.empty() || pendingCollections.back().component)
+                return bad("a board tag with no group to belong to.");
+            pendingCollections.back().board = flag != 0;
+        } else if (kind == "jointpitch") {
+            if (version < 22) return bad("a joint pitch in an older file.");
+            double pitch = 0.0;
+            if (!(stream >> pitch) || !std::isfinite(pitch) || pitch < 0.0 || !atEnd(stream))
+                return bad("malformed joint pitch.");
+            if (pendingCollections.empty() || pendingCollections.back().component)
+                return bad("a joint pitch with no group to belong to.");
+            pendingCollections.back().jointPitch = pitch > kGeometryEpsilon ? pitch : 0.0;
         } else if (kind == "group" || kind == "component") {
             std::string ordinals;
             if (!(stream >> ordinals))
@@ -789,10 +812,14 @@ bool loadDocument(Document& document, std::istream& in, std::string* error)
         if (created < 0)
             return fail(pending.component ? "A component could not be rebuilt."
                                           : "A group could not be rebuilt.");
-        if (pending.component)
+        if (pending.component) {
             createdComponents[static_cast<std::size_t>(pending.componentOrdinal)] = created;
-        else
+        } else {
             createdGroups.push_back(created);
+            if (pending.board) loaded.setGroupBoardTag(created, true);
+            if (pending.jointPitch > kGeometryEpsilon)
+                loaded.setGroupJointPitch(created, pending.jointPitch);
+        }
         if (glm::length(pending.grain) > kGeometryEpsilon) {
             if (pending.component)
                 loaded.setComponentGrain(created, pending.grain);

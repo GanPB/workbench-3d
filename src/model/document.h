@@ -573,6 +573,9 @@ public:
     /// Records the repeated joint pattern pitch on a group after a multi-socket
     /// cut. Zero clears it. One undo step with the cut when called inside it.
     bool setGroupJointPitch(int id, double pitch);
+    /// Marks a group as a board, keeping it recognisable after joints or router
+    /// cuts add faces. One undo step.
+    bool setGroupBoardTag(int id, bool isBoard);
 
     /// The grain direction the face's group or component carries, zero when it
     /// has none or the face is in no collection. A face override is separate;

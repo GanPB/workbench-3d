@@ -882,7 +882,8 @@ shows where the board will land:
 
 Each snapped move is still one undo step and only the selected board moves; dragging away from
 other boards stays completely free. Grouped non-board solids and open geometry do not offer board
-snaps.
+snaps. A placed board's Add Board tag and the pitch of a pattern cut on it are saved with the
+project, so cut boards remain recognised and still offer **Joint seat** after reopening the file.
 
 ### Router
 

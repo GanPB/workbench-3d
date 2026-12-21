@@ -15,6 +15,7 @@
 #include "io/export_mesh.h"
 #include "io/export_skp.h"
 #include "io/import_skp.h"
+#include "infer/board.h"
 #include "kernel/triangulate.h"
 #include <openskp/create.hpp>
 #include <openskp/parser.hpp>
@@ -313,8 +314,8 @@ void componentInstancesRoundTrip()
     std::string error;
     check(wb::saveDocument(original, stream, &error),
           "saving linked placements succeeds: " + error);
-    check(stream.str().find("workbench 21") != std::string::npos,
-          "linked placement names are written at format version 21");
+    check(stream.str().find("workbench 22") != std::string::npos,
+          "linked placement names are written at format version 22");
     check(stream.str().find("Left panel") != std::string::npos,
           "the placement name is written on its instance line");
 
@@ -372,8 +373,8 @@ void nestedComponentsRoundTrip()
     std::string error;
     check(wb::saveDocument(original, stream, &error),
           "saving nested components succeeds: " + error);
-    check(stream.str().find("workbench 21") != std::string::npos,
-          "nested components are written at format version 21");
+    check(stream.str().find("workbench 22") != std::string::npos,
+          "nested components are written at format version 22");
     check(stream.str().find("component - Assembly") != std::string::npos,
           "the face-less assembly is written with a dash membership");
     const std::string text = stream.str();
@@ -512,8 +513,8 @@ void faceGrainRoundTrips()
     std::stringstream stream;
     std::string error;
     check(wb::saveDocument(original, stream, &error), "saving face grain succeeds: " + error);
-    check(stream.str().find("workbench 21") != std::string::npos,
-          "the face grain format is written at the current version 21");
+    check(stream.str().find("workbench 22") != std::string::npos,
+          "the face grain format is written at the current version 22");
     check(stream.str().find("facegrain ") != std::string::npos,
           "the face override is written beside the face data");
 
@@ -1509,8 +1510,8 @@ void scenesRoundTrip()
     std::stringstream stream;
     std::string error;
     check(wb::saveDocument(original, stream, &error), "saving scenes succeeds: " + error);
-    check(stream.str().find("workbench 21") != std::string::npos,
-          "scenes are written at format version 21");
+    check(stream.str().find("workbench 22") != std::string::npos,
+          "scenes are written at format version 22");
     check(stream.str().find("scene ") != std::string::npos,
           "a scene is written as its own line");
     check(stream.str().find("scenehidden ") != std::string::npos,
@@ -2364,9 +2365,9 @@ void nestedAnnotationsRoundTrip()
     {
         std::stringstream stream;
         check(wb::saveDocument(loaded, stream, &error), "saving owned annotations: " + error);
-        check(stream.str().find("workbench 21") != std::string::npos &&
+        check(stream.str().find("workbench 22") != std::string::npos &&
                   stream.str().find("owner text") != std::string::npos,
-              "annotations are written with owners at format version 21");
+              "annotations are written with owners at format version 22");
         wb::Document reloaded;
         check(wb::loadDocument(reloaded, stream, &error),
               "loading owned annotations: " + error);
@@ -2379,7 +2380,7 @@ void nestedAnnotationsRoundTrip()
                   "the annotation owners come back from .wb");
         }
         // A malformed owner line is refused without touching an open document.
-        std::stringstream badStream("workbench 21\nowner text 0 group 3\n");
+        std::stringstream badStream("workbench 22\nowner text 0 group 3\n");
         wb::Document untouched;
         untouched.addFace({wb::Vec3(0.0, 0.0, 0.0), wb::Vec3(1.0, 0.0, 0.0),
                            wb::Vec3(1.0, 1.0, 0.0)});
@@ -2428,6 +2429,85 @@ void nestedAnnotationsRoundTrip()
 
     std::filesystem::remove(skpPath, ignored);
     std::filesystem::remove(exportedPath, ignored);
+}
+
+/// Board tags and repeated-joint pitch are tool metadata on groups. They must
+/// survive a save so cut boards remain recognised and can still seat by half
+/// pitch after reload, while older files and malformed entries stay harmless.
+void boardMetadataRoundTrips()
+{
+    wb::Document original;
+    const int board = original.addBoard(wb::Vec3(0.0, 0.0, 0.0), 1.0, 0.05, 0.10,
+                                        "Dovetail board");
+    check(board > 0, "the board is placed");
+    int top = -1;
+    for (int face = 0; face < original.mesh().faceCount(); ++face)
+        if (original.mesh().faceNormal(face).z > 0.99) top = face;
+    check(top >= 0, "the board has a top face");
+    const std::vector<wb::Vec3> cut = {
+        {0.2, 0.02, 0.05}, {0.6, 0.02, 0.05}, {0.6, 0.08, 0.05}, {0.2, 0.08, 0.05}};
+    check(original.cutJoint(top, cut, 0.01) >= 0, "the board takes a cut");
+    check(original.mesh().faceCount() > 6,
+          "the cut makes the board no longer a plain six-face box");
+    check(original.groups().front().isBoard, "the Add Board tag stays set after the cut");
+    check(original.setGroupJointPitch(board, 0.04), "the board records its joint pitch");
+    original.clearHistory();
+
+    std::stringstream stream;
+    std::string error;
+    check(wb::saveDocument(original, stream, &error), "saving board metadata succeeds: " + error);
+    const std::string text = stream.str();
+    check(text.find("workbench 22") != std::string::npos,
+          "board metadata is written at format version 22");
+    check(text.find("\nboard 1\n") != std::string::npos, "the board tag is written on its group");
+    check(text.find("\njointpitch ") != std::string::npos,
+          "the joint pitch is written on its group");
+
+    wb::Document loaded;
+    check(wb::loadDocument(loaded, stream, &error), "the board metadata reopens: " + error);
+    check(loaded.groups().size() == 1 && loaded.groups().front().isBoard,
+          "the cut board keeps its Add Board tag after reload");
+    if (loaded.groups().size() == 1) {
+        check(near(loaded.groups().front().jointPitch, 0.04, 1e-12),
+              "the repeated-joint pitch comes back in metres");
+        const wb::BoardShape shape = wb::boardShapeForGroup(loaded, loaded.groups().front().id);
+        check(shape.valid && near(shape.halfPitch, 0.02, 1e-12),
+              "the reloaded cut board is recognised with its joint half pitch");
+    }
+
+    wb::Document undoable;
+    const int undoBoard = undoable.addBoard(wb::Vec3(0.0, 0.0, 0.0), 1.0, 0.05, 0.10, "Tagged");
+    check(undoBoard > 0 && undoable.groups().front().isBoard, "a placed board starts tagged");
+    undoable.clearHistory();
+    check(undoable.setGroupBoardTag(undoBoard, false), "the board tag can be cleared");
+    check(undoable.undo() && undoable.groups().front().isBoard,
+          "undo restores the board tag");
+    check(undoable.redo() && !undoable.groups().front().isBoard,
+          "redo clears the board tag again");
+
+    struct BadCase {
+        const char* text;
+        const char* what;
+    };
+    const BadCase badCases[] = {
+        {"workbench 21\ngroup 0 Board\nboard 1\n", "a board tag in an older file is refused"},
+        {"workbench 22\nboard 1\n", "a board tag with no group is refused"},
+        {"workbench 22\ngroup 0 Board\nboard 2\n", "an invalid board tag value is refused"},
+        {"workbench 22\ngroup 0 Board\njointpitch -1\n",
+         "a negative joint pitch is refused"},
+        {"workbench 22\ncomponent 0 Part\njointpitch 0.04\n",
+         "a joint pitch on a component is refused"},
+    };
+    for (const BadCase& badCase : badCases) {
+        std::stringstream badStream(badCase.text);
+        wb::Document untouched;
+        untouched.addFace({wb::Vec3(0.0, 0.0, 0.0), wb::Vec3(1.0, 0.0, 0.0),
+                           wb::Vec3(1.0, 1.0, 0.0)});
+        std::string badError;
+        check(!wb::loadDocument(untouched, badStream, &badError), badCase.what);
+        check(untouched.mesh().faceCount() == 1,
+              "a refused board metadata load leaves the open document untouched");
+    }
 }
 
 /// Autosave recovery snapshots live apart from the user's document, round-trip
@@ -2555,6 +2635,7 @@ int main()
     sketchUpExportRoundTripsScenesAndHidden();
     sketchUpExportKeepsSoftenedEdges();
     nestedAnnotationsRoundTrip();
+    boardMetadataRoundTrips();
     recoverySnapshotsRoundTrip();
 
     if (g_failures == 0) {

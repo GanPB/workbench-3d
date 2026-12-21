@@ -367,7 +367,7 @@ and UVs (only a texture's average colour is used as a flat fallback), tags/layer
 planes, unbounded construction lines and dotted-guide styling. Guides, points, dimensions and
 labels owned by a group or component definition are read from the definition, transformed by its
 base occurrence into Workbench's world frame and tagged with an `AnnotationOwner`; that ownership
-survives `.wb` format v21 and is written back into the definition's builder on export.
+survives the `.wb` format (since v21) and is written back into the definition's builder on export.
 
 `src/io/export_skp.{h,cpp}` is the export boundary and writes a classic SketchUp v17 file through
 OpenSKP's `SkpBuilder`: File > Export accepts `.skp` beside STL and OBJ. Faces, holes, quantised
@@ -553,8 +553,9 @@ generates and heals geometry UI-free and GPU-free, document mutations are comman
 is editable like any other faces. Do not introduce a parametric feature history, a constraint
 solver, or persistent board/joint dependencies into the kernel to support them. Any optional
 metadata (such as a board's nominal stock size, the Add Board tag that keeps a cut board
-recognisable, or a repeated joint pattern's pitch) is a convenience for tools and snapping;
-delete it or open an older file and ordinary geometry must remain untouched. Board snapping in
+recognisable, or a repeated joint pattern's pitch) is a convenience for tools and snapping; the
+board tag and joint pitch are saved on the group in `.wb` v22, and deleting the metadata or
+opening an older file must leave ordinary geometry untouched. Board snapping in
 `src/infer/board.{h,cpp}` is a pure read-only helper over board shapes; it never stores a
 constraint or parametric relationship, and a grouped closed six-face box is recognised without
 any tag. Router

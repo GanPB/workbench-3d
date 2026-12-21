@@ -1,5 +1,25 @@
 # Workbench — Status
 
+## Session 379 — Persist board metadata across save and reload
+
+- **Board metadata persistence (`src/io/document_io.cpp`, `src/model/document.{h,cpp}`).**
+  Bumped `.wb` to format **v22**. Group entries can now carry `board 1` (the Add Board tag that
+  keeps cut boards recognisable) and `jointpitch <metres>` (the repeated joint pattern pitch used
+  by **Joint seat**). Older files load as before; malformed v22 entries, metadata in a pre-v22
+  file, negative/non-finite pitch and board metadata on components are refused without touching
+  the open document. Added `Document::setGroupBoardTag` as an undoable group edit, used when
+  restoring the saved tag.
+- **Tests (`tests/io_test.cpp`).** Added `boardMetadataRoundTrips`: a board cut into extra faces
+  keeps its tag and pitch through save/load, reloads with `BoardShape::halfPitch` intact, tag
+  clearing undoes/redoes, and malformed board metadata streams are refused. Updated current-format
+  assertions to v22.
+- **Docs.** `USER_GUIDE.md` notes that the Add Board tag and joint pitch persist; `PROJECT_GUIDE.md`
+  §7.17 records the v22 group metadata.
+
+**Verified.** Debug build clean (existing unrelated missing-field-initializer warnings remain);
+full `ctest --output-on-failure -j 4` passes **12/12**, including `io_test` with the new board
+metadata coverage. Changes uncommitted on `dev`.
+
 ## Session 378 — Board snapping and assembly movement (roadmap 20)
 
 - **Board recognition (`src/infer/board.{h,cpp}`).** Added `BoardShape` (groupId, centre,

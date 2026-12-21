@@ -1823,6 +1823,18 @@ bool Document::setGroupJointPitch(int id, double pitch)
     return true;
 }
 
+bool Document::setGroupBoardTag(int id, bool isBoard)
+{
+    auto it = std::find_if(groups_.begin(), groups_.end(),
+                           [id](const Group& group) { return group.id == id; });
+    if (it == groups_.end() || it->isBoard == isBoard) return false;
+    ScopedEdit edit(*this, EditGroups);
+    it->isBoard = isBoard;
+    edit.commit();
+    touch();
+    return true;
+}
+
 bool Document::setComponentGrain(int id, const Vec3& direction)
 {
     return setCollectionGrain(components_, id, direction);
