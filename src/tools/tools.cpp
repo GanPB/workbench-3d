@@ -7750,6 +7750,7 @@ std::vector<std::vector<Vec3>> JointTool::patternAt(int face, const Vec3& point)
 {
     patternRefusal_ = JointPatternRefusal::None;
     patternMismatch_ = false;
+    patternThrough_ = false;
     patternWidth_ = 0.0;
     patternHeight_ = 0.0;
     resolvedEdge_ = -1;
@@ -7863,18 +7864,120 @@ std::vector<std::vector<Vec3>> JointTool::patternAt(int face, const Vec3& point)
             double width = 0.0;
             double height = 0.0;
             Vec3 anchor{0.0};
+            Vec3 along{0.0};
+            Vec3 inward{0.0};
             double score = std::numeric_limits<double>::infinity();
         };
+        if (family_ == JointFamily::ThroughDovetail) {
+            // A dovetail corner mates against the perpendicular board's broad
+            // face, which lies parallel to the primary end face and is longer
+            // along the primary's thickness axis than the pattern height. The
+            // complement is cut through that board's thickness in a band from
+            // its end edge, so the tails can pass through.
+            const auto broadCandidateFor = [&](int candidate, double score) {
+                MateCandidate result;
+                if (candidate < 0 || candidate >= mesh.faceCount()) return result;
+                if (mesh.faceId(candidate) == primaryFaceId_) return result;
+                if (primaryGroup_ >= 0 && document_.groupIdForFace(candidate) == primaryGroup_)
+                    return result;
+                const Vec3 candidateNormal = glm::normalize(mesh.faceNormal(candidate));
+                if (std::abs(glm::dot(candidateNormal, primaryNormal3_)) < 0.999) return result;
+                const std::vector<std::vector<int>> candidateLoops = mesh.faceLoops(candidate);
+                if (candidateLoops.empty()) return result;
+                const std::vector<int>& candidateLoop = candidateLoops.front();
+                if (candidateLoop.size() < 3) return result;
+
+                double cMinAlong = std::numeric_limits<double>::infinity();
+                double cMaxAlong = -cMinAlong;
+                double cMinInward = cMinAlong;
+                double cMaxInward = -cMinAlong;
+                for (int vertex : candidateLoop) {
+                    const Vec3& p = mesh.vertices()[vertex].position;
+                    const double a = glm::dot(p, primaryAlong3_);
+                    const double b = glm::dot(p, primaryInward3_);
+                    cMinAlong = std::min(cMinAlong, a);
+                    cMaxAlong = std::max(cMaxAlong, a);
+                    cMinInward = std::min(cMinInward, b);
+                    cMaxInward = std::max(cMaxInward, b);
+                }
+                const double cWidth = cMaxAlong - cMinAlong;
+                const double cInwardExtent = cMaxInward - cMinInward;
+                if (std::abs(cWidth - primaryWidth_) > tol) return result;
+                if (cInwardExtent <= primaryHeight_ + tol) return result;
+
+                double edgeMinAlong = cMinAlong;
+                double edgeMaxAlong = -cMinAlong;
+                int onEdge = 0;
+                for (int vertex : candidateLoop) {
+                    const Vec3& p = mesh.vertices()[vertex].position;
+                    const double b = glm::dot(p, primaryInward3_);
+                    if (std::abs(b - cMinInward) > 1e-6) continue;
+                    const double a = glm::dot(p, primaryAlong3_);
+                    edgeMinAlong = std::min(edgeMinAlong, a);
+                    edgeMaxAlong = std::max(edgeMaxAlong, a);
+                    ++onEdge;
+                }
+                if (onEdge < 2 || edgeMaxAlong - edgeMinAlong < cWidth - 1e-6) return result;
+
+                const Vec3& p0 = mesh.vertices()[candidateLoop.front()].position;
+                const Vec3 anchor =
+                    p0 + primaryAlong3_ * (cMinAlong - glm::dot(p0, primaryAlong3_)) +
+                    primaryInward3_ * (cMinInward - glm::dot(p0, primaryInward3_));
+                result.face = candidate;
+                result.width = primaryWidth_;
+                result.height = primaryHeight_;
+                result.anchor = anchor;
+                result.along = primaryAlong3_;
+                result.inward = primaryInward3_;
+                result.score = score;
+                return result;
+            };
+            MateCandidate mateBest;
+            if (face >= 0) {
+                const MateCandidate direct = broadCandidateFor(face, 0.0);
+                if (direct.face >= 0) mateBest = direct;
+            }
+            if (mateBest.face < 0) {
+                for (int candidate = 0; candidate < mesh.faceCount(); ++candidate) {
+                    const double distance = glm::distance(mesh.faceCenter(candidate), point);
+                    const MateCandidate found = broadCandidateFor(candidate, distance);
+                    if (found.face >= 0 && found.score < mateBest.score) mateBest = found;
+                }
+            }
+            if (mateBest.face < 0) {
+                patternMismatch_ = true;
+                return {};
+            }
+            patternFace = mateBest.face;
+            along3 = mateBest.along;
+            inward3 = mateBest.inward;
+            edgeStart3 = mateBest.anchor;
+            minAlong = 0.0;
+            minInward = 0.0;
+            width = mateBest.width;
+            height = mateBest.height;
+            resolvedEdge_ = -1;
+            patternThrough_ = true;
+        } else {
         const auto candidateFor = [&](int candidate, double score) {
             MateCandidate result;
             if (candidate < 0 || candidate >= mesh.faceCount()) return result;
             if (mesh.faceId(candidate) == primaryFaceId_) return result;
             if (primaryGroup_ >= 0 && document_.groupIdForFace(candidate) == primaryGroup_)
                 return result;
-            const Vec3 candidateNormal = mesh.faceNormal(candidate);
-            const double normalAlignment =
-                glm::dot(glm::normalize(candidateNormal), primaryNormal3_);
-            if (std::abs(normalAlignment) < 0.999) return result;
+            const Vec3 candidateNormal = glm::normalize(mesh.faceNormal(candidate));
+            const double normalAlignment = glm::dot(candidateNormal, primaryNormal3_);
+            // The sockets run along the primary's along axis, so the mating face
+            // must contain that direction. A parallel end face and a
+            // perpendicular end face at a corner both do; the mate is laid out
+            // in the candidate's own face frame either way.
+            if (std::abs(glm::dot(candidateNormal, primaryAlong3_)) > 1e-3) return result;
+            const bool parallel = std::abs(normalAlignment) >= 0.999;
+            Vec3 candidateInward =
+                parallel ? primaryInward3_ : glm::cross(candidateNormal, primaryAlong3_);
+            const double inwardLength = glm::length(candidateInward);
+            if (inwardLength <= kGeometryEpsilon) return result;
+            candidateInward /= inwardLength;
             const std::vector<std::vector<int>> candidateLoops = mesh.faceLoops(candidate);
             if (candidateLoops.empty()) return result;
             const std::vector<int>& candidateLoop = candidateLoops.front();
@@ -7887,7 +7990,7 @@ std::vector<std::vector<Vec3>> JointTool::patternAt(int face, const Vec3& point)
             for (int vertex : candidateLoop) {
                 const Vec3& p = mesh.vertices()[vertex].position;
                 const double a = glm::dot(p, primaryAlong3_);
-                const double b = glm::dot(p, primaryInward3_);
+                const double b = glm::dot(p, candidateInward);
                 cMinAlong = std::min(cMinAlong, a);
                 cMaxAlong = std::max(cMaxAlong, a);
                 cMinInward = std::min(cMinInward, b);
@@ -7907,7 +8010,7 @@ std::vector<std::vector<Vec3>> JointTool::patternAt(int face, const Vec3& point)
             int onEdge = 0;
             for (int vertex : candidateLoop) {
                 const Vec3& p = mesh.vertices()[vertex].position;
-                const double b = glm::dot(p, primaryInward3_);
+                const double b = glm::dot(p, candidateInward);
                 if (std::abs(b - cMinInward) > 1e-6) continue;
                 const double a = glm::dot(p, primaryAlong3_);
                 edgeMinAlong = std::min(edgeMinAlong, a);
@@ -7918,7 +8021,7 @@ std::vector<std::vector<Vec3>> JointTool::patternAt(int face, const Vec3& point)
 
             const Vec3& p0 = mesh.vertices()[candidateLoop.front()].position;
             const Vec3 anchor = p0 + primaryAlong3_ * (cMinAlong - glm::dot(p0, primaryAlong3_)) +
-                                primaryInward3_ * (cMinInward - glm::dot(p0, primaryInward3_));
+                                candidateInward * (cMinInward - glm::dot(p0, candidateInward));
             const Vec3 primaryCentre =
                 primaryAnchor3_ + primaryAlong3_ * (primaryWidth_ * 0.5) +
                 primaryInward3_ * (primaryHeight_ * 0.5);
@@ -7928,14 +8031,16 @@ std::vector<std::vector<Vec3>> JointTool::patternAt(int face, const Vec3& point)
             result.width = cWidth;
             result.height = cHeight;
             result.anchor = anchor;
-            result.score = score + (normalAlignment < 0.0 ? 1e-3 : 0.0);
+            result.along = primaryAlong3_;
+            result.inward = candidateInward;
+            result.score = score + (normalAlignment < 0.0 ? 1e-3 : (parallel ? 0.0 : 2e-3));
             return result;
         };
 
         MateCandidate mateBest;
         // Prefer the hovered face when it already matches, so clicking stays
-        // direct; otherwise search every parallel face and take the nearest
-        // matching end to the pointer.
+        // direct; otherwise search every face and take the nearest matching
+        // end to the pointer.
         if (face >= 0) {
             const MateCandidate direct = candidateFor(face, 0.0);
             if (direct.face >= 0) mateBest = direct;
@@ -7952,14 +8057,15 @@ std::vector<std::vector<Vec3>> JointTool::patternAt(int face, const Vec3& point)
             return {};
         }
         patternFace = mateBest.face;
-        along3 = primaryAlong3_;
-        inward3 = primaryInward3_;
+        along3 = mateBest.along;
+        inward3 = mateBest.inward;
         edgeStart3 = mateBest.anchor;
         minAlong = 0.0;
         minInward = 0.0;
         width = mateBest.width;
         height = mateBest.height;
         resolvedEdge_ = -1;
+        }
     } else {
         if (mateMode_) {
             patternMismatch_ = true;
@@ -8074,7 +8180,9 @@ bool JointTool::cutPattern(const Vec3& point)
     const int cutFace = patternFace_ >= 0 ? patternFace_ : face_;
     const int cutGroup = cutFace >= 0 ? document_.groupIdForFace(cutFace) : -1;
     PushPullRefusal refusal = PushPullRefusal::None;
-    const std::vector<int> floors = document_.cutJoints(cutFace, polygons, depth_, &refusal);
+    const bool through = patternThrough_;
+    const std::vector<int> floors =
+        document_.cutJoints(cutFace, polygons, depth_, &refusal, through);
     if (floors.empty()) {
         refusal_ = refusal;
         updatePreview();
@@ -8117,6 +8225,7 @@ bool JointTool::cutPattern(const Vec3& point)
     patternFace_ = -1;
     patternRefusal_ = JointPatternRefusal::None;
     patternMismatch_ = false;
+    patternThrough_ = false;
     return true;
 }
 

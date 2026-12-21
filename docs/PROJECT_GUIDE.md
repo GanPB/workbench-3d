@@ -232,7 +232,17 @@ the snapshot is restored and no history is recorded. The dovetail preset is a tr
 face: the flare lives in the footprint, because a straight push is what makes the undercut.The **Joints** side card is the discovery surface for the presets and dimensions, and the Joint
 button in the main bar arms the same tool. Placement snaps to `Mesh::faceCenter` for the presets whose
 position matters, and a tool that owns a card opens it on activation (`MainWindow::activateTool`),
-so the bar, the tool and the card cannot drift apart.
+so the bar, the tool and the card cannot drift apart. Repeated-pattern mate cuts accept any face that
+contains the pattern's along axis and matches the first face's width and height, so a perpendicular
+corner end face is found and the complement is laid out in that face's own frame; Move's **Corner
+joint** board snap seats a board turned upright around the shared width axis at the target's end.
+The **Dovetails** corner mate instead targets the perpendicular board's broad face parallel to the
+first end face, matching its width and requiring it to be longer than the pattern height; the
+complement is laid out from its end edge and cut with `Mesh::extrudeFaceThrough`, which opens the
+far face and any side face the footprint runs out through, splitting them where a through slot
+crosses them, while side faces the footprint does not open still get wall quads. The primary
+dovetail cut remains a stopped push into the first board's end face, and its depth should match
+the mating board's thickness.
 
 Move reuses the same primitive: `Mesh::moveFaces(faces, delta)` translates the vertices of the moving
 faces and lets neighbours stretch. Note the consequence of the planarity rule — a single face move

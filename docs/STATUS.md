@@ -1,5 +1,59 @@
 # Workbench — Status
 
+## Session 382 — Through cuts and dovetail corner mates
+
+- **Through-cut kernel (`src/kernel/mesh.{h,cpp}`).** Added `Mesh::extrudeFaceThrough(face)`:
+  pushes a face footprint along -normal all the way to the opposing far face, subtracting the exit
+  polygon from the far surface in 2D (interior hole via `splitFaceByInnerLoop`, boundary-touching
+  slot via `splitFaceByPolygon` and removing the inside cells) and subtracting the swept rectangle
+  from every side face the footprint runs out through. Side faces the cut does not open still get
+  wall quads. The mesh is validated on a scratch copy and untouched on refusal.
+- **Document and tool wiring (`src/model/document.{h,cpp}`, `src/tools/tools.{h,cpp}`).**
+  `cutJoints`/`cutJointFootprint` take an optional `through` flag. `JointTool` remembers whether the
+  current pattern is through (`patternThrough()`). A mutually perpendicular dovetail mate now
+  finds the mating board's broad face parallel to the primary end face (width match, longer along
+  the primary's thickness axis than the pattern height, boundary edge at the low-inward end) and
+  lays the complement out in the band from that end edge as a through cut. Parallel and
+  perpendicular box-joint mates keep their previous stopped behaviour.
+- **Tests (`tests/tools_test.cpp`).** New corner-dovetail block cuts the primary end-face tails,
+  checks mate mode selects the perpendicular board's broad face with `patternThrough()`, cuts the
+  four complementary gaps, validates the mesh, checks the combined removed volume equals the
+  whole pattern face through the board, and undoes in one step.
+- **Docs.** `USER_GUIDE.md` Joint section and `PROJECT_GUIDE.md` §7.2 describe the through dovetail
+  corner mate and `extrudeFaceThrough`.
+
+**Verified.** Debug build clean; full `ctest --output-on-failure -j 4` passes **12/12** including
+`tools_test` with the new through-dovetail coverage; `git diff --check` clean. Committed and pushed
+on `dev`.
+
+## Session 381 — Perpendicular mate cuts and corner board snap
+
+- **Mate cuts on any face orientation (`src/tools/tools.cpp`).** `JointTool::patternAt` no longer
+  requires a parallel mating face. A candidate face qualifies when it contains the primary
+  pattern's along axis and matches its width and height; the complement is laid out in the
+  candidate's own face frame (parallel faces keep the previous world-frame mapping). This lets a
+  perpendicular corner end face receive the complementary box-joint pattern; the depth still sets
+  how far the fingers reach, so it should equal the mating board's thickness.
+- **Corner joint board snap (`src/infer/board.{h,cpp}`, `src/ui/SpanishText.cpp`).** New
+  `BoardSnapKind::Corner`. When a moving board is turned upright around the shared width axis
+  (its length/thickness axes swapped with the target's thickness/length axes), Move offers a corner
+  seat: the four target corner edges are candidates and the cursor picks the nearest; the board
+  lands with each end face flush against the other board's outer broad face and the widths
+  centred. Ordinary translation snaps are skipped for that pose, and JointSeat now requires aligned
+  length and width axes.
+- **Tests (`tests/tools_test.cpp`).** New perpendicular-mate block cuts a box-joint pattern on
+  one end face and its complement on a perpendicular board end, checking the found face, removed
+  volume, mesh validity and one-step undo. New corner-snap block rotates a board upright and
+  checks the corner candidate, landing bounds, target unchanged, mesh validity and undo.
+- **Docs.** `USER_GUIDE.md` Board snapping and Joint sections and `PROJECT_GUIDE.md` §7.2 record
+  the corner mate and corner snap, and note that dovetails remain stopped sockets so a true
+  through-dovetail corner still needs a through-cut kernel path.
+
+**Verified.** Debug build clean; full `ctest --output-on-failure -j 4` passes **12/12** including
+`tools_test` with the new perpendicular mate and corner-snap coverage; `git diff --check` clean.
+Changes are uncommitted on `dev`. Next joint step: through-cut support in the kernel and the
+broad-face mate socket for dovetail corners.
+
 ## Session 380 — CI portability fixes and failure reporting
 
 - **What failed on GitHub.** Run 50711722471 on `9a70166` had `windows` fail at Build and

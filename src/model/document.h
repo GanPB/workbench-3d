@@ -323,7 +323,8 @@ public:
     /// edit is abandoned, so a pattern is never half cut. Returns the floor
     /// face of each cut in order, or an empty list on refusal.
     std::vector<int> cutJoints(int face, const std::vector<std::vector<Vec3>>& footprints,
-                               double depth, PushPullRefusal* refusal = nullptr);
+                               double depth, PushPullRefusal* refusal = nullptr,
+                               bool through = false);
 
     /// Offset: replaces `face` with an inner face and a ring of quads between
     /// the old and new boundary, as one undo step.
@@ -893,7 +894,7 @@ private:
     /// Cuts one footprint within an edit already open by the caller. Does not
     /// consume loose edges, reconcile entities or record history.
     int cutJointFootprint(const std::vector<Vec3>& footprint, double depth,
-                          const Vec3& faceNormal, PushPullRefusal* refusal);
+                          const Vec3& faceNormal, PushPullRefusal* refusal, bool through = false);
 
     /// Cuts `face` with an edge between two points already on its boundary.
     bool cutFace(int face, const Vec3& a, const Vec3& b);

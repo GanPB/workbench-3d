@@ -11803,6 +11803,89 @@ void jointPatternsCutAndMate()
     }
 
     {
+        // A corner mate: the second board's end face is perpendicular to the
+        // first's and shares only the pattern's width axis. Mate mode finds it
+        // and lays the complement in that face's own frame.
+        wb::Document document;
+        makeBoard(document, 0.0);
+        // A perpendicular 20 x 100 x 300 mm board standing along Z, its top
+        // end face at z = 0.3 spanning x = 0.4..0.42 and y = 0..0.1.
+        check(document.addFaceAndExtrude(
+                  {{0.4, 0.0, 0.0}, {0.42, 0.0, 0.0}, {0.42, 0.1, 0.0}, {0.4, 0.1, 0.0}}, 0.3),
+              "the perpendicular corner board is built");
+        wb::JointTool joint(document);
+        joint.setFamily(wb::JointFamily::BoxJoint);
+        joint.previewPattern(4, 0.02, 0.02, 10.0, 0.02, true);
+        const wb::Vec3 primaryPoint(0.2, 0.05, 0.001);
+        joint.hover(queryAt(camera, document, primaryPoint));
+        check(joint.patternPolygons().size() == 4,
+              "the primary end face takes four box-joint sockets");
+        const double totalBefore = volume(document);
+        check(joint.click(queryAt(camera, document, primaryPoint)),
+              "the primary end face is cut");
+        const double afterPrimary = volume(document);
+        check(joint.hasPrimaryCut(), "the primary corner cut is remembered");
+        joint.setMateMode(true);
+        const wb::Vec3 matePoint(0.41, 0.05, 0.3);
+        joint.hover(queryAt(camera, document, matePoint));
+        check(joint.patternPolygons().size() == 4,
+              "mate mode finds the perpendicular end face");
+        check(joint.patternFace() >= 0 &&
+                  std::abs(document.mesh().faceCenter(joint.patternFace()).z - 0.3) < 1e-6,
+              "the mate face is the perpendicular board's top end");
+        check(joint.click(queryAt(camera, document, matePoint)),
+              "the perpendicular end face takes the complementary cut");
+        checkValid(document, "after a perpendicular box-joint mate");
+        check(near(afterPrimary - volume(document), 0.02 * 0.001, 1e-6),
+              "the perpendicular mate removes the matching volume");
+        check(near(totalBefore - volume(document), 2.0 * 0.02 * 0.001, 1e-6),
+              "both halves of the corner pattern remove equal material");
+        check(document.undo() && near(volume(document), afterPrimary, 1e-9),
+              "the perpendicular mate undoes in one step");
+    }
+
+    {
+        // A corner dovetail: the primary end face takes the tail sockets, and the
+        // perpendicular board takes the complement as a through cut on its broad
+        // face, in the band from its end edge.
+        wb::Document document;
+        makeBoard(document, 0.0);
+        check(document.addFaceAndExtrude(
+                  {{0.4, 0.0, 0.0}, {0.42, 0.0, 0.0}, {0.42, 0.1, 0.0}, {0.4, 0.1, 0.0}}, 0.3),
+              "the perpendicular dovetail board is built");
+        wb::JointTool joint(document);
+        joint.setFamily(wb::JointFamily::ThroughDovetail);
+        joint.previewPattern(3, 0.02, 0.02, 10.0, 0.02, true);
+        const wb::Vec3 primaryPoint(0.2, 0.05, 0.001);
+        joint.hover(queryAt(camera, document, primaryPoint));
+        check(joint.patternPolygons().size() == 3,
+              "the primary end face takes three dovetail sockets");
+        check(!joint.patternThrough(), "the primary dovetail cut is stopped");
+        const double totalBefore = volume(document);
+        check(joint.click(queryAt(camera, document, primaryPoint)),
+              "the primary dovetail end face is cut");
+        const double afterPrimary = volume(document);
+        joint.setMateMode(true);
+        const wb::Vec3 matePoint(0.41, 0.05, 0.3);
+        joint.hover(queryAt(camera, document, matePoint));
+        check(joint.patternThrough(), "the dovetail mate is a through cut");
+        check(joint.patternPolygons().size() == 4,
+              "the broad face takes four complementary dovetail gaps");
+        check(joint.patternFace() >= 0 &&
+                  std::abs(document.mesh().faceCenter(joint.patternFace()).x - 0.4) < 0.03,
+              "the mate face is the perpendicular board's broad face");
+        check(joint.click(queryAt(camera, document, matePoint)),
+              "the broad face takes the through complement cut");
+        checkValid(document, "after a through dovetail corner mate");
+        check(volume(document) < afterPrimary, "the through mate removes material");
+        const double patternVolume = 0.1 * 0.02 * 0.02;
+        check(near(totalBefore - volume(document), patternVolume, 1e-6),
+              "the stopped tails and the through gaps remove the whole face through the board");
+        check(document.undo() && near(volume(document), afterPrimary, 1e-9),
+              "the through dovetail mate undoes in one step");
+    }
+
+    {
         // Dovetail flares narrow toward the roots and change with the angle.
         wb::Document document;
         makeBoard(document, 0.0);
@@ -11967,9 +12050,9 @@ void scaleTypedTargetSizeAndSnapping()
 }
 
 /// Board snapping: grouped boards are recognised by shape or by the Add Board
-/// tag, Move offers end-to-end, face-to-face, flush-side, centered-width and
-/// joint-seat candidates near another board, free dragging still works, and
-/// each snapped move is one undo step that leaves the target alone.
+/// tag, Move offers end-to-end, face-to-face, flush-side, centered-width,
+/// joint-seat and corner candidates near another board, free dragging still
+/// works, and each snapped move is one undo step that leaves the target alone.
 void boardSnappingAssemblesBoards()
 {
     Camera camera = testCamera();
@@ -12185,6 +12268,61 @@ void boardSnappingAssemblesBoards()
         check(!plain.click(queryAt(otherCamera, other, panelPoint)), "the panel base is set");
         plain.hover(queryAt(otherCamera, other, wb::Vec3(1.0, 0.05, 0.025)));
         check(!plain.boardSnap().valid, "a grouped panel does not board-snap");
+    }
+
+    // Corner seating: a board turned upright around the shared width axis lands
+    // at the target's end with each end face flush to the other's outer face.
+    {
+        wb::Document corner;
+        Camera cornerCamera = testCamera();
+        const int cornerTarget =
+            corner.addBoard(wb::Vec3(0.0, 0.0, 0.0), 1.0, 0.05, 0.10, "Target");
+        const int cornerMoving =
+            corner.addBoard(wb::Vec3(0.3, 0.55, 0.5), 0.6, 0.05, 0.10, "Moving");
+        wb::Vec3 targetLowBefore;
+        wb::Vec3 targetHighBefore;
+        groupBounds(corner, cornerTarget, targetLowBefore, targetHighBefore);
+        std::vector<int> vertices;
+        for (int face : groupFaces(corner, cornerMoving)) {
+            for (int vertex : corner.mesh().faceLoop(face)) {
+                if (std::find(vertices.begin(), vertices.end(), vertex) == vertices.end())
+                    vertices.push_back(vertex);
+            }
+        }
+        const wb::BoardShape beforeTurn = wb::boardShapeForGroup(corner, cornerMoving);
+        check(beforeTurn.valid, "the moving board is recognised before turning");
+        check(corner.rotateVertices(vertices, beforeTurn.center, wb::Vec3(0.0, 1.0, 0.0),
+                                    std::numbers::pi * 0.5),
+              "the moving board is turned upright");
+        wb::MoveTool move(corner);
+        move.activate();
+        move.setSelection(groupFaces(corner, cornerMoving));
+        move.hover(queryAt(cornerCamera, corner, beforeTurn.center));
+        check(!move.click(queryAt(cornerCamera, corner, beforeTurn.center)),
+              "the upright board base is set");
+        const wb::Vec3 targetCorner(1.0, 0.05, 0.01);
+        move.hover(queryAt(cornerCamera, corner, targetCorner));
+        check(move.boardSnap().valid && move.boardSnap().kind == wb::BoardSnapKind::Corner &&
+                  move.boardSnap().targetGroup == cornerTarget,
+              "a board turned upright offers the corner-joint candidate");
+        check(move.click(queryAt(cornerCamera, corner, targetCorner)),
+              "the corner move commits");
+        wb::Vec3 low;
+        wb::Vec3 high;
+        groupBounds(corner, cornerMoving, low, high);
+        check(near(low.x, 0.95, 1e-6) && near(high.x, 1.0, 1e-6) && near(low.y, 0.0, 1e-6) &&
+                  near(high.y, 0.1, 1e-6) && near(low.z, 0.0, 1e-6) &&
+                  near(high.z, 0.6, 1e-6),
+              "the upright board seats into the corner");
+        wb::Vec3 targetLowAfter;
+        wb::Vec3 targetHighAfter;
+        groupBounds(corner, cornerTarget, targetLowAfter, targetHighAfter);
+        check(near(targetLowAfter.x, targetLowBefore.x) &&
+                  near(targetHighAfter.x, targetHighBefore.x) &&
+                  near(targetHighAfter.z, targetHighBefore.z),
+              "corner seating leaves the target board alone");
+        checkValid(corner, "after a corner-joint board move");
+        check(corner.undo(), "the corner move is one undo step");
     }
 
     // A rotated board keeps its principal axes: length is still the long axis.

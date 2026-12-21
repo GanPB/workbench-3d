@@ -2413,7 +2413,7 @@ int widenPocketAt(Mesh& mesh, const std::vector<Vec3>& footprint, double depth,
 }  // namespace
 
 int Document::cutJointFootprint(const std::vector<Vec3>& footprint, double depth,
-                                 const Vec3& faceNormal, PushPullRefusal* refusal)
+                                 const Vec3& faceNormal, PushPullRefusal* refusal, bool through)
 {
     if (!addFaceInternal(footprint)) {
         if (refusal) *refusal = PushPullRefusal::RebuildFailed;
@@ -2450,6 +2450,8 @@ int Document::cutJointFootprint(const std::vector<Vec3>& footprint, double depth
         if (refusal) *refusal = PushPullRefusal::RebuildFailed;
         return -1;
     }
+
+    if (through) return mesh_.extrudeFaceThrough(cutFace, refusal);
 
     const int floor = mesh_.extrudeFace(cutFace, -depth, false, refusal);
     if (floor >= 0) return floor;
@@ -2498,7 +2500,7 @@ int Document::cutJoint(int face, const std::vector<Vec3>& footprint, double dept
 }
 
 std::vector<int> Document::cutJoints(int face, const std::vector<std::vector<Vec3>>& footprints,
-                                     double depth, PushPullRefusal* refusal)
+                                     double depth, PushPullRefusal* refusal, bool through)
 {
     if (refusal) *refusal = PushPullRefusal::None;
     if (face < 0 || face >= mesh_.faceCount()) {
@@ -2526,7 +2528,7 @@ std::vector<int> Document::cutJoints(int face, const std::vector<std::vector<Vec
     std::vector<int> floors;
     floors.reserve(footprints.size());
     for (const std::vector<Vec3>& footprint : footprints) {
-        const int floor = cutJointFootprint(footprint, depth, faceNormal, refusal);
+        const int floor = cutJointFootprint(footprint, depth, faceNormal, refusal, through);
         if (floor < 0) {
             edit.abort();
             return {};

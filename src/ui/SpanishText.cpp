@@ -830,6 +830,7 @@ const Entry kSpanish[] = {
     {"Flush side", "Lado enrasado", nullptr},
     {"Centered width", "Ancho centrado", nullptr},
     {"Joint seat", "Asiento de unión", nullptr},
+    {"Corner joint", "Esquina", nullptr},
     {"%1 · %2", "%1 · %2", nullptr},
 
     // --- Drawing tools' status lines -------------------------------------------

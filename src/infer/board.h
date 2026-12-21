@@ -42,7 +42,15 @@ struct BoardShape {
 
 /// Why a board snap candidate was offered. Order is implementation-free; the
 /// interface names the kind directly.
-enum class BoardSnapKind { None, EndToEnd, FaceToFace, FlushSide, CenteredWidth, JointSeat };
+enum class BoardSnapKind {
+    None,
+    EndToEnd,
+    FaceToFace,
+    FlushSide,
+    CenteredWidth,
+    JointSeat,
+    Corner
+};
 
 /// English name for the candidate, used by prompts and status text.
 const char* boardSnapLabel(BoardSnapKind kind);

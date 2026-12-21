@@ -437,6 +437,13 @@ public:
     int extrudeFaceOpen(int face, double distance, const std::vector<int>& openEdges,
                         PushPullRefusal* refusal = nullptr);
 
+    /// Cuts `face`'s footprint through the solid along -normal, opening the far
+    /// face and any side face the footprint runs out through instead of leaving
+    /// a floor. The solid must be a closed shell with a single opposing far face
+    /// on the push line. Returns a face of the cut or -1 with `refusal` set; a
+    /// refusal leaves the mesh untouched.
+    int extrudeFaceThrough(int face, PushPullRefusal* refusal = nullptr);
+
     /// Translates the given vertices by `delta`. Connected faces are dragged
     /// with them and the move is refused (and rolled back) when any face would
     /// become non-planar.

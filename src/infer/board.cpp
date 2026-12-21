@@ -71,6 +71,7 @@ const char* boardSnapLabel(BoardSnapKind kind)
         case BoardSnapKind::FlushSide: return "Flush side";
         case BoardSnapKind::CenteredWidth: return "Centered width";
         case BoardSnapKind::JointSeat: return "Joint seat";
+        case BoardSnapKind::Corner: return "Corner joint";
         case BoardSnapKind::None: break;
     }
     return "";
@@ -269,6 +270,38 @@ BoardSnapCandidate findBoardSnap(const Document& document, const BoardShape& mov
         const BoardShape target = boardShapeForMesh(document.mesh(), group, group.id);
         if (!target.valid) continue;
 
+        // Corner seating: a board turned upright around the shared width axis
+        // lands at the target's end with each end face flush against the other
+        // board's outer broad face. That is the pose a box-joint or dovetail
+        // corner needs before the cut ends can interlock; the ordinary
+        // translation snaps do not apply when the length and thickness axes have
+        // swapped over.
+        const bool sharedWidth = std::abs(glm::dot(moving.axis[1], target.axis[1])) > 0.999;
+        const bool swappedLengths =
+            std::abs(glm::dot(moving.axis[0], target.axis[2])) > 0.999 &&
+            std::abs(glm::dot(moving.axis[2], target.axis[0])) > 0.999;
+        if (sharedWidth && swappedLengths) {
+            // Both ends and both sides of the target are offered; the cursor's
+            // nearest corner edge picks the corner, independent of whether the
+            // raw drag target landed on a face or on the drag plane.
+            for (const int cornerEndSign : {-1, 1}) {
+                for (const int cornerSideSign : {-1, 1}) {
+                    Vec3 newCenter = target.center;
+                    newCenter += target.axis[0] * (static_cast<double>(cornerEndSign) *
+                                                    (target.half[0] - moving.half[2]));
+                    newCenter += target.axis[2] * (static_cast<double>(cornerSideSign) *
+                                                    (target.half[2] - moving.half[0]));
+                    const Vec3 anchor =
+                        target.center +
+                        target.axis[0] * (static_cast<double>(cornerEndSign) * target.half[0]) +
+                        target.axis[2] * (static_cast<double>(cornerSideSign) * target.half[2]);
+                    consider(group.id, BoardSnapKind::Corner, anchor,
+                             newCenter - moving.center, 6);
+                }
+            }
+            continue;
+        }
+
         const double align0 = glm::dot(moving.axis[0], target.axis[0]) >= 0.0 ? 1.0 : -1.0;
         const double align1 = glm::dot(moving.axis[1], target.axis[1]) >= 0.0 ? 1.0 : -1.0;
         const double align2 = glm::dot(moving.axis[2], target.axis[2]) >= 0.0 ? 1.0 : -1.0;
@@ -303,7 +336,9 @@ BoardSnapCandidate findBoardSnap(const Document& document, const BoardShape& mov
         }
 
         if (moving.halfPitch > kGeometryEpsilon && target.halfPitch > kGeometryEpsilon &&
-            std::abs(moving.halfPitch - target.halfPitch) <= 1e-5) {
+            std::abs(moving.halfPitch - target.halfPitch) <= 1e-5 &&
+            std::abs(glm::dot(moving.axis[0], target.axis[0])) > 0.999 &&
+            std::abs(glm::dot(moving.axis[1], target.axis[1])) > 0.999) {
             Vec3 newCenter = targetEnd - moving.axis[0] * (moving.half[0] * movingEndSign);
             newCenter += target.axis[1] * target.halfPitch;
             consider(group.id, BoardSnapKind::JointSeat, targetEnd, newCenter - moving.center, 5);

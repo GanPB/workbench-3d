@@ -865,8 +865,11 @@ public:
     /// The current pattern polygons in world space, empty for single cuts.
     const std::vector<std::vector<Vec3>>& patternPolygons() const { return patternPolygons_; }
     /// The face the current pattern is laid on. In mate mode this can differ
-    /// from the hovered face: the tool finds the nearest matching parallel end.
+    /// from the hovered face: the tool finds the nearest matching face.
     int patternFace() const { return patternFace_; }
+    /// True when the current pattern is cut all the way through its face's
+    /// board (the perpendicular dovetail corner mate) instead of stopped.
+    bool patternThrough() const { return patternThrough_; }
 
     double width() const { return width_; }
     double depth() const { return depth_; }
@@ -956,6 +959,7 @@ private:
     std::vector<std::vector<Vec3>> patternPolygons_;
     JointPatternRefusal patternRefusal_ = JointPatternRefusal::None;
     bool patternMismatch_ = false;
+    bool patternThrough_ = false;
     /// Face spans recorded by the last patternAt call, for remembering the
     /// primary board and checking the mating board against it.
     mutable double patternWidth_ = 0.0;

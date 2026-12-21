@@ -5339,6 +5339,269 @@ int Mesh::extrudeFaceOpen(int face, double distance, const std::vector<int>& ope
     return floor;
 }
 
+int Mesh::extrudeFaceThrough(int face, PushPullRefusal* refusal)
+{
+    const auto refuse = [refusal](PushPullRefusal reason) {
+        if (refusal) *refusal = reason;
+        return -1;
+    };
+    if (refusal) *refusal = PushPullRefusal::None;
+    if (face < 0 || face >= faceCount()) return refuse(PushPullRefusal::InvalidFace);
+    const std::vector<std::vector<int>> rings = faceLoops(face);
+    if (rings.size() != 1 || rings.front().size() < 3)
+        return refuse(PushPullRefusal::FaceHasOpening);
+    const std::vector<int> loop = rings.front();
+    const int count = static_cast<int>(loop.size());
+    const Vec3 normal = faces_[face].normal;
+
+    const double clearance = clearanceAlong(face, -normal);
+    if (!std::isfinite(clearance) || clearance <= kGeometryEpsilon)
+        return refuse(PushPullRefusal::RecessNeedsFloor);
+    const Vec3 delta = -normal * clearance;
+    if (sweepsThroughAnotherSolid(face, delta))
+        return refuse(PushPullRefusal::SweepsThroughAnotherSolid);
+
+    std::vector<Vec3> nearPositions;
+    std::vector<int> nearIds;
+    std::vector<Vec3> exitPositions;
+    nearPositions.reserve(static_cast<std::size_t>(count));
+    nearIds.reserve(static_cast<std::size_t>(count));
+    exitPositions.reserve(static_cast<std::size_t>(count));
+    for (int vertex : loop) {
+        const Vec3& p = vertices_[vertex].position;
+        nearPositions.push_back(p);
+        nearIds.push_back(vertices_[vertex].id);
+        exitPositions.push_back(p + delta);
+    }
+
+    std::vector<char> open(static_cast<std::size_t>(count), 0);
+    std::vector<Vec3> neighbourNormals(static_cast<std::size_t>(count), Vec3(0.0));
+    int wallCount = 0;
+    for (int i = 0; i < count; ++i) {
+        const int j = (i + 1) % count;
+        if (!wallSweepsIntoNeighbour(face, loop[i], loop[j], delta)) {
+            ++wallCount;
+            continue;
+        }
+        open[static_cast<std::size_t>(i)] = 1;
+        const auto slot = edgeSlots_.find(std::minmax(loop[i], loop[j]));
+        if (slot == edgeSlots_.end()) return refuse(PushPullRefusal::RebuildFailed);
+        const int halfEdge = slot->second[loop[i] < loop[j] ? 0 : 1];
+        if (halfEdge < 0 || halfEdges_[halfEdge].twin < 0)
+            return refuse(PushPullRefusal::RebuildFailed);
+        const int neighbour = halfEdges_[halfEdges_[halfEdge].twin].face;
+        if (neighbour < 0 || neighbour == face)
+            return refuse(PushPullRefusal::RebuildFailed);
+        neighbourNormals[static_cast<std::size_t>(i)] = faces_[neighbour].normal;
+    }
+    if (wallCount == 0) return refuse(PushPullRefusal::SweepsIntoNeighbour);
+
+    const int footprintId = faces_[face].id;
+    Mesh scratch = *this;
+
+    // Subtracts one polygon from the surface lying in a given plane. The polygon
+    // may touch the face boundary (the cut opening out of a side) or sit inside
+    // it (a hole); interior cells are removed and the remaining cells stay.
+    const auto subtractFromPlane = [&](const Vec3& planeNormal, const Vec3& planeOrigin,
+                                       const std::vector<Vec3>& polygon) -> bool {
+        std::vector<Vec3> cleaned;
+        for (const Vec3& p : polygon) {
+            if (cleaned.empty() || glm::distance(cleaned.back(), p) > kWeldTolerance)
+                cleaned.push_back(p);
+        }
+        while (cleaned.size() > 1 &&
+               glm::distance(cleaned.front(), cleaned.back()) <= kWeldTolerance)
+            cleaned.pop_back();
+        if (cleaned.size() < 3) return false;
+
+        const Vec3 unitNormal = glm::normalize(planeNormal);
+        const Vec3 helper = std::abs(unitNormal.x) < 0.9 ? Vec3(1.0, 0.0, 0.0)
+                                                         : Vec3(0.0, 1.0, 0.0);
+        const Vec3 pu = glm::normalize(glm::cross(helper, unitNormal));
+        const Vec3 pv = glm::cross(unitNormal, pu);
+        const auto project = [&](const Vec3& p) {
+            const Vec3 d = p - planeOrigin;
+            return glm::dvec2(glm::dot(d, pu), glm::dot(d, pv));
+        };
+        std::vector<glm::dvec2> poly2;
+        poly2.reserve(cleaned.size());
+        for (const Vec3& p : cleaned) poly2.push_back(project(p));
+        Vec3 average(0.0);
+        for (const Vec3& p : cleaned) average += p;
+        const glm::dvec2 centroid2 = project(average / static_cast<double>(cleaned.size()));
+
+        const auto buildRings = [&](int target,
+                                    std::vector<std::vector<glm::dvec2>>& out) {
+            out.clear();
+            for (const std::vector<int>& ring : scratch.faceLoops(target)) {
+                std::vector<glm::dvec2> flat;
+                flat.reserve(ring.size());
+                for (int vertex : ring)
+                    flat.push_back(project(scratch.vertices_[vertex].position));
+                out.push_back(std::move(flat));
+            }
+        };
+        const auto pointStrictlyInRings =
+            [&](const std::vector<std::vector<glm::dvec2>>& all, const glm::dvec2& point) {
+                if (all.empty() || !pointInPolygon2(all.front(), point)) return false;
+                for (std::size_t hi = 1; hi < all.size(); ++hi)
+                    if (pointInPolygon2(all[hi], point)) return false;
+                for (const std::vector<glm::dvec2>& ring : all) {
+                    for (std::size_t i = 0; i < ring.size(); ++i) {
+                        if (pointOnSegment2(ring[i], ring[(i + 1) % ring.size()], point, 1e-9))
+                            return false;
+                    }
+                }
+                return true;
+            };
+        const auto pointInsideOrOn = [&](const std::vector<glm::dvec2>& ring,
+                                         const glm::dvec2& point) {
+            if (pointInPolygon2(ring, point)) return true;
+            for (std::size_t i = 0; i < ring.size(); ++i) {
+                if (pointOnSegment2(ring[i], ring[(i + 1) % ring.size()], point, 1e-7))
+                    return true;
+            }
+            return false;
+        };
+
+        for (int pass = 0; pass < 16; ++pass) {
+            int target = -1;
+            for (int f = 0; f < scratch.faceCount(); ++f) {
+                if (glm::dot(scratch.faces_[f].normal, unitNormal) < 1.0 - 1e-6) continue;
+                const int start = scratch.faces_[f].halfEdge;
+                if (start < 0 || start >= scratch.halfEdgeCount()) continue;
+                const Vec3 fOrigin =
+                    scratch.vertices_[scratch.halfEdges_[start].origin].position;
+                if (std::abs(glm::dot(fOrigin - planeOrigin, unitNormal)) > 1e-5) continue;
+                std::vector<std::vector<glm::dvec2>> targetRings;
+                buildRings(f, targetRings);
+                if (pointStrictlyInRings(targetRings, centroid2)) {
+                    target = f;
+                    break;
+                }
+            }
+            if (target < 0) return pass > 0;
+            std::vector<std::vector<glm::dvec2>> targetRings;
+            buildRings(target, targetRings);
+            bool strictlyInterior = pointStrictlyInRings(targetRings, centroid2);
+            for (const glm::dvec2& point : poly2) {
+                if (!pointStrictlyInRings(targetRings, point)) strictlyInterior = false;
+            }
+            for (std::size_t i = 0; i < poly2.size(); ++i) {
+                const glm::dvec2 mid = (poly2[i] + poly2[(i + 1) % poly2.size()]) * 0.5;
+                if (!pointStrictlyInRings(targetRings, mid)) strictlyInterior = false;
+            }
+            if (strictlyInterior) {
+                const int innerFace = scratch.splitFaceByInnerLoop(target, cleaned);
+                if (innerFace < 0) return false;
+                if (!scratch.removeFace(innerFace)) return false;
+                continue;
+            }
+            if (scratch.splitFaceByPolygon(target, cleaned) < 0) return false;
+            bool removed = false;
+            for (int guard = 0; guard < 64; ++guard) {
+                int cutCell = -1;
+                for (int f = 0; f < scratch.faceCount(); ++f) {
+                    if (glm::dot(scratch.faces_[f].normal, unitNormal) < 1.0 - 1e-6) continue;
+                    const int start = scratch.faces_[f].halfEdge;
+                    if (start < 0 || start >= scratch.halfEdgeCount()) continue;
+                    const Vec3 fOrigin =
+                        scratch.vertices_[scratch.halfEdges_[start].origin].position;
+                    if (std::abs(glm::dot(fOrigin - planeOrigin, unitNormal)) > 1e-5) continue;
+                    std::vector<std::vector<glm::dvec2>> cellRings;
+                    buildRings(f, cellRings);
+                    if (cellRings.empty() || cellRings.front().size() < 3) continue;
+                    bool allInside = true;
+                    for (const glm::dvec2& point : cellRings.front()) {
+                        if (!pointInsideOrOn(poly2, point)) {
+                            allInside = false;
+                            break;
+                        }
+                    }
+                    if (!allInside) continue;
+                    if (!pointInPolygon2(poly2, project(scratch.faceCenter(f)))) continue;
+                    cutCell = f;
+                    break;
+                }
+                if (cutCell < 0) break;
+                if (!scratch.removeFace(cutCell)) return false;
+                removed = true;
+            }
+            if (!removed) return false;
+        }
+        return false;
+    };
+
+    if (!subtractFromPlane(-normal, exitPositions[0], exitPositions))
+        return refuse(PushPullRefusal::RecessNeedsFloor);
+    for (int i = 0; i < count; ++i) {
+        if (!open[static_cast<std::size_t>(i)]) continue;
+        const int j = (i + 1) % count;
+        const std::vector<Vec3> sideCut{nearPositions[static_cast<std::size_t>(i)],
+                                        nearPositions[static_cast<std::size_t>(j)],
+                                        exitPositions[static_cast<std::size_t>(j)],
+                                        exitPositions[static_cast<std::size_t>(i)]};
+        if (!subtractFromPlane(neighbourNormals[static_cast<std::size_t>(i)],
+                               nearPositions[static_cast<std::size_t>(i)], sideCut))
+            return refuse(PushPullRefusal::RebuildFailed);
+    }
+
+    std::vector<int> currentLoop(static_cast<std::size_t>(count), -1);
+    for (int i = 0; i < count; ++i) {
+        currentLoop[static_cast<std::size_t>(i)] =
+            scratch.vertexIndexById(nearIds[static_cast<std::size_t>(i)]);
+        if (currentLoop[static_cast<std::size_t>(i)] < 0)
+            return refuse(PushPullRefusal::RebuildFailed);
+    }
+    std::vector<int> lowered(static_cast<std::size_t>(count), -1);
+    for (int i = 0; i < count; ++i) {
+        lowered[static_cast<std::size_t>(i)] =
+            scratch.addVertexWelded(exitPositions[static_cast<std::size_t>(i)]);
+        if (lowered[static_cast<std::size_t>(i)] < 0)
+            return refuse(PushPullRefusal::RebuildFailed);
+    }
+    const int footprintIndex = scratch.faceIndexById(footprintId);
+    if (footprintIndex < 0) return refuse(PushPullRefusal::RebuildFailed);
+
+    std::vector<std::vector<int>> finalLoops;
+    std::vector<std::vector<std::vector<int>>> finalHoles;
+    std::vector<int> finalIds;
+    const std::size_t extra = static_cast<std::size_t>(count) + 1;
+    finalLoops.reserve(static_cast<std::size_t>(scratch.faceCount()) + extra);
+    finalHoles.reserve(static_cast<std::size_t>(scratch.faceCount()) + extra);
+    finalIds.reserve(static_cast<std::size_t>(scratch.faceCount()) + extra);
+    for (int f = 0; f < scratch.faceCount(); ++f) {
+        if (f == footprintIndex) continue;
+        std::vector<std::vector<int>> all = scratch.faceLoops(f);
+        if (all.empty()) continue;
+        std::vector<int> outer = std::move(all.front());
+        all.erase(all.begin());
+        finalLoops.push_back(std::move(outer));
+        finalHoles.push_back(std::move(all));
+        finalIds.push_back(scratch.faces_[f].id);
+    }
+    int resultId = -1;
+    for (int i = 0; i < count; ++i) {
+        if (open[static_cast<std::size_t>(i)]) continue;
+        const int j = (i + 1) % count;
+        finalLoops.push_back({currentLoop[static_cast<std::size_t>(i)],
+                              currentLoop[static_cast<std::size_t>(j)],
+                              lowered[static_cast<std::size_t>(j)],
+                              lowered[static_cast<std::size_t>(i)]});
+        finalHoles.push_back({});
+        const int id = scratch.nextFaceId_++;
+        finalIds.push_back(id);
+        if (resultId < 0) resultId = id;
+    }
+    if (!scratch.rebuildFromLoops(finalLoops, finalIds, &finalHoles))
+        return refuse(PushPullRefusal::RebuildFailed);
+    std::string error;
+    if (!scratch.validate(&error)) return refuse(PushPullRefusal::RebuildFailed);
+    promoteDeltaToFullFallback();
+    *this = std::move(scratch);
+    return resultId >= 0 ? faceIndexById(resultId) : -1;
+}
+
 bool Mesh::moveFaceAlongNormal(int face, double distance)
 {
     if (face < 0 || face >= faceCount()) return false;

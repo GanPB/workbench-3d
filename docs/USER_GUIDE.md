@@ -768,8 +768,8 @@ Five presets cycle with **[** and **]**:
 The **Joints** card in the right rail lists the same presets with their width and depth in the
 project's units. The unit stands beside each field rather than inside it, so the whole field takes a
 click straight into the number. Choosing a preset there arms the Joint tool, so the presets can be
-found without knowing the bracket keys. The dovetail is a stopped socket with a floor: a socket that runs right through
-the board is refused until the kernel can cut through a solid's far side.
+found without knowing the bracket keys. The single dovetail preset is a stopped socket with a floor: a socket that runs right through
+the board is refused there.
 
 The card also switches from one joint to a repeated **Dovetails** or **Box joint** family. Choose the
 family, then set the socket count, widths, depth and (for dovetails) the flare angle. **Fit evenly**
@@ -782,8 +782,17 @@ the mating board: the tool prefers the face under the pointer when it already ma
 finds the nearest parallel face with the same width and height as the first board, keeping the first
 cut's orientation. Hovering the end face, or any face near that end, finds the matching end; the
 preview jumps to it before you click. Click to cut the matching fingers or gaps. Mating cuts need the
-same face size on a separate board, and switching back to **One joint** restores the five single
-presets and the dimensions each one was last left at.
+same face size on a separate board. At a corner the mating end face is perpendicular to the first
+test face; the mate still finds it as long as the two faces share the pattern's width axis, and lays
+the complement out in that face's own frame. Set the pattern depth to the mating board's thickness
+so the fingers reach through each other, then seat the boards with the **Corner joint** board snap.
+For a **Dovetails** corner mate, the tool finds the perpendicular board's broad face parallel to
+the first end face and lays the complement out in the band from its end edge, then cuts it right
+through that board's thickness so the tails can pass through. Set the primary dovetail depth to
+the mating board's thickness so the two halves meet; the through mate ignores the depth. A
+**Box joint** corner mate stays a stopped cut, so set its depth to the mating board's thickness.
+Switching back to **One joint** restores the five single presets and the dimensions each one was
+last left at.
 
 The joint takes its direction from the face edge nearest the cursor, which on a square face can
 flip between two axes as you move around. While hovering, **←** and **→** turn the reference edge by
@@ -879,6 +888,9 @@ shows where the board will land:
 - **Joint seat** — when a repeated box-joint or dovetail pattern was cut on both boards, an end
   snap shifts the joined ends by the pattern's half pitch across the width so the fingers seat
   together.
+- **Corner joint** — a board turned upright around the shared width axis snaps to the other
+  board's end with each end face flush against the other board's outer broad face and the widths
+  centred, so cut box-joint ends can meet at a right angle.
 
 Each snapped move is still one undo step and only the selected board moves; dragging away from
 other boards stays completely free. Grouped non-board solids and open geometry do not offer board
