@@ -2326,9 +2326,14 @@ void testFinishScaleFollowsTheObject()
         for (int face = 0; face < post.faceCount(); ++face)
             post.setFaceFinish(face, wb::FaceFinish::Oak);
         const wb::RenderMesh render = wb::triangulate(post);
-        check(std::abs(render.triangleFinishParams[2]) > 0.99f &&
-                  render.triangleFinishParams[3] > 5.0f,
-              "vertical post aligns grain along Z with cross-grain compensation");
+        const std::vector<float>& params = render.triangleFinishParams;
+        const bool hasParams = params.size() >= 4;
+        const float axisZ = hasParams ? params[2] : 0.0f;
+        const float crossScale = hasParams ? params[3] : 0.0f;
+        check(hasParams && std::abs(axisZ) > 0.99f && crossScale > 5.0f,
+              "vertical post aligns grain along Z with cross-grain compensation (params " +
+                  std::to_string(params.size()) + ", axis z " + std::to_string(axisZ) +
+                  ", cross " + std::to_string(crossScale) + ")");
     }
 
     // A cube has no long axis to call the grain. Its faces must not be split
