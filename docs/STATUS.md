@@ -1,5 +1,54 @@
 # Workbench — Status
 
+## Session 389 — Repeated joints make a real four-wall box
+
+- **Box assembly check (`tests/tools_test.cpp`).** Added `repeatedJointBoxAssembly()`:
+  builds four walls on a rack, cuts all four corner joints through `JointTool` (three sockets,
+  fit evenly, depth equal to the mating board's thickness), moves the boards into box position,
+  and checks each corner pair removes exactly the `T x T x H` corner block, the mesh stays valid
+  after every cut and seat, and 216 sample points per corner are covered by exactly one board (no
+  overlaps, no gaps). It runs twice: Dovetails (through mates on the perpendicular broad face) and
+  Box joint (stopped end-face mates). Both work in the assembled box.
+- **No production code changed.** Dovetails were found to make working corner joints when the
+  primary reference edge is at the outer box face and the cut depth matches the mating board's
+  thickness; the same four corners were also checked with the Box joint family.
+
+**Verified.** Debug build clean; the new box checks pass for both families. `ui_test` and
+`language_test` pass. `tools_test`'s only failures remain the pre-existing woodworking demo
+assertions caused by the locally modified `projects/box_joint_router_demo.wb` (left untouched).
+`git diff --check` clean.
+
+## Session 388 — Joints card and joint behavior fixes
+
+- **Card hint (`src/ui/JointsPanel.cpp`).** The hint label printed literal `\u2190` / `\u2192`
+  escapes instead of the turn arrows; it now shows the arrows and mentions **M** arming **Mate
+  cut** after a pattern cut.
+- **Mate cut state follows the tool (`src/tools/tools.{h,cpp}`, `src/render/Viewport.{h,cpp}`,
+  `src/ui/MainWindow.{h,cpp}`, `src/ui/JointsPanel.{h,cpp}`).** Added `JointTool::mateAvailable()`
+  (a primary cut exists in the current family) and `JointTool::forgetPrimaryCut()`. Switching the
+  family away from the primary's disables the card's **Mate cut** box and checking it is refused;
+  switching back re-enables it. Undo, redo and document reload forget the remembered primary cut,
+  emit `jointSettingsChanged()`, and the card's box is disabled and unchecked. The card sync now
+  lives in `MainWindow::syncJointsPanel()` so tool changes, keyboard changes and cuts all go
+  through one path; `setMateAvailable` also unchecks a box it disables.
+- **Wheel and readout in pattern mode (`src/render/Viewport.cpp`).** Shift+wheel no longer edits
+  the unused single-cut width while a pattern family is active: with **Fit evenly** it steps the
+  socket count, and with custom widths it grows/shrinks the finger and gap widths together.
+  Ctrl+wheel adjusts the pattern depth. The measurement readout shows socket count × depth in
+  pattern mode instead of the stale single width.
+- **Idle card state (`src/ui/JointsPanel.cpp`, `src/ui/MainWindow.cpp`).** Leaving the Joint tool
+  now unchecks the family buttons and hides both field groups, matching the existing preset
+  clearing; re-entering the tool restores the tool's family and pattern fields.
+- **Tests (`tests/tools_test.cpp`, `tests/ui_test.cpp`).** Tool coverage checks mate availability
+  across family switches and after `forgetPrimaryCut()`. UI coverage checks the hint arrows, the
+  family clearing on tool change, and a viewport-level pattern cut followed by undo: the card
+  enables **Mate cut** after the primary cut, arms it, and disables/unchecks it after undo.
+
+**Verified.** Debug build clean; `ui_test` and `language_test` pass. `tools_test` passes the new
+joint checks; its only failures are the pre-existing woodworking demo assertions because the
+local `projects/box_joint_router_demo.wb` working copy has been saved with joints cut (not touched
+by this session).
+
 ## Session 387 — Push/pull keeps its preview on the pointer through every camera gesture
 
 - **Anchored pans ignore the preferences (`src/model/camera.{h,cpp}`, `tests/camera_test.cpp`).**

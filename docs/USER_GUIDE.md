@@ -784,7 +784,9 @@ spaces the fingers or tails automatically across the face; turn it off to use th
 and pin/gap widths. The preview shows every socket before you commit, changing the count or angle
 recomputes it, and one click cuts the whole pattern as a single undo step. A pattern that is too dense
 or too wide for the face is refused with the reason in the status line and leaves the board alone.
-After the first pattern is cut, the **Mate cut** box (or **M**) arms the complementary half. Hover
+After the first pattern is cut, the **Mate cut** box (or **M**) arms the complementary half. Switching
+the family away from the one that was cut leaves **Mate cut** disabled until that family has its own
+primary cut, and undoing the primary cut forgets it so **Mate cut** waits for a fresh cut. Hover
 the mating board: the tool prefers the face under the pointer when it already matches, and otherwise
 finds the nearest parallel face with the same width and height as the first board, keeping the first
 cut's orientation. Hovering the end face, or any face near that end, finds the matching end; the
@@ -811,7 +813,10 @@ While a face is under the cursor, **Shift+wheel** changes the joint's width and 
 depth, in 1 mm steps, without going to the Joints card. The preview, the placement readouts and
 the card's fields all update as the wheel turns; a plain wheel still zooms. A half lap's width
 starts at **Half** (half the face): scrolling up gives a real 1 mm width, and scrolling back below
-1 mm returns to Half. The other presets stop at 1 mm rather than dropping to zero.
+1 mm returns to Half. The other presets stop at 1 mm rather than dropping to zero. On a repeated
+**Dovetails** or **Box joint** pattern, **Shift+wheel** changes the socket count while **Fit
+Evenly** is on, or the finger and gap widths when **Fit Evenly** is off; **Ctrl+wheel** still sets
+the pattern depth, and the readout shows the socket count beside the depth.
 
 Each preset keeps the width and depth it was last given, so stepping through the presets with
 **[** and **]** comes back to the size already chosen instead of the shipped default.

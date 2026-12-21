@@ -7230,7 +7230,31 @@ bool JointTool::previewPattern(int count, double tailWidth, double pinWidth,
 
 void JointTool::setMateMode(bool on)
 {
-    mateMode_ = on && hasPrimaryCut_ && family_ == primaryFamily_;
+    mateMode_ = on && mateAvailable();
+    updatePreview();
+}
+
+void JointTool::forgetPrimaryCut()
+{
+    hasPrimaryCut_ = false;
+    mateMode_ = false;
+    primaryFamily_ = JointFamily::ThroughDovetail;
+    primaryWidth_ = 0.0;
+    primaryHeight_ = 0.0;
+    primaryCount_ = 4;
+    primaryTailWidth_ = 0.012;
+    primaryPinWidth_ = 0.012;
+    primaryAngle_ = 10.0;
+    primaryFitEvenly_ = true;
+    primaryAlong3_ = Vec3(0.0);
+    primaryInward3_ = Vec3(0.0);
+    primaryNormal3_ = Vec3(0.0);
+    primaryAnchor3_ = Vec3(0.0);
+    primaryFaceId_ = -1;
+    primaryGroup_ = -1;
+    patternThrough_ = false;
+    patternRefusal_ = JointPatternRefusal::None;
+    patternMismatch_ = false;
     updatePreview();
 }
 

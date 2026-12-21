@@ -300,7 +300,8 @@ JointsPanel::JointsPanel(QWidget* parent)
 
     auto* hint = new QLabel(
         tr("Pick a joint, then click a board face. [ and ] cycle presets; while hovering, "
-           "\\u2190 and \\u2192 turn the joint, Shift+wheel sizes it and Ctrl+wheel deepens it."),
+           "\u2190 and \u2192 turn the joint, Shift+wheel sizes it and Ctrl+wheel deepens it. "
+           "After a pattern cut, M arms Mate cut."),
         this);
     hint->setObjectName(QStringLiteral("jointsHint"));
     hint->setWordWrap(true);
@@ -378,7 +379,13 @@ void JointsPanel::updateVisibility()
     if (angleLabel_) angleLabel_->setText(tr("Flare angle"));
     if (angleLabel_) angleLabel_->setVisible(dovetail);
     if (angle_) angle_->setVisible(dovetail);
-    if (mate_) mate_->setEnabled(!single && mate_->property("available").toBool());
+    const bool mateEnabled = !single && mate_->property("available").toBool();
+    mate_->setEnabled(mateEnabled);
+    if (!mateEnabled && mate_->isChecked()) {
+        updating_ = true;
+        mate_->setChecked(false);
+        updating_ = false;
+    }
 }
 
 void JointsPanel::setPreset(wb::JointPreset preset)
@@ -397,6 +404,13 @@ void JointsPanel::clearPreset()
     choices_->setExclusive(false);
     for (QPushButton* button : buttons_) button->setChecked(false);
     choices_->setExclusive(true);
+}
+
+void JointsPanel::clearFamily()
+{
+    for (QToolButton* button : familyButtons_) button->setChecked(false);
+    if (singleFields_) singleFields_->setVisible(false);
+    if (patternFields_) patternFields_->setVisible(false);
 }
 
 void JointsPanel::setDimensions(double width, double depth)
@@ -442,7 +456,13 @@ void JointsPanel::setMateAvailable(bool available)
 {
     if (!mate_) return;
     mate_->setProperty("available", available);
-    mate_->setEnabled(available && family_ != wb::JointFamily::Single);
+    const bool enabled = available && family_ != wb::JointFamily::Single;
+    mate_->setEnabled(enabled);
+    if (!enabled && mate_->isChecked()) {
+        updating_ = true;
+        mate_->setChecked(false);
+        updating_ = false;
+    }
 }
 
 void JointsPanel::syncUnitLabels()

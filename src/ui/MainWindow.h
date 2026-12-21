@@ -222,6 +222,8 @@ private:
     /// effort: a context that is not up yet simply leaves the old preview.
     void capturePreview();
     void updateWindowTitle();
+    /// Brings the Joints card's fields and mate box in line with the tool.
+    void syncJointsPanel();
 
     Viewport* viewport_ = nullptr;
     PropertiesPanel* propertiesPanel_ = nullptr;

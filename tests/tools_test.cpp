@@ -10,6 +10,7 @@
 //   * a typed length commits a segment that is not on any face (a loose edge).
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdio>
 #include <numbers>
@@ -12141,6 +12142,34 @@ void jointPatternsCutAndMate()
     }
 
     {
+        // Mate mode follows the family of the remembered primary cut and is
+        // forgotten when that cut is undone or the document is reloaded.
+        wb::Document document;
+        makeBoard(document, 0.0);
+        makeBoard(document, 0.2);
+        wb::JointTool joint(document);
+        joint.setFamily(wb::JointFamily::BoxJoint);
+        joint.previewPattern(4, 0.02, 0.02, 10.0, 0.012, true);
+        joint.hover(queryAt(camera, document, wb::Vec3(0.1, 0.01, 0.02)));
+        check(joint.click(queryAt(camera, document, wb::Vec3(0.1, 0.01, 0.02))),
+              "a box-joint primary is cut");
+        check(joint.mateAvailable(), "a primary pattern cut arms mate mode");
+        joint.setFamily(wb::JointFamily::ThroughDovetail);
+        check(!joint.mateAvailable(), "another family waits for its own primary cut");
+        joint.setMateMode(true);
+        check(!joint.mateMode(), "mate mode is refused without a primary in that family");
+        joint.setFamily(wb::JointFamily::BoxJoint);
+        check(joint.mateAvailable(), "switching back restores the remembered primary");
+        joint.setMateMode(true);
+        check(joint.mateMode(), "mate mode arms again for its own family");
+        joint.forgetPrimaryCut();
+        check(!joint.hasPrimaryCut() && !joint.mateAvailable() && !joint.mateMode(),
+              "forgetting the primary cut disarms mate mode");
+        joint.setMateMode(true);
+        check(!joint.mateMode(), "mate mode stays off once the primary is forgotten");
+    }
+
+    {
         // Mate mode finds the nearest matching parallel face even when the
         // pointer is on another face of the mating board, keeping the primary
         // cut's orientation.
@@ -12472,6 +12501,226 @@ void jointPatternsCutAndMate()
               "a steeper angle narrows the tail mouth for the same root");
         checkValid(document, "after previewing dovetails");
     }
+}
+
+/// A small closed box made from four walls with a repeated joint at every
+/// corner. The boards are cut on a non-overlapping rack through the Joint
+/// tool, moved into place, and then checked as an assembly: each primary and
+/// mate removes the whole corner block between them, and no sample point in a
+/// corner block lies in both boards or in neither.
+void repeatedJointBoxAssembly()
+{
+    const double W = 0.12;
+    const double D = 0.08;
+    const double H = 0.06;
+    const double T = 0.012;
+    const double rackK = 0.30;
+    const double rackL = 0.60;
+    const double rackR = 0.90;
+    const double blockVolume = T * T * H;
+
+    const auto runBox = [&](wb::JointFamily family, const std::string& label) {
+        wb::Document document;
+        const auto groupFaces = [](const wb::Document& doc, int groupId) {
+            std::vector<int> faces;
+            for (const wb::Group& group : doc.groups()) {
+                if (group.id != groupId) continue;
+                for (int id : group.faceIds) {
+                    const int index = doc.mesh().faceIndexById(id);
+                    if (index >= 0) faces.push_back(index);
+                }
+            }
+            return faces;
+        };
+        const auto groupVertices = [&](int groupId) {
+            std::vector<int> vertices;
+            for (int face : groupFaces(document, groupId)) {
+                for (int vertex : document.mesh().faceLoop(face)) {
+                    if (std::find(vertices.begin(), vertices.end(), vertex) == vertices.end())
+                        vertices.push_back(vertex);
+                }
+            }
+            return vertices;
+        };
+        const auto addWall = [&](double x0, double x1, double y0, double y1,
+                                 const std::string& name) {
+            const int before = document.mesh().faceCount();
+            check(document.addFaceAndExtrude(
+                      {{x0, y0, 0.0}, {x1, y0, 0.0}, {x1, y1, 0.0}, {x0, y1, 0.0}}, H),
+                  label + ": a box wall is built");
+            std::vector<int> faces;
+            for (int face = before; face < document.mesh().faceCount(); ++face)
+                faces.push_back(face);
+            const int group = document.createGroup(faces, name);
+            check(group > 0 && document.setGroupBoardTag(group, true),
+                  label + ": the box wall is a grouped board");
+            return group;
+        };
+
+        // Front and back run along X at their rack Y strips; left and right run
+        // along Y, offset in Y so the side camera never rests on another board.
+        const int front = addWall(0.0, W, 0.0, T, "Front");
+        const int back = addWall(0.0, W, rackK, rackK + T, "Back");
+        const int left = addWall(0.0, T, rackL, rackL + D, "Left");
+        const int right = addWall(0.0, T, rackR, rackR + D, "Right");
+
+        const auto sideCamera = [](const wb::Vec3& target, double yaw) {
+            Camera camera;
+            camera.setViewport(800, 600);
+            CameraView view;
+            view.target = target;
+            view.distance = 1.0;
+            view.yaw = yaw;
+            view.pitch = 0.0;
+            view.orthoHeight = 0.25;
+            view.orthographic = true;
+            check(camera.setView(view), "the box joint camera is set");
+            return camera;
+        };
+
+        wb::JointTool joint(document);
+        joint.setFamily(family);
+        check(joint.previewPattern(3, 0.02, 0.02, 10.0, T, true),
+              label + ": the box joint pattern settings are taken");
+
+        const auto cutPair = [&](const wb::Vec3& primaryPoint, const wb::Vec3& matePoint,
+                                 const char* corner) {
+            const double beforePrimary = volume(document);
+            joint.setMateMode(false);
+            check(joint.click(queryAt(
+                      sideCamera(primaryPoint, primaryPoint.x < 1e-9 ? std::numbers::pi : 0.0),
+                      document, primaryPoint)),
+                  label + ": the " + corner + " primary joint is cut");
+            const double afterPrimary = volume(document);
+            joint.setMateMode(true);
+            check(joint.mateMode(), label + ": the " + corner + " mate is armed");
+            const Camera mateCamera = sideCamera(matePoint, std::numbers::pi);
+            joint.hover(queryAt(mateCamera, document, matePoint));
+            const bool dovetail = family == wb::JointFamily::ThroughDovetail;
+            check(!joint.patternPolygons().empty() && joint.patternThrough() == dovetail,
+                  label + ": the " + corner + " mate previews the complementary sockets");
+            check(joint.click(queryAt(mateCamera, document, matePoint)),
+                  label + ": the " + corner + " mate joint is cut");
+            checkValid(document, "after a box corner joint pair");
+            check(near(beforePrimary - volume(document), blockVolume, 1e-7),
+                  label + ": the " + corner + " pair removes exactly the corner block");
+            check(volume(document) < afterPrimary, label + ": the mate removes material");
+        };
+
+        // Front wall: reference edge at the outer front face (y = 0), inward +Y.
+        cutPair(wb::Vec3(0.0, 0.001, 0.5 * H), wb::Vec3(0.0, rackL + 0.002, 0.5 * H),
+                "front-left");
+        cutPair(wb::Vec3(W, 0.001, 0.5 * H), wb::Vec3(0.0, rackR + 0.002, 0.5 * H),
+                "front-right");
+        // Back wall: reference edge at the outer back face (rack max Y), inward -Y.
+        cutPair(wb::Vec3(0.0, rackK + T - 0.001, 0.5 * H),
+                wb::Vec3(0.0, rackL + D - 0.002, 0.5 * H), "back-left");
+        cutPair(wb::Vec3(W, rackK + T - 0.001, 0.5 * H),
+                wb::Vec3(0.0, rackR + D - 0.002, 0.5 * H), "back-right");
+
+        const double expectedAfterCuts =
+            2.0 * W * T * H + 2.0 * D * T * H - 4.0 * blockVolume;
+        check(near(volume(document), expectedAfterCuts, 1e-7),
+              label + ": the four jointed walls remove the four corner blocks in total");
+
+        // Seat every wall into its box position (the front wall already is).
+        check(document.moveVertices(groupVertices(back), wb::Vec3(0.0, (D - T) - rackK, 0.0)),
+              label + ": the back wall seats");
+        check(document.moveVertices(groupVertices(left), wb::Vec3(0.0, -rackL, 0.0)),
+              label + ": the left wall seats");
+        check(document.moveVertices(groupVertices(right), wb::Vec3(W - T, -rackR, 0.0)),
+              label + ": the right wall seats");
+        checkValid(document, "after seating the jointed box");
+
+        const auto buildTriangles = [&](int groupId) {
+            std::vector<int> faces = groupFaces(document, groupId);
+            std::vector<bool> member(document.mesh().faceCount(), false);
+            for (int face : faces) member[static_cast<std::size_t>(face)] = true;
+            const wb::RenderMesh render = wb::triangulate(document.mesh());
+            std::vector<std::array<wb::Vec3, 3>> triangles;
+            for (int t = 0; t < render.triangleCount(); ++t) {
+                const int face = render.triangleFaces[static_cast<std::size_t>(t)];
+                if (face < 0 || face >= static_cast<int>(member.size()) || !member[face]) continue;
+                const std::size_t base = static_cast<std::size_t>(t) * 9;
+                const auto& p = render.trianglePositions;
+                triangles.push_back({wb::Vec3(p[base], p[base + 1], p[base + 2]),
+                                     wb::Vec3(p[base + 3], p[base + 4], p[base + 5]),
+                                     wb::Vec3(p[base + 6], p[base + 7], p[base + 8])});
+            }
+            return triangles;
+        };
+        const auto inside = [](const std::vector<std::array<wb::Vec3, 3>>& triangles,
+                               const wb::Vec3& p) {
+            const wb::Vec3 dir = glm::normalize(wb::Vec3(0.3721, 0.5417, 0.7531));
+            bool odd = false;
+            for (const auto& tri : triangles) {
+                const wb::Vec3& a = tri[0];
+                const wb::Vec3& b = tri[1];
+                const wb::Vec3& c = tri[2];
+                const wb::Vec3 e1 = b - a;
+                const wb::Vec3 e2 = c - a;
+                const wb::Vec3 h = glm::cross(dir, e2);
+                const double det = glm::dot(e1, h);
+                if (std::abs(det) < 1e-14) continue;
+                const double f = 1.0 / det;
+                const wb::Vec3 s = p - a;
+                const double u = f * glm::dot(s, h);
+                if (u < -1e-9 || u > 1.0 + 1e-9) continue;
+                const wb::Vec3 q = glm::cross(s, e1);
+                const double v = f * glm::dot(dir, q);
+                if (v < -1e-9 || u + v > 1.0 + 1e-9) continue;
+                const double t = f * glm::dot(e2, q);
+                if (t > 1e-9) odd = !odd;
+            }
+            return odd;
+        };
+
+        const int groups[4] = {front, back, left, right};
+        std::vector<std::vector<std::array<wb::Vec3, 3>>> boardTris;
+        for (int group : groups) boardTris.push_back(buildTriangles(group));
+
+        struct Corner {
+            const char* name;
+            int primary;
+            int mate;
+            double x0;
+            double x1;
+            double y0;
+            double y1;
+        };
+        const Corner corners[4] = {
+            {"front-left", 0, 2, 0.0, T, 0.0, T},
+            {"front-right", 0, 3, W - T, W, 0.0, T},
+            {"back-left", 1, 2, 0.0, T, D - T, D},
+            {"back-right", 1, 3, W - T, W, D - T, D},
+        };
+        const double fractions[6] = {0.113, 0.287, 0.431, 0.569, 0.743, 0.881};
+        for (const Corner& corner : corners) {
+            int overlaps = 0;
+            int gaps = 0;
+            int samples = 0;
+            for (double fx : fractions) {
+                for (double fy : fractions) {
+                    for (double fz : fractions) {
+                        const wb::Vec3 p(corner.x0 + (corner.x1 - corner.x0) * fx,
+                                         corner.y0 + (corner.y1 - corner.y0) * fy, H * fz);
+                        const bool inPrimary = inside(boardTris[corner.primary], p);
+                        const bool inMate = inside(boardTris[corner.mate], p);
+                        ++samples;
+                        if (inPrimary && inMate) ++overlaps;
+                        if (!inPrimary && !inMate) ++gaps;
+                    }
+                }
+            }
+            check(samples == 216 && overlaps == 0 && gaps == 0,
+                  label + ": the " + corner.name +
+                      " corner tiles the block with no overlap or gap (overlaps " +
+                      std::to_string(overlaps) + ", gaps " + std::to_string(gaps) + ")");
+        }
+    };
+
+    runBox(wb::JointFamily::ThroughDovetail, "dovetails");
+    runBox(wb::JointFamily::BoxJoint, "box joint");
 }
 
 /// Scale handle mode knows its axis and span, accepts an absolute target size
@@ -12902,6 +13151,7 @@ int main()
     routerToolCutsEdgeProfiles();
     woodworkingDemoWalkthrough();
     jointPatternsCutAndMate();
+    repeatedJointBoxAssembly();
     boardToolPlacesQuickStock();
     jointCutsADadoOnACtrlExtrudedFoot();
     jointsOnACtrlExtrudedFootOpenAtTheRim();

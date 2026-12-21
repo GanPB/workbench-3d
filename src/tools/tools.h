@@ -860,6 +860,12 @@ public:
     /// of the last pattern cut, at the same width, height and settings.
     bool mateMode() const { return mateMode_; }
     bool hasPrimaryCut() const { return hasPrimaryCut_; }
+    /// True when mate mode can do something: a primary pattern cut exists in
+    /// the current family. The card uses this to enable its Mate cut box.
+    bool mateAvailable() const { return hasPrimaryCut_ && family_ == primaryFamily_; }
+    /// Forgets the remembered primary pattern, e.g. after undo/redo or loading
+    /// another document, so mate mode goes back to waiting for a fresh cut.
+    void forgetPrimaryCut();
     void setMateMode(bool on);
     void toggleMateMode() { setMateMode(!mateMode_); }
     /// The current pattern polygons in world space, empty for single cuts.

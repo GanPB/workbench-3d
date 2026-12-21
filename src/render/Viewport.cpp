@@ -1169,6 +1169,8 @@ void Viewport::refreshView()
 void Viewport::reloadDocument()
 {
     resetToolActions();
+    jointTool_.forgetPrimaryCut();
+    emit jointSettingsChanged();
     editComponent_ = -1;
     document_.setActiveComponent(-1);
     selectTool_.setFaceScope({});
@@ -1468,7 +1470,7 @@ double Viewport::jointPinWidth() const { return jointTool_.pinWidth(); }
 double Viewport::jointAngleDegrees() const { return jointTool_.angleDegrees(); }
 bool Viewport::jointFitEvenly() const { return jointTool_.fitEvenly(); }
 bool Viewport::jointMateMode() const { return jointTool_.mateMode(); }
-bool Viewport::jointHasPrimaryCut() const { return jointTool_.hasPrimaryCut(); }
+bool Viewport::jointMateAvailable() const { return jointTool_.mateAvailable(); }
 
 void Viewport::setJointFamily(wb::JointFamily family)
 {
@@ -2139,6 +2141,10 @@ bool Viewport::undo()
     if (!document_.undo()) return false;
 
     resetToolActions();
+    // A remembered primary pattern cannot be trusted after history moves: the
+    // cut it described may be gone, so mate mode waits for a fresh cut.
+    jointTool_.forgetPrimaryCut();
+    emit jointSettingsChanged();
     // The undo snapshot restored the selection along with the mesh it referred
     // to, so the indices are valid again; keep it instead of clearing.
     highlightedFaces_.clear();
@@ -2221,6 +2227,8 @@ bool Viewport::redo()
     if (!document_.redo()) return false;
 
     resetToolActions();
+    jointTool_.forgetPrimaryCut();
+    emit jointSettingsChanged();
     highlightedFaces_.clear();
     hoveredFaces_.clear();
     dangerFaces_.clear();
@@ -2845,13 +2853,23 @@ void Viewport::emitToolStatus()
                      .arg(QString::fromStdString(wb::formatLength(rectangleTool_.width(), unit_)),
                           QString::fromStdString(wb::formatLength(rectangleTool_.depth(), unit_))));
     } else if (tool_ == ToolKind::Joint) {
-        const double width = jointTool_.width();
-        if (width > 0.0)
+        if (jointTool_.patternMode()) {
+            // A repeated pattern is read by its socket count and depth; its
+            // single-cut width is not part of it.
             emitHint(QStringLiteral("%1 × %2")
-                         .arg(QString::fromStdString(wb::formatLength(width, unit_)),
-                              QString::fromStdString(wb::formatLength(jointTool_.depth(), unit_))));
-        else
-            emitHint(QString::fromStdString(wb::formatLength(jointTool_.depth(), unit_)));
+                         .arg(jointTool_.patternCount())
+                         .arg(QString::fromStdString(
+                             wb::formatLength(jointTool_.depth(), unit_))));
+        } else {
+            const double width = jointTool_.width();
+            if (width > 0.0)
+                emitHint(QStringLiteral("%1 × %2")
+                             .arg(QString::fromStdString(wb::formatLength(width, unit_)),
+                                  QString::fromStdString(
+                                      wb::formatLength(jointTool_.depth(), unit_))));
+            else
+                emitHint(QString::fromStdString(wb::formatLength(jointTool_.depth(), unit_)));
+        }
     } else if (tool_ == ToolKind::Board) {
         emitHint(QString::fromStdString(wb::formatLength(boardTool_.length(), unit_)));
     } else if (tool_ == ToolKind::Router) {
@@ -4784,18 +4802,46 @@ void Viewport::wheelEvent(QWheelEvent* event)
         constexpr double kMillimetre = 0.001;
         const double change = notches * kMillimetre;
         if (event->modifiers().testFlag(Qt::ShiftModifier)) {
-            double width = jointTool_.width() + change;
-            if (width < kMillimetre) {
-                // A half lap's zero width means "half the face": scrolling
-                // below the smallest real width returns to it, while the other
-                // presets stop at 1 mm rather than asking for nothing. Starting
-                // from Half, a scroll up gives a real 1 mm width instead.
-                width = jointPreset() == wb::JointPreset::HalfLap ? 0.0 : kMillimetre;
+            if (jointTool_.patternMode()) {
+                // A repeated pattern's size is its socket count while it fits
+                // evenly, or its finger and gap widths when they are set by
+                // hand; the single-cut width is not used there.
+                if (jointTool_.fitEvenly()) {
+                    const int step = notches > 0.0 ? 1 : -1;
+                    const int count = std::clamp(jointTool_.patternCount() + step, 1, 40);
+                    setJointPatternSettings(count, jointTool_.tailWidth(),
+                                            jointTool_.pinWidth(),
+                                            jointTool_.angleDegrees(), jointTool_.depth(),
+                                            jointTool_.fitEvenly());
+                } else {
+                    const double tail =
+                        std::max(kMillimetre, jointTool_.tailWidth() + change);
+                    const double pin = std::max(kMillimetre, jointTool_.pinWidth() + change);
+                    setJointPatternSettings(jointTool_.patternCount(), tail, pin,
+                                            jointTool_.angleDegrees(), jointTool_.depth(),
+                                            jointTool_.fitEvenly());
+                }
+            } else {
+                double width = jointTool_.width() + change;
+                if (width < kMillimetre) {
+                    // A half lap's zero width means "half the face": scrolling
+                    // below the smallest real width returns to it, while the
+                    // other presets stop at 1 mm rather than asking for
+                    // nothing. Starting from Half, a scroll up gives a real
+                    // 1 mm width instead.
+                    width = jointPreset() == wb::JointPreset::HalfLap ? 0.0 : kMillimetre;
+                }
+                setJointDimensions(width, jointTool_.depth());
             }
-            setJointDimensions(width, jointTool_.depth());
         } else {
-            setJointDimensions(jointTool_.width(),
-                               std::max(kMillimetre, jointTool_.depth() + change));
+            const double depth = std::max(kMillimetre, jointTool_.depth() + change);
+            if (jointTool_.patternMode()) {
+                setJointPatternSettings(jointTool_.patternCount(), jointTool_.tailWidth(),
+                                        jointTool_.pinWidth(), jointTool_.angleDegrees(), depth,
+                                        jointTool_.fitEvenly());
+            } else {
+                setJointDimensions(jointTool_.width(), depth);
+            }
         }
         event->accept();
         return;
@@ -4948,7 +4994,7 @@ void Viewport::keyPressEvent(QKeyEvent* event)
 
     // M toggles cutting the mating half of the last repeated joint pattern.
     if (tool_ == ToolKind::Joint && event->key() == Qt::Key_M &&
-        jointTool_.patternMode() && jointTool_.hasPrimaryCut()) {
+        jointTool_.mateAvailable()) {
         jointTool_.toggleMateMode();
         refreshHoverAtCursor();
         emit jointSettingsChanged();

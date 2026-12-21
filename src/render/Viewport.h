@@ -162,7 +162,7 @@ public:
     void setJointPatternSettings(int count, double tailWidth, double pinWidth,
                                  double angleDegrees, double depth, bool fitEvenly);
     bool jointMateMode() const;
-    bool jointHasPrimaryCut() const;
+    bool jointMateAvailable() const;
     void setJointMateMode(bool on);
 
     /// Router bit settings for the router card. Setting them updates a live

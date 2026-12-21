@@ -1130,8 +1130,12 @@ int main(int argc, char** argv)
                                  : nullptr;
             auto* count = joints ? joints->findChild<QSpinBox*>(QStringLiteral("jointCount")) : nullptr;
             auto* mate = joints ? joints->findChild<QCheckBox*>(QStringLiteral("jointMate")) : nullptr;
+            auto* hint = joints ? joints->findChild<QLabel*>(QStringLiteral("jointsHint")) : nullptr;
             check(joints != nullptr && dovetails != nullptr && boxJoint != nullptr,
                   "the Joints card offers the single, dovetail and box-joint families");
+            check(hint != nullptr && hint->text().contains(QChar(0x2190)) &&
+                      !hint->text().contains(QStringLiteral("\\u2190")),
+                  "the Joints card hint shows the turn arrows instead of raw escapes");
             if (joints && dovetails && boxJoint) {
                 dovetails->click();
                 check(window.viewport()->tool() == ToolKind::Joint &&
@@ -1152,6 +1156,17 @@ int main(int argc, char** argv)
                     single->click();
                     check(window.viewport()->jointFamily() == wb::JointFamily::Single,
                           "choosing One joint restores the single-cut presets");
+                    QToolButton* selectButton = nullptr;
+                    for (QToolButton* button : window.findChildren<QToolButton*>()) {
+                        if (button->property("toolName").toString() == QStringLiteral("Select"))
+                            selectButton = button;
+                    }
+                    if (selectButton && selectButton->defaultAction()) {
+                        selectButton->defaultAction()->trigger();
+                        check(!single->isChecked() && !dovetails->isChecked() &&
+                                  !boxJoint->isChecked(),
+                              "leaving the Joint tool clears the card's family choice");
+                    }
                 }
             }
 
@@ -1162,6 +1177,63 @@ int main(int argc, char** argv)
             if (auto* finish = window.findChild<QWidget*>(QStringLiteral("finishPanel")))
                 finish->hide();
         }
+    }
+
+    // A primary pattern cut makes the card's Mate cut available, and an undo
+    // forgets that cut so the checkbox cannot arm a mate for a vanished board.
+    {
+        Viewport* canvas = window.viewport();
+        wb::Document& doc = canvas->document();
+        Camera& camera = canvas->camera();
+        camera.setViewport(800, 600);
+        camera.setTarget(wb::Vec3(100.1, 50.05, 0.02));
+        camera.setDistance(0.6);
+
+        check(doc.addFaceAndExtrude({{100.0, 50.0, 0.0},
+                                     {100.2, 50.0, 0.0},
+                                     {100.2, 50.1, 0.0},
+                                     {100.0, 50.1, 0.0}},
+                                    0.02),
+              "a board is there for a pattern cut");
+        canvas->setTool(ToolKind::Joint);
+        canvas->setJointFamily(wb::JointFamily::BoxJoint);
+        canvas->setJointPatternSettings(4, 0.02, 0.02, 10.0, 0.012, true);
+
+        glm::dvec2 topAt{0.0};
+        check(camera.project(wb::Vec3(100.1, 50.05, 0.02), topAt),
+              "the board's top face projects");
+        const QPointF top(topAt.x, topAt.y);
+        QMouseEvent move(QEvent::MouseMove, top, top, Qt::NoButton, Qt::NoButton,
+                         Qt::NoModifier);
+        QCoreApplication::sendEvent(canvas, &move);
+        QMouseEvent press(QEvent::MouseButtonPress, top, top, Qt::LeftButton, Qt::LeftButton,
+                          Qt::NoModifier);
+        QCoreApplication::sendEvent(canvas, &press);
+        QMouseEvent release(QEvent::MouseButtonRelease, top, top, Qt::LeftButton, Qt::NoButton,
+                            Qt::NoModifier);
+        QCoreApplication::sendEvent(canvas, &release);
+
+        auto* jointsPanel = window.findChild<JointsPanel*>();
+        auto* mateBox = jointsPanel
+                            ? jointsPanel->findChild<QCheckBox*>(QStringLiteral("jointMate"))
+                            : nullptr;
+        check(canvas->jointMateAvailable(), "a primary pattern cut arms Mate cut");
+        check(mateBox != nullptr && mateBox->isEnabled(),
+              "the card enables Mate cut after a primary pattern cut");
+        canvas->setJointMateMode(true);
+        check(canvas->jointMateMode(), "Mate cut is armed");
+        check(canvas->undo(), "the pattern cut undoes");
+        check(!canvas->jointMateAvailable() && !canvas->jointMateMode(),
+              "undoing the primary cut disarms Mate cut");
+        check(mateBox != nullptr && !mateBox->isEnabled() && !mateBox->isChecked(),
+              "undo disables the card's Mate cut box");
+        canvas->setJointMateMode(true);
+        check(!canvas->jointMateMode(), "Mate cut cannot arm without a primary cut");
+
+        // Remove the test board (its creation is one undo step).
+        check(doc.undo(), "the test board is removed");
+        canvas->setTool(ToolKind::Select);
+        canvas->refreshView();
     }
 
     // The materials card under the side panels: closed until asked for, grouped

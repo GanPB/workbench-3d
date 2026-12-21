@@ -1941,10 +1941,12 @@ void MainWindow::activateTool(ToolKind tool)
     // tool or the Paint tool for Select left one button lit on the right. The
     // choice is remembered either way, so arming the tool again picks it up.
     if (jointsPanel_) {
-        if (tool == ToolKind::Joint)
-            jointsPanel_->setPreset(jointsPanel_->preset());
-        else
+        if (tool == ToolKind::Joint) {
+            syncJointsPanel();
+        } else {
             jointsPanel_->clearPreset();
+            jointsPanel_->clearFamily();
+        }
     }
     if (boardsPanel_) {
         if (tool == ToolKind::Board) {
@@ -2343,22 +2345,8 @@ void MainWindow::createSidePanels()
             });
     connect(jointsPanel_, &JointsPanel::mateModeChanged, this,
             [this](bool on) { viewport_->setJointMateMode(on); });
-    connect(viewport_, &Viewport::jointSettingsChanged, this, [this] {
-        jointsPanel_->setUnit(viewport_->unit());
-        jointsPanel_->setFamily(viewport_->jointFamily());
-        jointsPanel_->setPreset(viewport_->jointPreset());
-        jointsPanel_->setDimensions(viewport_->jointWidth(), viewport_->jointDepth());
-        jointsPanel_->setPattern(viewport_->jointPatternCount(), viewport_->jointTailWidth(),
-                                 viewport_->jointPinWidth(), viewport_->jointAngleDegrees(),
-                                 viewport_->jointDepth(), viewport_->jointFitEvenly());
-        jointsPanel_->setMateMode(viewport_->jointMateMode());
-        jointsPanel_->setMateAvailable(viewport_->jointHasPrimaryCut());
-    });
-    jointsPanel_->setFamily(viewport_->jointFamily());
-    jointsPanel_->setPattern(viewport_->jointPatternCount(), viewport_->jointTailWidth(),
-                             viewport_->jointPinWidth(), viewport_->jointAngleDegrees(),
-                             viewport_->jointDepth(), viewport_->jointFitEvenly());
-    jointsPanel_->setMateAvailable(viewport_->jointHasPrimaryCut());
+    connect(viewport_, &Viewport::jointSettingsChanged, this, [this] { syncJointsPanel(); });
+    syncJointsPanel();
 
     boardsPanel_ = new BoardsPanel(viewport_);
     auto* boardsShadow = new QGraphicsDropShadowEffect(boardsPanel_);
@@ -2538,6 +2526,20 @@ void MainWindow::setFinishVisible(bool visible)
     if (finishAct_ && finishAct_->isChecked() != visible) finishAct_->setChecked(visible);
 }
 
+void MainWindow::syncJointsPanel()
+{
+    if (!jointsPanel_ || !viewport_) return;
+    jointsPanel_->setUnit(viewport_->unit());
+    jointsPanel_->setFamily(viewport_->jointFamily());
+    jointsPanel_->setPreset(viewport_->jointPreset());
+    jointsPanel_->setDimensions(viewport_->jointWidth(), viewport_->jointDepth());
+    jointsPanel_->setPattern(viewport_->jointPatternCount(), viewport_->jointTailWidth(),
+                             viewport_->jointPinWidth(), viewport_->jointAngleDegrees(),
+                             viewport_->jointDepth(), viewport_->jointFitEvenly());
+    jointsPanel_->setMateMode(viewport_->jointMateMode());
+    jointsPanel_->setMateAvailable(viewport_->jointMateAvailable());
+}
+
 void MainWindow::setJointsVisible(bool visible)
 {
     if (!jointsPanel_) return;
@@ -2548,9 +2550,7 @@ void MainWindow::setJointsVisible(bool visible)
         if (finishPanel_ && !finishPanel_->isHidden()) setFinishVisible(false);
         if (boardsPanel_ && !boardsPanel_->isHidden()) setBoardsVisible(false);
         if (routerPanel_ && !routerPanel_->isHidden()) setRouterVisible(false);
-        jointsPanel_->setUnit(viewport_->unit());
-        jointsPanel_->setPreset(viewport_->jointPreset());
-        jointsPanel_->setDimensions(viewport_->jointWidth(), viewport_->jointDepth());
+        syncJointsPanel();
     }
     jointsPanel_->setVisible(visible);
     layoutSidePanels();
