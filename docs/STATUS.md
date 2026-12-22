@@ -1,5 +1,13 @@
 # Workbench — Status
 
+## Session 395 — Joint patterns keep the full face on split board ends and respect openings
+
+- **Pattern frame after a prior single-joint cut (`src/tools/tools.cpp`).** A dado or other single joint across an end face splits it into fragments. `JointTool::patternAt()` now measures every coplanar fragment on the same board (the group's faces when grouped, otherwise the connected component), so a following pattern still spans the board's real face width and height and its mate matches the other board. Repeated custom tails use the same board-face lookup to recognise the existing primary frame.
+- **Face openings through split and pattern cuts (`src/kernel/mesh.cpp`, `src/tools/tools.cpp`).** `Mesh::splitFaceByPolygon` now leaves openings the shape stays clear of out of the planar arrangement graph and reattaches each opening to the cell that contains it, so a spanning cut preserves the hole and the mesh stays valid. `JointTool::patternAt()` refuses a pattern footprint that crosses or swallows an opening before previewing it, matching the single-joint footprint check.
+- **Tests and docs (`tests/kernel_test.cpp`, `tests/tools_test.cpp`, `docs/USER_GUIDE.md`).** Added a kernel test splitting a holed sheet clear of its opening and keeping the hole, a tool test cutting a dado then a dovetail pattern and mate on the split end face, and a tool test refusing a pattern across an opening while cutting one beside it. Updated the Joint section of the guide.
+
+**Verified.** Debug build clean; `kernel_test` passes; full `ctest` passes 11 of 12 checks — `tools_test` alone fails with only the same 33 pre-existing failures from the locally modified `projects/box_joint_router_demo.wb` (left untouched); `git diff --check` clean.
+
 ## Session 394 — Custom dovetails cut one by one keep the board frame and mate together
 
 - **Repeated primary pattern cuts on one end face (`src/tools/tools.{h,cpp}`).** After the first socket is cut, the end face is split into fragments, so a later single-tail cut on a fragment used the fragment's width as the pattern width; `Mate cut` then refused with "the mating face must match the first board's width and height" because the mating board was still 100 mm wide. `JointTool::patternAt()` now detects a primary cut on the same coplanar face of the same board (same group, or connected component when ungrouped) and lays the new row out in the stored full-face frame. `cutPattern()` merges the new pieces into `primaryPieces_` when they do not overlap, so one-by-one custom tails mate as one pattern, matching what `detectPrimaryCut()` already recovers after reopening a saved file. The mate preview and cut use every accumulated piece.

@@ -1497,6 +1497,37 @@ void testPolygonTouchingAnOpeningRimSucceeds()
     checkValid(ring, "after a polygon touching an opening rim");
 }
 
+/// A shape that spans a face with an opening but stays clear of the opening
+/// splits the face into cells and leaves the opening on the cell containing it.
+void testPolygonCrossingAHoledFaceKeepsOpening()
+{
+    wb::Mesh mesh;
+    check(mesh.addFaceWelded(
+              {wb::Vec3(0.0, 0.0, 0.0), wb::Vec3(10.0, 0.0, 0.0),
+               wb::Vec3(10.0, 10.0, 0.0), wb::Vec3(0.0, 10.0, 0.0)},
+              {{wb::Vec3(4.0, 4.0, 0.0), wb::Vec3(6.0, 4.0, 0.0),
+                wb::Vec3(6.0, 6.0, 0.0), wb::Vec3(4.0, 6.0, 0.0)}}) >= 0,
+          "the holed sheet is built for a clear crossing split");
+    check(near(areaOf(wb::triangulate(mesh)), 96.0, 1e-9),
+          "the ring covers 100 minus the 4 square opening");
+
+    const int split = mesh.splitFaceByPolygon(
+        0, {wb::Vec3(0.0, 1.0, 0.0), wb::Vec3(10.0, 1.0, 0.0),
+            wb::Vec3(10.0, 2.0, 0.0), wb::Vec3(0.0, 2.0, 0.0)});
+    check(split >= 0, "a shape crossing the face clear of its opening splits it");
+    check(mesh.faceCount() == 3, "the holed sheet splits into three cells, got " +
+                                     topology(mesh));
+    check(near(areaOf(wb::triangulate(mesh)), 96.0, 1e-9),
+          "the split covers the holed sheet once, got " +
+              std::to_string(areaOf(wb::triangulate(mesh))));
+    bool openingKept = false;
+    for (int face = 0; face < mesh.faceCount(); ++face) {
+        if (mesh.faceHasHoles(face) && mesh.faceLoops(face).size() == 2) openingKept = true;
+    }
+    check(openingKept, "the opening stays on the cell that contains it");
+    checkValid(mesh, "after splitting a face clear of its opening");
+}
+
 /// A cut across a holed face keeps each opening on the half that contains it,
 /// and erasing the edge between a ring and its fill dissolves the opening.
 void testSplittingAndErasingHoleBoundaries()
@@ -2562,6 +2593,7 @@ int main()
     testOffsetWithAFilledOpening();
     testPolygonCrossingAFaceBoundary();
     testPolygonTouchingAnOpeningRimSucceeds();
+    testPolygonCrossingAHoledFaceKeepsOpening();
     testSplittingAndErasingHoleBoundaries();
     testFilletingAHoledFace();
     testErasingASplitVertex();

@@ -8704,6 +8704,49 @@ std::vector<std::vector<Vec3>> JointTool::patternAt(int face, const Vec3& point)
             patternMismatch_ = true;
             return {};
         }
+        // Faces of the board this hovered face belongs to: its group when it
+        // has one, otherwise its connected component in the mesh. A cut that
+        // split the board leaves several fragments that are all needed to
+        // recover the whole end-face frame.
+        const auto boardFacesFor = [&](int targetFace) {
+            std::vector<int> result;
+            const int groupId = document_.groupIdForFace(targetFace);
+            if (groupId >= 0) {
+                for (const Group& group : document_.groups()) {
+                    if (group.id != groupId) continue;
+                    for (int faceId : group.faceIds) {
+                        const int index = mesh.faceIndexById(faceId);
+                        if (index >= 0) result.push_back(index);
+                    }
+                    break;
+                }
+            }
+            if (!result.empty()) return result;
+            std::vector<std::vector<int>> adjacency(mesh.faceCount());
+            for (const HalfEdge& halfEdge : mesh.halfEdges()) {
+                if (halfEdge.face < 0 || halfEdge.twin < 0) continue;
+                const int other = mesh.halfEdges()[halfEdge.twin].face;
+                if (other < 0 || other == halfEdge.face) continue;
+                adjacency[halfEdge.face].push_back(other);
+                adjacency[other].push_back(halfEdge.face);
+            }
+            std::vector<char> visited(mesh.faceCount(), 0);
+            std::vector<int> stack{targetFace};
+            visited[targetFace] = 1;
+            while (!stack.empty()) {
+                const int current = stack.back();
+                stack.pop_back();
+                result.push_back(current);
+                for (int next : adjacency[current]) {
+                    if (visited[next]) continue;
+                    visited[next] = 1;
+                    stack.push_back(next);
+                }
+            }
+            return result;
+        };
+        const std::vector<int> boardFaces = boardFacesFor(face);
+
         // A face cut by an earlier socket in this run is only a fragment of
         // the board end. Keep the first cut's full-face frame so later
         // sockets use the whole board width, and let cutPattern add their
@@ -8726,34 +8769,9 @@ std::vector<std::vector<Vec3>> JointTool::patternAt(int face, const Vec3& point)
                 } else if (primaryFaceId_ >= 0) {
                     const int primaryFace = mesh.faceIndexById(primaryFaceId_);
                     if (primaryFace >= 0) {
-                        if (primaryFace == face) {
-                            continuesPrimary = true;
-                        } else {
-                            std::vector<std::vector<int>> adjacency(mesh.faceCount());
-                            for (const HalfEdge& halfEdge : mesh.halfEdges()) {
-                                if (halfEdge.face < 0 || halfEdge.twin < 0) continue;
-                                const int other = mesh.halfEdges()[halfEdge.twin].face;
-                                if (other < 0 || other == halfEdge.face) continue;
-                                adjacency[halfEdge.face].push_back(other);
-                                adjacency[other].push_back(halfEdge.face);
-                            }
-                            std::vector<char> visited(mesh.faceCount(), 0);
-                            std::vector<int> stack{primaryFace};
-                            visited[primaryFace] = 1;
-                            while (!stack.empty() && !continuesPrimary) {
-                                const int current = stack.back();
-                                stack.pop_back();
-                                if (current == face) {
-                                    continuesPrimary = true;
-                                    break;
-                                }
-                                for (int next : adjacency[current]) {
-                                    if (visited[next]) continue;
-                                    visited[next] = 1;
-                                    stack.push_back(next);
-                                }
-                            }
-                        }
+                        continuesPrimary =
+                            std::find(boardFaces.begin(), boardFaces.end(), primaryFace) !=
+                            boardFaces.end();
                     }
                 }
             }
@@ -8811,6 +8829,46 @@ std::vector<std::vector<Vec3>> JointTool::patternAt(int face, const Vec3& point)
                 maxAlong = std::max(maxAlong, a);
                 minInward = std::min(minInward, b);
                 maxInward = std::max(maxInward, b);
+            }
+            // A single joint cut (a dado or dovetail across the end face, for
+            // example) splits the face into fragments. Measure every coplanar
+            // fragment on this board, not just the hovered one, so the
+            // pattern still spans the board's real face width and height and
+            // its mate can match the other board.
+            const Vec3 unitNormal = glm::normalize(normal);
+            const double facePlane =
+                glm::dot(mesh.vertices()[loop.front()].position, unitNormal);
+            for (int candidate : boardFaces) {
+                if (candidate == face) continue;
+                const Vec3 rawCandidateNormal = mesh.faceNormal(candidate);
+                const double candidateLength = glm::length(rawCandidateNormal);
+                if (candidateLength <= kGeometryEpsilon) continue;
+                if (glm::dot(rawCandidateNormal / candidateLength, unitNormal) < 0.999)
+                    continue;
+                const std::vector<int> candidateLoop = mesh.faceLoop(candidate);
+                if (candidateLoop.empty()) continue;
+                bool coplanar = true;
+                for (int vertex : candidateLoop) {
+                    if (std::abs(glm::dot(mesh.vertices()[vertex].position, unitNormal) -
+                                 facePlane) > 1e-6) {
+                        coplanar = false;
+                        break;
+                    }
+                }
+                if (!coplanar) continue;
+                for (int vertex : candidateLoop) {
+                    const glm::dvec2 p = to2D(mesh.vertices()[vertex].position);
+                    const glm::dvec2 d = p - edgeStart;
+                    const double a = glm::dot(d, along);
+                    const double b = glm::dot(d, inward);
+                    // Fragments across an internal reference edge are on the
+                    // other side of the mouth and must not widen the face.
+                    if (b < -1e-7) continue;
+                    minAlong = std::min(minAlong, a);
+                    maxAlong = std::max(maxAlong, a);
+                    minInward = std::min(minInward, b);
+                    maxInward = std::max(maxInward, b);
+                }
             }
             width = maxAlong - minAlong;
             height = maxInward - minInward;
@@ -8892,6 +8950,59 @@ std::vector<std::vector<Vec3>> JointTool::patternAt(int face, const Vec3& point)
 
     const Vec3 patternNormal =
         patternFace == face ? normal : mesh.faceNormal(patternFace);
+
+    // A pattern footprint that crosses an opening, or swallows one, would have
+    // to cut through a hole rather than the face material. Refuse it before
+    // previewing it, the same way a single joint checks its footprint.
+    const auto crossesOpening = [&](const std::vector<Vec3>& outline3d) {
+        const std::vector<std::vector<int>> rings = mesh.faceLoops(patternFace);
+        if (rings.size() <= 1 || rings.front().size() < 3) return false;
+        const Vec3 ringOrigin = mesh.vertices()[rings.front().front()].position;
+        Vec3 ru = mesh.vertices()[rings.front()[1]].position - ringOrigin;
+        if (glm::length(ru) <= kGeometryEpsilon) return false;
+        ru = glm::normalize(ru);
+        const Vec3 rv = glm::normalize(glm::cross(mesh.faceNormal(patternFace), ru));
+        const auto projectRing = [&](const Vec3& p) {
+            const Vec3 d = p - ringOrigin;
+            return glm::dvec2(glm::dot(d, ru), glm::dot(d, rv));
+        };
+        std::vector<glm::dvec2> outline;
+        outline.reserve(outline3d.size());
+        for (const Vec3& p : outline3d) outline.push_back(projectRing(p));
+        const auto side = [](const glm::dvec2& a, const glm::dvec2& b,
+                             const glm::dvec2& c) {
+            return (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x);
+        };
+        const auto crosses = [&side](const glm::dvec2& p, const glm::dvec2& q,
+                                     const glm::dvec2& r, const glm::dvec2& s) {
+            return ((side(p, q, r) > 0.0) != (side(p, q, s) > 0.0)) &&
+                   ((side(r, s, p) > 0.0) != (side(r, s, q) > 0.0));
+        };
+        for (std::size_t h = 1; h < rings.size(); ++h) {
+            const std::vector<int>& hole = rings[h];
+            if (hole.size() < 3) continue;
+            for (std::size_t i = 0; i < hole.size(); ++i) {
+                const glm::dvec2 a = projectRing(mesh.vertices()[hole[i]].position);
+                const glm::dvec2 b =
+                    projectRing(mesh.vertices()[hole[(i + 1) % hole.size()]].position);
+                for (std::size_t j = 0; j < outline.size(); ++j) {
+                    if (crosses(outline[j], outline[(j + 1) % outline.size()], a, b))
+                        return true;
+                }
+                bool inside = false;
+                for (std::size_t j = 0, k = outline.size() - 1; j < outline.size(); k = j++) {
+                    if ((outline[j].y > a.y) != (outline[k].y > a.y) &&
+                        a.x < (outline[k].x - outline[j].x) * (a.y - outline[j].y) /
+                                      (outline[k].y - outline[j].y) +
+                                  outline[j].x)
+                        inside = !inside;
+                }
+                if (inside) return true;
+            }
+        }
+        return false;
+    };
+
     std::vector<std::vector<Vec3>> result;
     result.reserve(pattern.sockets.size());
     for (const std::vector<glm::dvec2>& socket : pattern.sockets) {
@@ -8911,6 +9022,10 @@ std::vector<std::vector<Vec3>> JointTool::patternAt(int face, const Vec3& point)
                 patternRefusal_ = JointPatternRefusal::DoesNotFit;
                 return {};
             }
+        }
+        if (crossesOpening(world)) {
+            patternRefusal_ = JointPatternRefusal::DoesNotFit;
+            return {};
         }
         result.push_back(std::move(world));
     }

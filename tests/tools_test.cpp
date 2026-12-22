@@ -12777,6 +12777,122 @@ void jointPatternsCutAndMate()
         check(joint.click(mateQuery), "the mate cuts the custom tails' complement");
         checkValid(document, "after mating custom dovetail tails cut one by one");
     }
+
+    {
+        // A single joint cut (a dado across the end face) splits the face into
+        // fragments before a pattern is cut. The pattern must still measure
+        // the board's whole face and lay out in that frame so the mate matches
+        // the other board.
+        wb::Document document;
+        const auto addBoard = [&](const std::vector<wb::Vec3>& base, double height) {
+            check(document.addFaceAndExtrude(base, height), "a split-face board is built");
+        };
+        addBoard({{0.0, 0.0, 0.0}, {0.1, 0.0, 0.0}, {0.1, 0.01, 0.0}, {0.0, 0.01, 0.0}},
+                 0.1);
+        addBoard({{0.5, 0.5, 0.0}, {0.51, 0.5, 0.0}, {0.51, 0.6, 0.0}, {0.5, 0.6, 0.0}},
+                 0.1);
+        const auto sideCamera = [](const wb::Vec3& target, double yaw) {
+            Camera viewCamera;
+            viewCamera.setViewport(1000, 800);
+            CameraView view;
+            view.target = target;
+            view.distance = 1.0;
+            view.yaw = yaw;
+            view.pitch = 0.0;
+            view.orthoHeight = 0.2;
+            view.orthographic = true;
+            check(viewCamera.setView(view), "the split-face camera is set");
+            return viewCamera;
+        };
+        const Camera front = sideCamera(wb::Vec3(0.1, 0.005, 0.05), 0.0);
+        wb::JointTool joint(document);
+        joint.setPreset(wb::JointPreset::Dado);
+        check(joint.previewDimensions(0.010, 0.010), "the split-face dado dimensions are taken");
+        const wb::InferQuery dadoQuery =
+            queryAt(front, document, wb::Vec3(0.1, 0.005, 0.05), 6.0);
+        joint.hover(dadoQuery);
+        check(!joint.previewLines().empty(), "the dado previews on the end face");
+        check(joint.click(dadoQuery), "the dado splits the end face");
+        checkValid(document, "after the single dado on the end face");
+
+        joint.setFamily(wb::JointFamily::ThroughDovetail);
+        check(joint.previewPattern(1, 0.010, 0.002, 5.0, 0.010, false),
+              "the split-face dovetail settings are taken");
+        const wb::InferQuery patternQuery =
+            queryAt(front, document, wb::Vec3(0.1, 0.001, 0.08), 6.0);
+        joint.hover(patternQuery);
+        check(joint.patternPolygons().size() == 1,
+              "the pattern previews on the leftover end-face fragment");
+        check(joint.click(patternQuery), "the pattern cuts the leftover end-face fragment");
+        checkValid(document, "after a pattern cut on a face split by a dado");
+
+        joint.setMateMode(true);
+        check(joint.mateMode(), "mate mode is armed after the split-face pattern");
+        const Camera mateCamera =
+            sideCamera(wb::Vec3(0.5, 0.55, 0.05), std::numbers::pi);
+        const wb::InferQuery mateQuery =
+            queryAt(mateCamera, document, wb::Vec3(0.5, 0.503, 0.05), 6.0);
+        joint.hover(mateQuery);
+        check(joint.patternPolygons().size() == 2,
+              "the mate matches the full-board frame measured across the fragments");
+        const double beforeMate = volume(document);
+        check(joint.click(mateQuery), "the mate cuts the complementary gaps");
+        checkValid(document, "after mating a pattern cut on a split end face");
+        check(volume(document) < beforeMate, "the mate removes the board material");
+    }
+
+    {
+        // A pattern on an end face with an opening: crossing the opening is
+        // refused before preview, while a pattern that stays clear of it cuts
+        // and leaves the opening intact.
+        wb::Document document;
+        check(document.addFaceAndExtrude(
+                  {{0.0, 0.0, 0.0}, {0.1, 0.0, 0.0}, {0.1, 0.01, 0.0}, {0.0, 0.01, 0.0}},
+                  0.1),
+              "the opening board is built");
+        Camera front;
+        front.setViewport(1000, 800);
+        CameraView view;
+        view.target = wb::Vec3(0.1, 0.005, 0.05);
+        view.distance = 1.0;
+        view.yaw = 0.0;
+        view.pitch = 0.0;
+        view.orthoHeight = 0.2;
+        view.orthographic = true;
+        check(front.setView(view), "the opening camera is set");
+
+        wb::JointTool joint(document);
+        joint.setPreset(wb::JointPreset::Groove);
+        check(joint.previewDimensions(0.006, 0.006), "the opening groove dimensions are taken");
+        const wb::InferQuery grooveQuery =
+            queryAt(front, document, wb::Vec3(0.1, 0.005, 0.05), 6.0);
+        check(joint.click(grooveQuery), "a groove opens the end face");
+        checkValid(document, "after grooving the end face");
+
+        joint.setFamily(wb::JointFamily::ThroughDovetail);
+        check(joint.previewPattern(1, 0.008, 0.002, 5.0, 0.010, false),
+              "the opening dovetail settings are taken");
+        const double beforeRefused = volume(document);
+        const wb::InferQuery crossing =
+            queryAt(front, document, wb::Vec3(0.1, 0.001, 0.03), 6.0);
+        joint.hover(crossing);
+        check(joint.patternPolygons().empty(),
+              "a pattern crossing the opening is not previewed");
+        const std::string refusalText = joint.prompt(wb::Unit::Millimeter).text;
+        check(refusalText.find("refused") != std::string::npos,
+              "the crossing pattern refusal is explained, got: " + refusalText);
+        check(!joint.click(crossing), "a pattern crossing the opening is refused");
+        check(near(volume(document), beforeRefused, 1e-9),
+              "the refused pattern changes nothing");
+
+        const wb::InferQuery clear =
+            queryAt(front, document, wb::Vec3(0.1, 0.001, 0.096), 6.0);
+        joint.hover(clear);
+        check(joint.patternPolygons().size() == 1,
+              "a pattern clear of the opening previews");
+        check(joint.click(clear), "a pattern clear of the opening cuts");
+        checkValid(document, "after a pattern cut beside an opening");
+    }
 }
 
 /// A saved board whose face was left as a free inward-facing cap used to open

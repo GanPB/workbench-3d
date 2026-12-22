@@ -787,7 +787,10 @@ follows the pointer along the reference edge, and clamps so the whole row stays 
 dovetail leaves room for its flared corners). With the pointer at the middle of that edge the row
 sits centred. Custom tails can also be cut one at a time on the same end face (count 1, clicking
 each position): they add up to one primary pattern, and **Mate cut** complements all of them
-together. With **Fit evenly** on, the row is fixed across the face and the pointer only chooses
+together. A pattern cut on an end face that an earlier joint already split (a dado across it, for
+example) still measures the whole board face, so its mate matches the other board. A pattern must
+stay clear of any opening already in the face; one that would cross the opening is refused before
+preview. With **Fit evenly** on, the row is fixed across the face and the pointer only chooses
 the reference edge (and ←/→ turns it). The preview shows every socket before you commit, changing the count or angle
 recomputes it, and one click cuts the whole pattern as a single undo step. A pattern that is too dense
 or too wide for the face is refused with the reason in the status line and leaves the board alone.

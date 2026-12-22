@@ -2028,6 +2028,60 @@ int Mesh::splitFaceByPolygon(int face, const std::vector<Vec3>& polygon)
         if (beside != -2) return beside;
     }
 
+    // An opening that the drawn shape stays clear of is an island in the planar
+    // arrangement: the face outline and the shape divide the plane into cells
+    // without it, and the opening is reattached to whichever cell contains it
+    // once the cells are known. Keeping the island in the graph would make the
+    // graph disconnected and refuse a perfectly good split.
+    bool separateOpenings = false;
+    if (face2.size() > 1) {
+        separateOpenings = true;
+        for (std::size_t hi = 1; hi < face2.size() && separateOpenings; ++hi) {
+            const std::vector<glm::dvec2>& hole = face2[hi];
+            for (const glm::dvec2& point : shape2) {
+                if (pointInPolygon2(hole, point)) {
+                    separateOpenings = false;
+                    break;
+                }
+                for (std::size_t i = 0; i < hole.size(); ++i) {
+                    if (pointOnSegment2(hole[i], hole[(i + 1) % hole.size()], point, 1e-9)) {
+                        separateOpenings = false;
+                        break;
+                    }
+                }
+                if (!separateOpenings) break;
+            }
+            for (const glm::dvec2& point : hole) {
+                if (!separateOpenings) break;
+                if (pointInPolygon2(shape2, point)) {
+                    separateOpenings = false;
+                    break;
+                }
+                for (std::size_t i = 0; i < shape2.size(); ++i) {
+                    if (pointOnSegment2(shape2[i], shape2[(i + 1) % shape2.size()], point,
+                                        1e-9)) {
+                        separateOpenings = false;
+                        break;
+                    }
+                }
+            }
+            for (std::size_t i = 0; i < shape2.size() && separateOpenings; ++i) {
+                for (std::size_t j = 0; j < hole.size(); ++j) {
+                    if (segmentsTouch2(shape2[i], shape2[(i + 1) % shape2.size()], hole[j],
+                                       hole[(j + 1) % hole.size()])) {
+                        separateOpenings = false;
+                        break;
+                    }
+                }
+            }
+        }
+    }
+    std::vector<std::vector<int>> openingVerts;
+    if (separateOpenings) {
+        for (std::size_t hi = 1; hi < faceLoops3.size(); ++hi)
+            openingVerts.push_back(faceLoops3[hi]);
+    }
+
     // Planar arrangement: face boundaries plus the drawn polygon, split at every
     // intersection. The bounded cells of this graph are the pieces the plane
     // divides into; keeping those inside the face or the polygon yields the
@@ -2056,7 +2110,11 @@ int Mesh::splitFaceByPolygon(int face, const std::vector<Vec3>& polygon)
             if (a != b) segments.push_back({a, b});
         }
     };
-    for (const std::vector<glm::dvec2>& loop : face2) addLoop(loop);
+    if (separateOpenings) {
+        addLoop(face2.front());
+    } else {
+        for (const std::vector<glm::dvec2>& loop : face2) addLoop(loop);
+    }
     const std::size_t faceSegmentCount = segments.size();
     addLoop(shape2);
 
@@ -2248,6 +2306,7 @@ int Mesh::splitFaceByPolygon(int face, const std::vector<Vec3>& polygon)
 
     const auto pointInFace = [&](const glm::dvec2& point) {
         if (!pointInPolygon2(face2.front(), point)) return false;
+        if (separateOpenings) return true;
         for (std::size_t i = 1; i < face2.size(); ++i)
             if (pointInPolygon2(face2[i], point)) return false;
         return true;
@@ -2288,6 +2347,7 @@ int Mesh::splitFaceByPolygon(int face, const std::vector<Vec3>& polygon)
         std::vector<int> cycle;
         bool inFace = false;
         bool inShape = false;
+        std::vector<int> openings;
     };
     std::vector<KeptCell> kept;
     for (const std::vector<int>& cycle : cells) {
@@ -2306,12 +2366,31 @@ int Mesh::splitFaceByPolygon(int face, const std::vector<Vec3>& polygon)
         const bool inFace = pointInFace(probe);
         const bool inShape = pointInPolygon2(shape2, probe);
         if (inFace) {
-            kept.push_back({cycle, true, inShape});
+            kept.push_back({cycle, true, inShape, {}});
         } else if (inShape && !inOtherCoplanarFace(probe)) {
-            kept.push_back({cycle, false, true});
+            kept.push_back({cycle, false, true, {}});
         }
     }
     if (kept.empty()) return -1;
+
+    if (separateOpenings) {
+        for (std::size_t hi = 0; hi < openingVerts.size(); ++hi) {
+            const glm::dvec2 sample = face2[hi + 1].front();
+            bool attached = false;
+            for (KeptCell& cell : kept) {
+                if (!cell.inFace || cell.inShape) continue;
+                std::vector<glm::dvec2> flat;
+                flat.reserve(cell.cycle.size());
+                for (int index : cell.cycle)
+                    flat.push_back(points[static_cast<std::size_t>(index)]);
+                if (!pointInPolygon2(flat, sample)) continue;
+                cell.openings.push_back(static_cast<int>(hi));
+                attached = true;
+                break;
+            }
+            if (!attached) return -1;
+        }
+    }
 
     // The old face's identity stays on a piece of the old face that survives
     // the split. Prefer a piece outside the drawn polygon: a joint footprint
@@ -2411,7 +2490,11 @@ int Mesh::splitFaceByPolygon(int face, const std::vector<Vec3>& polygon)
             return -1;
         }
         loops.push_back(std::move(loop));
-        holes.push_back({});
+        std::vector<std::vector<int>> cellHoles;
+        cellHoles.reserve(kept[ci].openings.size());
+        for (int opening : kept[ci].openings)
+            cellHoles.push_back(openingVerts[static_cast<std::size_t>(opening)]);
+        holes.push_back(std::move(cellHoles));
         faceIds.push_back(ci == 0 ? originalId : nextFaceId_++);
     }
 
