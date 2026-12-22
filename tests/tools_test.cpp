@@ -2039,7 +2039,8 @@ void moveTranslatesFaces()
     check(move.hasBase(), "the base point is held");
 
     move.hover(queryAt(camera, document, wb::Vec3(2.0, 1.0, 0.0)));
-    check(!move.previewLines().empty(), "the outline stays at the starting position");
+    check(move.previewLines().empty(),
+          "the moved geometry leaves no old-position outline behind");
     const wb::Vec3 drag = move.snap().point - move.base();
     check(near(document.mesh().faceCenter(0).x, 1.0 + drag.x, 1e-6),
           "the face follows the cursor while the drag runs, at " +
@@ -12501,6 +12502,227 @@ void jointPatternsCutAndMate()
               "a steeper angle narrows the tail mouth for the same root");
         checkValid(document, "after previewing dovetails");
     }
+
+    {
+        // A custom-width row follows the pointer along the reference edge and
+        // clamps at the edges; fit-evenly ignores the pointer. Dovetail rows
+        // also keep their flared far corners on the face.
+        wb::Document document;
+        makeBoard(document, 0.0);
+        Camera placementCamera;
+        placementCamera.setViewport(800, 600);
+        CameraView view;
+        view.target = wb::Vec3(0.1, 0.05, 0.02);
+        view.distance = 1.0;
+        view.yaw = 0.0;
+        view.pitch = 1.0;
+        view.orthoHeight = 0.3;
+        view.orthographic = true;
+        check(placementCamera.setView(view), "the pattern placement camera is set");
+        wb::JointTool joint(document);
+        const auto bounds = [&joint]() {
+            double minX = 1e9;
+            double maxX = -1e9;
+            for (const std::vector<wb::Vec3>& polygon : joint.patternPolygons())
+                for (const wb::Vec3& corner : polygon) {
+                    minX = std::min(minX, corner.x);
+                    maxX = std::max(maxX, corner.x);
+                }
+            return std::make_pair(minX, maxX);
+        };
+        const auto hoverX = [&](double x) {
+            joint.hover(queryAt(placementCamera, document, wb::Vec3(x, 0.002, 0.02), 2.0));
+        };
+
+        joint.setFamily(wb::JointFamily::BoxJoint);
+        check(joint.previewPattern(2, 0.03, 0.02, 10.0, 0.012, false),
+              "a custom-width box-joint row is configured");
+        hoverX(0.01);
+        check(joint.patternPolygons().size() == 2, "the custom box-joint row has two sockets");
+        const auto left = bounds();
+        check(near(left.first, 0.0, 2e-4) && near(left.second, 0.08, 2e-4),
+              "custom box-joint sockets sit at the pointer near the left edge, got " +
+                  std::to_string(left.first) + ".." + std::to_string(left.second));
+        hoverX(0.19);
+        const auto right = bounds();
+        check(near(right.first, 0.12, 2e-4) && near(right.second, 0.2, 2e-4),
+              "custom box-joint sockets follow the pointer near the right edge, got " +
+                  std::to_string(right.first) + ".." + std::to_string(right.second));
+        hoverX(0.1);
+        const auto middle = bounds();
+        check(near(middle.first, 0.06, 2e-4) && near(middle.second, 0.14, 2e-4),
+              "custom box-joint sockets centre on the pointer, got " +
+                  std::to_string(middle.first) + ".." + std::to_string(middle.second));
+
+        check(joint.previewPattern(4, 0.03, 0.02, 10.0, 0.012, true),
+              "fit-evenly box-joint settings are taken");
+        hoverX(0.01);
+        const auto evenlyLeft = bounds();
+        hoverX(0.19);
+        const auto evenlyRight = bounds();
+        check(near(evenlyLeft.first, evenlyRight.first, 1e-9) &&
+                  near(evenlyLeft.second, evenlyRight.second, 1e-9),
+              "fit-evenly sockets ignore the pointer position along the face");
+
+        joint.setFamily(wb::JointFamily::ThroughDovetail);
+        check(joint.previewPattern(2, 0.03, 0.04, 5.0, 0.012, false),
+              "a custom-width dovetail row is configured");
+        hoverX(0.01);
+        check(joint.patternPolygons().size() == 2, "the custom dovetail row has two tails");
+        const auto dovetailLeft = bounds();
+        hoverX(0.1);
+        const auto dovetailMiddle = bounds();
+        hoverX(0.19);
+        const auto dovetailRight = bounds();
+        check(dovetailLeft.first >= -1e-9 && dovetailLeft.second <= 0.2 + 1e-9 &&
+                  dovetailMiddle.first >= -1e-9 && dovetailMiddle.second <= 0.2 + 1e-9 &&
+                  dovetailRight.first >= -1e-9 && dovetailRight.second <= 0.2 + 1e-9,
+              "a placed dovetail row keeps its flared corners on the face");
+        check(near(dovetailLeft.first, 0.0, 2e-4) &&
+                  dovetailLeft.first < dovetailMiddle.first &&
+                  dovetailMiddle.first < dovetailRight.first &&
+                  near(dovetailRight.second, 0.2, 2e-4),
+              "custom dovetail tails move with the pointer across the face, got " +
+                  std::to_string(dovetailLeft.first) + ", " +
+                  std::to_string(dovetailMiddle.first) + ", " +
+                  std::to_string(dovetailRight.first));
+    }
+
+    {
+        // A mate cut keeps the primary row's along-edge offset so the two
+        // halves stay complementary when the custom-width row is off centre.
+        wb::Document document;
+        makeBoard(document, 0.0);
+        makeBoard(document, 0.2);
+        Camera placementCamera;
+        placementCamera.setViewport(800, 600);
+        CameraView view;
+        view.target = wb::Vec3(0.1, 0.15, 0.02);
+        view.distance = 1.5;
+        view.yaw = 0.0;
+        view.pitch = 1.0;
+        view.orthoHeight = 0.45;
+        view.orthographic = true;
+        check(placementCamera.setView(view), "the offset mate camera is set");
+        wb::JointTool joint(document);
+        joint.setFamily(wb::JointFamily::BoxJoint);
+        check(joint.previewPattern(2, 0.03, 0.02, 10.0, 0.012, false),
+              "the offset mate pattern is configured");
+        const wb::Vec3 primaryPoint(0.18, 0.002, 0.02);
+        joint.hover(queryAt(placementCamera, document, primaryPoint, 2.0));
+        check(joint.patternPolygons().size() == 2, "the offset primary previews two sockets");
+        const double totalBefore = volume(document);
+        check(joint.click(queryAt(placementCamera, document, primaryPoint, 2.0)),
+              "the offset primary is cut");
+        const double afterPrimary = volume(document);
+        check(near(totalBefore - afterPrimary, 0.06 * 0.1 * 0.012, 1e-6),
+              "the offset primary removes both custom sockets");
+        joint.setMateMode(true);
+        check(joint.mateMode(), "mate mode is armed for the offset primary");
+        joint.hover(queryAt(placementCamera, document, wb::Vec3(0.1, 0.25, 0.02), 2.0));
+        check(joint.patternPolygons().size() == 2,
+              "the mate previews the two complementary gaps");
+        double mateMinX = 1e9;
+        double mateMaxX = -1e9;
+        for (const std::vector<wb::Vec3>& polygon : joint.patternPolygons())
+            for (const wb::Vec3& corner : polygon) {
+                mateMinX = std::min(mateMinX, corner.x);
+                mateMaxX = std::max(mateMaxX, corner.x);
+            }
+        check(near(mateMinX, 0.0, 2e-4) && near(mateMaxX, 0.17, 2e-4),
+              "the mate gaps keep the primary row's offset, got " +
+                  std::to_string(mateMinX) + ".." + std::to_string(mateMaxX));
+        check(joint.click(queryAt(placementCamera, document, wb::Vec3(0.1, 0.25, 0.02), 2.0)),
+              "the offset mate is cut");
+        checkValid(document, "after cutting an offset mate pattern");
+        check(near(afterPrimary - volume(document), 0.14 * 0.1 * 0.012, 1e-6),
+              "the offset mate removes the complementary gates");
+    }
+
+    {
+        // Two 10 x 100 x 100 boards drawn and grouped as an L from above. The
+        // primary dovetail is cut while the boards are apart, then the second
+        // board is seated overlapping the first's corner and its mate is cut
+        // there. The adjacent primary board must not refuse or swallow the cut;
+        // both cut boards stay recognised as boards for the corner snap.
+        wb::Document document;
+        const auto addBoard = [&](const std::vector<wb::Vec3>& base, double height,
+                                  const std::string& name) {
+            const int before = document.mesh().faceCount();
+            check(document.addFaceAndExtrude(base, height), "an L-joint board is built");
+            std::vector<int> faces;
+            for (int face = before; face < document.mesh().faceCount(); ++face)
+                faces.push_back(face);
+            return document.createGroup(faces, name);
+        };
+        const int groupA = addBoard(
+            {{0.0, 0.0, 0.0}, {0.1, 0.0, 0.0}, {0.1, 0.01, 0.0}, {0.0, 0.01, 0.0}}, 0.1,
+            "A");
+        const int groupB = addBoard(
+            {{0.5, 0.5, 0.0}, {0.51, 0.5, 0.0}, {0.51, 0.6, 0.0}, {0.5, 0.6, 0.0}}, 0.1,
+            "B");
+        const auto sideCamera = [](const wb::Vec3& target, double yaw) {
+            Camera viewCamera;
+            viewCamera.setViewport(1000, 800);
+            CameraView view;
+            view.target = target;
+            view.distance = 1.0;
+            view.yaw = yaw;
+            view.pitch = 0.0;
+            view.orthoHeight = 0.2;
+            view.orthographic = true;
+            check(viewCamera.setView(view), "the L-corner camera is set");
+            return viewCamera;
+        };
+        wb::JointTool joint(document);
+        joint.setFamily(wb::JointFamily::ThroughDovetail);
+        check(joint.previewPattern(3, 0.02, 0.02, 10.0, 0.01, true),
+              "the L-corner dovetail settings are taken");
+        const wb::Vec3 primaryPoint(0.1, 0.001, 0.05);
+        check(joint.click(queryAt(sideCamera(wb::Vec3(0.1, 0.005, 0.05), 0.0), document,
+                                  primaryPoint, 6.0)),
+              "the first L board takes the primary tails");
+        const double afterPrimary = volume(document);
+        check(wb::boardShapeForGroup(document, groupA).valid,
+              "a drawn box stays recognised as a board after its primary cut");
+
+        std::vector<int> verticesB;
+        for (const wb::Group& group : document.groups()) {
+            if (group.id != groupB) continue;
+            for (int faceId : group.faceIds) {
+                const int face = document.mesh().faceIndexById(faceId);
+                if (face < 0) continue;
+                for (int vertex : document.mesh().faceLoop(face)) {
+                    if (std::find(verticesB.begin(), verticesB.end(), vertex) == verticesB.end())
+                        verticesB.push_back(vertex);
+                }
+            }
+            break;
+        }
+        check(document.moveVertices(verticesB, wb::Vec3(-0.41, -0.5, 0.0)),
+              "the second board seats in the L corner");
+        document.clearHistory();
+
+        joint.setMateMode(true);
+        check(joint.mateMode(), "the L-corner mate is armed");
+        const wb::Vec3 matePoint(0.09, 0.003, 0.05);
+        const wb::InferQuery mateQuery =
+            queryAt(sideCamera(wb::Vec3(0.09, 0.05, 0.05), std::numbers::pi), document,
+                    matePoint, 6.0);
+        joint.hover(mateQuery);
+        check(joint.patternPolygons().size() == 4,
+              "the seated board previews the complementary gaps on its touching side");
+        check(joint.click(mateQuery),
+              "the mate cuts the seated board beside the primary board");
+        checkValid(document, "after seating and mating two L boards");
+        check(volume(document) < afterPrimary, "the seated mate removes material");
+        check(wb::boardShapeForGroup(document, groupB).valid,
+              "a drawn box stays recognised as a board after its mate cut");
+
+        check(document.undo(), "the L-mate pitch metadata undoes");
+        check(document.undo() && near(volume(document), afterPrimary, 1e-9),
+              "undoing the L mate restores only the second board");
+    }
 }
 
 /// A small closed box made from four walls with a repeated joint at every
@@ -13122,6 +13344,65 @@ void boardSnappingAssemblesBoards()
               "corner seating leaves the target board alone");
         checkValid(corner, "after a corner-joint board move");
         check(corner.undo(), "the corner move is one undo step");
+    }
+
+    // Equal long axes: two 10 x 100 x 100 upright boards forming an L from
+    // above. The second board is turned a quarter turn around Z, so both boxes
+    // have equal long axes and the corner pose needs axis 0 and axis 1 read
+    // either way. The corner edge is tall, so aiming anywhere along it snaps.
+    {
+        wb::Document equal;
+        Camera equalCamera = testCamera();
+        const int equalTarget =
+            equal.addBoard(wb::Vec3(0.0, 0.0, 0.0), 0.1, 0.1, 0.01, "A");
+        const int equalMoving =
+            equal.addBoard(wb::Vec3(0.5, 0.5, 0.0), 0.1, 0.1, 0.01, "B");
+        check(equalTarget > 0 && equalMoving > 0, "the two L boards are added");
+        wb::Vec3 targetLowBefore;
+        wb::Vec3 targetHighBefore;
+        groupBounds(equal, equalTarget, targetLowBefore, targetHighBefore);
+        const wb::BoardShape beforeTurn = wb::boardShapeForGroup(equal, equalMoving);
+        std::vector<int> equalVertices;
+        for (int face : groupFaces(equal, equalMoving)) {
+            for (int vertex : equal.mesh().faceLoop(face)) {
+                if (std::find(equalVertices.begin(), equalVertices.end(), vertex) ==
+                    equalVertices.end())
+                    equalVertices.push_back(vertex);
+            }
+        }
+        check(equal.rotateVertices(equalVertices, beforeTurn.center, wb::Vec3(0.0, 0.0, 1.0),
+                                   std::numbers::pi * 0.5),
+              "the second L board turns a quarter turn");
+        wb::MoveTool move(equal);
+        move.activate();
+        move.setSelection(groupFaces(equal, equalMoving));
+        const wb::Vec3 equalBasePoint(0.55, 0.505, 0.1);
+        move.hover(queryAt(equalCamera, equal, equalBasePoint));
+        check(!move.click(queryAt(equalCamera, equal, equalBasePoint)),
+              "the quarter-turned L board base is set");
+        const wb::Vec3 targetCorner(0.1, 0.0, 0.09);
+        move.hover(queryAt(equalCamera, equal, targetCorner));
+        check(move.boardSnap().valid && move.boardSnap().kind == wb::BoardSnapKind::Corner &&
+                  move.boardSnap().targetGroup == equalTarget,
+              "equal-extent boards offer the corner snap along the tall corner edge");
+        check(move.click(queryAt(equalCamera, equal, targetCorner)),
+              "the equal-extent corner move commits");
+        wb::Vec3 low;
+        wb::Vec3 high;
+        groupBounds(equal, equalMoving, low, high);
+        check(near(low.x, 0.09, 1e-6) && near(high.x, 0.10, 1e-6) &&
+                  near(low.y, 0.0, 1e-6) && near(high.y, 0.1, 1e-6) &&
+                  near(low.z, 0.0, 1e-6) && near(high.z, 0.1, 1e-6),
+              "the equal-extent board seats in the L corner");
+        wb::Vec3 targetLowAfter;
+        wb::Vec3 targetHighAfter;
+        groupBounds(equal, equalTarget, targetLowAfter, targetHighAfter);
+        check(near(targetLowAfter.x, targetLowBefore.x) &&
+                  near(targetHighAfter.y, targetHighBefore.y) &&
+                  near(targetHighAfter.z, targetHighBefore.z),
+              "equal-extent corner seating leaves the target board alone");
+        checkValid(equal, "after an equal-extent corner board move");
+        check(equal.undo(), "the equal-extent corner move is one undo step");
     }
 
     // A rotated board keeps its principal axes: length is still the long axis.

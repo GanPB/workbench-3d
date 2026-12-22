@@ -1226,8 +1226,14 @@ const Entry kSpanish[] = {
     {"Gap width", "Anchura de hueco", nullptr},
     {"Flare angle", "Ángulo de inclinación", nullptr},
     {"Fit evenly", "Repartir por igual", nullptr},
-    {"Space the tails and pins automatically across the face.",
-     "Reparte las colas y espigas automáticamente por la cara.", nullptr},
+    {"Space the tails and pins automatically across the face. Widths are set automatically; "
+     "uncheck to set them yourself.",
+     "Reparte las colas y espigas automáticamente por la cara. Las anchuras se calculan solas; "
+     "desmarca la casilla para fijarlas.", nullptr},
+    {"Width of each tail or finger. Ignored while Fit evenly is checked.",
+     "Anchura de cada cola o dedo. Se ignora mientras Repartir por igual está marcado.", nullptr},
+    {"Gap between tails or fingers. Ignored while Fit evenly is checked.",
+     "Anchura de cada hueco. Se ignora mientras Repartir por igual está marcado.", nullptr},
     {"Mate cut", "Corte complementario", nullptr},
     {"Cut the matching half on the mating board (M).",
      "Corta la mitad correspondiente en la tabla pareja (M).", nullptr},

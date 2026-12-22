@@ -947,6 +947,7 @@ private:
     double primaryPinWidth_ = 0.012;
     double primaryAngle_ = 10.0;
     bool primaryFitEvenly_ = true;
+    double primaryStart_ = 0.0;
     /// The primary cut's world frame, face and group, used to find and orient a
     /// matching mating face automatically.
     Vec3 primaryAlong3_{0.0};
@@ -966,10 +967,11 @@ private:
     JointPatternRefusal patternRefusal_ = JointPatternRefusal::None;
     bool patternMismatch_ = false;
     bool patternThrough_ = false;
-    /// Face spans recorded by the last patternAt call, for remembering the
-    /// primary board and checking the mating board against it.
+    /// Face spans and row start recorded by the last patternAt call, for
+    /// remembering the primary board and matching a mate to it.
     mutable double patternWidth_ = 0.0;
     mutable double patternHeight_ = 0.0;
+    double patternStart_ = 0.0;
     /// The width and depth each preset was last left at, indexed by preset, so
     /// switching preset and back keeps a typed size instead of the default.
     std::array<double, kJointPresetCount> presetWidth_{};

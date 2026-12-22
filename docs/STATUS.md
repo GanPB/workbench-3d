@@ -1,5 +1,77 @@
 # Workbench — Status
 
+## Session 392 — Seated mate cuts, equal-extent corner snap, and quieter Move drags
+
+- **Mate cuts on seated boards (`src/tools/tools.cpp`, `src/model/document.{h,cpp}`).**
+  `Document::cutJoints` accepts the primary board's vertices and a clearance offset: it moves that
+  solid aside inside the same edit, cuts the target board, and puts the primary board back before
+  committing. This stops an adjacent or overlapping primary board from blocking, splitting, or
+  welding into the mate cut on a board already seated in the corner. Because the move out and back
+  is inside the cut edit, undo restores the primary board at its original place and the cut stays
+  one undoable geometry change.
+- **Drawn boards stay recognised after joint cuts (`src/model/document.cpp`).** A grouped six-face
+  eight-vertex box is tagged as a board inside the same joint edit when it is cut, so drawn-and-
+  grouped boards (not only Add Board stock) still offer board snaps after joints add faces and
+  vertices. Undo/redo carries the tag with the edit.
+- **Equal-extent corner snap (`src/infer/board.cpp`).** Corner candidates now try every axis
+  ordering allowed by equal half extents (for a 10 x 100 x 100 board, the equal 100 mm length and
+  width axes), so two upright boards turned a quarter turn around Z snap into the L corner. The
+  corner anchor follows the cursor along the target's full corner edge, so tall upright boards snap
+  anywhere down that edge rather than only near its midpoint.
+- **Less Move drag clutter (`src/tools/tools.cpp`).** A normal move drag no longer leaves a
+  wireframe of the starting position; the moving geometry itself is the feedback. Alt-copy and
+  array previews still show their ghost copies.
+- **Tests and docs (`tests/tools_test.cpp`, `docs/USER_GUIDE.md`).** Added checks for a dovetail
+  mate on two drawn 10 x 100 x 100 boards seated in an L corner (and their tags/recognition), an
+  equal-extent upright corner snap aimed partway up the tall corner edge, and the empty Move drag
+  preview. Updated the Move, Joint and Board guide sections.
+
+**Verified.** Debug build clean. New checks pass; `ui_test` and `language_test` pass; `tools_test`
+has only the same 33 pre-existing demo-board failures caused by the locally modified
+`projects/box_joint_router_demo.wb` (left untouched); `git diff --check` clean.
+
+## Session 391 — Custom-width joint placement and Fit evenly width fields
+
+- **Custom-width rows follow the pointer (`src/kernel/joint_pattern.{h,cpp}`,
+  `src/tools/tools.{h,cpp}`).** `JointPatternSettings::start` carries the first mouth's inset
+  from the face edge; a negative value keeps the old centred layout. With **Fit evenly** off,
+  `JointTool::patternAt` centers the row on the pointer's projection along the reference edge and
+  clamps it so the whole row stays on the face, including the dovetail's flared far corners. The
+  primary cut remembers that offset and mate cuts reuse it so complementary rows stay aligned.
+  Fit-evenly rows keep their fixed face-wide layout and ignore the pointer along the edge.
+- **Fit evenly fields are visibly disabled (`src/ui/JointsPanel.cpp`, `src/ui/SpanishText.cpp`).**
+  While **Fit evenly** is checked, the tail/finger width and pin/gap width fields (with their labels
+  and unit labels) are disabled and tooltips explain that the widths are automatic; unchecking the
+  box re-enables them. This matches the kernel, which ignores those widths in fit-evenly mode.
+- **Tests and docs (`tests/tools_test.cpp`, `tests/ui_test.cpp`, `docs/USER_GUIDE.md`).** Added
+  coverage for custom-width box-joint and dovetail placement across the face, edge clamping, a
+  fit-evenly check that pointer motion does not move the row, mate offset propagation, and the
+  card's width-field enable/disable behaviour. Updated the Joint section of the guide.
+
+**Verified.** Debug build clean. New pattern placement/mate checks pass; `ui_test` passes;
+`language_test` passes. `tools_test` has only the same 33 pre-existing demo-board failures caused by
+the locally modified `projects/box_joint_router_demo.wb` (left untouched). `git diff --check` clean.
+
+## Session 390 — Dovetail options audit (docs only)
+
+- **Placement of a repeated Dovetails pattern.** The repeated family fills the whole face from
+  its reference edge: `JointTool::patternAt` takes the cursor only for the nearest-edge choice and
+  for a mate's end choice, then lays the pattern over the face's full `minAlong..maxAlong` and
+  `minInward..maxInward` spans. With **Fit evenly** off, `jointPattern2D` computes
+  `count * tailWidth + (count - 1) * pinWidth` and centres it with equal margins
+  (`(width - span) * 0.5`). There is no offset/placement option, so the user cannot choose where
+  along the face the dovetail row sits; only the single **Dovetail** preset follows the cursor
+  along the edge.
+- **Width fields are ignored with Fit evenly on.** `JointsPanel::updateVisibility` never disables
+  `tailWidth_` or `pinWidth_`; both stay editable while **Fit evenly** is checked, but
+  `jointPattern2D` ignores them for the fit-evenly layout (it derives pitch from count, uses a fixed
+  35% far gap, and reduces the mouth by twice the flare). Count, depth and (for dovetails) flare
+  angle do affect the result. The card also shows the stored manual widths, not the effective
+  computed widths.
+- **No code changed.** Documented the behavior in `docs/USER_GUIDE.md`. Possible follow-ups if this
+  is not the desired UX: disable or dim the width fields while Fit evenly is on, or add an
+  along-edge offset control for repeated patterns.
+
 ## Session 389 — Repeated joints make a real four-wall box
 
 - **Box assembly check (`tests/tools_test.cpp`).** Added `repeatedJointBoxAssembly()`:

@@ -3188,9 +3188,9 @@ void MoveTool::updatePreview()
         return;
     }
 
-    // A move takes the geometry with it, so the wireframe is left at the
-    // starting position: on the object it would only be drawn twice.
-    preview_ = boundary_;
+    // A move takes the geometry with it, so no outline is left behind: the
+    // moving object is its own feedback and an old-position wireframe only
+    // clutters small corrections. Copies still ghost at their target above.
     document_.updateMove(delta);
 }
 
@@ -7246,6 +7246,7 @@ void JointTool::forgetPrimaryCut()
     primaryPinWidth_ = 0.012;
     primaryAngle_ = 10.0;
     primaryFitEvenly_ = true;
+    primaryStart_ = 0.0;
     primaryAlong3_ = Vec3(0.0);
     primaryInward3_ = Vec3(0.0);
     primaryNormal3_ = Vec3(0.0);
@@ -7888,6 +7889,7 @@ std::vector<std::vector<Vec3>> JointTool::patternAt(int face, const Vec3& point)
     patternThrough_ = false;
     patternWidth_ = 0.0;
     patternHeight_ = 0.0;
+    patternStart_ = 0.0;
     resolvedEdge_ = -1;
     const Mesh& mesh = document_.mesh();
     if (face < 0 || face >= mesh.faceCount()) return {};
@@ -7986,6 +7988,7 @@ std::vector<std::vector<Vec3>> JointTool::patternAt(int face, const Vec3& point)
     Vec3 edgeStart3(0.0);
 
     const bool mateLookup = mateMode_ && hasPrimaryCut_ && family_ == primaryFamily_;
+    double rowStart = -1.0;
     if (mateLookup) {
         const double tol = 1e-4;
         if (glm::length(primaryNormal3_) <= kGeometryEpsilon ||
@@ -8253,6 +8256,25 @@ std::vector<std::vector<Vec3>> JointTool::patternAt(int face, const Vec3& point)
         along3 = u * along.x + v * along.y;
         inward3 = u * inward.x + v * inward.y;
         edgeStart3 = mesh.vertices()[loop[edge]].position;
+
+        if (!fitEvenly_) {
+            // A custom-width row has slack on the face, so the pointer along
+            // the reference edge places it; at the centre it lands centred.
+            // A dovetail also needs room beside its flared far corners.
+            const double span = count_ * tailWidth_ + (count_ - 1) * pinWidth_;
+            double flare = 0.0;
+            if (family_ == JointFamily::ThroughDovetail) {
+                const double angle = std::clamp(angleDegrees_, 1.0, 60.0) *
+                                     std::numbers::pi / 180.0;
+                flare = height * std::tan(angle);
+            }
+            const double minStart = flare;
+            const double maxStart = width - span - flare;
+            if (maxStart >= minStart - 1e-12) {
+                const double cursorU = glm::dot(cursor - edgeStart, along) - minAlong;
+                rowStart = std::clamp(cursorU - span * 0.5, minStart, maxStart);
+            }
+        }
     }
 
     JointPatternSettings settings;
@@ -8271,13 +8293,16 @@ std::vector<std::vector<Vec3>> JointTool::patternAt(int face, const Vec3& point)
         settings.pinWidth = primaryPinWidth_;
         settings.angleDegrees = primaryAngle_;
         settings.fitEvenly = primaryFitEvenly_;
+        settings.start = primaryStart_;
     } else {
         settings.count = count_;
         settings.tailWidth = tailWidth_;
         settings.pinWidth = pinWidth_;
         settings.angleDegrees = angleDegrees_;
         settings.fitEvenly = fitEvenly_;
+        settings.start = rowStart;
     }
+    patternStart_ = settings.start < 0.0 ? 0.0 : settings.start;
 
     JointPatternRefusal refusal = JointPatternRefusal::None;
     const JointPattern pattern = jointPattern2D(settings, &refusal);
@@ -8334,8 +8359,108 @@ bool JointTool::cutPattern(const Vec3& point)
     const int cutGroup = cutFace >= 0 ? document_.groupIdForFace(cutFace) : -1;
     PushPullRefusal refusal = PushPullRefusal::None;
     const bool through = patternThrough_;
-    const std::vector<int> floors =
-        document_.cutJoints(cutFace, polygons, depth_, &refusal, through);
+
+    // A mate cut often happens while the mating board already sits against the
+    // primary board. The cut must carve only the board it was aimed at, so the
+    // primary board's solid is handed to cutJoints to move clear for the cut
+    // and put back inside that same edit.
+    std::vector<int> asideVertices;
+    Vec3 asideShift(0.0);
+    if (mateMode_ && hasPrimaryCut_ && cutFace >= 0) {
+        const Mesh& mesh = document_.mesh();
+        std::vector<int> primaryFaces;
+        if (primaryGroup_ >= 0) {
+            for (const Group& group : document_.groups()) {
+                if (group.id != primaryGroup_) continue;
+                for (int faceId : group.faceIds) {
+                    const int face = mesh.faceIndexById(faceId);
+                    if (face >= 0) primaryFaces.push_back(face);
+                }
+                break;
+            }
+        } else if (primaryFaceId_ >= 0) {
+            const int start = mesh.faceIndexById(primaryFaceId_);
+            if (start >= 0) {
+                std::vector<std::vector<int>> adjacent(mesh.faceCount());
+                for (const HalfEdge& edge : mesh.halfEdges()) {
+                    if (edge.face < 0 || edge.twin < 0) continue;
+                    const int other = mesh.halfEdges()[edge.twin].face;
+                    if (other < 0 || other == edge.face) continue;
+                    adjacent[edge.face].push_back(other);
+                    adjacent[other].push_back(edge.face);
+                }
+                std::vector<char> visited(mesh.faceCount(), 0);
+                std::vector<int> stack{start};
+                visited[start] = 1;
+                while (!stack.empty()) {
+                    const int face = stack.back();
+                    stack.pop_back();
+                    primaryFaces.push_back(face);
+                    for (int next : adjacent[face]) {
+                        if (visited[next]) continue;
+                        visited[next] = 1;
+                        stack.push_back(next);
+                    }
+                }
+            }
+        }
+        const bool targetsPrimary =
+            std::find(primaryFaces.begin(), primaryFaces.end(), cutFace) != primaryFaces.end();
+        if (!primaryFaces.empty() && !targetsPrimary) {
+            std::vector<char> primaryFace(mesh.faceCount(), 0);
+            for (int face : primaryFaces) primaryFace[face] = 1;
+            std::vector<char> primaryVertex(mesh.vertexCount(), 0);
+            for (int face : primaryFaces) {
+                for (int vertex : mesh.faceLoop(face)) {
+                    if (vertex < 0 || vertex >= mesh.vertexCount() || primaryVertex[vertex]) continue;
+                    primaryVertex[vertex] = 1;
+                    asideVertices.push_back(vertex);
+                }
+            }
+            bool sharesGeometry = false;
+            for (int face = 0; face < mesh.faceCount() && !sharesGeometry; ++face) {
+                if (primaryFace[face]) continue;
+                for (int vertex : mesh.faceLoop(face)) {
+                    if (vertex >= 0 && vertex < mesh.vertexCount() && primaryVertex[vertex]) {
+                        sharesGeometry = true;
+                        break;
+                    }
+                }
+            }
+            if (!sharesGeometry && !asideVertices.empty()) {
+                double restMinX = std::numeric_limits<double>::infinity();
+                double restMaxX = -restMinX;
+                double restMinY = restMinX;
+                double restMaxY = -restMinX;
+                double restMinZ = restMinX;
+                double restMaxZ = -restMinX;
+                double primaryMinX = restMinX;
+                bool hasRest = false;
+                for (int vertex = 0; vertex < mesh.vertexCount(); ++vertex) {
+                    const Vec3& vertexPoint = mesh.vertices()[vertex].position;
+                    if (primaryVertex[vertex]) {
+                        primaryMinX = std::min(primaryMinX, vertexPoint.x);
+                        continue;
+                    }
+                    hasRest = true;
+                    restMinX = std::min(restMinX, vertexPoint.x);
+                    restMaxX = std::max(restMaxX, vertexPoint.x);
+                    restMinY = std::min(restMinY, vertexPoint.y);
+                    restMaxY = std::max(restMaxY, vertexPoint.y);
+                    restMinZ = std::min(restMinZ, vertexPoint.z);
+                    restMaxZ = std::max(restMaxZ, vertexPoint.z);
+                }
+                if (hasRest) {
+                    const double extent = std::max({restMaxX - restMinX, restMaxY - restMinY,
+                                                    restMaxZ - restMinZ, 1e-6});
+                    asideShift = Vec3((restMaxX + extent + 1.0) - primaryMinX, 0.0, 0.0);
+                }
+            }
+        }
+    }
+
+    const std::vector<int> floors = document_.cutJoints(
+        cutFace, polygons, depth_, &refusal, through, asideVertices, asideShift);
     if (floors.empty()) {
         refusal_ = refusal;
         updatePreview();
@@ -8355,6 +8480,7 @@ bool JointTool::cutPattern(const Vec3& point)
         primaryPinWidth_ = pinWidth_;
         primaryAngle_ = angleDegrees_;
         primaryFitEvenly_ = fitEvenly_;
+        primaryStart_ = patternStart_;
         primaryAlong3_ = patternAlong3_;
         primaryInward3_ = patternInward3_;
         primaryNormal3_ = patternNormal3_;

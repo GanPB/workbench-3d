@@ -225,9 +225,11 @@ JointsPanel::JointsPanel(QWidget* parent)
     tailLabel_ = new QLabel(tr("Tail width"), pattern);
     tailLabel_->setObjectName(QStringLiteral("jointsField"));
     tailWidth_ = new QDoubleSpinBox(pattern);
+    tailWidth_->setObjectName(QStringLiteral("jointTailWidth"));
     tailWidth_->setKeyboardTracking(false);
     tailWidth_->setMinimum(0.0);
     tailWidth_->setMaximum(1000.0);
+    tailWidth_->setToolTip(tr("Width of each tail or finger. Ignored while Fit evenly is checked."));
     tailWidth_->setFocusPolicy(Qt::ClickFocus);
     tailUnit_ = new QLabel(pattern);
     tailUnit_->setObjectName(QStringLiteral("jointsUnit"));
@@ -235,9 +237,11 @@ JointsPanel::JointsPanel(QWidget* parent)
     pinLabel_ = new QLabel(tr("Pin width"), pattern);
     pinLabel_->setObjectName(QStringLiteral("jointsField"));
     pinWidth_ = new QDoubleSpinBox(pattern);
+    pinWidth_->setObjectName(QStringLiteral("jointPinWidth"));
     pinWidth_->setKeyboardTracking(false);
     pinWidth_->setMinimum(0.0);
     pinWidth_->setMaximum(1000.0);
+    pinWidth_->setToolTip(tr("Gap between tails or fingers. Ignored while Fit evenly is checked."));
     pinWidth_->setFocusPolicy(Qt::ClickFocus);
     pinUnit_ = new QLabel(pattern);
     pinUnit_->setObjectName(QStringLiteral("jointsUnit"));
@@ -285,7 +289,9 @@ JointsPanel::JointsPanel(QWidget* parent)
     auto* options = new QHBoxLayout();
     options->setContentsMargins(0, 0, 0, 0);
     fitEvenly_ = new QCheckBox(tr("Fit evenly"), pattern);
-    fitEvenly_->setToolTip(tr("Space the tails and pins automatically across the face."));
+    fitEvenly_->setObjectName(QStringLiteral("jointFitEvenly"));
+    fitEvenly_->setToolTip(tr("Space the tails and pins automatically across the face. Widths are "
+                              "set automatically; uncheck to set them yourself."));
     fitEvenly_->setFocusPolicy(Qt::NoFocus);
     mate_ = new QCheckBox(tr("Mate cut"), pattern);
     mate_->setObjectName(QStringLiteral("jointMate"));
@@ -312,7 +318,10 @@ JointsPanel::JointsPanel(QWidget* parent)
     connect(count_, &QSpinBox::valueChanged, this, [this] { emitPattern(); });
     for (QDoubleSpinBox* field : {tailWidth_, pinWidth_, angle_, patternDepth_})
         connect(field, &QDoubleSpinBox::valueChanged, this, [this] { emitPattern(); });
-    connect(fitEvenly_, &QCheckBox::toggled, this, [this] { emitPattern(); });
+    connect(fitEvenly_, &QCheckBox::toggled, this, [this] {
+        if (!updating_) updateVisibility();
+        emitPattern();
+    });
     connect(mate_, &QCheckBox::toggled, this, [this] {
         if (!updating_) emit mateModeChanged(mate_->isChecked());
     });
@@ -379,12 +388,23 @@ void JointsPanel::updateVisibility()
     if (angleLabel_) angleLabel_->setText(tr("Flare angle"));
     if (angleLabel_) angleLabel_->setVisible(dovetail);
     if (angle_) angle_->setVisible(dovetail);
+    // Fit evenly derives the spacing, so the hand-entered widths do not apply
+    // until the box is unchecked; dim them rather than taking edits that do
+    // nothing.
+    const bool customWidths = !fitEvenly_ || !fitEvenly_->isChecked();
+    for (QDoubleSpinBox* field : {tailWidth_, pinWidth_}) {
+        if (field) field->setEnabled(customWidths);
+    }
+    for (QLabel* label : {tailUnit_, pinUnit_, tailLabel_, pinLabel_}) {
+        if (label) label->setEnabled(customWidths);
+    }
     const bool mateEnabled = !single && mate_->property("available").toBool();
+    const bool wasUpdating = updating_;
     mate_->setEnabled(mateEnabled);
     if (!mateEnabled && mate_->isChecked()) {
         updating_ = true;
         mate_->setChecked(false);
-        updating_ = false;
+        updating_ = wasUpdating;
     }
 }
 
@@ -442,6 +462,7 @@ void JointsPanel::setPattern(int count, double tailWidth, double pinWidth, doubl
     fitEvenly_->setChecked(fitEvenly);
     updating_ = false;
     syncUnitLabels();
+    updateVisibility();
 }
 
 void JointsPanel::setMateMode(bool on)

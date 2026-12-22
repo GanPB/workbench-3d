@@ -73,7 +73,13 @@ JointPattern jointPattern2D(const JointPatternSettings& settings, JointPatternRe
         const double span = settings.count * settings.tailWidth +
                             (settings.count - 1) * settings.pinWidth;
         if (span > settings.width + 1e-9) return refuse(JointPatternRefusal::DoesNotFit);
-        const double margin = (settings.width - span) * 0.5;
+        double margin = (settings.width - span) * 0.5;
+        if (settings.start >= 0.0) {
+            if (settings.start > settings.width - span + 1e-9) {
+                return refuse(JointPatternRefusal::DoesNotFit);
+            }
+            margin = settings.start;
+        }
         for (int i = 0; i < settings.count; ++i) {
             const double low = margin + i * (settings.tailWidth + settings.pinWidth);
             mouths.push_back({low, low + settings.tailWidth});

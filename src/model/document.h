@@ -321,10 +321,16 @@ public:
     /// Cuts several sockets on `face` as one command and one undo step. All
     /// footprints are in the face's plane; if any one cannot be cut the whole
     /// edit is abandoned, so a pattern is never half cut. Returns the floor
-    /// face of each cut in order, or an empty list on refusal.
+    /// face of each cut in order, or an empty list on refusal. When
+    /// `isolateVertices` is given, those vertices (another board's solid) are
+    /// moved by `isolateDelta` for the cut and put back inside the same edit,
+    /// so they cannot block or weld into the cut; `isolateDelta` must move them
+    /// clear along +X.
     std::vector<int> cutJoints(int face, const std::vector<std::vector<Vec3>>& footprints,
                                double depth, PushPullRefusal* refusal = nullptr,
-                               bool through = false);
+                               bool through = false,
+                               const std::vector<int>& isolateVertices = {},
+                               const Vec3& isolateDelta = Vec3(0.0));
 
     /// Offset: replaces `face` with an inner face and a ring of quads between
     /// the old and new boundary, as one undo step.

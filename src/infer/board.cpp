@@ -27,6 +27,66 @@ Vec3 canonicalAxis(Vec3 axis)
     return axis;
 }
 
+/// The board seen through every axis ordering that keeps its sorted half
+/// extents. Equal long axes (a square board face) have no intrinsic length and
+/// width order, so a corner pose may need axis 0 and axis 1 swapped.
+std::vector<BoardShape> boardAxisVariants(const BoardShape& shape)
+{
+    static constexpr std::array<std::array<int, 3>, 6> permutations = {{
+        {0, 1, 2}, {0, 2, 1}, {1, 0, 2}, {1, 2, 0}, {2, 0, 1}, {2, 1, 0}}};
+    std::vector<BoardShape> variants;
+    for (const std::array<int, 3>& permutation : permutations) {
+        bool sameExtents = true;
+        for (int i = 0; i < 3; ++i) {
+            const int source = permutation[static_cast<std::size_t>(i)];
+            if (std::abs(shape.half[static_cast<std::size_t>(source)] - shape.half[i]) > 1e-6) {
+                sameExtents = false;
+                break;
+            }
+        }
+        if (!sameExtents) continue;
+        BoardShape variant = shape;
+        for (int i = 0; i < 3; ++i) {
+            const int source = permutation[static_cast<std::size_t>(i)];
+            variant.axis[i] = shape.axis[static_cast<std::size_t>(source)];
+            variant.half[i] = shape.half[static_cast<std::size_t>(source)];
+        }
+        bool duplicate = false;
+        for (const BoardShape& existing : variants) {
+            bool sameAxes = true;
+            for (int i = 0; i < 3; ++i) {
+                if (glm::length(existing.axis[i] - variant.axis[i]) > 1e-6) {
+                    sameAxes = false;
+                    break;
+                }
+            }
+            if (sameAxes) {
+                duplicate = true;
+                break;
+            }
+        }
+        if (!duplicate) variants.push_back(std::move(variant));
+    }
+    return variants;
+}
+
+Vec3 nearestPointOnEdge(const Camera& camera, const Vec3& start, const Vec3& end,
+                        const glm::dvec2& screen)
+{
+    glm::dvec2 projectedStart;
+    glm::dvec2 projectedEnd;
+    if (camera.project(start, projectedStart) && camera.project(end, projectedEnd)) {
+        const glm::dvec2 direction = projectedEnd - projectedStart;
+        const double length2 = glm::dot(direction, direction);
+        if (length2 > 1e-12) {
+            const double t = std::clamp(glm::dot(screen - projectedStart, direction) / length2,
+                                        0.0, 1.0);
+            return start + (end - start) * t;
+        }
+    }
+    return 0.5 * (start + end);
+}
+
 }  // namespace
 
 double BoardShape::extentAlong(const Vec3& direction) const
@@ -265,6 +325,7 @@ BoardSnapCandidate findBoardSnap(const Document& document, const BoardShape& mov
         best.preview = moving.previewAt(translation);
     };
 
+    const std::vector<BoardShape> movingVariants = boardAxisVariants(moving);
     for (const Group& group : document.groups()) {
         if (group.id == moving.groupId) continue;
         const BoardShape target = boardShapeForMesh(document.mesh(), group, group.id);
@@ -275,32 +336,51 @@ BoardSnapCandidate findBoardSnap(const Document& document, const BoardShape& mov
         // board's outer broad face. That is the pose a box-joint or dovetail
         // corner needs before the cut ends can interlock; the ordinary
         // translation snaps do not apply when the length and thickness axes have
-        // swapped over.
-        const bool sharedWidth = std::abs(glm::dot(moving.axis[1], target.axis[1])) > 0.999;
-        const bool swappedLengths =
-            std::abs(glm::dot(moving.axis[0], target.axis[2])) > 0.999 &&
-            std::abs(glm::dot(moving.axis[2], target.axis[0])) > 0.999;
-        if (sharedWidth && swappedLengths) {
-            // Both ends and both sides of the target are offered; the cursor's
-            // nearest corner edge picks the corner, independent of whether the
-            // raw drag target landed on a face or on the drag plane.
-            for (const int cornerEndSign : {-1, 1}) {
-                for (const int cornerSideSign : {-1, 1}) {
-                    Vec3 newCenter = target.center;
-                    newCenter += target.axis[0] * (static_cast<double>(cornerEndSign) *
-                                                    (target.half[0] - moving.half[2]));
-                    newCenter += target.axis[2] * (static_cast<double>(cornerSideSign) *
-                                                    (target.half[2] - moving.half[0]));
-                    const Vec3 anchor =
-                        target.center +
-                        target.axis[0] * (static_cast<double>(cornerEndSign) * target.half[0]) +
-                        target.axis[2] * (static_cast<double>(cornerSideSign) * target.half[2]);
-                    consider(group.id, BoardSnapKind::Corner, anchor,
-                             newCenter - moving.center, 6);
+        // swapped over. Equal long axes can be read in either order, so try
+        // every axis ordering those ties allow.
+        bool cornerMatched = false;
+        for (const BoardShape& targetAxis : boardAxisVariants(target)) {
+            for (const BoardShape& movingAxis : movingVariants) {
+                const bool sharedWidth =
+                    std::abs(glm::dot(movingAxis.axis[1], targetAxis.axis[1])) > 0.999;
+                const bool swappedLengths =
+                    std::abs(glm::dot(movingAxis.axis[0], targetAxis.axis[2])) > 0.999 &&
+                    std::abs(glm::dot(movingAxis.axis[2], targetAxis.axis[0])) > 0.999;
+                if (!sharedWidth || !swappedLengths) continue;
+                cornerMatched = true;
+                // Both ends and both sides of the target are offered; the
+                // cursor's nearest corner edge picks the corner, independent of
+                // whether the raw drag target landed on a face or on the drag
+                // plane. The anchor follows the cursor along that edge so a
+                // tall upright board snaps anywhere down the corner.
+                for (const int cornerEndSign : {-1, 1}) {
+                    for (const int cornerSideSign : {-1, 1}) {
+                        Vec3 newCenter = target.center;
+                        newCenter += targetAxis.axis[0] *
+                                     (static_cast<double>(cornerEndSign) *
+                                      (targetAxis.half[0] - movingAxis.half[2]));
+                        newCenter += targetAxis.axis[2] *
+                                     (static_cast<double>(cornerSideSign) *
+                                      (targetAxis.half[2] - movingAxis.half[0]));
+                        const Vec3 corner =
+                            target.center +
+                            targetAxis.axis[0] *
+                                (static_cast<double>(cornerEndSign) * targetAxis.half[0]) +
+                            targetAxis.axis[2] *
+                                (static_cast<double>(cornerSideSign) * targetAxis.half[2]);
+                        const Vec3 edgeStart =
+                            corner - targetAxis.axis[1] * targetAxis.half[1];
+                        const Vec3 edgeEnd =
+                            corner + targetAxis.axis[1] * targetAxis.half[1];
+                        const Vec3 anchor =
+                            nearestPointOnEdge(camera, edgeStart, edgeEnd, screen);
+                        consider(group.id, BoardSnapKind::Corner, anchor,
+                                 newCenter - moving.center, 6);
+                    }
                 }
             }
-            continue;
         }
+        if (cornerMatched) continue;
 
         const double align0 = glm::dot(moving.axis[0], target.axis[0]) >= 0.0 ? 1.0 : -1.0;
         const double align1 = glm::dot(moving.axis[1], target.axis[1]) >= 0.0 ? 1.0 : -1.0;

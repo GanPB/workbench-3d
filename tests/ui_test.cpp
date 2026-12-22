@@ -1129,6 +1129,14 @@ int main(int argc, char** argv)
                                  ? joints->findChild<QToolButton*>(QStringLiteral("jointFamily2"))
                                  : nullptr;
             auto* count = joints ? joints->findChild<QSpinBox*>(QStringLiteral("jointCount")) : nullptr;
+            auto* tailWidth =
+                joints ? joints->findChild<QDoubleSpinBox*>(QStringLiteral("jointTailWidth"))
+                       : nullptr;
+            auto* pinWidth =
+                joints ? joints->findChild<QDoubleSpinBox*>(QStringLiteral("jointPinWidth"))
+                       : nullptr;
+            auto* fitEvenly =
+                joints ? joints->findChild<QCheckBox*>(QStringLiteral("jointFitEvenly")) : nullptr;
             auto* mate = joints ? joints->findChild<QCheckBox*>(QStringLiteral("jointMate")) : nullptr;
             auto* hint = joints ? joints->findChild<QLabel*>(QStringLiteral("jointsHint")) : nullptr;
             check(joints != nullptr && dovetails != nullptr && boxJoint != nullptr,
@@ -1148,6 +1156,19 @@ int main(int argc, char** argv)
                     count->setValue(6);
                     check(window.viewport()->jointPatternCount() == 6,
                           "the count field reaches the joint pattern");
+                }
+                check(tailWidth != nullptr && pinWidth != nullptr && fitEvenly != nullptr,
+                      "the Joints card exposes its pattern width fields and Fit evenly box");
+                if (tailWidth && pinWidth && fitEvenly) {
+                    check(fitEvenly->isChecked(), "Fit evenly starts checked");
+                    check(!tailWidth->isEnabled() && !pinWidth->isEnabled(),
+                          "the width fields are disabled while Fit evenly sets the spacing");
+                    fitEvenly->setChecked(false);
+                    check(tailWidth->isEnabled() && pinWidth->isEnabled(),
+                          "unchecking Fit evenly enables the custom width fields");
+                    fitEvenly->setChecked(true);
+                    check(!tailWidth->isEnabled() && !pinWidth->isEnabled(),
+                          "rechecking Fit evenly disables the width fields again");
                 }
                 check(mate != nullptr && !mate->isEnabled(),
                       "mate mode waits until a primary pattern has been cut");

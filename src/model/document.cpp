@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cmath>
 #include <functional>
+#include <limits>
 #include <map>
 #include <queue>
 #include <set>
@@ -2506,6 +2507,24 @@ int Document::cutJoint(int face, const std::vector<Vec3>& footprint, double dept
     ScopedEdit edit(*this, EditMesh | EditLooseEdges | EditGroups | EditComponents | EditSelection);
     const SelectionIds selected = selectionIds();
     const int cutGroup = groupIdForFace(face);
+    bool plainBoxGroup = false;
+    if (cutGroup >= 0) {
+        for (const Group& group : groups_) {
+            if (group.id != cutGroup) continue;
+            std::set<int> groupVertices;
+            bool allFaces = group.faceIds.size() == 6;
+            for (int faceId : group.faceIds) {
+                const int member = mesh_.faceIndexById(faceId);
+                if (member < 0) {
+                    allFaces = false;
+                    break;
+                }
+                for (int vertex : mesh_.faceLoop(member)) groupVertices.insert(vertex);
+            }
+            plainBoxGroup = allFaces && groupVertices.size() == 8;
+            break;
+        }
+    }
     std::set<int> knownFaceIds;
     if (cutGroup >= 0) {
         for (int f = 0; f < mesh_.faceCount(); ++f) knownFaceIds.insert(mesh_.faceId(f));
@@ -2519,6 +2538,13 @@ int Document::cutJoint(int face, const std::vector<Vec3>& footprint, double dept
 
     consumeLooseEdgesUnderFaces();
     adoptNewFacesIntoGroup(groups_, mesh_, cutGroup, knownFaceIds);
+    if (plainBoxGroup) {
+        for (Group& group : groups_) {
+            if (group.id != cutGroup) continue;
+            group.isBoard = true;
+            break;
+        }
+    }
     reconcileEntities(selected);
     edit.commit();
     touch();
@@ -2526,7 +2552,9 @@ int Document::cutJoint(int face, const std::vector<Vec3>& footprint, double dept
 }
 
 std::vector<int> Document::cutJoints(int face, const std::vector<std::vector<Vec3>>& footprints,
-                                     double depth, PushPullRefusal* refusal, bool through)
+                                     double depth, PushPullRefusal* refusal, bool through,
+                                     const std::vector<int>& isolateVertices,
+                                     const Vec3& isolateDelta)
 {
     if (refusal) *refusal = PushPullRefusal::None;
     if (face < 0 || face >= mesh_.faceCount()) {
@@ -2551,9 +2579,42 @@ std::vector<int> Document::cutJoints(int face, const std::vector<std::vector<Vec
     ScopedEdit edit(*this, EditMesh | EditLooseEdges | EditGroups | EditComponents | EditSelection);
     const SelectionIds selected = selectionIds();
     const int cutGroup = groupIdForFace(face);
+    bool plainBoxGroup = false;
+    if (cutGroup >= 0) {
+        for (const Group& group : groups_) {
+            if (group.id != cutGroup) continue;
+            std::set<int> groupVertices;
+            bool allFaces = group.faceIds.size() == 6;
+            for (int faceId : group.faceIds) {
+                const int member = mesh_.faceIndexById(faceId);
+                if (member < 0) {
+                    allFaces = false;
+                    break;
+                }
+                for (int vertex : mesh_.faceLoop(member)) groupVertices.insert(vertex);
+            }
+            plainBoxGroup = allFaces && groupVertices.size() == 8;
+            break;
+        }
+    }
     std::set<int> knownFaceIds;
     if (cutGroup >= 0) {
         for (int f = 0; f < mesh_.faceCount(); ++f) knownFaceIds.insert(mesh_.faceId(f));
+    }
+    // Another board sitting against the target must not block or weld into the
+    // cut, so move its vertices clear inside this edit. The delta records their
+    // original positions, and the same edit puts them back after the cut.
+    bool isolated = false;
+    double isolatedMinX = std::numeric_limits<double>::infinity();
+    if (!isolateVertices.empty() && isolateDelta.x > kGeometryEpsilon) {
+        for (int vertex : isolateVertices) {
+            if (vertex < 0 || vertex >= mesh_.vertexCount()) continue;
+            isolatedMinX =
+                std::min(isolatedMinX, mesh_.vertices()[vertex].position.x + isolateDelta.x);
+        }
+        isolatedMinX -= 1e-6;
+        isolated = std::isfinite(isolatedMinX) &&
+                   mesh_.moveVertices(isolateVertices, isolateDelta);
     }
     const Vec3 faceNormal = mesh_.faceNormal(face);
     std::vector<int> floors;
@@ -2566,9 +2627,23 @@ std::vector<int> Document::cutJoints(int face, const std::vector<std::vector<Vec
         }
         floors.push_back(floor);
     }
+    if (isolated) {
+        std::vector<int> restore;
+        for (int vertex = 0; vertex < mesh_.vertexCount(); ++vertex) {
+            if (mesh_.vertices()[vertex].position.x >= isolatedMinX) restore.push_back(vertex);
+        }
+        if (!restore.empty()) mesh_.moveVertices(restore, -isolateDelta);
+    }
 
     consumeLooseEdgesUnderFaces();
     adoptNewFacesIntoGroup(groups_, mesh_, cutGroup, knownFaceIds);
+    if (plainBoxGroup) {
+        for (Group& group : groups_) {
+            if (group.id != cutGroup) continue;
+            group.isBoard = true;
+            break;
+        }
+    }
     reconcileEntities(selected);
     edit.commit();
     touch();

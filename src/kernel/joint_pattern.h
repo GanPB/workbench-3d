@@ -24,8 +24,10 @@ enum class JointPatternRefusal {
 /// `height`. `tailWidth` is the socket width at the reference edge (or the
 /// finger width for a box joint); `pinWidth` is the gap between sockets when
 /// not fitting evenly. With `fitEvenly` the row is divided evenly across the
-/// face instead. `complement` returns the mating board's sockets: the gaps
-/// across the whole face, inset by the dovetail flare where the sockets flare.
+/// face instead. With custom widths, `start` places the row's first mouth at
+/// that u inset; a negative value centres the row. `complement` returns the
+/// mating board's sockets: the gaps across the whole face, inset by the
+/// dovetail flare where the sockets flare.
 struct JointPatternSettings {
     JointPatternKind kind = JointPatternKind::BoxJoint;
     int count = 4;
@@ -36,6 +38,9 @@ struct JointPatternSettings {
     double angleDegrees = 10.0;
     bool fitEvenly = true;
     bool complement = false;
+    /// First mouth's inset from u = 0 for a custom-width row; negative centres
+    /// the row. Ignored when `fitEvenly` is true.
+    double start = -1.0;
 };
 
 struct JointPattern {

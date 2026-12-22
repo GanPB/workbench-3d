@@ -494,9 +494,9 @@ that is itself part of an opening's boundary is still refused.
   faces around it with it.
 - Select first, then press M to move the selection.
 - With nothing selected, Move selects the entity under the first click.
-- The object itself follows the pointer. The wireframe left at the starting position marks where the
-  drag began, **Escape** abandons the gesture and puts everything back exactly where it was, and one
-  drag is one undo step however far it travelled.
+- The object itself follows the pointer, with no old-position outline left behind while moving.
+  **Escape** abandons the gesture and puts everything back exactly where it was, and one drag is one
+  undo step however far it travelled. Alt-copy still ghosts the copy where it will land.
 - A move is free in all three axes. The selection travels in the plane that faces the camera
   through the base point, so it stays under the cursor: dragging sideways slides it across at the
   height it started with, and dragging up or down raises or lowers it in the same gesture. There is
@@ -780,8 +780,13 @@ the board is refused there.
 
 The card also switches from one joint to a repeated **Dovetails** or **Box joint** family. Choose the
 family, then set the socket count, widths, depth and (for dovetails) the flare angle. **Fit evenly**
-spaces the fingers or tails automatically across the face; turn it off to use the explicit tail/finger
-and pin/gap widths. The preview shows every socket before you commit, changing the count or angle
+spaces the fingers or tails automatically across the face; while it is checked, the tail/finger
+width and pin/gap width fields are disabled because the spacing comes from the count and flare
+angle. Turn **Fit evenly** off to use the explicit tail/finger and pin/gap widths; the row then
+follows the pointer along the reference edge, and clamps so the whole row stays on the face (a
+dovetail leaves room for its flared corners). With the pointer at the middle of that edge the row
+sits centred. With **Fit evenly** on, the row is fixed across the face and the pointer only chooses
+the reference edge (and ←/→ turns it). The preview shows every socket before you commit, changing the count or angle
 recomputes it, and one click cuts the whole pattern as a single undo step. A pattern that is too dense
 or too wide for the face is refused with the reason in the status line and leaves the board alone.
 After the first pattern is cut, the **Mate cut** box (or **M**) arms the complementary half. Switching
@@ -793,13 +798,14 @@ cut's orientation. Hovering the end face, or any face near that end, finds the m
 preview jumps to it before you click. Click to cut the matching fingers or gaps. Mating cuts need the
 same face size on a separate board. At a corner the mating end face is perpendicular to the first
 test face; the mate still finds it as long as the two faces share the pattern's width axis, and lays
-the complement out in that face's own frame. Set the pattern depth to the mating board's thickness
+the complement out in that face's own frame, keeping any custom row offset from the first cut. Set the pattern depth to the mating board's thickness
 so the fingers reach through each other, then seat the boards with the **Corner joint** board snap.
 For a **Dovetails** corner mate, the tool finds the perpendicular board's broad face parallel to
 the first end face and lays the complement out in the band at the end edge nearest the pointer,
 then cuts it right through that board's thickness so the tails can pass through. Hover either end
-of that broad face to choose which end of the board takes the corner. Set the primary dovetail depth to
-the mating board's thickness so the two halves meet; the through mate ignores the depth. A
+of that broad face to choose which end of the board takes the corner. The mate also works while
+the boards are already seated against each other in the corner: only the board under the pointer
+is cut, and the primary board is left alone. Set the primary dovetail depth to the mating board's thickness so the two halves meet; the through mate ignores the depth. A
 **Box joint** corner mate stays a stopped cut, so set its depth to the mating board's thickness.
 Switching back to **One joint** restores the five single presets and the dimensions each one was
 last left at.
@@ -888,7 +894,8 @@ a row.
 
 Moving a grouped board near another board with **Move** (M) offers board-to-board snaps. The
 board is recognised from its box shape (closed six-face grouped boxes, rotated or not) or from
-its Add Board tag after joints and router cuts have added faces. Drag the selected board near a
+its Add Board tag after joints and router cuts have added faces. A drawn and grouped box that
+takes a joint cut is remembered as a board too, so cut boards keep offering board snaps. Drag the selected board near a
 second board and the snap is named at the cursor with its move offset, while a dashed outline
 shows where the board will land:
 
@@ -903,7 +910,8 @@ shows where the board will land:
   together.
 - **Corner joint** — a board turned upright around the shared width axis snaps to the other
   board's end with each end face flush against the other board's outer broad face and the widths
-  centred, so cut box-joint ends can meet at a right angle.
+  centred, so cut box-joint ends can meet at a right angle. Boards with equal length and width
+  (a square end) use the same corner snap, which triggers anywhere along the target's corner edge.
 
 Each snapped move is still one undo step and only the selected board moves; dragging away from
 other boards stays completely free. Grouped non-board solids and open geometry do not offer board
