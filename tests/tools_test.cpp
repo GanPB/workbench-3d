@@ -41,7 +41,7 @@ void check(bool condition, const std::string& what)
 
 bool near(double a, double b, double epsilon = 1e-9) { return std::abs(a - b) <= epsilon; }
 
-void checkValid(const wb::Document& document, const char* when)
+void checkValid(const wb::Document& document, const std::string& when)
 {
     std::string error;
     if (!document.mesh().validate(&error))
@@ -13697,6 +13697,285 @@ void boardSnappingAssemblesBoards()
     }
 }
 
+/// Ungrouped closed boards are picked whole by Move, Rotate and Scale unless
+/// the user already selected part of that board, and Move's board snaps work
+/// on ungrouped targets too. Two ungrouped cut dovetail boards, one turned a
+/// quarter turn, mate end to end even when the short piece's width is longer
+/// than its cut length.
+void movingUngroupedBoardsAndFittingCutPieces()
+{
+    Camera camera = testCamera();
+
+    // Clicking an ungrouped box-like solid with Move takes every face. A face
+    // the user selected on purpose stays a face edit.
+    {
+        wb::Document document;
+        check(document.addFaceAndExtrude(
+                  {{0.0, 0.0, 0.0}, {4.0, 0.0, 0.0}, {4.0, 1.0, 0.0}, {0.0, 1.0, 0.0}},
+                  0.2),
+              "the ungrouped board is drawn");
+        check(document.mesh().faceCount() == 6, "the ungrouped board is a six-face solid");
+        const auto findTop = [&document]() {
+            for (int face = 0; face < document.mesh().faceCount(); ++face)
+                if (document.mesh().faceNormal(face).z > 0.9) return face;
+            return -1;
+        };
+        int top = findTop();
+        check(top >= 0, "the ungrouped board has a top face");
+        const wb::Vec3 topPoint(2.0, 0.5, 0.2);
+
+        wb::MoveTool move(document);
+        move.activate();
+        check(!move.click(queryAt(camera, document, topPoint)),
+              "clicking the ungrouped board with Move sets its base");
+        check(move.faces().size() == 6,
+              "Move picks the whole ungrouped board, got " +
+                  std::to_string(move.faces().size()) + " faces");
+        std::vector<wb::Vec3> beforeCenters;
+        for (int face = 0; face < document.mesh().faceCount(); ++face)
+            beforeCenters.push_back(document.mesh().faceCenter(face));
+        const wb::Vec3 base = move.base();
+        const wb::InferQuery dragQuery =
+            queryAt(camera, document, wb::Vec3(3.5, 2.5, 0.2));
+        move.hover(dragQuery);
+        const wb::Vec3 drag = move.snap().point - base;
+        check(glm::length(drag) > 0.05, "the ungrouped board drags away from its start");
+        check(move.click(dragQuery), "the ungrouped board move commits");
+        bool movedTogether = beforeCenters.size() ==
+                                 static_cast<std::size_t>(document.mesh().faceCount());
+        for (int face = 0; movedTogether && face < document.mesh().faceCount(); ++face) {
+            const wb::Vec3 expected =
+                beforeCenters[static_cast<std::size_t>(face)] + drag;
+            const wb::Vec3 actual = document.mesh().faceCenter(face);
+            if (!near(actual.x, expected.x, 1e-6) || !near(actual.y, expected.y, 1e-6) ||
+                !near(actual.z, expected.z, 1e-6))
+                movedTogether = false;
+        }
+        check(movedTogether, "every face of the ungrouped board moves with the drag");
+        check(near(volume(document), 4.0 * 1.0 * 0.2, 1e-9),
+              "the moved ungrouped board keeps its volume");
+        checkValid(document, "after moving an ungrouped board");
+        check(document.undo(), "the ungrouped board move undoes");
+        top = findTop();
+        check(top >= 0 && near(document.mesh().faceCenter(top).x, 2.0, 1e-9),
+              "undo restores the ungrouped board");
+
+        // A single face selected on purpose stays a face edit.
+        wb::MoveTool faceMove(document);
+        faceMove.activate();
+        faceMove.setSelection({top});
+        check(!faceMove.click(queryAt(camera, document, topPoint)),
+              "the explicit face selection starts its drag");
+        check(faceMove.faces().size() == 1,
+              "an explicit face selection is not widened to the ungrouped board");
+        wb::InferQuery faceQuery =
+            queryAt(camera, document, wb::Vec3(3.0, 0.5, 0.2));
+        faceQuery.lockedAxis = 0;
+        faceMove.hover(faceQuery);
+        check(faceMove.click(faceQuery), "the explicit face move commits");
+        int bottom = -1;
+        for (int face = 0; face < document.mesh().faceCount(); ++face) {
+            if (document.mesh().faceNormal(face).z > -0.5) continue;
+            bool onGround = true;
+            for (int vertex : document.mesh().faceLoop(face))
+                if (std::abs(document.mesh().vertices()[vertex].position.z) > 1e-9)
+                    onGround = false;
+            if (onGround) bottom = face;
+        }
+        check(bottom >= 0 && near(document.mesh().faceCenter(bottom).x, 2.0, 1e-9) &&
+                  near(document.mesh().faceCenter(bottom).y, 0.5, 1e-9),
+              "the board's bottom stays planted while its top face moves");
+        check(document.undo(), "the explicit face move undoes");
+
+        wb::RotateTool rotate(document);
+        rotate.activate();
+        rotate.click(queryAt(camera, document, topPoint));
+        check(rotate.faces().size() == 6, "Rotate picks the whole ungrouped board");
+        wb::ScaleTool scale(document);
+        scale.activate();
+        scale.click(queryAt(camera, document, topPoint));
+        check(scale.faces().size() == 6, "Scale picks the whole ungrouped board");
+    }
+
+    const auto runCutPair = [&](double targetLength, const std::string& label) {
+        wb::Document document;
+        check(document.addFaceAndExtrude({{0.0, 0.0, 0.0}, {0.01, 0.0, 0.0},
+                                          {0.01, targetLength, 0.0}, {0.0, targetLength, 0.0}},
+                                         0.1),
+              label + ": the uncut target board is built");
+        check(document.addFaceAndExtrude({{0.2, 0.0, 0.0}, {0.2811, 0.0, 0.0},
+                                          {0.2811, 0.01, 0.0}, {0.2, 0.01, 0.0}},
+                                         0.1),
+              label + ": the uncut mating board is built");
+        check(document.mesh().faceCount() == 12, label + ": both boards are closed solids");
+        const auto viewAt = [&](const wb::Vec3& target, double yaw, double orthoHeight) {
+            Camera view;
+            view.setViewport(1000, 800);
+            CameraView data;
+            data.target = target;
+            data.distance = 1.0;
+            data.yaw = yaw;
+            data.pitch = 0.0;
+            data.orthoHeight = orthoHeight;
+            data.orthographic = true;
+            check(view.setView(data), label + ": the cut camera is set");
+            return view;
+        };
+        const auto boundsOf = [&](const std::vector<int>& faces, wb::Vec3& low, wb::Vec3& high) {
+            low = wb::Vec3(1e9);
+            high = wb::Vec3(-1e9);
+            for (int face : faces) {
+                for (int vertex : document.mesh().faceLoop(face)) {
+                    const wb::Vec3& point = document.mesh().vertices()[vertex].position;
+                    for (int axis = 0; axis < 3; ++axis) {
+                        low[axis] = std::min(low[axis], point[axis]);
+                        high[axis] = std::max(high[axis], point[axis]);
+                    }
+                }
+            }
+        };
+
+        wb::JointTool joint(document);
+        joint.setFamily(wb::JointFamily::ThroughDovetail);
+        check(joint.previewPattern(4, 0.02, 0.02, 10.0, 0.012, true),
+              label + ": the dovetail pattern is configured");
+        const Camera primaryCamera =
+            viewAt(wb::Vec3(0.005, 0.0, 0.05), -std::numbers::pi * 0.5, 0.25);
+        const wb::Vec3 primaryPoint(0.005, 0.0, 0.05);
+        const double beforePrimary = volume(document);
+        joint.hover(queryAt(primaryCamera, document, primaryPoint, 6.0));
+        check(joint.patternPolygons().size() == 4,
+              label + ": the primary end previews four sockets");
+        check(joint.click(queryAt(primaryCamera, document, primaryPoint, 6.0)),
+              label + ": the primary dovetails are cut");
+        check(volume(document) < beforePrimary, label + ": the primary cut removes material");
+        joint.setMateMode(true);
+        check(joint.mateMode(), label + ": mate mode is armed");
+        const Camera mateCamera = viewAt(wb::Vec3(0.2, 0.005, 0.05), std::numbers::pi, 0.25);
+        const wb::Vec3 matePoint(0.2, 0.005, 0.05);
+        const double afterPrimary = volume(document);
+        joint.hover(queryAt(mateCamera, document, matePoint, 6.0));
+        check(!joint.patternPolygons().empty(), label + ": the mate previews its complement");
+        check(joint.click(queryAt(mateCamera, document, matePoint, 6.0)),
+              label + ": the mating dovetails are cut");
+        check(volume(document) < afterPrimary, label + ": the mate cut removes material");
+        checkValid(document, label + ": after cutting both halves");
+
+        int mateFace = -1;
+        for (int face = 0; face < document.mesh().faceCount(); ++face)
+            if (document.mesh().faceCenter(face).x > 0.1) {
+                mateFace = face;
+                break;
+            }
+        check(mateFace >= 0, label + ": the cut mating board is found");
+        std::vector<int> mateFaces = wb::closedSolidFacesAt(document.mesh(), mateFace);
+        const wb::BoardShape beforeTurn = wb::boardShapeForSelection(document, mateFaces);
+        check(beforeTurn.valid && mateFaces.size() > 6,
+              label + ": the cut mating board is recognised as a board");
+        int targetFace = -1;
+        for (int face = 0; face < document.mesh().faceCount(); ++face)
+            if (document.mesh().faceCenter(face).x < 0.05) {
+                targetFace = face;
+                break;
+            }
+        check(targetFace >= 0, label + ": the cut target board is found");
+        std::vector<int> targetFaces = wb::closedSolidFacesAt(document.mesh(), targetFace);
+        wb::Vec3 targetLowBefore;
+        wb::Vec3 targetHighBefore;
+        boundsOf(targetFaces, targetLowBefore, targetHighBefore);
+
+        std::vector<int> vertices;
+        for (int face : mateFaces) {
+            for (int vertex : document.mesh().faceLoop(face)) {
+                if (std::find(vertices.begin(), vertices.end(), vertex) == vertices.end())
+                    vertices.push_back(vertex);
+            }
+        }
+        check(document.rotateVertices(vertices, beforeTurn.center, wb::Vec3(0.0, 0.0, 1.0),
+                                      -std::numbers::pi * 0.5),
+              label + ": the cut mating board turns a quarter turn");
+        checkValid(document, label + ": after turning the mating board");
+        mateFaces = wb::closedSolidFacesAt(document.mesh(), mateFace);
+        check(mateFaces.size() > 6, label + ": the turned board stays one closed solid");
+        wb::Vec3 mateLowBefore;
+        wb::Vec3 mateHighBefore;
+        boundsOf(mateFaces, mateLowBefore, mateHighBefore);
+
+        int clickFace = -1;
+        for (int face : mateFaces)
+            if (document.mesh().faceNormal(face).x > 0.99) {
+                clickFace = face;
+                break;
+            }
+        check(clickFace >= 0, label + ": the turned board has a visible +X face");
+        const wb::Vec3 clickPoint = document.mesh().faceCenter(clickFace);
+
+        Camera moveCamera = viewAt(wb::Vec3(0.12, 0.0, 0.05), -0.8, 0.45);
+        wb::MoveTool move(document);
+        move.activate();
+        check(!move.click(queryAt(moveCamera, document, clickPoint, 6.0)),
+              label + ": clicking the turned ungrouped board sets its base");
+        check(move.faces().size() == mateFaces.size(),
+              label + ": Move picks the whole ungrouped cut board");
+        const wb::Vec3 targetEnd(0.005, 0.0, 0.05);
+        const wb::Vec3 movingCutCenter(0.5 * (mateLowBefore.x + mateHighBefore.x),
+                                       mateHighBefore.y,
+                                       0.5 * (mateLowBefore.z + mateHighBefore.z));
+        const wb::Vec3 rawDelta =
+            targetEnd - movingCutCenter + wb::Vec3(0.002, 0.003, 0.0);
+        const wb::Vec3 cursor = clickPoint + rawDelta;
+        move.hover(queryAt(moveCamera, document, cursor, 6.0));
+        check(move.boardSnap().valid &&
+                  move.boardSnap().kind == wb::BoardSnapKind::EndToEnd &&
+                  move.boardSnap().targetGroup == -1,
+              label + ": the ungrouped cut edges offer an end-to-end snap");
+        check(near(move.boardSnap().anchor.x, targetEnd.x, 1e-5) &&
+                  near(move.boardSnap().anchor.y, targetEnd.y, 1e-5) &&
+                  near(move.boardSnap().anchor.z, targetEnd.z, 1e-5),
+              label + ": the snap anchor is the target's cut end centre");
+        check(move.click(queryAt(moveCamera, document, cursor, 6.0)),
+              label + ": the snapped cut-board move commits");
+        wb::Vec3 mateLowAfter;
+        wb::Vec3 mateHighAfter;
+        boundsOf(wb::closedSolidFacesAt(document.mesh(), mateFace), mateLowAfter, mateHighAfter);
+        // The cut boards overlap by the depth of the mating strip (the target
+        // board thickness, 10 mm) so each piece's pins fill the other's
+        // sockets instead of butting on their bounding end planes.
+        check(near(mateLowAfter.x, 0.0, 1e-5) && near(mateHighAfter.x, 0.01, 1e-5) &&
+                  near(mateLowAfter.y, 0.010 - 0.0811, 1e-5) &&
+                  near(mateHighAfter.y, 0.010, 1e-5) && near(mateLowAfter.z, 0.0, 1e-5) &&
+                  near(mateHighAfter.z, 0.1, 1e-5),
+              label + ": the rotated cut board seats into the target sockets, got y " +
+                  std::to_string(mateLowAfter.y) + " .. " + std::to_string(mateHighAfter.y));
+        wb::Vec3 targetLowAfter;
+        wb::Vec3 targetHighAfter;
+        boundsOf(wb::closedSolidFacesAt(document.mesh(), targetFace), targetLowAfter,
+                 targetHighAfter);
+        check(near(targetLowAfter.x, targetLowBefore.x, 1e-9) &&
+                  near(targetLowAfter.y, targetLowBefore.y, 1e-9) &&
+                  near(targetLowAfter.z, targetLowBefore.z, 1e-9) &&
+                  near(targetHighAfter.x, targetHighBefore.x, 1e-9) &&
+                  near(targetHighAfter.y, targetHighBefore.y, 1e-9) &&
+                  near(targetHighAfter.z, targetHighBefore.z, 1e-9),
+              label + ": the cut target board stays put");
+        checkValid(document, label + ": after fitting the cut boards");
+        check(document.undo(), label + ": the cut-board fit is one undo step");
+        wb::Vec3 mateLowUndone;
+        wb::Vec3 mateHighUndone;
+        boundsOf(wb::closedSolidFacesAt(document.mesh(), mateFace), mateLowUndone,
+                 mateHighUndone);
+        check(near(mateLowUndone.x, mateLowBefore.x, 1e-9) &&
+                  near(mateHighUndone.y, mateHighBefore.y, 1e-9),
+              label + ": undo puts the turned cut board back");
+    };
+
+    // The target is square in plan while the mating piece is a short offcut;
+    // then both are the same short offcut. The second pair makes the cut end
+    // distinguish itself from the longer width side.
+    runCutPair(0.1, "cut pair");
+    runCutPair(0.0811, "short cut pair");
+}
+
 int main()
 {
     routerToolCutsEdgeProfiles();
@@ -13893,6 +14172,7 @@ int main()
     scaleHandleScalesOneAxis();
     scaleTypedTargetSizeAndSnapping();
     boardSnappingAssemblesBoards();
+    movingUngroupedBoardsAndFittingCutPieces();
     aCameraMoveDoesNotChangeALiveDrag();
     drawnLinesTransformWithTheSelection();
     typedArcBulge();

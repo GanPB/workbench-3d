@@ -493,7 +493,10 @@ that is itself part of an opening's boundary is still refused.
   the boundary closes up. A vertex with no line through it is a corner, and deleting it takes the
   faces around it with it.
 - Select first, then press M to move the selection.
-- With nothing selected, Move selects the entity under the first click.
+- With nothing selected, Move selects the entity under the first click. Clicking a face, edge or
+  vertex of an ungrouped closed box-like solid — such as a drawn or cut board — picks the whole
+  board, so it moves, rotates or scales as one piece; a face, edge or vertex you already selected
+  stays a single-entity edit.
 - The object itself follows the pointer, with no old-position outline left behind while moving.
   **Escape** abandons the gesture and puts everything back exactly where it was, and one drag is one
   undo step however far it travelled. Alt-copy still ghosts the copy where it will land.
@@ -899,14 +902,17 @@ board and Move, Rotate, Scale and Delete work on it like any other group. Creati
 undo step, and the tool stays armed with the last preset and length for laying out several pieces in
 a row.
 
-Moving a grouped board near another board with **Move** (M) offers board-to-board snaps. The
-board is recognised from its box shape (closed six-face grouped boxes, rotated or not) or from
-its Add Board tag after joints and router cuts have added faces. A drawn and grouped box that
-takes a joint cut is remembered as a board too, so cut boards keep offering board snaps. Drag the selected board near a
-second board and the snap is named at the cursor with its move offset, while a dashed outline
-shows where the board will land:
+Moving a board near another board with **Move** (M) offers board-to-board snaps. The board is
+recognised from its box shape (closed six-face grouped boxes, rotated or not), from its Add Board
+tag after joints and router cuts have added faces, or as an ungrouped closed box-like solid. A
+drawn and grouped box that takes a joint cut is remembered as a board too, and ungrouped cut boards
+keep their box-like shape, so both grouped and ungrouped cut boards offer board snaps. Drag the
+selected board near a second board and the snap is named at the cursor with its move offset, while
+a dashed outline shows where the board will land:
 
 - **End to end** — the facing end meets the other board's end, centred on width and thickness.
+  When both ends carry matching joint cuts, the snap overlaps the board boxes by the recess depth
+  so the pins fill the sockets instead of stopping at the outer end planes and leaving gaps.
 - **Face to face** — the board stacks on the top or bottom face, centred across the other board.
 - **Flush side** — the boards sit side by side and touch along their width, with their bottom
   faces flush and their length centres lined up.
@@ -914,16 +920,17 @@ shows where the board will land:
   its height and length under the pointer.
 - **Joint seat** — when a repeated box-joint or dovetail pattern was cut on both boards, an end
   snap shifts the joined ends by the pattern's half pitch across the width so the fingers seat
-  together.
+  together, and overlaps them by the recess depth like an end-to-end join.
 - **Corner joint** — a board turned upright around the shared width axis snaps to the other
   board's end with each end face flush against the other board's outer broad face and the widths
   centred, so cut box-joint ends can meet at a right angle. Boards with equal length and width
   (a square end) use the same corner snap, which triggers anywhere along the target's corner edge.
 
 Each snapped move is still one undo step and only the selected board moves; dragging away from
-other boards stays completely free. Grouped non-board solids and open geometry do not offer board
-snaps. A placed board's Add Board tag and the pitch of a pattern cut on it are saved with the
-project, so cut boards remain recognised and still offer **Joint seat** after reopening the file.
+other boards stays completely free. Ungrouped non-board solids, grouped non-board solids and open
+geometry do not offer board snaps. A placed board's Add Board tag and the pitch of a pattern cut on
+it are saved with the project, so cut boards remain recognised and still offer **Joint seat** after
+reopening the file.
 
 ### Router
 

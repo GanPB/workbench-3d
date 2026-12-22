@@ -23,6 +23,9 @@ struct BoardShape {
     std::array<Vec3, 3> axis{Vec3(1.0, 0.0, 0.0), Vec3(0.0, 1.0, 0.0), Vec3(0.0, 0.0, 1.0)};
     std::array<double, 3> half{0.0, 0.0, 0.0};
     double halfPitch = 0.0;
+    /// Stable mesh face ids of the board, so an ungrouped board (groupId -1)
+    /// can still be told apart from the other ungrouped solids and itself.
+    std::vector<int> faceIds;
 
     /// Centre of the face on `axis[which]` facing `sign` (+1 or -1).
     Vec3 faceCenter(int which, int sign) const
@@ -78,8 +81,17 @@ BoardShape boardShapeForGroup(const Document& document, int groupId);
 /// The same recognition against an arbitrary mesh, for pre-drag snapshots.
 BoardShape boardShapeForMesh(const Mesh& mesh, const Group& group, int groupId);
 
-/// The moving board when `faces` is exactly every face of one grouped board.
+/// The moving board when `faces` is exactly every face of one grouped board,
+/// or every face of one closed box-like solid that has not been grouped.
 BoardShape boardShapeForSelection(const Document& document, const std::vector<int>& faces);
+
+/// Faces of the closed solid component containing `face` (faces joining across
+/// shared edges), or empty when that component is open or `face` is invalid.
+/// A closed solid has a twin across every one of its edges.
+std::vector<int> closedSolidFacesAt(const Mesh& mesh, int face);
+
+/// Whether `faces` is exactly one closed solid component of `mesh`.
+bool facesFormClosedSolid(const Mesh& mesh, const std::vector<int>& faces);
 
 /// Finds the best board-to-board snap for `moving` against every other board
 /// in `document`. `rawTarget` is the free cursor target, `rawDelta` the free

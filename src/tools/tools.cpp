@@ -567,19 +567,6 @@ bool faceIsInOpenComponent(const Document& document, int face)
            document.componentIdForFace(face) == document.activeComponent();
 }
 
-/// The faces a pick with Move, Rotate or Scale takes. A grouped face selects
-/// its whole group, and a component face its whole component, exactly as the
-/// selection tool does: grouping is how the user says "these faces are one
-/// object". A plain face is taken on its own.
-std::vector<int> pickedFaces(const Document& document, int face)
-{
-    if (faceIsInOpenComponent(document, face)) return {face};
-
-    std::vector<int> members = document.groupFacesForFace(face);
-    if (!members.empty()) return members;
-    return {face};
-}
-
 /// The group or component a mesh edge belongs to, as current face indices, or
 /// an empty list. Either face beside the edge may carry the membership, so both
 /// are asked.
@@ -610,8 +597,8 @@ std::vector<int> groupFacesForVertex(const Document& document, int vertex)
 }
 
 /// The whole object an entity belongs to, unless it is inside the open
-/// component: there the entity is the target, exactly as `pickedFaces` takes a
-/// face on its own. An empty list means the entity is not grouped.
+/// component: there the entity is the target, exactly as an ungrouped face is
+/// taken on its own. An empty list means the entity is not grouped.
 std::vector<int> pickedGroupFacesForEdge(const Document& document, int halfEdge)
 {
     std::vector<int> members = groupFacesForEdge(document, halfEdge);
@@ -624,6 +611,88 @@ std::vector<int> pickedGroupFacesForVertex(const Document& document, int vertex)
     std::vector<int> members = groupFacesForVertex(document, vertex);
     if (!members.empty() && faceIsInOpenComponent(document, members.front())) return {};
     return members;
+}
+
+/// The faces of an ungrouped, untemplated closed board-like solid around
+/// `face`, or an empty list when the face is not part of one. Clicking such a
+/// piece with Move takes the whole board instead of dragging a single face
+/// out of it. Inside an open component the face stays the edit target.
+std::vector<int> ungroupedBoardFacesAt(const Document& document, int face)
+{
+    if (faceIsInOpenComponent(document, face)) return {};
+    if (document.groupIdForFace(face) >= 0 || document.componentIdForFace(face) >= 0) return {};
+    const Mesh& mesh = document.mesh();
+    if (face < 0 || face >= mesh.faceCount()) return {};
+    std::vector<int> solid = closedSolidFacesAt(mesh, face);
+    if (solid.empty() || !boardShapeForSelection(document, solid).valid) return {};
+    return solid;
+}
+
+/// Move's pick on a face: a group or component takes the whole object, an
+/// ungrouped closed board-like solid is also taken as one piece, and any other
+/// plain face stays on its own.
+std::vector<int> pickedMoveFaces(const Document& document, int face)
+{
+    if (faceIsInOpenComponent(document, face)) return {face};
+    std::vector<int> members = document.groupFacesForFace(face);
+    if (!members.empty()) return members;
+    std::vector<int> solid = ungroupedBoardFacesAt(document, face);
+    if (!solid.empty()) return solid;
+    return {face};
+}
+
+std::vector<int> pickedMoveFacesForEdge(const Document& document, int halfEdge)
+{
+    std::vector<int> members = pickedGroupFacesForEdge(document, halfEdge);
+    if (!members.empty()) return members;
+    const Mesh& mesh = document.mesh();
+    if (halfEdge < 0 || halfEdge >= mesh.halfEdgeCount()) return {};
+    return ungroupedBoardFacesAt(document, mesh.halfEdges()[halfEdge].face);
+}
+
+std::vector<int> pickedMoveFacesForVertex(const Document& document, int vertex)
+{
+    std::vector<int> members = pickedGroupFacesForVertex(document, vertex);
+    if (!members.empty()) return members;
+    const Mesh& mesh = document.mesh();
+    if (vertex < 0 || vertex >= mesh.vertexCount()) return {};
+    for (const HalfEdge& edge : mesh.halfEdges()) {
+        if (edge.origin != vertex) continue;
+        std::vector<int> solid = ungroupedBoardFacesAt(document, edge.face);
+        if (!solid.empty()) return solid;
+    }
+    return {};
+}
+
+/// Whether an explicit selection already targets geometry of `solid`. Move
+/// keeps such a selection (for example one face the user selected on purpose)
+/// instead of widening it to the whole ungrouped board.
+bool selectionTouchesSolid(const Document& document, const std::vector<int>& faces,
+                           const std::vector<int>& edges,
+                           const std::vector<int>& vertices,
+                           const std::vector<int>& solid)
+{
+    if (solid.empty()) return false;
+    const auto inSolid = [&solid](int face) {
+        return face >= 0 && std::find(solid.begin(), solid.end(), face) != solid.end();
+    };
+    for (int face : faces)
+        if (inSolid(face)) return true;
+    const Mesh& mesh = document.mesh();
+    for (int edge : edges) {
+        if (edge < 0 || edge >= mesh.halfEdgeCount()) continue;
+        const HalfEdge& halfEdge = mesh.halfEdges()[edge];
+        if (inSolid(halfEdge.face)) return true;
+        if (halfEdge.twin >= 0 && inSolid(mesh.halfEdges()[halfEdge.twin].face)) return true;
+    }
+    for (int vertex : vertices) {
+        for (int face : solid) {
+            for (int loopVertex : mesh.faceLoop(face)) {
+                if (loopVertex == vertex) return true;
+            }
+        }
+    }
+    return false;
 }
 
 const Component* findComponentById(const Document& document, int componentId)
@@ -3208,13 +3277,38 @@ bool MoveTool::click(const InferQuery& query)
         if (hasSelection) {
             std::vector<int> pressed;
             if (hoveredKind_ == SelectionKind::Face &&
-                !faceIsInOpenComponent(document_, hoveredFace_))
+                !faceIsInOpenComponent(document_, hoveredFace_)) {
                 pressed = document_.groupFacesForFace(hoveredFace_);
-            else if (hoveredKind_ == SelectionKind::Edge)
+                if (pressed.empty()) {
+                    const std::vector<int> solid =
+                        ungroupedBoardFacesAt(document_, hoveredFace_);
+                    if (!solid.empty() &&
+                        !selectionTouchesSolid(document_, faces_, edges_, vertexIndices_,
+                                               solid))
+                        pressed = solid;
+                }
+            } else if (hoveredKind_ == SelectionKind::Edge) {
                 pressed = pickedGroupFacesForEdge(document_, hoveredEdge_);
-            else if (hoveredKind_ == SelectionKind::Vertex)
+                if (pressed.empty() && hoveredEdge_ >= 0 &&
+                    hoveredEdge_ < document_.mesh().halfEdgeCount()) {
+                    const std::vector<int> solid = ungroupedBoardFacesAt(
+                        document_, document_.mesh().halfEdges()[hoveredEdge_].face);
+                    if (!solid.empty() &&
+                        !selectionTouchesSolid(document_, faces_, edges_, vertexIndices_,
+                                               solid))
+                        pressed = solid;
+                }
+            } else if (hoveredKind_ == SelectionKind::Vertex) {
                 pressed = pickedGroupFacesForVertex(document_, hoveredVertex_);
-            else if (hoveredKind_ == SelectionKind::Instance &&
+                if (pressed.empty()) {
+                    const std::vector<int> solid =
+                        pickedMoveFacesForVertex(document_, hoveredVertex_);
+                    if (!solid.empty() &&
+                        !selectionTouchesSolid(document_, faces_, edges_, vertexIndices_,
+                                               solid))
+                        pressed = solid;
+                }
+            } else if (hoveredKind_ == SelectionKind::Instance &&
                      std::find(instanceIds_.begin(), instanceIds_.end(), hoveredInstance_) ==
                          instanceIds_.end())
                 setSelection({}, {}, {}, {}, {}, {hoveredInstance_});
@@ -3229,17 +3323,17 @@ bool MoveTool::click(const InferQuery& query)
         if (faces_.empty() && edges_.empty() && vertexIndices_.empty() &&
             pointIndices_.empty() && segmentIndices_.empty() && instanceIds_.empty()) {
             if (hoveredKind_ == SelectionKind::Face)
-                setSelection(pickedFaces(document_, hoveredFace_), {}, {});
+                setSelection(pickedMoveFaces(document_, hoveredFace_), {}, {});
             else if (hoveredKind_ == SelectionKind::Edge) {
                 const std::vector<int> members =
-                    pickedGroupFacesForEdge(document_, hoveredEdge_);
+                    pickedMoveFacesForEdge(document_, hoveredEdge_);
                 if (members.empty())
                     setSelection({}, {hoveredEdge_}, {});
                 else
                     setSelection(members, {}, {});
             } else if (hoveredKind_ == SelectionKind::Vertex) {
                 const std::vector<int> members =
-                    pickedGroupFacesForVertex(document_, hoveredVertex_);
+                    pickedMoveFacesForVertex(document_, hoveredVertex_);
                 if (members.empty())
                     setSelection({}, {}, {hoveredVertex_});
                 else
@@ -5796,13 +5890,38 @@ bool RotateTool::click(const InferQuery& query)
         if (hasSelection) {
             std::vector<int> pressed;
             if (hoveredKind_ == SelectionKind::Face &&
-                !faceIsInOpenComponent(document_, hoveredFace_))
+                !faceIsInOpenComponent(document_, hoveredFace_)) {
                 pressed = document_.groupFacesForFace(hoveredFace_);
-            else if (hoveredKind_ == SelectionKind::Edge)
+                if (pressed.empty()) {
+                    const std::vector<int> solid =
+                        ungroupedBoardFacesAt(document_, hoveredFace_);
+                    if (!solid.empty() &&
+                        !selectionTouchesSolid(document_, faces_, edges_, vertexIndices_,
+                                               solid))
+                        pressed = solid;
+                }
+            } else if (hoveredKind_ == SelectionKind::Edge) {
                 pressed = pickedGroupFacesForEdge(document_, hoveredEdge_);
-            else if (hoveredKind_ == SelectionKind::Vertex)
+                if (pressed.empty() && hoveredEdge_ >= 0 &&
+                    hoveredEdge_ < document_.mesh().halfEdgeCount()) {
+                    const std::vector<int> solid = ungroupedBoardFacesAt(
+                        document_, document_.mesh().halfEdges()[hoveredEdge_].face);
+                    if (!solid.empty() &&
+                        !selectionTouchesSolid(document_, faces_, edges_, vertexIndices_,
+                                               solid))
+                        pressed = solid;
+                }
+            } else if (hoveredKind_ == SelectionKind::Vertex) {
                 pressed = pickedGroupFacesForVertex(document_, hoveredVertex_);
-            else if (hoveredKind_ == SelectionKind::Instance &&
+                if (pressed.empty()) {
+                    const std::vector<int> solid =
+                        pickedMoveFacesForVertex(document_, hoveredVertex_);
+                    if (!solid.empty() &&
+                        !selectionTouchesSolid(document_, faces_, edges_, vertexIndices_,
+                                               solid))
+                        pressed = solid;
+                }
+            } else if (hoveredKind_ == SelectionKind::Instance &&
                      std::find(instanceIds_.begin(), instanceIds_.end(), hoveredInstance_) ==
                          instanceIds_.end())
                 setSelection({}, {}, {}, {}, {hoveredInstance_});
@@ -5817,17 +5936,17 @@ bool RotateTool::click(const InferQuery& query)
         if (faces_.empty() && edges_.empty() && vertexIndices_.empty() &&
             segmentIndices_.empty() && instanceIds_.empty()) {
             if (hoveredKind_ == SelectionKind::Face)
-                setSelection(pickedFaces(document_, hoveredFace_), {}, {});
+                setSelection(pickedMoveFaces(document_, hoveredFace_), {}, {});
             else if (hoveredKind_ == SelectionKind::Edge) {
                 const std::vector<int> members =
-                    pickedGroupFacesForEdge(document_, hoveredEdge_);
+                    pickedMoveFacesForEdge(document_, hoveredEdge_);
                 if (members.empty())
                     setSelection({}, {hoveredEdge_}, {});
                 else
                     setSelection(members, {}, {});
             } else if (hoveredKind_ == SelectionKind::Vertex) {
                 const std::vector<int> members =
-                    pickedGroupFacesForVertex(document_, hoveredVertex_);
+                    pickedMoveFacesForVertex(document_, hoveredVertex_);
                 if (members.empty())
                     setSelection({}, {}, {hoveredVertex_});
                 else
@@ -6251,13 +6370,38 @@ bool ScaleTool::click(const InferQuery& query)
         if (hasSelection) {
             std::vector<int> pressed;
             if (hoveredKind_ == SelectionKind::Face &&
-                !faceIsInOpenComponent(document_, hoveredFace_))
+                !faceIsInOpenComponent(document_, hoveredFace_)) {
                 pressed = document_.groupFacesForFace(hoveredFace_);
-            else if (hoveredKind_ == SelectionKind::Edge)
+                if (pressed.empty()) {
+                    const std::vector<int> solid =
+                        ungroupedBoardFacesAt(document_, hoveredFace_);
+                    if (!solid.empty() &&
+                        !selectionTouchesSolid(document_, faces_, edges_, vertexIndices_,
+                                               solid))
+                        pressed = solid;
+                }
+            } else if (hoveredKind_ == SelectionKind::Edge) {
                 pressed = pickedGroupFacesForEdge(document_, hoveredEdge_);
-            else if (hoveredKind_ == SelectionKind::Vertex)
+                if (pressed.empty() && hoveredEdge_ >= 0 &&
+                    hoveredEdge_ < document_.mesh().halfEdgeCount()) {
+                    const std::vector<int> solid = ungroupedBoardFacesAt(
+                        document_, document_.mesh().halfEdges()[hoveredEdge_].face);
+                    if (!solid.empty() &&
+                        !selectionTouchesSolid(document_, faces_, edges_, vertexIndices_,
+                                               solid))
+                        pressed = solid;
+                }
+            } else if (hoveredKind_ == SelectionKind::Vertex) {
                 pressed = pickedGroupFacesForVertex(document_, hoveredVertex_);
-            else if (hoveredKind_ == SelectionKind::Instance &&
+                if (pressed.empty()) {
+                    const std::vector<int> solid =
+                        pickedMoveFacesForVertex(document_, hoveredVertex_);
+                    if (!solid.empty() &&
+                        !selectionTouchesSolid(document_, faces_, edges_, vertexIndices_,
+                                               solid))
+                        pressed = solid;
+                }
+            } else if (hoveredKind_ == SelectionKind::Instance &&
                      std::find(instanceIds_.begin(), instanceIds_.end(), hoveredInstance_) ==
                          instanceIds_.end())
                 setSelection({}, {}, {}, {}, {hoveredInstance_});
@@ -6272,17 +6416,17 @@ bool ScaleTool::click(const InferQuery& query)
         if (faces_.empty() && edges_.empty() && vertexIndices_.empty() &&
             segmentIndices_.empty() && instanceIds_.empty()) {
             if (hoveredKind_ == SelectionKind::Face)
-                setSelection(pickedFaces(document_, hoveredFace_), {}, {});
+                setSelection(pickedMoveFaces(document_, hoveredFace_), {}, {});
             else if (hoveredKind_ == SelectionKind::Edge) {
                 const std::vector<int> members =
-                    pickedGroupFacesForEdge(document_, hoveredEdge_);
+                    pickedMoveFacesForEdge(document_, hoveredEdge_);
                 if (members.empty())
                     setSelection({}, {hoveredEdge_}, {});
                 else
                     setSelection(members, {}, {});
             } else if (hoveredKind_ == SelectionKind::Vertex) {
                 const std::vector<int> members =
-                    pickedGroupFacesForVertex(document_, hoveredVertex_);
+                    pickedMoveFacesForVertex(document_, hoveredVertex_);
                 if (members.empty())
                     setSelection({}, {}, {hoveredVertex_});
                 else

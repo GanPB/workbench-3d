@@ -1,5 +1,14 @@
 # Workbench — Status
 
+## Session 396 — Move picks whole ungrouped boards, and cut pieces seat with socket overlap
+
+- **Ungrouped closed boards move as one piece (`src/infer/board.{h,cpp}`, `src/tools/tools.cpp`).**
+  Added `closedSolidFacesAt`/`facesFormClosedSolid` and `BoardShape::faceIds`; ungrouped closed box-like solids (for example drawn or cut boards) are now recognised by `boardShapeForSelection`. Move, Rotate and Scale pick the whole ungrouped board from a face, edge or vertex click, while an explicit existing selection on part of that board stays a single-entity edit. Ungrouped cut boards also act as snap targets, and `findBoardSnap` now uses cursor-proximity first with a board-proximity fallback. Board axis variants cover equal-extent permutations and swapped long-axis orderings, ranking finite cross-section fit first, then a cut-end score, then natural order.
+- **Cut ends seat with overlap (`src/infer/board.cpp`).** `endCutDepth` measures the recessed socket floor from the current mesh bounds, and `EndToEnd`/`JointSeat` overlap the board boxes by the smaller socket depth (`min(targetDepth, movingDepth)`). For the dovetail mate in the regression case the strip depth is the target board thickness (10 mm) while the primary socket depth is 12 mm, so the pieces seat with a 10 mm overlap. Plain ends still butt on their end planes.
+- **Tests and docs (`tests/tools_test.cpp`, `docs/USER_GUIDE.md`).** Added `movingUngroupedBoardsAndFittingCutPieces` covering whole-board Move/Rotate/Scale picking, explicit face selection staying a face edit, and ungrouped cut dovetail pairs (square plan and short offcut) rotating and snapping end to end with block overlap, target immobility and one-step undo. Updated the Move and board-snap guide sections.
+
+**Verified.** Debug build clean; full `ctest` passes 11 of 12 checks — `tools_test` alone fails with only the same 33 pre-existing failures from the locally modified `projects/box_joint_router_demo.wb` (left untouched); `git diff --check` clean.
+
 ## Session 395 — Joint patterns keep the full face on split board ends and respect openings
 
 - **Pattern frame after a prior single-joint cut (`src/tools/tools.cpp`).** A dado or other single joint across an end face splits it into fragments. `JointTool::patternAt()` now measures every coplanar fragment on the same board (the group's faces when grouped, otherwise the connected component), so a following pattern still spans the board's real face width and height and its mate matches the other board. Repeated custom tails use the same board-face lookup to recognise the existing primary frame.
