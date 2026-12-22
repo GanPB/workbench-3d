@@ -785,7 +785,9 @@ width and pin/gap width fields are disabled because the spacing comes from the c
 angle. Turn **Fit evenly** off to use the explicit tail/finger and pin/gap widths; the row then
 follows the pointer along the reference edge, and clamps so the whole row stays on the face (a
 dovetail leaves room for its flared corners). With the pointer at the middle of that edge the row
-sits centred. With **Fit evenly** on, the row is fixed across the face and the pointer only chooses
+sits centred. Custom tails can also be cut one at a time on the same end face (count 1, clicking
+each position): they add up to one primary pattern, and **Mate cut** complements all of them
+together. With **Fit evenly** on, the row is fixed across the face and the pointer only chooses
 the reference edge (and ←/→ turns it). The preview shows every socket before you commit, changing the count or angle
 recomputes it, and one click cuts the whole pattern as a single undo step. A pattern that is too dense
 or too wide for the face is refused with the reason in the status line and leaves the board alone.

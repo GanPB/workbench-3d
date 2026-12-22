@@ -12724,6 +12724,59 @@ void jointPatternsCutAndMate()
         check(document.undo() && near(volume(document), afterPrimary, 1e-9),
               "undoing the L mate restores only the second board");
     }
+
+    {
+        // Custom-width tails cut one by one on the same end face add up to one
+        // primary pattern. A later cut lands on a leftover fragment of the
+        // end face, so it must keep the first cut's full-board frame instead of
+        // remembering the fragment width, or the mate cannot match board B.
+        wb::Document document;
+        const auto addBoard = [&](const std::vector<wb::Vec3>& base, double height) {
+            check(document.addFaceAndExtrude(base, height), "a custom-tail board is built");
+        };
+        addBoard({{0.0, 0.0, 0.0}, {0.1, 0.0, 0.0}, {0.1, 0.01, 0.0}, {0.0, 0.01, 0.0}},
+                 0.1);
+        addBoard({{0.5, 0.5, 0.0}, {0.51, 0.5, 0.0}, {0.51, 0.6, 0.0}, {0.5, 0.6, 0.0}},
+                 0.1);
+        const auto sideCamera = [](const wb::Vec3& target, double yaw) {
+            Camera viewCamera;
+            viewCamera.setViewport(1000, 800);
+            CameraView view;
+            view.target = target;
+            view.distance = 1.0;
+            view.yaw = yaw;
+            view.pitch = 0.0;
+            view.orthoHeight = 0.2;
+            view.orthographic = true;
+            check(viewCamera.setView(view), "the custom-tail camera is set");
+            return viewCamera;
+        };
+        wb::JointTool joint(document);
+        joint.setFamily(wb::JointFamily::ThroughDovetail);
+        check(joint.previewPattern(1, 0.010, 0.002, 14.0, 0.012, false),
+              "the custom single-tail dovetail settings are taken");
+        const Camera front = sideCamera(wb::Vec3(0.1, 0.005, 0.05), 0.0);
+        for (int i = 0; i < 3; ++i) {
+            const wb::Vec3 point(0.1, 0.001, 0.02 + 0.02 * static_cast<double>(i));
+            const wb::InferQuery query = queryAt(front, document, point, 6.0);
+            joint.hover(query);
+            check(joint.patternPolygons().size() == 1,
+                  "the next custom tail previews on the cut end face");
+            check(joint.click(query), "a custom dovetail tail is cut");
+            checkValid(document, "after cutting a custom dovetail tail");
+        }
+        joint.setMateMode(true);
+        check(joint.mateMode(), "mate mode is armed after the custom tails");
+        const Camera mateCamera =
+            sideCamera(wb::Vec3(0.5, 0.55, 0.05), std::numbers::pi);
+        const wb::InferQuery mateQuery =
+            queryAt(mateCamera, document, wb::Vec3(0.5, 0.503, 0.05), 6.0);
+        joint.hover(mateQuery);
+        check(joint.patternPolygons().size() == 4,
+              "the mating face takes the four gaps for the three custom tails");
+        check(joint.click(mateQuery), "the mate cuts the custom tails' complement");
+        checkValid(document, "after mating custom dovetail tails cut one by one");
+    }
 }
 
 /// A saved board whose face was left as a free inward-facing cap used to open

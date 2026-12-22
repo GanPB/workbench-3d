@@ -977,6 +977,10 @@ private:
     JointPatternRefusal patternRefusal_ = JointPatternRefusal::None;
     bool patternMismatch_ = false;
     bool patternThrough_ = false;
+    /// True when the last patternAt call laid its pieces out in the existing
+    /// primary's board frame, so the cut adds to that primary pattern rather
+    /// than replacing it (custom tails cut one by one on the same end face).
+    bool patternExtendsPrimary_ = false;
     /// Face spans and row start recorded by the last patternAt call, for
     /// remembering the primary board and matching a mate to it.
     mutable double patternWidth_ = 0.0;

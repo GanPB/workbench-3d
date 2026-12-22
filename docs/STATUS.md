@@ -1,5 +1,13 @@
 # Workbench — Status
 
+## Session 394 — Custom dovetails cut one by one keep the board frame and mate together
+
+- **Repeated primary pattern cuts on one end face (`src/tools/tools.{h,cpp}`).** After the first socket is cut, the end face is split into fragments, so a later single-tail cut on a fragment used the fragment's width as the pattern width; `Mate cut` then refused with "the mating face must match the first board's width and height" because the mating board was still 100 mm wide. `JointTool::patternAt()` now detects a primary cut on the same coplanar face of the same board (same group, or connected component when ungrouped) and lays the new row out in the stored full-face frame. `cutPattern()` merges the new pieces into `primaryPieces_` when they do not overlap, so one-by-one custom tails mate as one pattern, matching what `detectPrimaryCut()` already recovers after reopening a saved file. The mate preview and cut use every accumulated piece.
+- **Regression test (`tests/tools_test.cpp`).** Added a case cutting three custom `count = 1` dovetail tails one by one on the same end face, then checking the mate preview finds four gaps and the through mate cut succeeds and validates.
+- **Docs (`docs/USER_GUIDE.md`).** Noted that with **Fit evenly** off, custom tails cut one at a time on the same end face add up to the same primary pattern for the mate.
+
+**Verified.** Debug build clean. `tools_test` passes the new custom-tail check and still has only the same 33 pre-existing failures from the locally modified `projects/box_joint_router_demo.wb` (left untouched); probe on synthetic 100 x 10 x 100 mm boards showed mate hover returning four gaps and the cut removing 6.252e-6 m³ (valid mesh), both ungrouped and grouped.
+
 ## Session 393 — Reopened joint projects keep their mate, and detached board caps heal
 
 - **Primary pattern recovery on reload (`src/tools/tools.{h,cpp}`, `src/kernel/joint_pattern.{h,cpp}`, `src/render/Viewport.cpp`).** `JointTool::detectPrimaryCut()` scans the reopened geometry for a board with coplanar four-corner socket floors offset inside a face, recovers the board frame, width, height, depth, tail/pin pieces, family and count, and restores the primary cut state (including its family) so the existing **Mate cut** works on a saved project. The complement preview now builds from the recovered/stored 2D pattern pieces via `jointComplementFromPieces`, so reloaded primaries keep the same complement layout without relying on in-memory tool state. `Viewport::reloadDocument()` calls the detection after forgetting the previous primary; undo/redo still forget the remembered primary.

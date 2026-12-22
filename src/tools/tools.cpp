@@ -7256,6 +7256,7 @@ void JointTool::forgetPrimaryCut()
     primaryFaceId_ = -1;
     primaryGroup_ = -1;
     patternThrough_ = false;
+    patternExtendsPrimary_ = false;
     patternRefusal_ = JointPatternRefusal::None;
     patternMismatch_ = false;
     updatePreview();
@@ -8362,6 +8363,7 @@ std::vector<std::vector<Vec3>> JointTool::patternAt(int face, const Vec3& point)
     patternRefusal_ = JointPatternRefusal::None;
     patternMismatch_ = false;
     patternThrough_ = false;
+    patternExtendsPrimary_ = false;
     patternWidth_ = 0.0;
     patternHeight_ = 0.0;
     patternStart_ = 0.0;
@@ -8702,37 +8704,63 @@ std::vector<std::vector<Vec3>> JointTool::patternAt(int face, const Vec3& point)
             patternMismatch_ = true;
             return {};
         }
-        resolvedEdge_ = static_cast<int>(edge);
-        const glm::dvec2 edgeStart = points[edge];
-        const glm::dvec2 edgeEnd = points[(edge + 1) % points.size()];
-        along = edgeEnd - edgeStart;
-        const double edgeLength = glm::length(along);
-        if (edgeLength <= kGeometryEpsilon) return {};
-        along /= edgeLength;
-        inward = edgeInward(edge);
-
-        minAlong = std::numeric_limits<double>::infinity();
-        maxAlong = -minAlong;
-        minInward = minAlong;
-        maxInward = -minAlong;
-        for (const glm::dvec2& p : points) {
-            const glm::dvec2 d = p - edgeStart;
-            const double a = glm::dot(d, along);
-            const double b = glm::dot(d, inward);
-            minAlong = std::min(minAlong, a);
-            maxAlong = std::max(maxAlong, a);
-            minInward = std::min(minInward, b);
-            maxInward = std::max(maxInward, b);
+        // A face cut by an earlier socket in this run is only a fragment of
+        // the board end. Keep the first cut's full-face frame so later
+        // sockets use the whole board width, and let cutPattern add their
+        // pieces to the same primary pattern so the mate complements them
+        // all. This mirrors what detectPrimaryCut recovers after a reopen.
+        bool continuesPrimary = false;
+        if (hasPrimaryCut_ && family_ == primaryFamily_ &&
+            glm::length(primaryNormal3_) > kGeometryEpsilon &&
+            glm::length(primaryAlong3_) > kGeometryEpsilon &&
+            glm::length(primaryInward3_) > kGeometryEpsilon &&
+            primaryWidth_ > kGeometryEpsilon && primaryHeight_ > kGeometryEpsilon) {
+            const Vec3 facePoint = mesh.vertices()[loop.front()].position;
+            const double planeOffset =
+                glm::dot(facePoint - primaryAnchor3_, primaryNormal3_);
+            const Vec3 unitNormal = glm::normalize(mesh.faceNormal(face));
+            if (glm::dot(unitNormal, primaryNormal3_) > 0.999 &&
+                std::abs(planeOffset) <= 1e-6) {
+                if (primaryGroup_ >= 0) {
+                    continuesPrimary = document_.groupIdForFace(face) == primaryGroup_;
+                } else if (primaryFaceId_ >= 0) {
+                    const int primaryFace = mesh.faceIndexById(primaryFaceId_);
+                    if (primaryFace >= 0) {
+                        if (primaryFace == face) {
+                            continuesPrimary = true;
+                        } else {
+                            std::vector<std::vector<int>> adjacency(mesh.faceCount());
+                            for (const HalfEdge& halfEdge : mesh.halfEdges()) {
+                                if (halfEdge.face < 0 || halfEdge.twin < 0) continue;
+                                const int other = mesh.halfEdges()[halfEdge.twin].face;
+                                if (other < 0 || other == halfEdge.face) continue;
+                                adjacency[halfEdge.face].push_back(other);
+                                adjacency[other].push_back(halfEdge.face);
+                            }
+                            std::vector<char> visited(mesh.faceCount(), 0);
+                            std::vector<int> stack{primaryFace};
+                            visited[primaryFace] = 1;
+                            while (!stack.empty() && !continuesPrimary) {
+                                const int current = stack.back();
+                                stack.pop_back();
+                                if (current == face) {
+                                    continuesPrimary = true;
+                                    break;
+                                }
+                                for (int next : adjacency[current]) {
+                                    if (visited[next]) continue;
+                                    visited[next] = 1;
+                                    stack.push_back(next);
+                                }
+                            }
+                        }
+                    }
+                }
+            }
         }
-        width = maxAlong - minAlong;
-        height = maxInward - minInward;
-        if (width <= kGeometryEpsilon || height <= kGeometryEpsilon) return {};
 
-        along3 = u * along.x + v * along.y;
-        inward3 = u * inward.x + v * inward.y;
-        edgeStart3 = mesh.vertices()[loop[edge]].position;
-
-        if (!fitEvenly_) {
+        const auto customRowStart = [&](double faceWidth, double faceHeight,
+                                        double cursorU) {
             // A custom-width row has slack on the face, so the pointer along
             // the reference edge places it; at the centre it lands centred.
             // A dovetail also needs room beside its flared far corners.
@@ -8741,13 +8769,59 @@ std::vector<std::vector<Vec3>> JointTool::patternAt(int face, const Vec3& point)
             if (family_ == JointFamily::ThroughDovetail) {
                 const double angle = std::clamp(angleDegrees_, 1.0, 60.0) *
                                      std::numbers::pi / 180.0;
-                flare = height * std::tan(angle);
+                flare = faceHeight * std::tan(angle);
             }
             const double minStart = flare;
-            const double maxStart = width - span - flare;
-            if (maxStart >= minStart - 1e-12) {
+            const double maxStart = faceWidth - span - flare;
+            if (maxStart < minStart - 1e-12) return -1.0;
+            return std::clamp(cursorU - span * 0.5, minStart, maxStart);
+        };
+
+        if (continuesPrimary) {
+            patternExtendsPrimary_ = true;
+            resolvedEdge_ = -1;
+            along3 = primaryAlong3_;
+            inward3 = primaryInward3_;
+            edgeStart3 = primaryAnchor3_;
+            minAlong = 0.0;
+            minInward = 0.0;
+            width = primaryWidth_;
+            height = primaryHeight_;
+            if (!fitEvenly_)
+                rowStart = customRowStart(width, height, glm::dot(point - edgeStart3, along3));
+        } else {
+            resolvedEdge_ = static_cast<int>(edge);
+            const glm::dvec2 edgeStart = points[edge];
+            const glm::dvec2 edgeEnd = points[(edge + 1) % points.size()];
+            along = edgeEnd - edgeStart;
+            const double edgeLength = glm::length(along);
+            if (edgeLength <= kGeometryEpsilon) return {};
+            along /= edgeLength;
+            inward = edgeInward(edge);
+
+            minAlong = std::numeric_limits<double>::infinity();
+            maxAlong = -minAlong;
+            minInward = minAlong;
+            maxInward = -minAlong;
+            for (const glm::dvec2& p : points) {
+                const glm::dvec2 d = p - edgeStart;
+                const double a = glm::dot(d, along);
+                const double b = glm::dot(d, inward);
+                minAlong = std::min(minAlong, a);
+                maxAlong = std::max(maxAlong, a);
+                minInward = std::min(minInward, b);
+                maxInward = std::max(maxInward, b);
+            }
+            width = maxAlong - minAlong;
+            height = maxInward - minInward;
+            if (width <= kGeometryEpsilon || height <= kGeometryEpsilon) return {};
+
+            along3 = u * along.x + v * along.y;
+            inward3 = u * inward.x + v * inward.y;
+            edgeStart3 = mesh.vertices()[loop[edge]].position;
+            if (!fitEvenly_) {
                 const double cursorU = glm::dot(cursor - edgeStart, along) - minAlong;
-                rowStart = std::clamp(cursorU - span * 0.5, minStart, maxStart);
+                rowStart = customRowStart(width, height, cursorU);
             }
         }
     }
@@ -8978,23 +9052,51 @@ bool JointTool::cutPattern(const Vec3& point)
         document_.setGroupJointPitch(cutGroup, patternWidth_ / static_cast<double>(count_));
 
     if (!mateMode_ && family_ != JointFamily::Single) {
-        hasPrimaryCut_ = true;
-        primaryFamily_ = family_;
-        primaryWidth_ = patternWidth_;
-        primaryHeight_ = patternHeight_;
-        primaryCount_ = count_;
-        primaryTailWidth_ = tailWidth_;
-        primaryPinWidth_ = pinWidth_;
-        primaryAngle_ = angleDegrees_;
-        primaryFitEvenly_ = fitEvenly_;
-        primaryStart_ = patternStart_;
-        primaryPieces_ = patternPieces_;
-        primaryAlong3_ = patternAlong3_;
-        primaryInward3_ = patternInward3_;
-        primaryNormal3_ = patternNormal3_;
-        primaryAnchor3_ = patternAnchor3_;
-        primaryFaceId_ = patternFaceId_;
-        primaryGroup_ = cutGroup;
+        bool merged = false;
+        if (patternExtendsPrimary_ && hasPrimaryCut_ && primaryFamily_ == family_ &&
+            !primaryPieces_.empty() && !patternPieces_.empty()) {
+            std::vector<JointPatternPiece> combined = primaryPieces_;
+            combined.insert(combined.end(), patternPieces_.begin(), patternPieces_.end());
+            std::sort(combined.begin(), combined.end(),
+                      [](const JointPatternPiece& a, const JointPatternPiece& b) {
+                          return a.mouthLow < b.mouthLow;
+                      });
+            bool overlap = false;
+            for (std::size_t i = 1; i < combined.size(); ++i) {
+                if (combined[i].mouthLow < combined[i - 1].mouthHigh - 1e-9 ||
+                    combined[i].farLow < combined[i - 1].farHigh - 1e-9) {
+                    overlap = true;
+                    break;
+                }
+            }
+            if (!overlap) {
+                merged = true;
+                primaryPieces_ = std::move(combined);
+                primaryCount_ = static_cast<int>(primaryPieces_.size());
+                primaryStart_ = primaryPieces_.front().mouthLow;
+                primaryFitEvenly_ = false;
+                primaryFaceId_ = patternFaceId_;
+            }
+        }
+        if (!merged) {
+            hasPrimaryCut_ = true;
+            primaryFamily_ = family_;
+            primaryWidth_ = patternWidth_;
+            primaryHeight_ = patternHeight_;
+            primaryCount_ = count_;
+            primaryTailWidth_ = tailWidth_;
+            primaryPinWidth_ = pinWidth_;
+            primaryAngle_ = angleDegrees_;
+            primaryFitEvenly_ = fitEvenly_;
+            primaryStart_ = patternStart_;
+            primaryPieces_ = patternPieces_;
+            primaryAlong3_ = patternAlong3_;
+            primaryInward3_ = patternInward3_;
+            primaryNormal3_ = patternNormal3_;
+            primaryAnchor3_ = patternAnchor3_;
+            primaryFaceId_ = patternFaceId_;
+            primaryGroup_ = cutGroup;
+        }
     }
 
     // Stay armed with the same pattern for the next board.
@@ -9013,6 +9115,7 @@ bool JointTool::cutPattern(const Vec3& point)
     patternRefusal_ = JointPatternRefusal::None;
     patternMismatch_ = false;
     patternThrough_ = false;
+    patternExtendsPrimary_ = false;
     return true;
 }
 
