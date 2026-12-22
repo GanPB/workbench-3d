@@ -5968,6 +5968,144 @@ bool Mesh::isNonManifoldEdge(int halfEdge) const
     return edgeFaceCount(halfEdge) > 2;
 }
 
+bool Mesh::repairDetachedCaps()
+{
+    const int count = faceCount();
+    if (count < 2) return false;
+
+    std::vector<std::vector<int>> loops = allLoops();
+    std::vector<std::vector<std::vector<int>>> holes(static_cast<std::size_t>(count));
+    for (int face = 0; face < count; ++face) {
+        std::vector<std::vector<int>> all = faceLoops(face);
+        if (!all.empty()) all.erase(all.begin());
+        holes[static_cast<std::size_t>(face)] = std::move(all);
+    }
+
+    std::vector<bool> freeFace(static_cast<std::size_t>(count), false);
+    struct OpenEdge {
+        int halfEdge = -1;
+        int face = -1;
+        int from = -1;
+        int to = -1;
+    };
+    std::vector<OpenEdge> openEdges;
+    for (int face = 0; face < count; ++face) {
+        const int start = faces_[static_cast<std::size_t>(face)].halfEdge;
+        if (start < 0) continue;
+        bool allOpen = true;
+        int edge = start;
+        do {
+            if (edge < 0 || halfEdges_[static_cast<std::size_t>(edge)].twin >= 0) {
+                allOpen = false;
+                break;
+            }
+            edge = halfEdges_[static_cast<std::size_t>(edge)].next;
+        } while (edge != start);
+        freeFace[static_cast<std::size_t>(face)] = allOpen && !loops[static_cast<std::size_t>(face)].empty();
+    }
+
+    for (int halfEdge = 0; halfEdge < halfEdgeCount(); ++halfEdge) {
+        const HalfEdge& edge = halfEdges_[static_cast<std::size_t>(halfEdge)];
+        if (edge.twin >= 0 || edge.face < 0 || edge.next < 0) continue;
+        if (freeFace[static_cast<std::size_t>(edge.face)]) continue;
+        const int to = halfEdges_[static_cast<std::size_t>(edge.next)].origin;
+        openEdges.push_back({halfEdge, edge.face, edge.origin, to});
+    }
+    if (openEdges.empty()) return false;
+
+    const double tolerance = kWeldTolerance;
+    const auto samePoint = [&](int a, int b) {
+        return glm::distance(vertices_[static_cast<std::size_t>(a)].position,
+                             vertices_[static_cast<std::size_t>(b)].position) <= tolerance;
+    };
+
+    std::vector<bool> usedOpen(openEdges.size(), false);
+    std::vector<int> faceIds;
+    faceIds.reserve(static_cast<std::size_t>(count));
+    for (const Face& entry : faces_) faceIds.push_back(entry.id);
+    bool changed = false;
+
+    for (int face = 0; face < count; ++face) {
+        if (!freeFace[static_cast<std::size_t>(face)] || !holes[static_cast<std::size_t>(face)].empty())
+            continue;
+        const std::vector<int>& loop = loops[static_cast<std::size_t>(face)];
+        const int cornerCount = static_cast<int>(loop.size());
+        if (cornerCount < 3) continue;
+
+        std::vector<int> matched(static_cast<std::size_t>(cornerCount), -1);
+        bool found = true;
+        for (int i = 0; i < cornerCount && found; ++i) {
+            const int next = (i + 1) % cornerCount;
+            const int a = loop[static_cast<std::size_t>(i)];
+            const int b = loop[static_cast<std::size_t>(next)];
+            int matches = 0;
+            for (std::size_t e = 0; e < openEdges.size(); ++e) {
+                if (usedOpen[e]) continue;
+                const OpenEdge& candidate = openEdges[e];
+                if (candidate.face == face) continue;
+                if ((samePoint(candidate.from, a) && samePoint(candidate.to, b)) ||
+                    (samePoint(candidate.from, b) && samePoint(candidate.to, a))) {
+                    matched[static_cast<std::size_t>(i)] = static_cast<int>(e);
+                    ++matches;
+                }
+            }
+            if (matches != 1) found = false;
+        }
+        if (!found) continue;
+
+        bool reverseNeeded = false;
+        bool first = true;
+        for (int i = 0; i < cornerCount && found; ++i) {
+            const int next = (i + 1) % cornerCount;
+            const OpenEdge& target = openEdges[static_cast<std::size_t>(matched[static_cast<std::size_t>(i)])];
+            const int a = loop[static_cast<std::size_t>(i)];
+            const int b = loop[static_cast<std::size_t>(next)];
+            const bool sameDirection = samePoint(target.from, a) && samePoint(target.to, b);
+            const bool oppositeDirection = samePoint(target.from, b) && samePoint(target.to, a);
+            if (!sameDirection && !oppositeDirection) {
+                found = false;
+                break;
+            }
+            if (first) {
+                reverseNeeded = sameDirection;
+                first = false;
+            } else if (reverseNeeded != sameDirection) {
+                found = false;
+            }
+        }
+        if (!found) continue;
+
+        std::vector<int> mapped(static_cast<std::size_t>(cornerCount), -1);
+        for (int i = 0; i < cornerCount && found; ++i) {
+            const int next = (i + 1) % cornerCount;
+            const OpenEdge& target = openEdges[static_cast<std::size_t>(matched[static_cast<std::size_t>(i)])];
+            const int a = loop[static_cast<std::size_t>(i)];
+            const int b = loop[static_cast<std::size_t>(next)];
+            if (samePoint(target.from, a) && samePoint(target.to, b)) {
+                mapped[static_cast<std::size_t>(i)] = target.from;
+                mapped[static_cast<std::size_t>(next)] = target.to;
+            } else if (samePoint(target.from, b) && samePoint(target.to, a)) {
+                mapped[static_cast<std::size_t>(i)] = target.to;
+                mapped[static_cast<std::size_t>(next)] = target.from;
+            } else {
+                found = false;
+            }
+        }
+        if (!found) continue;
+        for (int index : mapped)
+            if (index < 0) found = false;
+        if (!found) continue;
+        if (reverseNeeded) std::reverse(mapped.begin(), mapped.end());
+
+        loops[static_cast<std::size_t>(face)] = mapped;
+        for (int edgeIndex : matched) usedOpen[static_cast<std::size_t>(edgeIndex)] = true;
+        changed = true;
+    }
+
+    if (!changed) return false;
+    return rebuildFromLoops(loops, faceIds, &holes);
+}
+
 bool Mesh::validate(std::string* error) const
 {
     const auto report = [error](const std::string& message) {

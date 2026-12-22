@@ -1170,6 +1170,9 @@ void Viewport::reloadDocument()
 {
     resetToolActions();
     jointTool_.forgetPrimaryCut();
+    // A saved project may already carry a repeated pattern cut from an earlier
+    // session; recover it so its mating half can still be cut after reopening.
+    jointTool_.detectPrimaryCut();
     emit jointSettingsChanged();
     editComponent_ = -1;
     document_.setActiveComponent(-1);

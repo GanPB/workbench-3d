@@ -7238,6 +7238,8 @@ void JointTool::forgetPrimaryCut()
 {
     hasPrimaryCut_ = false;
     mateMode_ = false;
+    primaryPieces_.clear();
+    patternPieces_.clear();
     primaryFamily_ = JointFamily::ThroughDovetail;
     primaryWidth_ = 0.0;
     primaryHeight_ = 0.0;
@@ -7257,6 +7259,479 @@ void JointTool::forgetPrimaryCut()
     patternRefusal_ = JointPatternRefusal::None;
     patternMismatch_ = false;
     updatePreview();
+}
+
+bool JointTool::detectPrimaryCut()
+{
+    const Mesh& mesh = document_.mesh();
+    const int faceCount = mesh.faceCount();
+    if (faceCount <= 0) return false;
+
+    const auto faceArea = [&mesh](int face) {
+        const std::vector<int> loop = mesh.faceLoop(face);
+        if (loop.size() < 3) return 0.0;
+        const Vec3 anchor = mesh.vertices()[loop.front()].position;
+        double area = 0.0;
+        for (std::size_t i = 1; i + 1 < loop.size(); ++i) {
+            const Vec3& b = mesh.vertices()[loop[i]].position;
+            const Vec3& c = mesh.vertices()[loop[i + 1]].position;
+            area += 0.5 * glm::length(glm::cross(b - anchor, c - anchor));
+        }
+        return area;
+    };
+
+    // Face components, so a cut is matched to its own board even when boards
+    // are not grouped.
+    std::vector<std::vector<int>> adjacency(static_cast<std::size_t>(faceCount));
+    for (const HalfEdge& edge : mesh.halfEdges()) {
+        if (edge.face < 0 || edge.twin < 0) continue;
+        const int other = mesh.halfEdges()[edge.twin].face;
+        if (other < 0 || other == edge.face) continue;
+        adjacency[static_cast<std::size_t>(edge.face)].push_back(other);
+    }
+    std::vector<char> assigned(static_cast<std::size_t>(faceCount), 0);
+
+    struct DetectedCut {
+        bool valid = false;
+        JointFamily family = JointFamily::BoxJoint;
+        bool matchesCurrent = false;
+        double score = 0.0;
+        double width = 0.0;
+        double height = 0.0;
+        double depth = 0.0;
+        double maxNormal = 0.0;
+        double minAlong = 0.0;
+        double minInward = 0.0;
+        Vec3 normal{0.0};
+        Vec3 along{0.0};
+        Vec3 inward{0.0};
+        int faceIndex = -1;
+        std::vector<JointPatternPiece> pieces;
+    };
+    DetectedCut best;
+
+    for (int seed = 0; seed < faceCount; ++seed) {
+        if (assigned[static_cast<std::size_t>(seed)]) continue;
+        std::vector<int> faces;
+        std::vector<int> stack{seed};
+        assigned[static_cast<std::size_t>(seed)] = 1;
+        while (!stack.empty()) {
+            const int face = stack.back();
+            stack.pop_back();
+            faces.push_back(face);
+            for (int next : adjacency[static_cast<std::size_t>(face)]) {
+                if (assigned[static_cast<std::size_t>(next)]) continue;
+                assigned[static_cast<std::size_t>(next)] = 1;
+                stack.push_back(next);
+            }
+        }
+
+        std::vector<int> vertices;
+        std::vector<char> seen(mesh.vertexCount(), 0);
+        for (int face : faces) {
+            for (int vertex : mesh.faceLoop(face)) {
+                if (vertex < 0 || vertex >= mesh.vertexCount() || seen[vertex]) continue;
+                seen[vertex] = 1;
+                vertices.push_back(vertex);
+            }
+        }
+        if (vertices.size() < 8) continue;
+
+        const auto projectRange = [&](const Vec3& axis, double& low, double& high) {
+            low = std::numeric_limits<double>::infinity();
+            high = -low;
+            for (int vertex : vertices) {
+                const double value =
+                    glm::dot(mesh.vertices()[vertex].position, axis);
+                low = std::min(low, value);
+                high = std::max(high, value);
+            }
+        };
+
+        // Group coplanar four-corner faces with one normal: a pattern cut's
+        // socket floors are such a group, offset inside the board from the
+        // face they were cut into.
+        for (int seedFace : faces) {
+            if (mesh.faceLoop(seedFace).size() != 4) continue;
+            const Vec3 rawNormal = mesh.faceNormal(seedFace);
+            const double normalLength = glm::length(rawNormal);
+            if (normalLength <= kGeometryEpsilon) continue;
+            const Vec3 normal = rawNormal / normalLength;
+            const double plane = glm::dot(mesh.faceCenter(seedFace), normal);
+
+            std::vector<int> group;
+            bool isFirst = true;
+            for (int candidate : faces) {
+                if (mesh.faceLoop(candidate).size() != 4) continue;
+                const Vec3 rawCandidate = mesh.faceNormal(candidate);
+                const double candidateLength = glm::length(rawCandidate);
+                if (candidateLength <= kGeometryEpsilon) continue;
+                if (glm::dot(rawCandidate / candidateLength, normal) < 0.999) continue;
+                if (std::abs(glm::dot(mesh.faceCenter(candidate), normal) - plane) > 1e-6)
+                    continue;
+                if (candidate < seedFace) isFirst = false;
+                group.push_back(candidate);
+            }
+            if (!isFirst || group.empty()) continue;
+
+            double maxProjection = 0.0;
+            double minProjection = 0.0;
+            projectRange(normal, minProjection, maxProjection);
+            const double depth = maxProjection - plane;
+            const double thickness = maxProjection - minProjection;
+            if (!(depth > 1e-6) || !(depth < thickness - 1e-6)) continue;
+
+            // The face the pattern was cut into is still present around the
+            // sockets; it lies on the board's outer plane facing the same way.
+            bool hasMouthFace = false;
+            for (int candidate : faces) {
+                const Vec3 rawCandidate = mesh.faceNormal(candidate);
+                const double candidateLength = glm::length(rawCandidate);
+                if (candidateLength <= kGeometryEpsilon) continue;
+                if (glm::dot(rawCandidate / candidateLength, normal) < 0.999) continue;
+                if (std::abs(glm::dot(mesh.faceCenter(candidate), normal) - maxProjection) >
+                    1e-6)
+                    continue;
+                bool onPlane = true;
+                for (int vertex : mesh.faceLoop(candidate)) {
+                    if (std::abs(glm::dot(mesh.vertices()[vertex].position, normal) -
+                                 maxProjection) > 1e-6) {
+                        onPlane = false;
+                        break;
+                    }
+                }
+                if (onPlane) {
+                    hasMouthFace = true;
+                    break;
+                }
+            }
+            if (!hasMouthFace) continue;
+
+            // The board's two in-plane axes are the dominant side-face normals
+            // perpendicular to the cut face.
+            struct AxisCandidate {
+                Vec3 direction{0.0};
+                double area = 0.0;
+            };
+            std::vector<AxisCandidate> axes;
+            for (int candidate : faces) {
+                const double area = faceArea(candidate);
+                if (!(area > 0.0)) continue;
+                const Vec3 rawCandidate = mesh.faceNormal(candidate);
+                const double candidateLength = glm::length(rawCandidate);
+                if (candidateLength <= kGeometryEpsilon) continue;
+                const Vec3 unit = rawCandidate / candidateLength;
+                if (std::abs(glm::dot(unit, normal)) > 1e-3) continue;
+                bool found = false;
+                for (AxisCandidate& axis : axes) {
+                    if (std::abs(glm::dot(axis.direction, unit)) > 0.999) {
+                        axis.area += area;
+                        found = true;
+                        break;
+                    }
+                }
+                if (!found) axes.push_back({unit, area});
+            }
+            std::sort(axes.begin(), axes.end(), [](const AxisCandidate& a,
+                                                   const AxisCandidate& b) {
+                return a.area > b.area;
+            });
+            if (axes.size() < 2) continue;
+            const int second = [&]() {
+                for (std::size_t i = 1; i < axes.size(); ++i)
+                    if (std::abs(glm::dot(axes.front().direction, axes[i].direction)) < 1e-2)
+                        return static_cast<int>(i);
+                return -1;
+            }();
+            if (second < 0) continue;
+            const Vec3 axis1 = axes.front().direction;
+            Vec3 axis2 = axes[static_cast<std::size_t>(second)].direction;
+            axis2 -= axis1 * glm::dot(axis2, axis1);
+            const double axis2Length = glm::length(axis2);
+            if (axis2Length < 0.9) continue;
+            axis2 /= axis2Length;
+
+            const auto facesSpanAxis = [&](const Vec3& axis, double low, double high) {
+                const double span = high - low;
+                const double tolerance = 1e-4 * span + 1e-7;
+                for (int candidate : group) {
+                    double faceLow = std::numeric_limits<double>::infinity();
+                    double faceHigh = -faceLow;
+                    for (int vertex : mesh.faceLoop(candidate)) {
+                        const double value =
+                            glm::dot(mesh.vertices()[vertex].position, axis);
+                        faceLow = std::min(faceLow, value);
+                        faceHigh = std::max(faceHigh, value);
+                    }
+                    if (std::abs((faceHigh - faceLow) - span) > tolerance) return false;
+                }
+                return true;
+            };
+            double axis1Low = 0.0;
+            double axis1High = 0.0;
+            double axis2Low = 0.0;
+            double axis2High = 0.0;
+            projectRange(axis1, axis1Low, axis1High);
+            projectRange(axis2, axis2Low, axis2High);
+            const bool full1 = facesSpanAxis(axis1, axis1Low, axis1High);
+            const bool full2 = facesSpanAxis(axis2, axis2Low, axis2High);
+            if (full1 == full2) continue;
+            Vec3 inward = full1 ? axis1 : axis2;
+            Vec3 along = full1 ? axis2 : axis1;
+
+            double minInward = 0.0;
+            double maxInward = 0.0;
+            double minAlong = 0.0;
+            double maxAlong = 0.0;
+            projectRange(inward, minInward, maxInward);
+            projectRange(along, minAlong, maxAlong);
+            const double width = maxAlong - minAlong;
+            double height = maxInward - minInward;
+            if (!(width > kGeometryEpsilon) || !(height > kGeometryEpsilon)) continue;
+            const double toleranceV = 1e-4 * height + 1e-7;
+
+            // Dovetail sockets widen away from the reference edge; orient the
+            // inward axis from the narrower mouth side to the wider far side.
+            double lowWidth = 0.0;
+            double highWidth = 0.0;
+            for (int candidate : group) {
+                double lowMin = std::numeric_limits<double>::infinity();
+                double lowMax = -lowMin;
+                double highMin = lowMin;
+                double highMax = -lowMin;
+                int lowCount = 0;
+                int highCount = 0;
+                for (int vertex : mesh.faceLoop(candidate)) {
+                    const Vec3& p = mesh.vertices()[vertex].position;
+                    const double v = glm::dot(p, inward);
+                    const double u = glm::dot(p, along);
+                    if (std::abs(v - minInward) <= toleranceV) {
+                        lowMin = std::min(lowMin, u);
+                        lowMax = std::max(lowMax, u);
+                        ++lowCount;
+                    } else if (std::abs(v - maxInward) <= toleranceV) {
+                        highMin = std::min(highMin, u);
+                        highMax = std::max(highMax, u);
+                        ++highCount;
+                    }
+                }
+                if (lowCount == 2 && highCount == 2) {
+                    lowWidth += lowMax - lowMin;
+                    highWidth += highMax - highMin;
+                }
+            }
+            if (highWidth < lowWidth - 1e-7) {
+                inward = -inward;
+                projectRange(inward, minInward, maxInward);
+                height = maxInward - minInward;
+                if (!(height > kGeometryEpsilon)) continue;
+            }
+            const double finalToleranceV = 1e-4 * height + 1e-7;
+
+            std::vector<JointPatternPiece> pieces;
+            bool valid = true;
+            for (int candidate : group) {
+                JointPatternPiece piece;
+                double mouthLow = std::numeric_limits<double>::infinity();
+                double mouthHigh = -mouthLow;
+                double farLow = mouthLow;
+                double farHigh = -mouthLow;
+                int mouthCount = 0;
+                int farCount = 0;
+                for (int vertex : mesh.faceLoop(candidate)) {
+                    const Vec3& p = mesh.vertices()[vertex].position;
+                    const double v = glm::dot(p, inward);
+                    const double u = glm::dot(p, along) - minAlong;
+                    if (std::abs(v - minInward) <= finalToleranceV) {
+                        mouthLow = std::min(mouthLow, u);
+                        mouthHigh = std::max(mouthHigh, u);
+                        ++mouthCount;
+                    } else if (std::abs(v - maxInward) <= finalToleranceV) {
+                        farLow = std::min(farLow, u);
+                        farHigh = std::max(farHigh, u);
+                        ++farCount;
+                    } else {
+                        valid = false;
+                        break;
+                    }
+                }
+                if (!valid || mouthCount != 2 || farCount != 2) {
+                    valid = false;
+                    break;
+                }
+                const double edgeTolerance = 1e-4 * width + 1e-7;
+                if (mouthLow < -edgeTolerance || farHigh > width + edgeTolerance) {
+                    valid = false;
+                    break;
+                }
+                piece.mouthLow = std::clamp(mouthLow, 0.0, width);
+                piece.mouthHigh = std::clamp(mouthHigh, 0.0, width);
+                piece.farLow = std::clamp(farLow, 0.0, width);
+                piece.farHigh = std::clamp(farHigh, 0.0, width);
+                pieces.push_back(piece);
+            }
+            if (!valid || pieces.empty()) continue;
+            std::sort(pieces.begin(), pieces.end(),
+                      [](const JointPatternPiece& a, const JointPatternPiece& b) {
+                          return a.mouthLow < b.mouthLow;
+                      });
+            bool overlap = false;
+            for (std::size_t i = 1; i < pieces.size(); ++i) {
+                if (pieces[i].farLow < pieces[i - 1].farHigh - 1e-7 ||
+                    pieces[i].mouthLow < pieces[i - 1].mouthHigh - 1e-7)
+                    overlap = true;
+            }
+            if (overlap) continue;
+
+            double flareSum = 0.0;
+            for (const JointPatternPiece& piece : pieces)
+                flareSum += (piece.farHigh - piece.farLow) -
+                            (piece.mouthHigh - piece.mouthLow);
+            const JointFamily family =
+                flareSum > 1e-5 ? JointFamily::ThroughDovetail : JointFamily::BoxJoint;
+            double groupArea = 0.0;
+            for (int candidate : group) groupArea += faceArea(candidate);
+            const bool matches = family_ != JointFamily::Single && family == family_;
+
+            if (best.valid && (best.matchesCurrent && !matches)) continue;
+            if (best.valid && (!best.matchesCurrent && matches)) {
+                // Prefer the active family.
+            } else if (best.valid && groupArea <= best.score) {
+                continue;
+            }
+
+            int chosenFace = -1;
+            double chosenArea = -1.0;
+            for (int candidate : faces) {
+                const Vec3 rawCandidate = mesh.faceNormal(candidate);
+                const double candidateLength = glm::length(rawCandidate);
+                if (candidateLength <= kGeometryEpsilon) continue;
+                if (glm::dot(rawCandidate / candidateLength, normal) < 0.999) continue;
+                if (std::abs(glm::dot(mesh.faceCenter(candidate), normal) - maxProjection) >
+                    1e-6)
+                    continue;
+                const double area = faceArea(candidate);
+                if (area > chosenArea) {
+                    chosenArea = area;
+                    chosenFace = candidate;
+                }
+            }
+            if (chosenFace < 0) chosenFace = faces.front();
+
+            best.valid = true;
+            best.family = family;
+            best.matchesCurrent = matches;
+            best.score = groupArea;
+            best.width = width;
+            best.height = height;
+            best.depth = depth;
+            best.maxNormal = maxProjection;
+            best.minAlong = minAlong;
+            best.minInward = minInward;
+            best.normal = normal;
+            best.along = along;
+            best.inward = inward;
+            best.faceIndex = chosenFace;
+            best.pieces = std::move(pieces);
+        }
+    }
+
+    if (!best.valid) return false;
+
+    const int pieceCount = static_cast<int>(best.pieces.size());
+    const double flare =
+        [&best, pieceCount]() {
+            double total = 0.0;
+            for (const JointPatternPiece& piece : best.pieces)
+                total += ((piece.farHigh - piece.farLow) -
+                          (piece.mouthHigh - piece.mouthLow)) *
+                         0.5;
+            return pieceCount > 0 ? total / pieceCount : 0.0;
+        }();
+    double angle = angleDegrees_;
+    if (best.family == JointFamily::ThroughDovetail) {
+        angle = std::atan2(std::max(flare, 1e-6), std::max(best.height, 1e-9)) * 180.0 /
+                std::numbers::pi;
+        angle = std::clamp(angle, 1.0, 60.0);
+    }
+
+    bool fitEvenly = true;
+    double mouthWidthAverage = 0.0;
+    for (const JointPatternPiece& piece : best.pieces)
+        mouthWidthAverage += piece.mouthHigh - piece.mouthLow;
+    if (pieceCount > 0) mouthWidthAverage /= pieceCount;
+    double pinWidthAverage = 0.0;
+    if (pieceCount > 1) {
+        for (int i = 1; i < pieceCount; ++i)
+            pinWidthAverage += best.pieces[static_cast<std::size_t>(i)].mouthLow -
+                               best.pieces[static_cast<std::size_t>(i - 1)].mouthHigh;
+        pinWidthAverage /= static_cast<double>(pieceCount - 1);
+    } else {
+        pinWidthAverage = std::max(best.width - mouthWidthAverage, 1e-4);
+    }
+    const double layoutTolerance = 1e-5;
+    if (best.family == JointFamily::ThroughDovetail) {
+        const double pitch = best.width / static_cast<double>(pieceCount);
+        const double farWidth = pitch * 0.65;
+        const double mouthWidth = farWidth - 2.0 * flare;
+        if (!(mouthWidth > kGeometryEpsilon)) {
+            fitEvenly = false;
+        } else {
+            for (int i = 0; i < pieceCount && fitEvenly; ++i) {
+                const JointPatternPiece& piece = best.pieces[static_cast<std::size_t>(i)];
+                const double centre = (static_cast<double>(i) + 0.5) * pitch;
+                if (std::abs((piece.mouthLow + piece.mouthHigh) * 0.5 - centre) >
+                        layoutTolerance ||
+                    std::abs((piece.farLow + piece.farHigh) * 0.5 - centre) >
+                        layoutTolerance ||
+                    std::abs((piece.mouthHigh - piece.mouthLow) - mouthWidth) >
+                        layoutTolerance ||
+                    std::abs((piece.farHigh - piece.farLow) - farWidth) > layoutTolerance)
+                    fitEvenly = false;
+            }
+        }
+    } else {
+        const double unit = best.width / (2.0 * static_cast<double>(pieceCount));
+        for (int i = 0; i < pieceCount && fitEvenly; ++i) {
+            const JointPatternPiece& piece = best.pieces[static_cast<std::size_t>(i)];
+            const double low = 2.0 * static_cast<double>(i) * unit;
+            const double high = (2.0 * static_cast<double>(i) + 1.0) * unit;
+            if (std::abs(piece.mouthLow - low) > layoutTolerance ||
+                std::abs(piece.mouthHigh - high) > layoutTolerance)
+                fitEvenly = false;
+        }
+    }
+
+    hasPrimaryCut_ = true;
+    mateMode_ = false;
+    family_ = best.family;
+    primaryFamily_ = best.family;
+    primaryWidth_ = best.width;
+    primaryHeight_ = best.height;
+    primaryCount_ = pieceCount;
+    primaryTailWidth_ = mouthWidthAverage;
+    primaryPinWidth_ = pinWidthAverage;
+    primaryAngle_ = angle;
+    primaryFitEvenly_ = fitEvenly;
+    primaryStart_ = fitEvenly ? 0.0 : best.pieces.front().mouthLow;
+    primaryPieces_ = best.pieces;
+    primaryAlong3_ = best.along;
+    primaryInward3_ = best.inward;
+    primaryNormal3_ = best.normal;
+    primaryAnchor3_ = best.normal * best.maxNormal + best.along * best.minAlong +
+                      best.inward * best.minInward;
+    primaryFaceId_ = mesh.faceId(best.faceIndex);
+    primaryGroup_ = document_.groupIdForFace(best.faceIndex);
+
+    // Mirror the recovered cut's settings onto the live controls so the card
+    // shows them and a mate uses the same depth.
+    count_ = pieceCount;
+    tailWidth_ = mouthWidthAverage;
+    pinWidth_ = pinWidthAverage;
+    angleDegrees_ = best.family == JointFamily::ThroughDovetail ? angle : angleDegrees_;
+    depth_ = best.depth;
+    fitEvenly_ = fitEvenly;
+    return true;
 }
 
 void JointTool::hover(const InferQuery& query)
@@ -8305,9 +8780,41 @@ std::vector<std::vector<Vec3>> JointTool::patternAt(int face, const Vec3& point)
     patternStart_ = settings.start < 0.0 ? 0.0 : settings.start;
 
     JointPatternRefusal refusal = JointPatternRefusal::None;
-    const JointPattern pattern = jointPattern2D(settings, &refusal);
+    JointPattern pattern;
+    if (mateLookup && !primaryPieces_.empty()) {
+        pattern = jointComplementFromPieces(width, height, primaryPieces_, &refusal);
+    } else {
+        pattern = jointPattern2D(settings, &refusal);
+    }
     patternRefusal_ = refusal;
     if (refusal != JointPatternRefusal::None || pattern.sockets.empty()) return {};
+
+    // Keep the laid-out spans in 2D so a primary cut remembers exactly what it
+    // cut, and later mates are the geometric complement of those spans.
+    patternPieces_.clear();
+    patternPieces_.reserve(pattern.sockets.size());
+    for (const std::vector<glm::dvec2>& socket : pattern.sockets) {
+        JointPatternPiece piece;
+        double mouthLow = std::numeric_limits<double>::infinity();
+        double mouthHigh = -mouthLow;
+        double farLow = mouthLow;
+        double farHigh = -mouthLow;
+        for (const glm::dvec2& corner : socket) {
+            if (corner.y < height * 0.5) {
+                mouthLow = std::min(mouthLow, corner.x);
+                mouthHigh = std::max(mouthHigh, corner.x);
+            } else {
+                farLow = std::min(farLow, corner.x);
+                farHigh = std::max(farHigh, corner.x);
+            }
+        }
+        if (!(mouthLow <= mouthHigh) || !(farLow <= farHigh)) continue;
+        piece.mouthLow = mouthLow;
+        piece.mouthHigh = mouthHigh;
+        piece.farLow = farLow;
+        piece.farHigh = farHigh;
+        patternPieces_.push_back(piece);
+    }
 
     const Vec3 patternNormal =
         patternFace == face ? normal : mesh.faceNormal(patternFace);
@@ -8481,6 +8988,7 @@ bool JointTool::cutPattern(const Vec3& point)
         primaryAngle_ = angleDegrees_;
         primaryFitEvenly_ = fitEvenly_;
         primaryStart_ = patternStart_;
+        primaryPieces_ = patternPieces_;
         primaryAlong3_ = patternAlong3_;
         primaryInward3_ = patternInward3_;
         primaryNormal3_ = patternNormal3_;

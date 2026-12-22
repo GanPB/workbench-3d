@@ -791,7 +791,9 @@ recomputes it, and one click cuts the whole pattern as a single undo step. A pat
 or too wide for the face is refused with the reason in the status line and leaves the board alone.
 After the first pattern is cut, the **Mate cut** box (or **M**) arms the complementary half. Switching
 the family away from the one that was cut leaves **Mate cut** disabled until that family has its own
-primary cut, and undoing the primary cut forgets it so **Mate cut** waits for a fresh cut. Hover
+primary cut, and undoing the primary cut forgets it so **Mate cut** waits for a fresh cut. Reopening a
+saved project recovers a primary pattern already cut in its geometry, selecting that family and
+leaving **Mate cut** ready for its second board. Hover
 the mating board: the tool prefers the face under the pointer when it already matches, and otherwise
 finds the nearest parallel face with the same width and height as the first board, keeping the first
 cut's orientation. Hovering the end face, or any face near that end, finds the matching end; the

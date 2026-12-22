@@ -912,6 +912,7 @@ bool loadDocument(Document& document, std::istream& in, std::string* error)
     }
     loaded.setHiddenInstances(documentHidden);
 
+    loaded.mesh().repairDetachedCaps();
     loaded.setHistorySuspended(false);
     loaded.clearHistory();
     document = std::move(loaded);

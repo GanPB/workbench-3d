@@ -15,6 +15,58 @@ struct Span {
 
 }  // namespace
 
+JointPattern jointComplementFromPieces(double width, double height,
+                                       const std::vector<JointPatternPiece>& pieces,
+                                       JointPatternRefusal* refusal)
+{
+    const auto refuse = [refusal](JointPatternRefusal reason) {
+        if (refusal) *refusal = reason;
+        return JointPattern{};
+    };
+    if (refusal) *refusal = JointPatternRefusal::None;
+    if (pieces.empty()) return refuse(JointPatternRefusal::InvalidSettings);
+
+    // The mating board gets what the first board did not: every gap across the
+    // full face at the mouth, and its matching gap at the far side. For a
+    // dovetail those gaps narrow toward the far edge as the tails flare.
+    std::vector<Span> bottomGaps;
+    std::vector<Span> topGaps;
+    bottomGaps.reserve(pieces.size() + 1);
+    topGaps.reserve(pieces.size() + 1);
+    double bottomCursor = 0.0;
+    double topCursor = 0.0;
+    for (const JointPatternPiece& piece : pieces) {
+        bottomGaps.push_back({bottomCursor, piece.mouthLow});
+        topGaps.push_back({topCursor, piece.farLow});
+        bottomCursor = piece.mouthHigh;
+        topCursor = piece.farHigh;
+    }
+    bottomGaps.push_back({bottomCursor, width});
+    topGaps.push_back({topCursor, width});
+
+    JointPattern result;
+    result.sockets.reserve(bottomGaps.size());
+    for (std::size_t i = 0; i < bottomGaps.size(); ++i) {
+        const Span& bottom = bottomGaps[i];
+        const Span& top = topGaps[i];
+        const bool bottomEmpty = bottom.high - bottom.low <= kGeometryEpsilon;
+        const bool topEmpty = top.high - top.low <= kGeometryEpsilon;
+        // A box joint fitted evenly starts flush with one edge, so that first
+        // gap is empty at both ends. It is not a socket; skipping it leaves the
+        // matching fingers and gaps without refusing the whole complement.
+        if (bottomEmpty && topEmpty) continue;
+        if (bottomEmpty != topEmpty) return refuse(JointPatternRefusal::Overlap);
+        result.sockets.push_back({
+            {bottom.low, 0.0},
+            {bottom.high, 0.0},
+            {top.high, height},
+            {top.low, height},
+        });
+    }
+    if (result.sockets.empty()) return refuse(JointPatternRefusal::Overlap);
+    return result;
+}
+
 JointPattern jointPattern2D(const JointPatternSettings& settings, JointPatternRefusal* refusal)
 {
     const auto refuse = [refusal](JointPatternRefusal reason) {
@@ -86,11 +138,7 @@ JointPattern jointPattern2D(const JointPatternSettings& settings, JointPatternRe
         }
     }
 
-    struct Piece {
-        Span mouth;
-        Span far;
-    };
-    std::vector<Piece> pieces;
+    std::vector<JointPatternPiece> pieces;
     pieces.reserve(mouths.size());
     for (const Span& mouth : mouths) {
         Span far = mouth;
@@ -102,66 +150,28 @@ JointPattern jointPattern2D(const JointPatternSettings& settings, JointPatternRe
             far.low < -1e-9 || far.high > settings.width + 1e-9) {
             return refuse(JointPatternRefusal::DoesNotFit);
         }
-        if (!pieces.empty() && far.low <= pieces.back().far.high + 1e-9) {
+        if (!pieces.empty() && far.low <= pieces.back().farHigh + 1e-9) {
             return refuse(JointPatternRefusal::Overlap);
         }
-        pieces.push_back({mouth, far});
+        pieces.push_back({mouth.low, mouth.high, far.low, far.high});
     }
     if (pieces.empty()) return refuse(JointPatternRefusal::InvalidSettings);
 
     if (!settings.complement) {
         JointPattern result;
         result.sockets.reserve(pieces.size());
-        for (const Piece& piece : pieces) {
+        for (const JointPatternPiece& piece : pieces) {
             result.sockets.push_back({
-                {piece.mouth.low, 0.0},
-                {piece.mouth.high, 0.0},
-                {piece.far.high, settings.height},
-                {piece.far.low, settings.height},
+                {piece.mouthLow, 0.0},
+                {piece.mouthHigh, 0.0},
+                {piece.farHigh, settings.height},
+                {piece.farLow, settings.height},
             });
         }
         return result;
     }
 
-    // The mating board gets what the first board did not: every gap across the
-    // full face at the mouth, and its matching gap at the far side. For a
-    // dovetail those gaps narrow toward the far edge as the tails flare.
-    std::vector<Span> bottomGaps;
-    std::vector<Span> topGaps;
-    bottomGaps.reserve(pieces.size() + 1);
-    topGaps.reserve(pieces.size() + 1);
-    double bottomCursor = 0.0;
-    double topCursor = 0.0;
-    for (const Piece& piece : pieces) {
-        bottomGaps.push_back({bottomCursor, piece.mouth.low});
-        topGaps.push_back({topCursor, piece.far.low});
-        bottomCursor = piece.mouth.high;
-        topCursor = piece.far.high;
-    }
-    bottomGaps.push_back({bottomCursor, settings.width});
-    topGaps.push_back({topCursor, settings.width});
-
-    JointPattern result;
-    result.sockets.reserve(bottomGaps.size());
-    for (std::size_t i = 0; i < bottomGaps.size(); ++i) {
-        const Span& bottom = bottomGaps[i];
-        const Span& top = topGaps[i];
-        const bool bottomEmpty = bottom.high - bottom.low <= kGeometryEpsilon;
-        const bool topEmpty = top.high - top.low <= kGeometryEpsilon;
-        // A box joint fitted evenly starts flush with one edge, so that first
-        // gap is empty at both ends. It is not a socket; skipping it leaves the
-        // matching fingers and gaps without refusing the whole complement.
-        if (bottomEmpty && topEmpty) continue;
-        if (bottomEmpty != topEmpty) return refuse(JointPatternRefusal::Overlap);
-        result.sockets.push_back({
-            {bottom.low, 0.0},
-            {bottom.high, 0.0},
-            {top.high, settings.height},
-            {top.low, settings.height},
-        });
-    }
-    if (result.sockets.empty()) return refuse(JointPatternRefusal::Overlap);
-    return result;
+    return jointComplementFromPieces(settings.width, settings.height, pieces, refusal);
 }
 
 }  // namespace wb

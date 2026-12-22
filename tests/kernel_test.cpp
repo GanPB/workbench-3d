@@ -2492,6 +2492,43 @@ void testRandomPushesKeepTheSurfaceClosed()
     check(accepted > 0, "the random push sequence was refused entirely");
 }
 
+/// A free cap face left by an old detached push can be saved apart from the
+/// shell behind it. Repairing the file has to weld it onto that open rim and
+/// flip it outward so the box is a closed solid again.
+void testRepairingDetachedCaps()
+{
+    wb::Mesh mesh = wb::makeBox(wb::Vec3(0.02, 0.0, 0.0), wb::Vec3(0.12, 0.01, 0.1));
+    int left = -1;
+    for (int face = 0; face < mesh.faceCount(); ++face)
+        if (mesh.faceNormal(face).x < -0.99) left = face;
+    check(left >= 0, "the box's left face is found");
+    if (left < 0) return;
+
+    const std::vector<int> loop = mesh.faceLoop(left);
+    check(mesh.removeFace(left), "the left face is left open for the detached cap");
+    std::vector<int> detached;
+    for (int vertex : loop)
+        detached.push_back(mesh.addVertex(mesh.vertices()[static_cast<std::size_t>(vertex)].position));
+    std::reverse(detached.begin(), detached.end());
+    check(mesh.addFace(detached) >= 0, "an inward-facing free cap is added");
+    check(freeHalfEdges(mesh) == 8, "the free cap and the open rim are both open, got " +
+                                         std::to_string(freeHalfEdges(mesh)) + " free half-edges");
+
+    check(mesh.repairDetachedCaps(), "the detached cap is welded onto its rim");
+    check(mesh.faceCount() == 6 && mesh.vertexCount() == 8,
+          "the box is whole again, got " + topology(mesh));
+    check(freeHalfEdges(mesh) == 0, "the repaired box has no open rim, got " +
+                                        std::to_string(freeHalfEdges(mesh)) + " free half-edges");
+    check(near(volumeOf(wb::triangulate(mesh)), 0.0001, 1e-9),
+          "the repaired box has its full volume, got " +
+              std::to_string(volumeOf(wb::triangulate(mesh))));
+    bool outward = false;
+    for (int face = 0; face < mesh.faceCount(); ++face)
+        if (mesh.faceNormal(face).x < -0.99 && mesh.faceCenter(face).x < 0.03) outward = true;
+    check(outward, "the repaired cap faces outward");
+    checkValid(mesh, "after repairing a detached cap");
+}
+
 int main()
 {
     testBoxTopology();
@@ -2539,6 +2576,7 @@ int main()
     testFinishScaleFollowsTheObject();
     testPerFaceGrainOverride();
     testRandomPushesKeepTheSurfaceClosed();
+    testRepairingDetachedCaps();
 
     if (g_failures == 0) {
         std::printf("kernel_test: PASS\n");

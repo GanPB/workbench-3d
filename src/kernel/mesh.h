@@ -645,6 +645,12 @@ public:
 
     /// Checks the structural invariants. Returns false and fills `error` when
     /// the mesh is corrupt. Used by the tests after every operation.
+    /// Weld a free-standing cap face onto the open rim it covers and orient it
+    /// outward. A saved file can hold a face copied by an old detached push
+    /// whose vertices no longer match the shell behind it; closing that seam
+    /// restores the solid. Returns true when a cap was repaired.
+    bool repairDetachedCaps();
+
     bool validate(std::string* error = nullptr) const;
 
 private:

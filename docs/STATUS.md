@@ -1,5 +1,14 @@
 # Workbench — Status
 
+## Session 393 — Reopened joint projects keep their mate, and detached board caps heal
+
+- **Primary pattern recovery on reload (`src/tools/tools.{h,cpp}`, `src/kernel/joint_pattern.{h,cpp}`, `src/render/Viewport.cpp`).** `JointTool::detectPrimaryCut()` scans the reopened geometry for a board with coplanar four-corner socket floors offset inside a face, recovers the board frame, width, height, depth, tail/pin pieces, family and count, and restores the primary cut state (including its family) so the existing **Mate cut** works on a saved project. The complement preview now builds from the recovered/stored 2D pattern pieces via `jointComplementFromPieces`, so reloaded primaries keep the same complement layout without relying on in-memory tool state. `Viewport::reloadDocument()` calls the detection after forgetting the previous primary; undo/redo still forget the remembered primary.
+- **Detached cap repair on load (`src/kernel/mesh.{h,cpp}`, `src/io/document_io.cpp`).** `Mesh::repairDetachedCaps()` finds a free-standing cap face whose boundary edges geometrically match the open rim of another shell (legacy Ctrl-push detached volume), welds the cap onto the rim with outward winding, and prunes the duplicate vertices. `loadDocument()` runs it after metadata is applied, so older projects with a split board open as a closed solid and accept through mate cuts.
+- **Regression tests (`tests/kernel_test.cpp`, `tests/tools_test.cpp`).** Added a kernel test building an open box with an inward free cap, checking the repair closes it, flips the face outward, restores volume and validates. Added a `tools_test` case that cuts a stopped dovetail primary, corrupts the mating board with a detached inward cap, saves/reopens through `.wb`, verifies the repaired board, recovered primary family/mate state, complementary preview and through mate cut.
+- **Docs (`docs/USER_GUIDE.md`).** Noted that reopening a saved project recovers its primary pattern cut and keeps **Mate cut** ready.
+
+**Verified.** Debug build clean. `kernel_test`, `io_test`, `ui_test`, `language_test`, `units_test`, `camera_test` and `fuzz_test` pass; `tools_test` passes the new reopened-project checks and has only the same 33 pre-existing failures from the locally modified `projects/box_joint_router_demo.wb` (left untouched). Verified against the user's `projects/dovetail_test.wb`: the loaded board is repaired, the primary dovetail is detected, and the mate cut on board B succeeds and leaves a valid mesh (removing 4.205e-6 m³).
+
 ## Session 392 — Seated mate cuts, equal-extent corner snap, and quieter Move drags
 
 - **Mate cuts on seated boards (`src/tools/tools.cpp`, `src/model/document.{h,cpp}`).**

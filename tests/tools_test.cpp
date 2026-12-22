@@ -14,6 +14,7 @@
 #include <cmath>
 #include <cstdio>
 #include <numbers>
+#include <sstream>
 #include <string>
 #include <vector>
 
@@ -12725,6 +12726,106 @@ void jointPatternsCutAndMate()
     }
 }
 
+/// A saved board whose face was left as a free inward-facing cap used to open
+/// the mesh and refuse a dovetail mate after reload. The loader has to weld
+/// that cap back on, recognise the existing primary cut from the geometry, and
+/// let the mating board take the through complement.
+void reopenedJointRepairsDetachedBoardAndFindsMate()
+{
+    wb::Document document;
+    check(document.addFaceAndExtrude(
+              {{0.0, 0.0, 0.0}, {0.01, 0.0, 0.0}, {0.01, 0.1, 0.0}, {0.0, 0.1, 0.0}}, 0.1),
+          "the primary board is built");
+    check(document.addFaceAndExtrude(
+              {{0.025, 0.0, 0.0}, {0.106, 0.0, 0.0}, {0.106, 0.01, 0.0}, {0.025, 0.01, 0.0}},
+              0.1),
+          "the mating board is built");
+
+    const auto sideCamera = [](const wb::Vec3& target, double yaw) {
+        Camera viewCamera;
+        viewCamera.setViewport(1000, 800);
+        CameraView view;
+        view.target = target;
+        view.distance = 1.0;
+        view.yaw = yaw;
+        view.pitch = 0.0;
+        view.orthoHeight = 0.2;
+        view.orthographic = true;
+        check(viewCamera.setView(view), "the reopened joint camera is set");
+        return viewCamera;
+    };
+
+    wb::JointTool joint(document);
+    joint.setFamily(wb::JointFamily::ThroughDovetail);
+    check(joint.previewPattern(4, 0.02, 0.02, 10.0, 0.012, true),
+          "the dovetail settings are taken");
+    const wb::Vec3 primaryPoint(0.005, 0.0, 0.05);
+    const Camera primaryCamera = sideCamera(primaryPoint, -std::numbers::pi / 2);
+    check(joint.click(queryAt(primaryCamera, document, primaryPoint, 6.0)),
+          "the first board takes the stopped dovetail tails");
+    check(joint.hasPrimaryCut(), "the primary dovetail cut is remembered");
+
+    int baseFace = -1;
+    for (int face = 0; face < document.mesh().faceCount(); ++face) {
+        const wb::Vec3 center = document.mesh().faceCenter(face);
+        if (center.x > 0.02 && std::abs(center.y) < 1e-6 &&
+            document.mesh().faceNormal(face).y < -0.99) {
+            baseFace = face;
+            break;
+        }
+    }
+    check(baseFace >= 0, "the mating board's side face is found");
+    if (baseFace < 0) return;
+
+    const std::vector<int> loop = document.mesh().faceLoop(baseFace);
+    check(document.mesh().removeFace(baseFace), "the mating board's side is left open");
+    std::vector<int> detached;
+    for (int vertex : loop)
+        detached.push_back(
+            document.mesh().addVertex(document.mesh().vertices()[static_cast<std::size_t>(vertex)].position));
+    std::reverse(detached.begin(), detached.end());
+    check(document.mesh().addFace(detached) >= 0,
+          "a free inward-facing cap sits over the open rim");
+
+    std::stringstream stream;
+    std::string error;
+    check(wb::saveDocument(document, stream, &error), "the detached cap saves: " + error);
+    wb::Document loaded;
+    check(wb::loadDocument(loaded, stream, &error), "the saved boards reopen: " + error);
+    checkValid(loaded, "after reopening a detached cap");
+    bool closed = true;
+    for (const wb::HalfEdge& edge : loaded.mesh().halfEdges())
+        if (edge.twin < 0) closed = false;
+    check(closed, "the reopened board is closed again");
+    bool outward = false;
+    for (int face = 0; face < loaded.mesh().faceCount(); ++face) {
+        const wb::Vec3 center = loaded.mesh().faceCenter(face);
+        if (center.x > 0.02 && std::abs(center.y) < 1e-6 &&
+            loaded.mesh().faceNormal(face).y < -0.99)
+            outward = true;
+    }
+    check(outward, "the repaired mating face faces outward");
+
+    wb::JointTool reopened(loaded);
+    check(reopened.detectPrimaryCut(), "the reopened primary dovetail cut is recognised");
+    check(reopened.family() == wb::JointFamily::ThroughDovetail,
+          "the reopened cut selects its dovetail family");
+    check(reopened.mateAvailable(), "mate mode is available for the reopened primary");
+    reopened.setMateMode(true);
+    const wb::Vec3 matePoint(0.03, 0.0, 0.05);
+    const Camera mateCamera = sideCamera(matePoint, -std::numbers::pi / 2);
+    reopened.hover(queryAt(mateCamera, loaded, matePoint, 6.0));
+    check(reopened.patternPolygons().size() == 5,
+          "the reopened mate previews the complementary gaps, got " +
+              std::to_string(reopened.patternPolygons().size()));
+    check(reopened.patternThrough(), "the reopened mate is a through cut");
+    const double before = volume(loaded);
+    check(reopened.click(queryAt(mateCamera, loaded, matePoint, 6.0)),
+          "the reopened mate cuts the second board");
+    checkValid(loaded, "after the reopened dovetail mate cut");
+    check(volume(loaded) < before, "the reopened mate removes material");
+}
+
 /// A small closed box made from four walls with a repeated joint at every
 /// corner. The boards are cut on a non-overlapping rack through the Joint
 /// tool, moved into place, and then checked as an assembly: each primary and
@@ -13432,6 +13533,7 @@ int main()
     routerToolCutsEdgeProfiles();
     woodworkingDemoWalkthrough();
     jointPatternsCutAndMate();
+    reopenedJointRepairsDetachedBoardAndFindsMate();
     repeatedJointBoxAssembly();
     boardToolPlacesQuickStock();
     jointCutsADadoOnACtrlExtrudedFoot();

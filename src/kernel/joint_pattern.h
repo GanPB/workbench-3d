@@ -47,11 +47,28 @@ struct JointPattern {
     std::vector<std::vector<glm::dvec2>> sockets;
 };
 
+/// One socket laid out on the joint face: its mouth span along u at v = 0 and
+/// its far span at v = height. The mate is the complement of these spans.
+struct JointPatternPiece {
+    double mouthLow = 0.0;
+    double mouthHigh = 0.0;
+    double farLow = 0.0;
+    double farHigh = 0.0;
+};
+
 /// Generates the socket polygons for one board face. Each polygon is wound
 /// consistently in the (u, v) face frame and stays inside [0,width] x
 /// [0,height]. Returns no sockets with `refusal` set when the count, widths or
 /// angle cannot fit; never returns a partial pattern.
 JointPattern jointPattern2D(const JointPatternSettings& settings,
                             JointPatternRefusal* refusal = nullptr);
+
+/// Builds the complementary sockets from an already laid out primary row: the
+/// gaps across the full face at the mouth and at the far side, inset by the
+/// primary pieces' flare. Used both by jointPattern2D and to mate against a
+/// pattern cut already present in a saved document.
+JointPattern jointComplementFromPieces(double width, double height,
+                                       const std::vector<JointPatternPiece>& pieces,
+                                       JointPatternRefusal* refusal = nullptr);
 
 }  // namespace wb
