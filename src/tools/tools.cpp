@@ -3156,7 +3156,7 @@ void MoveTool::hover(const InferQuery& query)
 
     boardSnap_ = BoardSnapCandidate{};
     boardSnapPreview_.clear();
-    if (hasBase_ && movingBoard_.valid && query.lockedAxis < 0) {
+    if (hasBase_ && boardSnapping_ && movingBoard_.valid && query.lockedAxis < 0) {
         const Vec3 rawTarget = hit.point;
         const Vec3 rawDelta = rawTarget - base_;
         BoardSnapCandidate candidate = findBoardSnap(document_, movingBoard_, rawTarget, rawDelta,

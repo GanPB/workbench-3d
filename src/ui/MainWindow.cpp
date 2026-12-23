@@ -1302,6 +1302,8 @@ void MainWindow::loadPreferences()
         settings.value(QStringLiteral("input/swipeAction"), QStringLiteral("orbit")).toString()));
     viewport_->setLengthRounding(
         settings.value(QStringLiteral("input/lengthRounding"), false).toBool());
+    viewport_->setBoardSnapping(
+        settings.value(QStringLiteral("input/boardSnapping"), true).toBool());
 
     // The two face cues are a pair from the project palette; the inverted pair
     // is for anyone who cannot separate the bright cyan from the model's grey.
@@ -1383,6 +1385,7 @@ void MainWindow::savePreferences() const
                       pointerDeviceKey(viewport_->pointerDevice()));
     settings.setValue(QStringLiteral("input/swipeAction"), swipeActionKey(viewport_->swipeAction()));
     settings.setValue(QStringLiteral("input/lengthRounding"), viewport_->lengthRounding());
+    settings.setValue(QStringLiteral("input/boardSnapping"), viewport_->boardSnapping());
     settings.setValue(QStringLiteral("display/chromeTranslucency"), chromeTranslucency_);
     settings.setValue(QStringLiteral("display/theme"), themeKey(themeChoice_));
     settings.setValue(QStringLiteral("document/autoSaveEnabled"), autoSaveEnabled_);
@@ -1534,6 +1537,7 @@ void MainWindow::editPreferences()
     current.pointer = pointerDeviceKey(viewport_->pointerDevice());
     current.swipe = swipeActionKey(viewport_->swipeAction());
     current.lengthRounding = viewport_->lengthRounding();
+    current.boardSnapping = viewport_->boardSnapping();
     current.shortcuts = currentToolShortcuts();
     current.defaultShortcuts = defaultToolShortcuts();
 
@@ -1557,6 +1561,7 @@ void MainWindow::editPreferences()
     viewport_->setPointerDevice(pointerDeviceFromKey(chosen.pointer));
     viewport_->setSwipeAction(swipeActionFromKey(chosen.swipe));
     viewport_->setLengthRounding(chosen.lengthRounding);
+    viewport_->setBoardSnapping(chosen.boardSnapping);
     chromeTranslucency_ = chosen.chromeTranslucency;
     applyChromeTranslucency();
     autoSaveEnabled_ = chosen.autoSaveEnabled;

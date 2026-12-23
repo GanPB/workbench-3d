@@ -68,6 +68,11 @@ public:
     void setLengthRounding(bool on) { lengthRounding_ = on; lineTool_.setLengthRounding(on); }
     bool lengthRounding() const { return lengthRounding_; }
 
+    /// Whether a board dragged with Move snaps to other boards. On by default;
+    /// Preferences can turn it off for free placement.
+    void setBoardSnapping(bool on) { moveTool_.setBoardSnapping(on); }
+    bool boardSnapping() const { return moveTool_.boardSnapping(); }
+
     /// What an unmodified two-finger swipe does. Shift and Ctrl take the other
     /// two motions: for an orbit base Shift pans and Ctrl zooms, for a pan base
     /// Shift orbits and Ctrl zooms, and for a zoom base Shift orbits and Ctrl

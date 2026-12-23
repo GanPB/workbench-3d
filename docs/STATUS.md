@@ -2,10 +2,23 @@
 
 ## Needs review
 
-These changes are committed on `dev` and need review before they go to `main`:
+These changes are committed on `dev` and need review before they go to `main` (session 399 commits on top of 398):
 
-- **Session 398 — face-anchored board snaps and cubes as boards.** Review the new snap rule (a snap fires anywhere over a target face, edges and corners keep exact snaps), ungrouped cubes as boards, the deterministic axis tie-break, and the removal of the Centered width snap.
+- **Session 399 — board snapping is less sensitive and can be turned off.** Review the 40 px face-centre trigger radius for face-directed board snaps and the new **Preferences → Camera → Drawing → Snap boards to other boards while moving** switch (`input/boardSnapping`, on by default).
+- **Session 398 — face-anchored board snaps and cubes as boards.** Review the face-directed snap rule (now bounded to near the face centre by session 399), ungrouped cubes as boards, the deterministic axis tie-break, and the removal of the Centered width snap.
 - **Session 397 — hidden edges are not picked by Router, Fillet, Rotate or Scale.** Review the shared visible edge/vertex pick check and the single component scan for ungrouped boards.
+
+## Next session priority — Router chamfer breaks earlier chamfers on a box
+
+- **Bug report from the user, tested on a box.** Using the Chamfer bit in Router: the first edge comes out good. Chamfering a side edge on the top face corrupts the first edge completely. Chamfering a third edge corrupts the first two as well. Two or more chamfered edges on one box cannot be done without the earlier ones breaking.
+- **What to check.** Likely the second cut rebuilds the mesh from loops/faces and loses or re-indexes the geometry from the first cut, or the profile sweep uses stale face/edge indices or mixes the new chamfer face into the target face selection.
+- **Fix next session, priority.** Add a test that chamfers two and then four top edges of a box, checks mesh validity, the chamfer face count and the corner positions after every cut.
+
+## Session 399 — Board snapping is less sensitive and can be turned off
+
+- **Face-directed snaps need the cursor near the face centre (`src/infer/board.cpp`).** Session 398 fired end-to-end, face-to-face and flush-side snaps from anywhere over the target face, so a board passing over a large face jumped into place from far away. `cursorOnFace` now also requires the ray's hit point to be within 40 px of the face centre on screen. The snap stays face-directed, but it only grabs near the centre like a deliberate target.
+- **Board snapping on/off setting (`src/tools/tools.{h,cpp}`, `src/render/Viewport.h`, `src/ui/PreferencesDialog.{h,cpp}`, `src/ui/MainWindow.cpp`, `src/ui/SpanishText.cpp`).** Added `MoveTool::setBoardSnapping`, exposed through `Viewport::setBoardSnapping`, stored as `input/boardSnapping` and on by default. **Preferences → Camera → Drawing → Snap boards to other boards while moving** turns it off so a moved board never board-snaps; saved with the other preferences and reset by Restore Defaults. Spanish entries added.
+- **Tests/docs (`tests/tools_test.cpp`, `tests/ui_test.cpp`, `docs/USER_GUIDE.md`).** `stackingBoxesIsStraightforward` now checks that a point far from the top-face centre does not snap, that snapping off leaves the move free, and that pointing near the centre still stacks centred on top. `ui_test` checks the Preferences checkbox starts on and unchecking it returns off. Updated the board snapping section of the guide.
 
 ## Session 398 — Boxes stack with one drag: face-anchored board snaps and cubes as boards
 

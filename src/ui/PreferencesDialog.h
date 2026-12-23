@@ -76,6 +76,9 @@ public:
         /// millimetre, so two segments drawn to the same length match. Off by
         /// default: a picked point otherwise stays exactly under the cursor.
         bool lengthRounding = false;
+        /// Whether Move snaps a board to another board. On by default; off for
+        /// free placement without snaps.
+        bool boardSnapping = true;
         /// Tool name and key sequence in palette order. `shortcuts` is what the
         /// dialog shows and returns; `defaultShortcuts` is what Restore Defaults
         /// puts back. Both are built by the shell, which owns the tool list.
@@ -101,6 +104,7 @@ private:
     QComboBox* pointer_ = nullptr;
     QComboBox* swipe_ = nullptr;
     QCheckBox* lengthRounding_ = nullptr;
+    QCheckBox* boardSnapping_ = nullptr;
     QCheckBox* xray_ = nullptr;
     QCheckBox* referenceLines_ = nullptr;
     QCheckBox* cursorDot_ = nullptr;

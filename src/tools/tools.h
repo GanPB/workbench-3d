@@ -522,6 +522,10 @@ public:
     /// lowest point on the ground. The tool has no Qt, so the viewport sets it.
     void setAllowBelowGround(bool on) { allowBelowGround_ = on; }
     bool allowBelowGround() const { return allowBelowGround_; }
+    /// Whether a board dragged near another board snaps to it. On unless the
+    /// user turns it off in Preferences.
+    void setBoardSnapping(bool on) { boardSnapping_ = on; }
+    bool boardSnapping() const { return boardSnapping_; }
     /// Alt leaves the source geometry in place and moves a duplicate, which is
     /// the gesture the other modelers use for copy-and-place. The tool has no
     /// Qt, so the viewport hands the modifier state over. Switching mid-drag
@@ -628,6 +632,7 @@ private:
     /// Lowest point of the selection as it stands, so a plain lift stops at the
     /// ground instead of sinking the object through it.
     double selectionLowestZ_ = 0.0;
+    bool boardSnapping_ = true;
     BoardShape movingBoard_;
     int movingBoardGroup_ = -1;
     BoardSnapCandidate boardSnap_;

@@ -252,6 +252,17 @@ PreferencesDialog::PreferencesDialog(const Settings& current, QWidget* parent)
            "way, and a typed length is never rounded."));
     drawingLayout->addWidget(lengthRounding_);
 
+    // Board snapping is on by default so boxes and boards assemble easily, but
+    // a free placement should not fight a snap: this switch turns it off.
+    boardSnapping_ = new QCheckBox(tr("Snap boards to other boards while moving"),
+                                   drawingBox);
+    boardSnapping_->setChecked(current.boardSnapping);
+    boardSnapping_->setObjectName(QStringLiteral("boardSnapping"));
+    boardSnapping_->setToolTip(
+        tr("Moving a board near another board snaps it to the matching face, end "
+           "or side.\nTurn this off to move boards freely without board snaps."));
+    drawingLayout->addWidget(boardSnapping_);
+
     auto* cameraNote = new QLabel(
         tr("Middle-drag orbits, Shift + middle-drag pans and the wheel zooms. These speeds "
            "scale each gesture; they do not change which gesture does what."),
@@ -494,6 +505,7 @@ void PreferencesDialog::restoreDefaults()
     if (pointer_) pointer_->setCurrentIndex(0);
     if (swipe_) swipe_->setCurrentIndex(0);
     if (lengthRounding_) lengthRounding_->setChecked(false);
+    if (boardSnapping_) boardSnapping_->setChecked(true);
     if (cues_) cues_->setCurrentIndex(0);
     if (theme_) theme_->setCurrentIndex(theme_->findData(themeKey(kDefaultThemeChoice)));
     if (chromeTranslucency_) chromeTranslucency_->setValue(kDefaultChromeTranslucency);
@@ -533,6 +545,7 @@ PreferencesDialog::Settings PreferencesDialog::settings() const
     chosen.theme = theme_ ? themeKey(themeChoiceFromKey(theme_->currentData().toString()))
                           : themeKey(kDefaultThemeChoice);
     chosen.lengthRounding = lengthRounding_ && lengthRounding_->isChecked();
+    chosen.boardSnapping = !boardSnapping_ || boardSnapping_->isChecked();
     chosen.pointer = pointer_ && !pointer_->currentData().toString().isEmpty()
                          ? pointer_->currentData().toString()
                          : QStringLiteral("mouse");

@@ -587,6 +587,10 @@ BoardSnapCandidate findBoardSnap(const Document& document, const BoardShape& mov
     if (!moving.valid) return best;
     constexpr double kCursorPixels = 24.0;
     constexpr double kBoardPixels = 32.0;
+    // A face-directed snap fires near the face centre, not anywhere over the
+    // whole face: a board passing over a large face otherwise jumps into place
+    // from far away.
+    constexpr double kFaceCenterPixels = 40.0;
     constexpr double kParallel = 0.999;
     BoardSnapCandidate bestBoard;
     double bestBoardDistance = std::numeric_limits<double>::infinity();
@@ -633,10 +637,11 @@ BoardSnapCandidate findBoardSnap(const Document& document, const BoardShape& mov
     // True when the cursor is over the inside of the target's board face on
     // `axisIndex` facing `sign`. That face is a rectangle spanning the other
     // two half extents. When the cursor is over it, `cursorPoint` receives the
-    // ray's landing point on the face, so the snap can trigger from anywhere
-    // over the face and not only near its centre. Edges and corners of the
-    // face are left out on purpose: aiming at a corner keeps the precise
-    // endpoint and edge snaps.
+    // ray's landing point on the face. The snap only fires when that point is
+    // within kFaceCenterPixels of the face centre on screen, so it stays a
+    // deliberate target rather than grabbing every pass over the face. Edges
+    // and corners of the face are left out on purpose: aiming at a corner keeps
+    // the precise endpoint and edge snaps.
     const auto cursorOnFace = [&](const BoardShape& board, int axisIndex, int sign,
                                   Vec3* cursorPoint) {
         const std::size_t index = static_cast<std::size_t>(axisIndex);
@@ -667,6 +672,11 @@ BoardSnapCandidate findBoardSnap(const Document& document, const BoardShape& mov
         if (std::abs(glm::dot(inside, board.axis[u])) >= board.half[u] - margin ||
             std::abs(glm::dot(inside, board.axis[v])) >= board.half[v] - margin)
             return false;
+        glm::dvec2 projectedCenter;
+        glm::dvec2 projectedHit;
+        if (!camera.project(center, projectedCenter) || !camera.project(hit, projectedHit))
+            return false;
+        if (glm::distance(projectedCenter, projectedHit) > kFaceCenterPixels) return false;
         if (cursorPoint) *cursorPoint = hit;
         return true;
     };

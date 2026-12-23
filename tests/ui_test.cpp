@@ -1810,6 +1810,15 @@ int main(int argc, char** argv)
                 check(pointerDialog.settings().lengthRounding,
                       "choosing length rounding is what the dialog returns");
             }
+            auto* boardSnapping =
+                pointerDialog.findChild<QCheckBox*>(QStringLiteral("boardSnapping"));
+            check(boardSnapping != nullptr, "the drawing page offers board snapping");
+            if (boardSnapping) {
+                check(boardSnapping->isChecked(), "board snapping starts on");
+                boardSnapping->setChecked(false);
+                check(!pointerDialog.settings().boardSnapping,
+                      "turning board snapping off is what the dialog returns");
+            }
         }
     }
 

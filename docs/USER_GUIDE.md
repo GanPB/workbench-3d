@@ -907,16 +907,19 @@ recognised from its box shape (closed grouped boxes, including equal cubes, rota
 its Add Board tag after joints and router cuts have added faces, or as an ungrouped closed
 box-like solid (a drawn box or cube counts too). A drawn and grouped box that takes a joint cut is
 remembered as a board too, and ungrouped cut boards keep their box-like shape, so both grouped and
-ungrouped cut boards offer board snaps. Drag the selected board and point at a face of another
-board: the snap triggers anywhere over that face, not only near its centre, and the board lands
-with the snap named at the cursor and its move offset, while a dashed outline shows where it will
-land. Aiming at an edge or corner keeps the ordinary exact edge and corner snaps:
+ungrouped cut boards offer board snaps. Drag the selected board and point near the centre of a
+face of another board: the snap triggers when the cursor is close to that face's centre on screen,
+and the board lands with the snap named at the cursor and its move offset, while a dashed outline
+shows where it will land. Aiming at an edge or corner keeps the ordinary exact edge and corner
+snaps. Board snapping is on by default; **Preferences → Camera → Drawing → Snap boards to other
+boards while moving** turns it off for free placement.
 
 - **End to end** — the facing end meets the other board's end, centred on width and thickness.
   When both ends carry matching joint cuts, the snap overlaps the board boxes by the recess depth
   so the pins fill the sockets instead of stopping at the outer end planes and leaving gaps.
 - **Face to face** — the board stacks on the top or bottom face, centred across the other board.
-  Point anywhere over that face to stack it, for example dropping one 40 mm box onto another.
+  Point near the centre of that face to stack it, for example dropping one 40 mm box onto
+  another.
 - **Flush side** — the boards sit side by side and touch along their width, with their bottom
   faces flush and their length centres lined up.
 - **Joint seat** — when a repeated box-joint or dovetail pattern was cut on both boards, an end

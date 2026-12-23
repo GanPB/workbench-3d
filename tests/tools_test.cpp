@@ -14037,8 +14037,9 @@ void movingUngroupedBoardsAndFittingCutPieces()
 }
 
 /// Two equal drawn boxes stack with one drag: ungrouped closed cubes are picked
-/// whole as boards, and pointing anywhere over the target's top face snaps the
-/// moving box centred on top of it without moving close first.
+/// whole as boards, and pointing near the target's top face centre snaps the
+/// moving box centred on top of it; points far from that centre do not snap,
+/// and the board snap can be turned off.
 void stackingBoxesIsStraightforward()
 {
     wb::Document document;
@@ -14092,19 +14093,31 @@ void stackingBoxesIsStraightforward()
           "Move picks the whole ungrouped cube, got " + std::to_string(move.faces().size()) +
               " faces");
 
-    // Point at the lower box's top face, off-centre and with the moving box
-    // still far away on screen, and the box stacks centred on top.
+    // Board snapping can be turned off in Preferences: the same point then
+    // leaves the move free.
+    const wb::InferQuery centreQuery = queryAt(view, document, wb::Vec3(0.02, 0.02, 0.04), 4.0);
+    move.setBoardSnapping(false);
+    move.hover(centreQuery);
+    check(!move.boardSnap().valid, "turning board snapping off leaves the move free");
+    move.setBoardSnapping(true);
+
+    // A point far from the face centre does not snap either: the trigger is
+    // bounded so a board passing over the face does not jump into place.
+    const wb::InferQuery farQuery = queryAt(view, document, wb::Vec3(0.002, 0.002, 0.04), 4.0);
+    move.hover(farQuery);
+    check(!move.boardSnap().valid, "a point far from the face centre does not snap");
+
+    // Near the face centre the box stacks centred on top.
     wb::Vec3 lowerLowBefore;
     wb::Vec3 lowerHighBefore;
     boundsOf(0, lowerLowBefore, lowerHighBefore);
-    const wb::InferQuery topQuery = queryAt(view, document, wb::Vec3(0.008, 0.008, 0.04), 4.0);
-    move.hover(topQuery);
+    move.hover(centreQuery);
     check(move.boardSnap().valid && move.boardSnap().kind == wb::BoardSnapKind::FaceToFace &&
               move.boardSnap().targetGroup == -1,
-          "pointing at the lower box's top face offers face-to-face stacking, got kind " +
+          "pointing near the lower box's top face centre offers face-to-face stacking, got kind " +
               std::to_string(static_cast<int>(move.boardSnap().kind)) + " valid " +
               std::to_string(move.boardSnap().valid));
-    check(move.click(topQuery), "the stacking move commits");
+    check(move.click(centreQuery), "the stacking move commits");
 
     wb::Vec3 upperLow;
     wb::Vec3 upperHigh;

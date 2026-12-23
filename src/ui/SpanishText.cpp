@@ -544,6 +544,13 @@ const Entry kSpanish[] = {
     {"X-ray: draw faces as glass (Ctrl+Shift+X)",
      "Rayos X: dibujar las caras como cristal (Ctrl+Shift+X)", nullptr},
     {"Reference lines while drawing", "Líneas de referencia al dibujar", nullptr},
+    {"Snap boards to other boards while moving",
+     "Ajustar tableros a otros tableros al moverlos", nullptr},
+    {"Moving a board near another board snaps it to the matching face, end "
+     "or side.\nTurn this off to move boards freely without board snaps.",
+     "Mover un tablero cerca de otro lo ajusta a la cara, extremo o lado "
+     "correspondiente.\nDesactívalo para mover tableros libremente sin ajustes.",
+     nullptr},
     {"Cursor dot at the drawing hotspot", "Punto del cursor en el punto activo", nullptr},
     {"Face highlight:", "Resalte de caras:", nullptr},
     {"Cyan selection, teal hover", "Cian al seleccionar, verde azulado al pasar", nullptr},
