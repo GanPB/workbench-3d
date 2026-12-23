@@ -2,17 +2,22 @@
 
 ## Needs review
 
-These changes are committed on `dev` and need review before they go to `main` (session 399 commits on top of 398):
+These changes on `dev` need review before they go to `main` (sessions 398, 399 and 400 are committed):
 
+- **Session 400 — router cuts on adjacent box edges meet in clean miters.** Review the rewritten `Mesh::routerEdge`, which subtracts the profile as convex prisms, trims existing faces, and miters adjacent cut faces at shared corners; and the changed fit check that measures from the edge ends instead of loop neighbours.
 - **Session 399 — board snapping is less sensitive and can be turned off.** Review the 40 px face-centre trigger radius for face-directed board snaps and the new **Preferences → Camera → Drawing → Snap boards to other boards while moving** switch (`input/boardSnapping`, on by default).
 - **Session 398 — face-anchored board snaps and cubes as boards.** Review the face-directed snap rule (now bounded to near the face centre by session 399), ungrouped cubes as boards, the deterministic axis tie-break, and the removal of the Centered width snap.
 - **Session 397 — hidden edges are not picked by Router, Fillet, Rotate or Scale.** Review the shared visible edge/vertex pick check and the single component scan for ungrouped boards.
 
-## Next session priority — Router chamfer breaks earlier chamfers on a box
+## Session 400 — Router cuts on adjacent edges meet in clean miters
 
-- **Bug report from the user, tested on a box.** Using the Chamfer bit in Router: the first edge comes out good. Chamfering a side edge on the top face corrupts the first edge completely. Chamfering a third edge corrupts the first two as well. Two or more chamfered edges on one box cannot be done without the earlier ones breaking.
-- **What to check.** Likely the second cut rebuilds the mesh from loops/faces and loses or re-indexes the geometry from the first cut, or the profile sweep uses stale face/edge indices or mixes the new chamfer face into the target face selection.
-- **Fix next session, priority.** Add a test that chamfers two and then four top edges of a box, checks mesh validity, the chamfer face count and the corner positions after every cut.
+- **Cause 1: earlier strips bent.** `Mesh::routerEdge` used the face beside the edge as an end cap and replaced its corner vertex with the new profile points. After one chamfer, the second edge's end cap was the first chamfer face. That face does not contain the new profile points, so its loop became a bent, non-planar polygon and the first chamfer rendered wrong. The third and fourth cuts did the same to the earlier strips.
+- **Cause 2: overlapping corner faces.** The cut prism stopped at the edge ends. Where an earlier cut had shortened the edge, the new cut got a flat cap at the corner instead of intersecting the earlier cut surface, so a chamfer or round-over face overlapped its neighbour at the corner instead of meeting along a miter edge.
+- **Fix (`src/kernel/mesh.cpp`).** `routerEdge` fans the profile from the original edge corner into convex triangular prisms and subtracts each prism from the model with planar polygon subtraction, the same trimming push/pull uses. Existing faces (including earlier chamfer, round-over and rabbet strips) keep their planar polygons and are trimmed along clean miters. When an earlier cut reaches past an edge end, the cut prism extends into it; the new profile strips are clipped to the neighbouring cut faces' planes and no flat end cap is added at that end, so adjacent chamfer, round-over and rabbet faces intersect cleanly. Flat caps are added only where an end has no neighbouring cut. Rabbit land strips parallel to the reference face keep their span; existing vertices that lie on a new face edge are inserted into the new loop to avoid T-junctions. The clip polygon cleanup drops collinear points and zero-width spikes. The operation works on a scratch copy and promotes the mesh delta fallback before swapping, so undo is one step. The profile-fit refusal (`RadiusTooLarge`) now measures from both ends of the edge with `pointWithinFace` instead of using the next loop vertex, which was short after an earlier cut shortened the edge.
+- **Other router bits checked.** Round-over and Rabbeting use the same sweep and corner miter handling. The regression test covers four adjacent top chamfers and two adjacent top edges for round-over and rabbet: it checks valid topology, planar faces, closed solid, face counts (7, 8, 9, 10 for the chamfers) and expected chamfer volumes (0.995, 0.990333, 0.985667, 0.981333; the corner overlap is now fully removed). The previous single-cut router tests still pass, including `routerToolCutsEdgeProfiles` and its undo.
+- **Docs.** The Router section of the guide notes that adjacent edges can all be routed in turn and meet in a clean miter.
+
+**Verified.** Debug build clean; full `ctest --output-on-failure -j 4` passes **12/12** (kernel_test covers four adjacent chamfers and two adjacent round-over and rabbet cuts). Committed on `dev`.
 
 ## Session 399 — Board snapping is less sensitive and can be turned off
 

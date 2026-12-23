@@ -2560,9 +2560,100 @@ void testRepairingDetachedCaps()
     checkValid(mesh, "after repairing a detached cap");
 }
 
+/// Adjacent router cuts on a box: each cut must trim the earlier strips
+/// cleanly. The second edge used to reuse the first chamfer face as its end
+/// cap and bend that face into a non-planar polygon, breaking the first cut.
+void testRoutingAdjacentBoxEdges()
+{
+    const auto topEdgeFacing = [](const wb::Mesh& mesh, wb::Vec3 sideNormal) {
+        for (int h = 0; h < mesh.halfEdgeCount(); ++h) {
+            const wb::HalfEdge& edge = mesh.halfEdges()[h];
+            if (edge.twin < 0 || edge.face < 0) continue;
+            if (mesh.faces()[edge.face].normal.z < 0.99) continue;
+            const wb::HalfEdge& twin = mesh.halfEdges()[edge.twin];
+            if (twin.face < 0) continue;
+            if (glm::dot(mesh.faces()[twin.face].normal, sideNormal) < 0.99) continue;
+            const wb::Vec3& p0 = mesh.vertices()[edge.origin].position;
+            const wb::Vec3& p1 = mesh.vertices()[mesh.halfEdges()[edge.next].origin].position;
+            if (near(p0.z, 1.0, 1e-6) && near(p1.z, 1.0, 1e-6)) return h;
+        }
+        return -1;
+    };
+    const auto facesArePlanar = [](const wb::Mesh& mesh) {
+        for (int f = 0; f < mesh.faceCount(); ++f) {
+            const std::vector<int> loop = mesh.faceLoop(f);
+            if (loop.size() < 3) return false;
+            const wb::Vec3 normal = mesh.faceNormal(f);
+            const wb::Vec3& origin = mesh.vertices()[loop.front()].position;
+            for (int vertex : loop) {
+                if (std::abs(glm::dot(mesh.vertices()[vertex].position - origin, normal)) > 1e-6)
+                    return false;
+            }
+        }
+        return true;
+    };
+    const std::vector<wb::Vec3> sides = {{0.0, -1.0, 0.0}, {1.0, 0.0, 0.0},
+                                         {0.0, 1.0, 0.0}, {-1.0, 0.0, 0.0}};
+
+    // Four chamfered top edges: each edge loses its own wedge and the ones
+    // beside it shorten it, so the volume steps are 0.005, 0.004667,
+    // 0.004667, 0.004667. Adjacent chamfer faces meet in a straight miter
+    // edge at every shared corner; no extra flat cap face is needed.
+    {
+        const wb::RouterBit chamfer{wb::RouterBitKind::Chamfer, 0.1, 0.1, 45.0, true};
+        const double expectedVolume[] = {0.995, 0.990333, 0.985667, 0.981333};
+        const int expectedFaces[] = {7, 8, 9, 10};
+        wb::Mesh box = wb::makeBox(1.0);
+        for (std::size_t i = 0; i < sides.size(); ++i) {
+            const int edge = topEdgeFacing(box, sides[i]);
+            wb::RouterRefusal refusal = wb::RouterRefusal::None;
+            const int first = edge >= 0 ? box.routerEdge(edge, chamfer, &refusal) : -1;
+            const std::string step = " on chamfer " + std::to_string(i + 1);
+            check(first >= 0 && refusal == wb::RouterRefusal::None,
+                  "the chamfer cut succeeds" + step);
+            checkValid(box, "after an adjacent chamfer");
+            check(facesArePlanar(box), "every face stays planar" + step);
+            check(box.faceCount() == expectedFaces[i],
+                  "the chamfer face count is right" + step + ", got " +
+                      std::to_string(box.faceCount()));
+            const double volume = volumeOf(wb::triangulate(box));
+            check(near(volume, expectedVolume[i], 1e-5),
+                  "the chamfer removes the right volume" + step + ", got " +
+                      std::to_string(volume));
+            check(freeHalfEdges(box) == 0, "the solid stays closed" + step);
+        }
+    }
+
+    // The same adjacent-edge case for round-over and rabbeting bits.
+    for (const wb::RouterBit& bit :
+         {wb::RouterBit{wb::RouterBitKind::RoundOver, 0.1, 0.1, 45.0, true},
+          wb::RouterBit{wb::RouterBitKind::Rabbet, 0.1, 0.05, 45.0, true}}) {
+        wb::Mesh box = wb::makeBox(1.0);
+        for (std::size_t i = 0; i < 2; ++i) {
+            const int edge = topEdgeFacing(box, sides[i]);
+            wb::RouterRefusal refusal = wb::RouterRefusal::None;
+            const int first = edge >= 0 ? box.routerEdge(edge, bit, &refusal) : -1;
+            const std::string step = std::string(bit.kind == wb::RouterBitKind::RoundOver
+                                                     ? "round-over "
+                                                     : "rabbet ") +
+                                     std::to_string(i + 1);
+            check(first >= 0 && refusal == wb::RouterRefusal::None,
+                  step + " succeeds (edge " + std::to_string(edge) + " refusal " +
+                      std::to_string(static_cast<int>(refusal)) + ")");
+            checkValid(box, "after an adjacent router cut");
+            check(facesArePlanar(box), "every face stays planar after " + step);
+            check(freeHalfEdges(box) == 0, "the solid stays closed after " + step);
+            const double volume = volumeOf(wb::triangulate(box));
+            check(volume > 0.9 && volume < 1.0, "the volume drops after " + step);
+        }
+        check(box.faceCount() > 8, "both edges add their profiled faces");
+    }
+}
+
 int main()
 {
     testBoxTopology();
+    testRoutingAdjacentBoxEdges();
     testBoxOrientation();
     testSegmentCollisionAndSupport();
     testStickyGeometry();

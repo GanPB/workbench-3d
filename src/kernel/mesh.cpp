@@ -3467,19 +3467,8 @@ RouterRefusal Mesh::routerEdgeRefusal(int halfEdge, const RouterBit& bit) const
     if (glm::dot(glm::cross(normalA, normalB), E) <= 1e-7)
         return RouterRefusal::ConcaveEdge;
 
-    const int prevA = halfEdges_[halfEdges_[hA].prev].origin;
-    const int hNextA = halfEdges_[hA].next;
-    if (hNextA < 0) return RouterRefusal::RebuildFailed;
-    const int nextB = halfEdges_[halfEdges_[hNextA].next].origin;
-    const int prevB = halfEdges_[halfEdges_[hB].prev].origin;
-    const int hNextB = halfEdges_[hB].next;
-    if (hNextB < 0) return RouterRefusal::RebuildFailed;
-    const int nextA = halfEdges_[halfEdges_[hNextB].next].origin;
-
-    const double lenPrevA = glm::length(posA - vertices_[prevA].position);
-    const double lenNextB = glm::length(vertices_[nextB].position - posB);
-    const double lenPrevB = glm::length(posB - vertices_[prevB].position);
-    const double lenNextA = glm::length(posA - vertices_[nextA].position);
+    const Vec3 TA = glm::normalize(glm::cross(normalA, E));
+    const Vec3 TB = glm::normalize(glm::cross(E, normalB));
 
     double maxAcross = 0.0;
     double maxDown = 0.0;
@@ -3489,8 +3478,14 @@ RouterRefusal Mesh::routerEdgeRefusal(int halfEdge, const RouterBit& bit) const
     }
     if (maxAcross <= kGeometryEpsilon || maxDown <= kGeometryEpsilon)
         return RouterRefusal::InvalidEdge;
-    if (maxAcross >= std::min(lenPrevA, lenNextB) - 1e-7 ||
-        maxDown >= std::min(lenPrevB, lenNextA) - 1e-7)
+    // The profile has to fit on both faces beside the edge. Measure from both
+    // ends of the edge itself rather than from the next loop vertex: an
+    // earlier router cut shortens the neighbouring edge, its end vertices no
+    // longer describe how far the faces reach.
+    if (!pointWithinFace(faceA, posA + TA * maxAcross) ||
+        !pointWithinFace(faceA, posB + TA * maxAcross) ||
+        !pointWithinFace(faceB, posA + TB * maxDown) ||
+        !pointWithinFace(faceB, posB + TB * maxDown))
         return RouterRefusal::RadiusTooLarge;
 
     const auto hasDirectedEdge = [](const std::vector<int>& loop, int from, int to) {
@@ -3503,28 +3498,6 @@ RouterRefusal Mesh::routerEdgeRefusal(int halfEdge, const RouterBit& bit) const
     if (!hasDirectedEdge(faceLoop(faceA), a, b) || !hasDirectedEdge(faceLoop(faceB), b, a))
         return RouterRefusal::OpeningBoundary;
 
-    for (int f = 0; f < faceCount(); ++f) {
-        if (f == faceA || f == faceB) continue;
-        const std::vector<int> loop = faceLoop(f);
-        auto it = std::find(loop.begin(), loop.end(), b);
-        if (it != loop.end()) {
-            const int idx = static_cast<int>(it - loop.begin());
-            const int count = static_cast<int>(loop.size());
-            const int p = loop[(idx - 1 + count) % count];
-            const int s = loop[(idx + 1) % count];
-            if (!((p == nextB && s == prevB) || (p == prevB && s == nextB)))
-                return RouterRefusal::RoundedCorner;
-        }
-        it = std::find(loop.begin(), loop.end(), a);
-        if (it != loop.end()) {
-            const int idx = static_cast<int>(it - loop.begin());
-            const int count = static_cast<int>(loop.size());
-            const int p = loop[(idx - 1 + count) % count];
-            const int s = loop[(idx + 1) % count];
-            if (!((p == prevA && s == nextA) || (p == nextA && s == prevA)))
-                return RouterRefusal::RoundedCorner;
-        }
-    }
     return RouterRefusal::None;
 }
 
@@ -3572,20 +3545,6 @@ int Mesh::routerEdge(int halfEdge, const RouterBit& bit, RouterRefusal* refusal)
     const Vec3 crossN = glm::cross(normalA, normalB);
     if (glm::dot(crossN, E) <= 1e-7) return refuse(RouterRefusal::ConcaveEdge);
 
-    const int prevA = halfEdges_[halfEdges_[hA].prev].origin;
-    const int hNextA = halfEdges_[hA].next;
-    if (hNextA < 0) return refuse(RouterRefusal::RebuildFailed);
-    const int nextB = halfEdges_[halfEdges_[hNextA].next].origin;
-    const int prevB = halfEdges_[halfEdges_[hB].prev].origin;
-    const int hNextB = halfEdges_[hB].next;
-    if (hNextB < 0) return refuse(RouterRefusal::RebuildFailed);
-    const int nextA = halfEdges_[halfEdges_[hNextB].next].origin;
-
-    const double lenPrevA = glm::length(posA - vertices_[prevA].position);
-    const double lenNextB = glm::length(vertices_[nextB].position - posB);
-    const double lenPrevB = glm::length(posB - vertices_[prevB].position);
-    const double lenNextA = glm::length(vertices_[nextA].position - posA);
-
     double maxAcross = 0.0;
     double maxDown = 0.0;
     for (const glm::dvec2& point : profile) {
@@ -3594,12 +3553,13 @@ int Mesh::routerEdge(int halfEdge, const RouterBit& bit, RouterRefusal* refusal)
     }
     if (maxAcross <= kGeometryEpsilon || maxDown <= kGeometryEpsilon)
         return refuse(RouterRefusal::InvalidEdge);
-    if (maxAcross >= std::min(lenPrevA, lenNextB) - 1e-7 ||
-        maxDown >= std::min(lenPrevB, lenNextA) - 1e-7) {
+    if (!pointWithinFace(faceA, posA + TA * maxAcross) ||
+        !pointWithinFace(faceA, posB + TA * maxAcross) ||
+        !pointWithinFace(faceB, posA + TB * maxDown) ||
+        !pointWithinFace(faceB, posB + TB * maxDown)) {
         return refuse(RouterRefusal::RadiusTooLarge);
     }
 
-    std::vector<std::vector<int>> loops = allLoops();
     const auto hasDirectedEdge = [](const std::vector<int>& loop, int from, int to) {
         const int count = static_cast<int>(loop.size());
         for (int i = 0; i < count; ++i) {
@@ -3607,127 +3567,497 @@ int Mesh::routerEdge(int halfEdge, const RouterBit& bit, RouterRefusal* refusal)
         }
         return false;
     };
-    if (!hasDirectedEdge(loops[faceA], a, b) || !hasDirectedEdge(loops[faceB], b, a))
+    if (!hasDirectedEdge(faceLoop(faceA), a, b) || !hasDirectedEdge(faceLoop(faceB), b, a))
         return refuse(RouterRefusal::OpeningBoundary);
-
-    int endCapB = -1;
-    bool endCapBForward = false;
-    for (int f = 0; f < faceCount(); ++f) {
-        if (f == faceA || f == faceB) continue;
-        const std::vector<int>& loop = loops[f];
-        auto it = std::find(loop.begin(), loop.end(), b);
-        if (it == loop.end()) continue;
-        const int idx = static_cast<int>(it - loop.begin());
-        const int count = static_cast<int>(loop.size());
-        const int p = loop[(idx - 1 + count) % count];
-        const int s = loop[(idx + 1) % count];
-        if (p == nextB && s == prevB) {
-            if (endCapB >= 0) return refuse(RouterRefusal::RebuildFailed);
-            endCapB = f;
-            endCapBForward = true;
-        } else if (p == prevB && s == nextB) {
-            if (endCapB >= 0) return refuse(RouterRefusal::RebuildFailed);
-            endCapB = f;
-            endCapBForward = false;
-        } else {
-            return refuse(RouterRefusal::RoundedCorner);
-        }
-    }
-
-    int endCapA = -1;
-    bool endCapAForward = false;
-    for (int f = 0; f < faceCount(); ++f) {
-        if (f == faceA || f == faceB) continue;
-        const std::vector<int>& loop = loops[f];
-        auto it = std::find(loop.begin(), loop.end(), a);
-        if (it == loop.end()) continue;
-        const int idx = static_cast<int>(it - loop.begin());
-        const int count = static_cast<int>(loop.size());
-        const int p = loop[(idx - 1 + count) % count];
-        const int s = loop[(idx + 1) % count];
-        if (p == prevA && s == nextA) {
-            if (endCapA >= 0) return refuse(RouterRefusal::RebuildFailed);
-            endCapA = f;
-            endCapAForward = true;
-        } else if (p == nextA && s == prevA) {
-            if (endCapA >= 0) return refuse(RouterRefusal::RebuildFailed);
-            endCapA = f;
-            endCapAForward = false;
-        } else {
-            return refuse(RouterRefusal::RoundedCorner);
-        }
-    }
 
     const auto pointAt = [&](const glm::dvec2& flat, const Vec3& origin) {
         return origin + TA * flat.x + TB * flat.y;
     };
-    std::vector<int> vA(profile.size());
-    std::vector<int> vB(profile.size());
-    for (std::size_t k = 0; k < profile.size(); ++k) {
-        vA[k] = addVertexWelded(pointAt(profile[k], posA));
-        vB[k] = addVertexWelded(pointAt(profile[k], posB));
-    }
 
-    auto replaceDirectedEdge = [](std::vector<int>& loop, int from, int to, int newFrom,
-                                  int newTo) {
-        const int count = static_cast<int>(loop.size());
-        for (int i = 0; i < count; ++i) {
-            if (loop[i] == from && loop[(i + 1) % count] == to) {
-                loop[i] = newFrom;
-                loop[(i + 1) % count] = newTo;
-                return true;
+    // When an earlier router cut shortened this edge, the neighbouring cut
+    // face reaches past this end along the edge direction. Extend the cut
+    // prism into it and clip the new profile faces against that face's plane
+    // so the two cuts meet along a clean miter instead of a flat overlap.
+    std::vector<int> neighborFaces;
+    const double neighborRadius = std::max(maxAcross, maxDown) * 2.0;
+    const auto collectNeighbors = [&](const Vec3& position, const Vec3& outward,
+                                      double& reach) {
+        reach = 0.0;
+        for (int f = 0; f < faceCount(); ++f) {
+            if (f == faceA || f == faceB) continue;
+            const Vec3 normal = faces_[f].normal;
+            if (std::abs(glm::dot(normal, normalA)) > 1.0 - 1e-6 ||
+                std::abs(glm::dot(normal, normalB)) > 1.0 - 1e-6)
+                continue;
+            const std::vector<int> loop = faceLoop(f);
+            bool near = false;
+            for (int v : loop) {
+                if (glm::distance(vertices_[v].position, position) <= neighborRadius) {
+                    near = true;
+                    break;
+                }
             }
+            if (!near) continue;
+            double faceReach = 0.0;
+            for (int v : loop)
+                faceReach = std::max(faceReach, glm::dot(vertices_[v].position - position, outward));
+            reach = std::max(reach, faceReach);
+            if (std::find(neighborFaces.begin(), neighborFaces.end(), f) == neighborFaces.end())
+                neighborFaces.push_back(f);
+        }
+        const double limit = std::max(maxAcross, maxDown);
+        reach = std::min(reach, limit);
+    };
+    double extA = 0.0;
+    double extB = 0.0;
+    collectNeighbors(posA, -E, extA);
+    collectNeighbors(posB, E, extB);
+
+    // The cut profile is fanned from the original edge corner into convex
+    // triangular prisms and each prism is subtracted from the model. Trimming
+    // the faces this way lets a new cut meet an earlier strip along a clean
+    // miter instead of bending that strip's polygon.
+    const auto capWorld = [&](const Vec3& corner) {
+        std::vector<Vec3> points;
+        points.reserve(profile.size() + 1);
+        points.push_back(corner);
+        for (const glm::dvec2& point : profile) points.push_back(pointAt(point, corner));
+        return points;
+    };
+    const auto capCovered = [&](const std::vector<Vec3>& points) {
+        Vec3 centroid(0.0);
+        for (const Vec3& point : points) centroid += point;
+        centroid /= static_cast<double>(points.size());
+        for (int f = 0; f < faceCount(); ++f) {
+            const int start = faces_[f].halfEdge;
+            if (start < 0) continue;
+            const Vec3 origin = vertices_[halfEdges_[start].origin].position;
+            const Vec3 normal = faces_[f].normal;
+            bool onPlane = true;
+            for (const Vec3& point : points) {
+                if (std::abs(glm::dot(point - origin, normal)) > 1e-6) {
+                    onPlane = false;
+                    break;
+                }
+            }
+            if (!onPlane || !pointWithinFace(f, centroid)) continue;
+            bool inside = true;
+            for (const Vec3& point : points) {
+                if (!pointWithinFace(f, point)) {
+                    inside = false;
+                    break;
+                }
+            }
+            if (inside) return true;
         }
         return false;
     };
-    auto replaceVertexWithSequence = [](std::vector<int>& loop, int vertex,
-                                        const std::vector<int>& seq) {
-        auto it = std::find(loop.begin(), loop.end(), vertex);
-        if (it == loop.end()) return false;
-        const auto idx = it - loop.begin();
-        loop.erase(it);
-        loop.insert(loop.begin() + idx, seq.begin(), seq.end());
-        return true;
+    const bool needCapA = extA <= 1e-7 && !capCovered(capWorld(posA));
+    const bool needCapB = extB <= 1e-7 && !capCovered(capWorld(posB));
+    const bool hasColor = hasFaceColor(faceA);
+    const Vec3 color = hasColor ? faceColor(faceA) : Vec3(0.0);
+    const FaceFinish finish = faceFinish(faceA);
+
+    Mesh scratch = *this;
+
+    const auto coords = [&](const Vec3& point) {
+        const Vec3 relative = point - posA;
+        return glm::dvec2(glm::dot(relative, TA), glm::dot(relative, TB));
+    };
+    const auto clipPolygon = [](std::vector<Vec3> polygon, const auto& value, double epsilon) {
+        if (polygon.empty()) return polygon;
+        std::vector<Vec3> out;
+        const std::size_t count = polygon.size();
+        for (std::size_t i = 0; i < count; ++i) {
+            const Vec3& cur = polygon[i];
+            const Vec3& next = polygon[(i + 1) % count];
+            const double fc = value(cur);
+            const double fn = value(next);
+            const bool curIn = fc >= -epsilon;
+            const bool nextIn = fn >= -epsilon;
+            if (curIn) out.push_back(cur);
+            if (curIn != nextIn) {
+                const double denominator = fc - fn;
+                if (std::abs(denominator) > 1e-15)
+                    out.push_back(cur + (next - cur) * (fc / denominator));
+            }
+        }
+        std::vector<Vec3> cleaned;
+        for (const Vec3& point : out) {
+            if (cleaned.empty() || glm::distance(cleaned.back(), point) > 1e-9)
+                cleaned.push_back(point);
+        }
+        if (cleaned.size() > 1 && glm::distance(cleaned.front(), cleaned.back()) <= 1e-9)
+            cleaned.pop_back();
+        // Drop collinear points, including a zero-width spike left where the
+        // polygon runs out along an edge it shares with the clip boundary.
+        for (bool changed = true; changed && cleaned.size() >= 3;) {
+            changed = false;
+            for (std::size_t i = 0; i < cleaned.size(); ++i) {
+                const Vec3& prev = cleaned[(i + cleaned.size() - 1) % cleaned.size()];
+                const Vec3& cur = cleaned[i];
+                const Vec3& next = cleaned[(i + 1) % cleaned.size()];
+                const Vec3 stepA = cur - prev;
+                const Vec3 stepB = next - cur;
+                const double lenA = glm::length(stepA);
+                const double lenB = glm::length(stepB);
+                if (lenA <= 1e-12 || lenB <= 1e-12 ||
+                    glm::length(glm::cross(stepA, stepB)) <= 1e-10 * lenA * lenB) {
+                    cleaned.erase(cleaned.begin() + static_cast<std::ptrdiff_t>(i));
+                    changed = true;
+                    break;
+                }
+            }
+        }
+        return cleaned;
     };
 
-    if (!replaceDirectedEdge(loops[faceA], a, b, vA.front(), vB.front()))
-        return refuse(RouterRefusal::RebuildFailed);
-    if (!replaceDirectedEdge(loops[faceB], b, a, vB.back(), vA.back()))
-        return refuse(RouterRefusal::RebuildFailed);
+    // Subtracts one convex polygon from the planar surface it lies on, the same
+    // way push/pull trims faces around a recess.
+    const auto subtractFromPlane = [&](const Vec3& planeNormal, const Vec3& planeOrigin,
+                                       const std::vector<Vec3>& polygon) -> bool {
+        std::vector<Vec3> cleaned;
+        for (const Vec3& point : polygon) {
+            if (cleaned.empty() || glm::distance(cleaned.back(), point) > kWeldTolerance)
+                cleaned.push_back(point);
+        }
+        while (cleaned.size() > 1 &&
+               glm::distance(cleaned.front(), cleaned.back()) <= kWeldTolerance)
+            cleaned.pop_back();
+        if (cleaned.size() < 3) return true;
 
-    if (endCapB >= 0) {
-        std::vector<int> seq = vB;
-        if (!endCapBForward) std::reverse(seq.begin(), seq.end());
-        if (!replaceVertexWithSequence(loops[endCapB], b, seq))
-            return refuse(RouterRefusal::RebuildFailed);
-    }
-    if (endCapA >= 0) {
-        std::vector<int> seq = vA;
-        if (!endCapAForward) std::reverse(seq.begin(), seq.end());
-        if (!replaceVertexWithSequence(loops[endCapA], a, seq))
-            return refuse(RouterRefusal::RebuildFailed);
-    }
+        const Vec3 unitNormal = glm::normalize(planeNormal);
+        const Vec3 helper = std::abs(unitNormal.x) < 0.9 ? Vec3(1.0, 0.0, 0.0)
+                                                         : Vec3(0.0, 1.0, 0.0);
+        const Vec3 pu = glm::normalize(glm::cross(helper, unitNormal));
+        const Vec3 pv = glm::cross(unitNormal, pu);
+        const auto project = [&](const Vec3& point) {
+            const Vec3 d = point - planeOrigin;
+            return glm::dvec2(glm::dot(d, pu), glm::dot(d, pv));
+        };
+        std::vector<glm::dvec2> poly2;
+        poly2.reserve(cleaned.size());
+        for (const Vec3& point : cleaned) poly2.push_back(project(point));
+        Vec3 average(0.0);
+        for (const Vec3& point : cleaned) average += point;
+        const glm::dvec2 centroid2 = project(average / static_cast<double>(cleaned.size()));
 
-    std::vector<int> faceIds;
-    faceIds.reserve(faces_.size() + profile.size());
-    for (const Face& existing : faces_) faceIds.push_back(existing.id);
-    const int firstRouterFace = faceCount();
+        const auto buildRings = [&](int target,
+                                    std::vector<std::vector<glm::dvec2>>& out) {
+            out.clear();
+            for (const std::vector<int>& ring : scratch.faceLoops(target)) {
+                std::vector<glm::dvec2> flat;
+                flat.reserve(ring.size());
+                for (int vertex : ring)
+                    flat.push_back(project(scratch.vertices_[vertex].position));
+                out.push_back(std::move(flat));
+            }
+        };
+        const auto pointStrictlyInRings =
+            [&](const std::vector<std::vector<glm::dvec2>>& all, const glm::dvec2& point) {
+                if (all.empty() || !pointInPolygon2(all.front(), point)) return false;
+                for (std::size_t hi = 1; hi < all.size(); ++hi)
+                    if (pointInPolygon2(all[hi], point)) return false;
+                for (const std::vector<glm::dvec2>& ring : all) {
+                    for (std::size_t i = 0; i < ring.size(); ++i) {
+                        if (pointOnSegment2(ring[i], ring[(i + 1) % ring.size()], point, 1e-9))
+                            return false;
+                    }
+                }
+                return true;
+            };
+        const auto pointInsideOrOn = [&](const std::vector<glm::dvec2>& ring,
+                                         const glm::dvec2& point) {
+            if (pointInPolygon2(ring, point)) return true;
+            for (std::size_t i = 0; i < ring.size(); ++i) {
+                if (pointOnSegment2(ring[i], ring[(i + 1) % ring.size()], point, 1e-7))
+                    return true;
+            }
+            return false;
+        };
+
+        for (int pass = 0; pass < 16; ++pass) {
+            int target = -1;
+            for (int f = 0; f < scratch.faceCount(); ++f) {
+                if (glm::dot(scratch.faces_[f].normal, unitNormal) < 1.0 - 1e-6) continue;
+                const int start = scratch.faces_[f].halfEdge;
+                if (start < 0 || start >= scratch.halfEdgeCount()) continue;
+                const Vec3 fOrigin =
+                    scratch.vertices_[scratch.halfEdges_[start].origin].position;
+                if (std::abs(glm::dot(fOrigin - planeOrigin, unitNormal)) > 1e-5) continue;
+                std::vector<std::vector<glm::dvec2>> targetRings;
+                buildRings(f, targetRings);
+                if (pointStrictlyInRings(targetRings, centroid2)) {
+                    target = f;
+                    break;
+                }
+            }
+            if (target < 0) return pass > 0;
+            std::vector<std::vector<glm::dvec2>> targetRings;
+            buildRings(target, targetRings);
+            bool strictlyInterior = pointStrictlyInRings(targetRings, centroid2);
+            for (const glm::dvec2& point : poly2) {
+                if (!pointStrictlyInRings(targetRings, point)) strictlyInterior = false;
+            }
+            for (std::size_t i = 0; i < poly2.size(); ++i) {
+                const glm::dvec2 mid = (poly2[i] + poly2[(i + 1) % poly2.size()]) * 0.5;
+                if (!pointStrictlyInRings(targetRings, mid)) strictlyInterior = false;
+            }
+            if (strictlyInterior) {
+                const int innerFace = scratch.splitFaceByInnerLoop(target, cleaned);
+                if (innerFace < 0) return false;
+                if (!scratch.removeFace(innerFace)) return false;
+                continue;
+            }
+            if (scratch.splitFaceByPolygon(target, cleaned) < 0) return false;
+            bool removed = false;
+            for (int guard = 0; guard < 64; ++guard) {
+                int cutCell = -1;
+                for (int f = 0; f < scratch.faceCount(); ++f) {
+                    if (glm::dot(scratch.faces_[f].normal, unitNormal) < 1.0 - 1e-6) continue;
+                    const int start = scratch.faces_[f].halfEdge;
+                    if (start < 0) continue;
+                    const Vec3 fOrigin =
+                        scratch.vertices_[scratch.halfEdges_[start].origin].position;
+                    if (std::abs(glm::dot(fOrigin - planeOrigin, unitNormal)) > 1e-5) continue;
+                    std::vector<std::vector<glm::dvec2>> cellRings;
+                    buildRings(f, cellRings);
+                    if (cellRings.empty() || cellRings.front().size() < 3) continue;
+                    bool allInside = true;
+                    for (const glm::dvec2& point : cellRings.front()) {
+                        if (!pointInsideOrOn(poly2, point)) {
+                            allInside = false;
+                            break;
+                        }
+                    }
+                    if (!allInside) continue;
+                    if (!pointInPolygon2(poly2, project(scratch.faceCenter(f)))) continue;
+                    cutCell = f;
+                    break;
+                }
+                if (cutCell < 0) break;
+                if (!scratch.removeFace(cutCell)) return false;
+                removed = true;
+            }
+            if (!removed) return false;
+        }
+        return false;
+    };
+
     for (std::size_t k = 0; k + 1 < profile.size(); ++k) {
-        loops.push_back({vA[k], vA[k + 1], vB[k + 1], vB[k]});
-        faceIds.push_back(nextFaceId_++);
+        glm::dvec2 c0(0.0, 0.0);
+        glm::dvec2 c1 = profile[k];
+        glm::dvec2 c2 = profile[k + 1];
+        if (std::abs(cross2(c1 - c0, c2 - c0)) <= 1e-12) continue;
+        if (cross2(c1 - c0, c2 - c0) < 0.0) std::swap(c1, c2);
+        const auto clipToPrism = [&](std::vector<Vec3> polygon) {
+            polygon = clipPolygon(std::move(polygon), [&](const Vec3& point) {
+                return glm::dot(point - posA, E) + extA;
+            }, 1e-9);
+            polygon = clipPolygon(std::move(polygon), [&](const Vec3& point) {
+                return edgeLength + extB - glm::dot(point - posA, E);
+            }, 1e-9);
+            polygon = clipPolygon(std::move(polygon), [&](const Vec3& point) {
+                return cross2(c1 - c0, coords(point) - c0);
+            }, 1e-12);
+            polygon = clipPolygon(std::move(polygon), [&](const Vec3& point) {
+                return cross2(c2 - c1, coords(point) - c1);
+            }, 1e-12);
+            polygon = clipPolygon(std::move(polygon), [&](const Vec3& point) {
+                return cross2(c0 - c2, coords(point) - c2);
+            }, 1e-12);
+            return polygon;
+        };
+
+        std::vector<int> ids;
+        ids.reserve(static_cast<std::size_t>(scratch.faceCount()));
+        for (const Face& face : scratch.faces_) ids.push_back(face.id);
+        for (int id : ids) {
+            const int f = scratch.faceIndexById(id);
+            if (f < 0) continue;
+            const std::vector<int> loop = scratch.faceLoop(f);
+            if (loop.size() < 3) continue;
+            std::vector<Vec3> facePolygon;
+            facePolygon.reserve(loop.size());
+            for (int vertex : loop)
+                facePolygon.push_back(scratch.vertices_[vertex].position);
+            const std::vector<Vec3> cut = clipToPrism(std::move(facePolygon));
+            if (cut.size() < 3) continue;
+            Vec3 areaVector(0.0);
+            for (std::size_t i = 1; i + 1 < cut.size(); ++i)
+                areaVector += glm::cross(cut[i] - cut[0], cut[i + 1] - cut[0]);
+            if (0.5 * glm::length(areaVector) <= 1e-12) continue;
+            const Vec3 normal = scratch.faces_[f].normal;
+            const Vec3 origin = scratch.vertices_[loop.front()].position;
+            if (!subtractFromPlane(normal, origin, cut)) return refuse(RouterRefusal::RebuildFailed);
+        }
     }
 
-    if (!rebuildFromLoops(loops, faceIds)) return refuse(RouterRefusal::RebuildFailed);
+    // Build the new profile strips over the extended span, then clip each strip
+    // to the neighbouring cut faces' planes so the strips miter into them.
+    const Vec3 startA = posA - E * extA;
+    const Vec3 startB = posB + E * extB;
+    const Vec3 middle = (posA + posB) * 0.5;
+    std::vector<std::vector<Vec3>> profilePolygons;
+    for (std::size_t k = 0; k + 1 < profile.size(); ++k) {
+        std::vector<Vec3> polygon = {pointAt(profile[k], startA),
+                                     pointAt(profile[k + 1], startA),
+                                     pointAt(profile[k + 1], startB),
+                                     pointAt(profile[k], startB)};
+        Vec3 areaVector(0.0);
+        for (std::size_t i = 1; i + 1 < polygon.size(); ++i)
+            areaVector += glm::cross(polygon[i] - polygon[0], polygon[i + 1] - polygon[0]);
+        if (0.5 * glm::length(areaVector) <= 1e-12) continue;
+        const Vec3 polygonNormal = glm::normalize(areaVector);
+        // A strip parallel to the reference face (the flat land a rabbet bit
+        // leaves) keeps its full span and meets the earlier cut by trimming
+        // that cut, not by being clipped away.
+        const bool clipToNeighbors = std::abs(glm::dot(polygonNormal, normalA)) < 1.0 - 1e-6;
+        if (clipToNeighbors) {
+            const Vec3 reference = pointAt((profile[k] + profile[k + 1]) * 0.5, middle);
+            for (int nf : neighborFaces) {
+                const int start = faces_[nf].halfEdge;
+                if (start < 0) continue;
+                const Vec3 planeNormal = faces_[nf].normal;
+                const Vec3 planeOrigin = vertices_[halfEdges_[start].origin].position;
+                const double side = glm::dot(reference - planeOrigin, planeNormal);
+                if (std::abs(side) <= 1e-9) continue;
+                const double sign = side > 0.0 ? 1.0 : -1.0;
+                polygon = clipPolygon(std::move(polygon), [&](const Vec3& point) {
+                    return sign * glm::dot(point - planeOrigin, planeNormal);
+                }, 1e-9);
+                if (polygon.size() < 3) break;
+            }
+        }
+        if (polygon.size() < 3) continue;
+        areaVector = Vec3(0.0);
+        for (std::size_t i = 1; i + 1 < polygon.size(); ++i)
+            areaVector += glm::cross(polygon[i] - polygon[0], polygon[i + 1] - polygon[0]);
+        if (0.5 * glm::length(areaVector) <= 1e-12) continue;
+        profilePolygons.push_back(std::move(polygon));
+    }
 
-    if (hasFaceColor(faceA)) {
-        const Vec3 color = faceColor(faceA);
-        for (int f = firstRouterFace; f < faceCount(); ++f) setFaceColor(f, color);
+    // Split any existing edge a new profile or cap vertex lands on, so the new
+    // faces share a full edge instead of meeting at a T-junction.
+    std::vector<Vec3> newPoints;
+    for (const std::vector<Vec3>& polygon : profilePolygons) {
+        for (const Vec3& point : polygon) newPoints.push_back(point);
     }
-    const FaceFinish finish = faceFinish(faceA);
-    if (finish != FaceFinish::Plain) {
-        for (int f = firstRouterFace; f < faceCount(); ++f) setFaceFinish(f, finish);
+    for (const Vec3& point : newPoints) {
+        for (int guard = 0; guard < 64; ++guard) {
+            bool split = false;
+            for (int h = 0; h < scratch.halfEdgeCount(); ++h) {
+                const HalfEdge& edge = scratch.halfEdges_[h];
+                if (edge.next < 0) continue;
+                const int from = edge.origin;
+                const int to = scratch.halfEdges_[edge.next].origin;
+                const Vec3& edgeA = scratch.vertices_[from].position;
+                const Vec3& edgeB = scratch.vertices_[to].position;
+                const Vec3 ab = edgeB - edgeA;
+                const double lengthSquared = glm::dot(ab, ab);
+                if (lengthSquared <= kGeometryEpsilon) continue;
+                const double t = glm::dot(point - edgeA, ab) / lengthSquared;
+                if (t <= 1e-5 || t >= 1.0 - 1e-5) continue;
+                if (glm::distance(edgeA + ab * t, point) > kWeldTolerance * 4.0) continue;
+                if (scratch.insertVertexOnEdge(from, to, point) < 0)
+                    return refuse(RouterRefusal::RebuildFailed);
+                split = true;
+                break;
+            }
+            if (!split) break;
+        }
     }
-    return firstRouterFace;
+
+    // Put every existing vertex that lies on a new face's edge into that
+    // polygon, so old edges end at full edges instead of T-junctions.
+    const auto insertExistingVertices = [&](std::vector<Vec3>& polygon) {
+        std::vector<Vec3> expanded;
+        const std::size_t count = polygon.size();
+        for (std::size_t i = 0; i < count; ++i) {
+            const Vec3& cornerA = polygon[i];
+            const Vec3& cornerB = polygon[(i + 1) % count];
+            const Vec3 along = cornerB - cornerA;
+            const double lengthSquared = glm::dot(along, along);
+            expanded.push_back(cornerA);
+            if (lengthSquared <= kGeometryEpsilon) continue;
+            struct Hit {
+                double t;
+                Vec3 point;
+            };
+            std::vector<Hit> hits;
+            for (int vi = 0; vi < scratch.vertexCount(); ++vi) {
+                const Vec3& p = scratch.vertices_[static_cast<std::size_t>(vi)].position;
+                const double t = glm::dot(p - cornerA, along) / lengthSquared;
+                if (t <= 1e-6 || t >= 1.0 - 1e-6) continue;
+                if (glm::distance(cornerA + along * t, p) > kWeldTolerance * 2.0) continue;
+                bool duplicate = false;
+                for (const Hit& hit : hits) {
+                    if (std::abs(hit.t - t) <= 1e-6) {
+                        duplicate = true;
+                        break;
+                    }
+                }
+                if (!duplicate) hits.push_back({t, cornerA + along * t});
+            }
+            std::sort(hits.begin(), hits.end(),
+                      [](const Hit& left, const Hit& right) { return left.t < right.t; });
+            for (const Hit& hit : hits) expanded.push_back(hit.point);
+        }
+        polygon = std::move(expanded);
+    };
+
+    std::vector<int> newFaceIds;
+    for (std::vector<Vec3>& polygon : profilePolygons) {
+        insertExistingVertices(polygon);
+        std::vector<int> loop;
+        loop.reserve(polygon.size());
+        for (const Vec3& point : polygon) {
+            const int vertex = scratch.addVertexWelded(point);
+            if (loop.empty() || loop.back() != vertex) loop.push_back(vertex);
+        }
+        while (loop.size() > 1 && loop.front() == loop.back()) loop.pop_back();
+        if (loop.size() < 3) continue;
+        const int added = scratch.addFace(loop);
+        if (added < 0) return refuse(RouterRefusal::RebuildFailed);
+        newFaceIds.push_back(scratch.faceId(added));
+    }
+
+    const auto addCap = [&](const Vec3& corner, bool reverse) {
+        std::vector<int> loop;
+        loop.push_back(scratch.addVertexWelded(corner));
+        if (reverse) {
+            for (std::size_t k = profile.size(); k-- > 0;)
+                loop.push_back(scratch.addVertexWelded(pointAt(profile[k], corner)));
+        } else {
+            for (const glm::dvec2& point : profile)
+                loop.push_back(scratch.addVertexWelded(pointAt(point, corner)));
+        }
+        const int added = scratch.addFace(loop);
+        if (added < 0) return false;
+        newFaceIds.push_back(scratch.faceId(added));
+        return true;
+    };
+    if (needCapA && !addCap(posA, true)) return refuse(RouterRefusal::RebuildFailed);
+    if (needCapB && !addCap(posB, false)) return refuse(RouterRefusal::RebuildFailed);
+
+    std::string error;
+    if (!scratch.validate(&error)) return refuse(RouterRefusal::RebuildFailed);
+    int firstNewId = -1;
+    for (int id : newFaceIds) {
+        if (scratch.faceIndexById(id) >= 0) {
+            firstNewId = id;
+            break;
+        }
+    }
+    promoteDeltaToFullFallback();
+    *this = std::move(scratch);
+    for (int id : newFaceIds) {
+        const int face = faceIndexById(id);
+        if (face < 0) continue;
+        if (hasColor) setFaceColor(face, color);
+        if (finish != FaceFinish::Plain) setFaceFinish(face, finish);
+    }
+    return firstNewId >= 0 ? faceIndexById(firstNewId) : -1;
 }
 
 bool Mesh::pointIsInsideFace(int face, const Vec3& point) const

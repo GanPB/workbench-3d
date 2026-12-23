@@ -951,6 +951,8 @@ face away from the edge) swaps which face is the reference. The preview follows 
 a shallow round-over leaves a land at the cut depth, a full-depth round-over reaches the bearing
 face, a chamfer clips at its leg, and a rabbet cuts a straight rectangular step. Click the edge to
 cut; the profiled strips and end caps are one undoable command and ordinary geometry afterwards.
+Adjacent edges can all be routed in turn: each new cut trims the earlier strips and meets them
+in a clean miter, with no overlapping faces at the shared corner.
 
 A bit or depth that does not fit the two faces, or an open, concave, coplanar, curved or too-short
 edge, is refused with the reason in the status line and leaves the model unchanged.
