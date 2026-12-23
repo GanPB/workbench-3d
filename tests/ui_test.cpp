@@ -1161,6 +1161,11 @@ int main(int argc, char** argv)
             auto* fitEvenly =
                 joints ? joints->findChild<QCheckBox*>(QStringLiteral("jointFitEvenly")) : nullptr;
             auto* mate = joints ? joints->findChild<QCheckBox*>(QStringLiteral("jointMate")) : nullptr;
+            auto* widthField = joints ? joints->findChild<QDoubleSpinBox*>(QStringLiteral("jointWidth")) : nullptr;
+            auto* depthField = joints ? joints->findChild<QDoubleSpinBox*>(QStringLiteral("jointDepth")) : nullptr;
+            auto* angleField = joints ? joints->findChild<QDoubleSpinBox*>(QStringLiteral("jointAngle")) : nullptr;
+            auto* patternDepthField =
+                joints ? joints->findChild<QDoubleSpinBox*>(QStringLiteral("jointPatternDepth")) : nullptr;
             auto* hint = joints ? joints->findChild<QLabel*>(QStringLiteral("jointsHint")) : nullptr;
             check(joints != nullptr && dovetails != nullptr && boxJoint != nullptr,
                   "the Joints card offers the single, dovetail and box-joint families");
@@ -1175,6 +1180,15 @@ int main(int argc, char** argv)
                 boxJoint->click();
                 check(window.viewport()->jointFamily() == wb::JointFamily::BoxJoint,
                       "choosing Box joint changes the active family");
+                QKeyEvent bracket(QEvent::KeyPress, Qt::Key_BracketRight, Qt::NoModifier);
+                QCoreApplication::sendEvent(window.viewport(), &bracket);
+                check(window.viewport()->jointFamily() == wb::JointFamily::BoxJoint,
+                      "bracket keys do not pull a pattern family back to One joint");
+                check(angleField != nullptr && patternDepthField != nullptr &&
+                          angleField->minimum() >= 5.0 && patternDepthField->minimum() > 0.0 &&
+                          tailWidth != nullptr && pinWidth != nullptr &&
+                          tailWidth->minimum() > 0.0 && pinWidth->minimum() > 0.0,
+                      "the Joints card fields enforce the tool's minimum values");
                 if (count) {
                     count->setValue(6);
                     check(window.viewport()->jointPatternCount() == 6,
@@ -1200,6 +1214,38 @@ int main(int argc, char** argv)
                     single->click();
                     check(window.viewport()->jointFamily() == wb::JointFamily::Single,
                           "choosing One joint restores the single-cut presets");
+                    if (widthField && depthField) {
+                        widthField->setValue(15.0);
+                        check(std::abs(window.viewport()->jointWidth() - 0.015) < 1e-6,
+                              "the Width field reaches the single joint in metres");
+                        depthField->setValue(0.0);
+                        check(depthField->minimum() > 0.0 &&
+                                  depthField->value() >= depthField->minimum() - 1e-9 &&
+                                  window.viewport()->jointDepth() > 0.0,
+                              "a zero Depth is clamped instead of showing a value the tool refuses");
+                        depthField->setValue(10.0);
+                        check(std::abs(window.viewport()->jointDepth() - 0.010) < 1e-6,
+                              "the Depth field reaches the single joint in metres");
+                        bool foundHalfLap = false;
+                        for (QPushButton* button : joints->findChildren<QPushButton*>()) {
+                            if (button->text() != QStringLiteral("Half lap")) continue;
+                            button->click();
+                            foundHalfLap = true;
+                            break;
+                        }
+                        check(foundHalfLap &&
+                                  window.viewport()->jointPreset() == wb::JointPreset::HalfLap,
+                              "clicking Half lap arms that preset");
+                        check(widthField->minimum() == 0.0 && widthField->value() == 0.0,
+                              "Half lap starts at Half (zero width)");
+                        widthField->setValue(20.0);
+                        check(std::abs(window.viewport()->jointWidth() - 0.020) < 1e-6,
+                              "typing a real width overrides Half");
+                        // Put the card back at Half so later wheel checks start there.
+                        widthField->setValue(0.0);
+                        check(window.viewport()->jointWidth() == 0.0,
+                              "clearing the width returns Half lap to Half");
+                    }
                     QToolButton* selectButton = nullptr;
                     for (QToolButton* button : window.findChildren<QToolButton*>()) {
                         if (button->property("toolName").toString() == QStringLiteral("Select"))

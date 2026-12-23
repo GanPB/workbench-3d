@@ -171,6 +171,7 @@ JointsPanel::JointsPanel(QWidget* parent)
     auto* widthLabel = new QLabel(tr("Width"), this);
     widthLabel->setObjectName(QStringLiteral("jointsField"));
     width_ = new QDoubleSpinBox(this);
+    width_->setObjectName(QStringLiteral("jointWidth"));
     width_->setKeyboardTracking(false);
     width_->setMinimum(0.0);
     width_->setMaximum(1000.0);
@@ -183,6 +184,7 @@ JointsPanel::JointsPanel(QWidget* parent)
     auto* depthLabel = new QLabel(tr("Depth"), this);
     depthLabel->setObjectName(QStringLiteral("jointsField"));
     depth_ = new QDoubleSpinBox(this);
+    depth_->setObjectName(QStringLiteral("jointDepth"));
     depth_->setKeyboardTracking(false);
     depth_->setMinimum(0.0);
     depth_->setMaximum(1000.0);
@@ -249,6 +251,7 @@ JointsPanel::JointsPanel(QWidget* parent)
     angleLabel_ = new QLabel(tr("Angle"), pattern);
     angleLabel_->setObjectName(QStringLiteral("jointsField"));
     angle_ = new QDoubleSpinBox(pattern);
+    angle_->setObjectName(QStringLiteral("jointAngle"));
     angle_->setKeyboardTracking(false);
     angle_->setDecimals(1);
     angle_->setSingleStep(1.0);
@@ -261,6 +264,7 @@ JointsPanel::JointsPanel(QWidget* parent)
     patternDepthLabel_ = new QLabel(tr("Depth"), pattern);
     patternDepthLabel_->setObjectName(QStringLiteral("jointsField"));
     patternDepth_ = new QDoubleSpinBox(pattern);
+    patternDepth_->setObjectName(QStringLiteral("jointPatternDepth"));
     patternDepth_->setKeyboardTracking(false);
     patternDepth_->setMinimum(0.0);
     patternDepth_->setMaximum(1000.0);
