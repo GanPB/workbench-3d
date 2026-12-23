@@ -602,6 +602,13 @@ if (BUILD_TESTING)
     )
     workbench_warnings(guide_capture)
 
+    # Dev-only: routes two adjacent edges with every bit and reports free
+    # half-edges at the shared corner. docs/ROUTER_CORNERS.md explains it.
+    add_executable(router_corner_probe tools/router_corner_probe.cpp)
+    target_include_directories(router_corner_probe PRIVATE src)
+    target_link_libraries(router_corner_probe PRIVATE wb_model)
+    workbench_warnings(router_corner_probe)
+
     add_test(NAME screenshot_check COMMAND screenshot_check)
     set_tests_properties(screenshot_check PROPERTIES
         ENVIRONMENT "QT_QPA_PLATFORM=offscreen"

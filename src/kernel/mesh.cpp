@@ -3496,21 +3496,45 @@ std::vector<glm::dvec2> routerProfile(const RouterBit& bit)
             break;
         }
         case RouterBitKind::DoubleRoman: {
-            // Two rolls over a deeper cove: the double Roman pattern.
-            const double roll = std::min(size * 0.22, depth * 0.22);
+            // Two shallow rolls over a deeper cove, kept monotone so the
+            // strips and the end cap stay simple.
             add(size, 0.0);
-            add(size - roll * 0.5, roll * 0.5);
-            add(size - roll, roll * 1.4);
-            add(size - roll * 2.0, roll * 0.6);
-            add(size - roll * 3.0, roll * 1.8);
-            add(size * 0.45, std::max(depth * 0.6, roll * 2.2));
-            add(size * 0.2, depth * 0.85);
+            add(size * 0.82, depth * 0.16);
+            add(size * 0.62, depth * 0.42);
+            add(size * 0.40, depth * 0.66);
+            add(size * 0.16, depth * 0.88);
             add(0.0, depth);
             break;
         }
     }
     return points;
 }
+
+namespace {
+
+/// Bits whose profiles cannot miter into an earlier cut yet. A cut on an edge
+/// that meets one of these at a corner is refused instead of leaving an open
+/// seam; docs/ROUTER_CORNERS.md has the plan for making them miter.
+bool routerBitNeedsClearCorner(RouterBitKind kind)
+{
+    return kind == RouterBitKind::Straight || kind == RouterBitKind::Cove ||
+           kind == RouterBitKind::RomanOgee || kind == RouterBitKind::DoubleRoman ||
+           kind == RouterBitKind::Dovetail || kind == RouterBitKind::RoundNose ||
+           kind == RouterBitKind::VGroove;
+}
+
+bool routerCutNear(const std::vector<Mesh::RouterCutRecord>& cuts, const Vec3& point,
+                   double reach)
+{
+    for (const Mesh::RouterCutRecord& cut : cuts) {
+        if (glm::distance(point, cut.a) <= cut.reach + reach ||
+            glm::distance(point, cut.b) <= cut.reach + reach)
+            return true;
+    }
+    return false;
+}
+
+}  // namespace
 
 RouterRefusal Mesh::routerEdgeRefusal(int halfEdge, const RouterBit& bit) const
 {
@@ -3556,6 +3580,13 @@ RouterRefusal Mesh::routerEdgeRefusal(int halfEdge, const RouterBit& bit) const
     }
     if (maxAcross <= kGeometryEpsilon || maxDown <= kGeometryEpsilon)
         return RouterRefusal::InvalidEdge;
+    {
+        const double extent = std::max(maxAcross, maxDown);
+        if (routerBitNeedsClearCorner(bit.kind) &&
+            (routerCutNear(routerCuts_, posA, extent * 0.5) ||
+             routerCutNear(routerCuts_, posB, extent * 0.5)))
+            return RouterRefusal::CornerSeam;
+    }
     // The profile has to fit on both faces beside the edge. Measure from both
     // ends of the edge itself rather than from the next loop vertex: an
     // earlier router cut shortens the neighbouring edge, its end vertices no
@@ -3631,6 +3662,13 @@ int Mesh::routerEdge(int halfEdge, const RouterBit& bit, RouterRefusal* refusal)
     }
     if (maxAcross <= kGeometryEpsilon || maxDown <= kGeometryEpsilon)
         return refuse(RouterRefusal::InvalidEdge);
+    {
+        const double extent = std::max(maxAcross, maxDown);
+        if (routerBitNeedsClearCorner(bit.kind) &&
+            (routerCutNear(routerCuts_, posA, extent * 0.5) ||
+             routerCutNear(routerCuts_, posB, extent * 0.5)))
+            return refuse(RouterRefusal::CornerSeam);
+    }
     if (!pointWithinFace(faceA, posA + TA * maxAcross) ||
         !pointWithinFace(faceA, posB + TA * maxAcross) ||
         !pointWithinFace(faceB, posA + TB * maxDown) ||
@@ -4120,6 +4158,8 @@ int Mesh::routerEdge(int halfEdge, const RouterBit& bit, RouterRefusal* refusal)
 
     std::string error;
     if (!scratch.validate(&error)) return refuse(RouterRefusal::RebuildFailed);
+    scratch.routerCuts_.push_back(RouterCutRecord{posA, posB,
+                                                  std::max(maxAcross, maxDown)});
     int firstNewId = -1;
     for (int id : newFaceIds) {
         if (scratch.faceIndexById(id) >= 0) {

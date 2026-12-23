@@ -78,6 +78,7 @@ enum class RouterRefusal {
     RadiusTooLarge,
     OpeningBoundary,
     RoundedCorner,
+    CornerSeam,
     RebuildFailed
 };
 
@@ -181,6 +182,16 @@ struct Face {
 /// edge automatically stitches onto it.
 class Mesh {
 public:
+    /// A router cut this mesh already carries, used to keep a corner safe: a
+    /// profile that cannot miter into it yet is refused there instead of
+    /// leaving an open seam. The endpoints are the cut edge's original ends.
+    struct RouterCutRecord {
+        Vec3 a{0.0};
+        Vec3 b{0.0};
+        double reach = 0.0;
+    };
+    const std::vector<RouterCutRecord>& routerCuts() const { return routerCuts_; }
+
     int addVertex(const Vec3& position);
 
     /// Returns an existing vertex within `kWeldTolerance`, or adds a new one.
@@ -783,6 +794,9 @@ private:
     /// Boundary loop of a group of faces that are being merged.
     std::vector<std::vector<int>> boundaryCyclesOf(const std::vector<int>& members) const;
 
+    /// Cuts this mesh has already taken, for corner handling. Cleared with the
+    /// mesh and not saved, so a reopened file starts without records.
+    std::vector<RouterCutRecord> routerCuts_;
     std::vector<Vertex> vertices_;
     std::vector<HalfEdge> halfEdges_;
     std::vector<Face> faces_;

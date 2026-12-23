@@ -1,0 +1,180 @@
+# Router corner seams — open kernel bug
+
+Status: **interim guard shipped; the full corner miter is open.** A second cut
+on an edge that meets an earlier router cut is now refused with `CornerSeam`
+for the profiles that cannot miter yet, so no corner can be left open. The
+bits that already miter (round-over, chamfer, rabbeting, mortising) keep their
+miter. The steps below still describe the full fix: trimming the strips against
+the remaining material (or the union of the two swept prisms).
+
+## What shipped (session 419)
+
+- `Mesh` keeps a `RouterCutRecord` list (edge endpoints + profile reach) filled
+  by every successful router cut, cleared with the mesh and not saved.
+- `routerEdgeRefusal` and `routerEdge` use it to recognise that an edge end
+  meets an earlier cut. For Straight, Cove, Roman ogee, Double Roman, Dovetail,
+  Round nose and V-groove the second cut is refused with the new
+  `RouterRefusal::CornerSeam` and a status line that says why.
+- The Double Roman profile is now monotone, which also closed its **single**
+  cut (it used to leave 6 free half-edges on its own).
+- `tests/kernel_test.cpp` (`routerCornersStayClosed`) locks both halves: the
+  four mitering bits close the corner, the seven others are refused and leave a
+  closed solid.
+
+## Symptom
+
+Routing two edges that share a corner with a bit other than round-over, chamfer,
+rabbeting or the square mortising step leaves the corner "bugged": holes,
+floating flaps, or a refusal. The chamfer/round-over corner was fixed in session
+400; the new bit catalogue (session 415) exposed the same class of failure for
+profiles with a flat land or curved strips.
+
+## Reproduction
+
+A dev-only target builds a 0.1 m box, finds two top edges that share a corner,
+cuts one and then the other with the same bit, and reports the return value,
+refusal code, mesh validity, free half-edges and volume:
+
+```bash
+cmake --build build --target router_corner_probe
+./build/router_corner_probe
+```
+
+Committed-state results (`A` / `B`: cut face count, refusal in brackets):
+
+| Bit | A | B | Valid | Free half-edges | Note |
+|---|---|---|---|---|---|
+| Round-over | 6 | 14 | yes | 0 | clean miter |
+| Chamfer | 6 | 7 | yes | 0 | clean miter |
+| Rabbeting | 6 | 8 | yes | 0 | clean miter |
+| Mortising | 6 | 8 | yes | 0 | clean step |
+| Straight | 6 | refused | yes | 0 | second cut `CornerSeam` |
+| Cove | 6 | refused | yes | 0 | second cut `CornerSeam` |
+| Roman ogee | 6 | refused | yes | 0 | second cut `CornerSeam` |
+| Double Roman | 6 | refused | yes | 0 | first cut closed after the monotone profile |
+| Dovetail | 6 | refused | yes | 0 | second cut `CornerSeam` |
+| Round nose | 6 | refused | yes | 0 | second cut `CornerSeam` |
+| 120 V-groove | 6 | refused | yes | 0 | second cut `CornerSeam` |
+
+The pre-guard measurements (4/25/21/33 free edges and the refusals) are in the
+attempt log below.
+
+`Free half-edges` counts half-edges with no twin. A closed solid must report 0;
+`Mesh::validate` cannot see them, so the probe checks both.
+
+## Code map
+
+- `src/kernel/mesh.cpp`
+  - `routerProfile(bit)` — the 2D cross-section of the cut, in (across the
+    reference face, down the bearing face) coordinates from the edge corner.
+  - `routerEdgeRefusal(halfEdge, bit)` — validity and profile-fit checks. The
+    fit check tests `pointWithinFace` at both edge ends; after an earlier cut
+    trims the adjacent face, the second cut can be refused here.
+  - `Mesh::routerEdge(halfEdge, bit, refusal)` — the cut itself:
+    1. collects `neighborFaces` near the edge ends (`collectNeighbors`) and
+       measures how far they reach past the end (`extA`/`extB`);
+    2. trims existing faces that the new prism passes through
+       (`clipToPrism`, `subtractFromPlane`);
+    3. builds the new profile strips over the extended span (`startA`/`startB`)
+       and clips each strip to neighbouring cut faces' **planes**;
+    4. splits existing edges at new points, adds the strips, and adds an end
+       cap (`addCap`) only where no neighbour cut was found.
+- `src/tools/tools.cpp` — `RouterTool` (preview, base outline, refusal text);
+  `Document::routerEdge` wraps the kernel call in one undo step.
+- `src/render/RouterCues.*` — reference/bearing face tint.
+
+## Root cause
+
+The corner miter is plane-based. For a strip parallel to a neighbour cut face it
+is either skipped ("the land meets the earlier cut by trimming that cut") or
+clipped by a half-space chosen from a reference point. A curved or multi-strip
+profile removes a **non-convex** void whose boundary is not a set of half-spaces.
+The new surface is therefore only partly trimmed: the part inside the earlier
+cut's void remains as a flap (the 4/25/21/33 free edges), and the coplanar land
+case leaves the new land overlapping the earlier land.
+
+The refusals are a separate symptom: the profile-fit check looks for the profile
+extent inside both faces at each edge end. An earlier cut at the corner has
+already trimmed that face, so the extent test fails even though the strip would
+be clipped into the corner (`RadiusTooLarge`). In the Dovetail case the fit
+passes but the rebuild fails because the mismatched strips leave an open mesh
+(`RebuildFailed`).
+
+## What has been tried (all reverted; nothing shipped)
+
+1. **Clip every strip to the neighbour planes, including coplanar lands.**
+   Dovetail began cutting and was clean, but Rabbeting regressed from 0 to 4
+   free edges, Cove/Ogee/Double Roman were unchanged, and Round nose/V-groove
+   failed in the rebuild.
+2. **Relax the profile-fit check at a corner when a neighbour cut exists.**
+   Round nose and V-groove then reached the rebuild and failed there
+   (`RebuildFailed`); Dovetail also failed.
+3. **Outward-normal half-space clipping plus dropping coplanar strips that are
+   already covered by a neighbour face.** Rabbeting still left the 4-edge flap:
+   the earlier land has a hole cut by the new prism before the strips are added,
+   so the new land piece is not a duplicate but the hole's boundary does not
+   match its edges. Dovetail still failed the rebuild.
+4. **A kind-based guard** refusing corners for Straight/Cove/Roman/Double.
+   The detector (a nearby face not parallel to either edge face) also matched
+   the box's own side faces, so it refused the **first** cut too. A guard must
+   use a reliable "this end already has a router cut" test, or record the cuts.
+
+Conclusion: plane clipping cannot express the union of two curved prisms. The
+fix needs the material-remaining test (or an explicit union) at the strip stage.
+
+## Safe, incremental plan
+
+Do these in order; each step is independently testable and keeps the tool usable.
+
+**Step 1 — safety net, no geometry change. Shipped in session 419.**
+Refuse a corner cut when the profile cannot be trimmed yet, but only with a
+reliable corner-cut detector. Options: (a) keep a short-lived list of router cut
+prisms on the `Mesh`/`Document` for the current session, stamped with the edge
+endpoints; (b) mark the faces a router cut creates (a face flag) and look for
+one at the edge end. Do **not** repeat the kind-only/nearness guard. Test: every
+bit cuts the first edge; the second adjacent edge is refused with a clear
+refusal and the mesh stays closed, for the bits in the table that break today.
+This step removes broken corners immediately.
+
+**Step 2 — coplanar lands (Straight, Rabbeting).**
+When an earlier cut trims a face on the strip's plane, the hole boundary comes
+from the new prism's cross-section. Build the new land strip from that same
+boundary (or split it at the hole) so the edges twin. Test with the probe:
+Straight 0 free, Rabbeting stays 0, and the session-400 tests still pass.
+
+**Step 3 — curved strips (Cove, Roman ogee, Double Roman).**
+Clip each new strip to the material that remains, not to half-spaces. Ray-cast
+"inside the pre-cut solid" for the strip's vertices (with an on-boundary
+tolerance), split the polygon at the crossings, and keep the inside part. Test:
+Cove/Roman/Double 0 free, volumes monotone.
+
+**Step 4 — fit check at a corner.**
+Once the strips are trimmed correctly, allow the profile extent test to use the
+trimmed region at an end that meets a cut. Test: Dovetail, Round nose and
+V-groove cut and the probe reports 0 free.
+
+**Step 5 — full union (optional but simplest long term).**
+Subtract the union of the two swept prisms at the shared corner instead of
+mitering strip by strip, then delete the Step 1 guard. Test: all eleven bits,
+0 free half-edges, valid mesh, sensible volumes.
+
+## Acceptance
+
+- `./build/router_corner_probe`: every bit reports `valid=1`, `free=0`, a
+  volume below the plain box and above zero; no `RebuildFailed`.
+- `kernel_test`: the session-400 adjacent chamfer/round-over and the catalogue
+  cut loops pass.
+- `tools_test` and full `ctest -j 4` pass.
+- Look at a few corners in the app with Chamfer, Cove, Roman ogee and Dovetail,
+  from both above and from the side.
+
+## Notes
+
+- The probe is a dev target, not a check, so it does not run in CI by default.
+  Add it to the kernel test once it can assert the acceptance line.
+- Undo is one step per router cut; a corner fix must stay inside
+  `routerEdge`'s scratch mesh and keep the same single-delta promotion.
+- Face colour and finish are copied to new faces at the end of `routerEdge`;
+  new corner faces must join `newFaceIds` so they inherit them too.
+- All measurements above are from a 0.1 m box with 20 mm bits; the failure also
+  reproduces at 400 mm with the same relative sizes.

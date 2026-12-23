@@ -1629,6 +1629,64 @@ void testErasingASplitVertex()
 /// Router profiles and edge sweeps: round-over, chamfer and rabbet each remove
 /// their own cross-section, refuse edges they cannot ride, and leave a valid
 /// closed solid behind.
+/// Adjacent router cuts: the bits that can miter keep a closed corner, and the
+/// profiles that cannot yet are refused there instead of leaving an open seam.
+void routerCornersStayClosed()
+{
+    const double s = 0.1;
+    const auto topEdge = [&](const wb::Mesh& mesh, const wb::Vec3& mid,
+                             const wb::Vec3& along) {
+        int best = -1;
+        double bestDistance = 1e9;
+        for (int h = 0; h < mesh.halfEdgeCount(); ++h) {
+            const wb::HalfEdge& edge = mesh.halfEdges()[h];
+            if (edge.twin < h || edge.next < 0) continue;
+            const wb::Vec3 a = mesh.vertices()[edge.origin].position;
+            const wb::Vec3 b = mesh.vertices()[mesh.halfEdges()[edge.next].origin].position;
+            if (std::abs(a.z - s) > 1e-6 || std::abs(b.z - s) > 1e-6) continue;
+            if (std::abs(glm::dot(glm::normalize(b - a), along)) < 0.98) continue;
+            const double distance = glm::length((a + b) * 0.5 - mid);
+            if (distance < bestDistance) {
+                bestDistance = distance;
+                best = h;
+            }
+        }
+        return bestDistance < 0.03 ? best : -1;
+    };
+    struct Kind {
+        wb::RouterBitKind kind;
+        bool miter;
+    };
+    const Kind kinds[] = {
+        {wb::RouterBitKind::RoundOver, true},  {wb::RouterBitKind::Chamfer, true},
+        {wb::RouterBitKind::Rabbet, true},     {wb::RouterBitKind::Mortise, true},
+        {wb::RouterBitKind::Straight, false},  {wb::RouterBitKind::Dovetail, false},
+        {wb::RouterBitKind::RoundNose, false}, {wb::RouterBitKind::VGroove, false},
+        {wb::RouterBitKind::Cove, false},      {wb::RouterBitKind::RomanOgee, false},
+        {wb::RouterBitKind::DoubleRoman, false},
+    };
+    for (const Kind& entry : kinds) {
+        wb::Mesh mesh = wb::makeBox(s);
+        const int edgeA = topEdge(mesh, wb::Vec3(s * 0.5, 0.0, s), wb::Vec3(1.0, 0.0, 0.0));
+        const wb::RouterBit bit{entry.kind, 0.02, 0.015, 45.0, false};
+        wb::RouterRefusal refusal = wb::RouterRefusal::None;
+        check(edgeA >= 0 && mesh.routerEdge(edgeA, bit, &refusal) >= 0,
+              "the first router corner edge cuts");
+        check(freeHalfEdges(mesh) == 0, "the first cut leaves a closed solid");
+        const int edgeB = topEdge(mesh, wb::Vec3(s, s * 0.5, s), wb::Vec3(0.0, 1.0, 0.0));
+        refusal = wb::RouterRefusal::None;
+        const int second = edgeB >= 0 ? mesh.routerEdge(edgeB, bit, &refusal) : -1;
+        if (entry.miter) {
+            check(second >= 0 && freeHalfEdges(mesh) == 0,
+                  "the mitering bit closes the corner");
+        } else {
+            check(second == -1 && refusal == wb::RouterRefusal::CornerSeam,
+                  "the corner is refused before it can leave a seam");
+            check(freeHalfEdges(mesh) == 0, "a refused corner leaves the mesh closed");
+        }
+    }
+}
+
 void testRoutingEdges()
 {
     const auto profileContains = [](const std::vector<glm::dvec2>& points, double x, double y) {
@@ -2766,6 +2824,7 @@ int main()
     testMovingFacesFreely();
     testSplittingAFaceWithAnInnerLoop();
     testFilletingEdges();
+    routerCornersStayClosed();
     testRoutingEdges();
     testNoOpEditsAndRefusedFaces();
     testMultipleHoles();

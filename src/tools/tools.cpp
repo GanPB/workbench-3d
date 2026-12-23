@@ -5568,6 +5568,9 @@ const char* routerRefusalText(RouterRefusal refusal)
             return "Router: refused - the bit or depth is too large for the faces beside the edge";
         case RouterRefusal::OpeningBoundary:
             return "Router: refused - an edge on an opening cannot be routed";
+        case RouterRefusal::CornerSeam:
+            return "Router: refused - that corner already has a cut this bit cannot miter yet; "
+                   "route it first, or use round-over, chamfer or rabbeting there";
         case RouterRefusal::RoundedCorner:
             return "Router: refused - the edge ends at a rounded corner";
         case RouterRefusal::RebuildFailed:
