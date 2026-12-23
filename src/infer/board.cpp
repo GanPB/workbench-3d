@@ -363,7 +363,6 @@ const char* boardSnapLabel(BoardSnapKind kind)
         case BoardSnapKind::EndToEnd: return "End to end";
         case BoardSnapKind::FaceToFace: return "Face to face";
         case BoardSnapKind::FlushSide: return "Flush side";
-        case BoardSnapKind::CenteredWidth: return "Centered width";
         case BoardSnapKind::JointSeat: return "Joint seat";
         case BoardSnapKind::Corner: return "Corner joint";
         case BoardSnapKind::None: break;
@@ -375,8 +374,9 @@ namespace {
 
 /// Builds a board shape from current face indices. `requireBox` is the old
 /// strict test for untagged groups (exactly six faces and eight corners).
-/// `requireBoardLike` is for ungrouped solids: the faces must be mostly aligned
-/// to an orthogonal box frame, and the solid cannot be a perfect cube.
+/// `requireBoardLike` is for ungrouped solids: the faces must be aligned to an
+/// orthogonal box frame. A cube counts, because two equal boxes are stacked and
+/// moved whole like any other closed box.
 BoardShape boardShapeFromFaces(const Mesh& mesh, const std::vector<int>& faces, int groupId,
                                double jointPitch, bool requireBox, bool requireBoardLike)
 {
@@ -482,10 +482,23 @@ BoardShape boardShapeFromFaces(const Mesh& mesh, const std::vector<int>& faces, 
         centre += bestAxes[static_cast<std::size_t>(k)] * middle;
     }
 
+    // Sort longest to shortest. Equal extents (a cube, or a square face) have
+    // no natural order; break the tie toward X, then Y, then Z so the base
+    // axes are the same every time: a cube's Z reads as its thickness (face to
+    // face stacking), its X as the length (end to end).
+    const auto canonicalRank = [](Vec3 axis) {
+        const Vec3 canonical = canonicalAxis(axis);
+        if (std::abs(canonical.x) > 0.5) return 0;
+        if (std::abs(canonical.y) > 0.5) return 1;
+        return 2;
+    };
     std::array<int, 3> order{0, 1, 2};
     std::sort(order.begin(), order.end(), [&](int left, int right) {
-        return maxProjection[left] - minProjection[left] >
-               maxProjection[right] - minProjection[right];
+        const double leftExtent = maxProjection[left] - minProjection[left];
+        const double rightExtent = maxProjection[right] - minProjection[right];
+        if (std::abs(leftExtent - rightExtent) > 1e-9) return leftExtent > rightExtent;
+        return canonicalRank(bestAxes[static_cast<std::size_t>(left)]) <
+               canonicalRank(bestAxes[static_cast<std::size_t>(right)]);
     });
     for (int i = 0; i < 3; ++i) {
         const int source = order[static_cast<std::size_t>(i)];
@@ -494,7 +507,6 @@ BoardShape boardShapeFromFaces(const Mesh& mesh, const std::vector<int>& faces, 
         shape.half[static_cast<std::size_t>(i)] =
             0.5 * (maxProjection[source] - minProjection[source]);
     }
-    if (requireBoardLike && shape.half[0] <= shape.half[2] * 1.001) return BoardShape{};
     shape.center = centre;
     shape.valid = true;
     if (jointPitch > kGeometryEpsilon) shape.halfPitch = jointPitch * 0.5;
@@ -522,21 +534,28 @@ BoardShape boardShapeForGroup(const Document& document, int groupId)
     return BoardShape{};
 }
 
+BoardShape boardShapeForClosedSolid(const Document& document, const std::vector<int>& faces)
+{
+    if (faces.empty()) return BoardShape{};
+    const Mesh& mesh = document.mesh();
+    std::set<int> unique;
+    for (int face : faces) {
+        if (face < 0 || face >= mesh.faceCount()) return BoardShape{};
+        if (document.groupIdForFace(face) >= 0 || document.componentIdForFace(face) >= 0)
+            return BoardShape{};
+        if (!unique.insert(face).second) return BoardShape{};
+    }
+    return boardShapeFromFaces(mesh, faces, -1, 0.0, false, true);
+}
+
 BoardShape boardShapeForSelection(const Document& document, const std::vector<int>& faces)
 {
     if (faces.empty()) return BoardShape{};
     const Mesh& mesh = document.mesh();
     const int groupId = document.groupIdForFace(faces.front());
     if (groupId < 0) {
-        std::set<int> unique;
-        for (int face : faces) {
-            if (face < 0 || face >= mesh.faceCount()) return BoardShape{};
-            if (document.groupIdForFace(face) >= 0) return BoardShape{};
-            if (document.componentIdForFace(face) >= 0) return BoardShape{};
-            if (!unique.insert(face).second) return BoardShape{};
-        }
         if (!facesFormClosedSolid(mesh, faces)) return BoardShape{};
-        return boardShapeFromFaces(mesh, faces, -1, 0.0, false, true);
+        return boardShapeForClosedSolid(document, faces);
     }
     const Group* selectedGroup = nullptr;
     for (const Group& group : document.groups()) {
@@ -610,11 +629,53 @@ BoardSnapCandidate findBoardSnap(const Document& document, const BoardShape& mov
     }
 
     const auto signOf = [](double value) { return value >= 0.0 ? 1 : -1; };
+
+    // True when the cursor is over the inside of the target's board face on
+    // `axisIndex` facing `sign`. That face is a rectangle spanning the other
+    // two half extents. When the cursor is over it, `cursorPoint` receives the
+    // ray's landing point on the face, so the snap can trigger from anywhere
+    // over the face and not only near its centre. Edges and corners of the
+    // face are left out on purpose: aiming at a corner keeps the precise
+    // endpoint and edge snaps.
+    const auto cursorOnFace = [&](const BoardShape& board, int axisIndex, int sign,
+                                  Vec3* cursorPoint) {
+        const std::size_t index = static_cast<std::size_t>(axisIndex);
+        const Vec3 center = board.faceCenter(axisIndex, sign);
+        const Vec3 normal = board.axis[index];
+        const double extent = std::max({board.half[0], board.half[1], board.half[2]});
+        const double tolerance = std::max(1e-6, extent * 1e-3);
+        // The point inference found under the cursor must lie on this face (a
+        // snap to a nearby edge still counts), so a face in front or another
+        // object does not trigger a snap through it.
+        const Vec3 offset = rawTarget - center;
+        if (std::abs(glm::dot(offset, normal)) > tolerance) return false;
+        const std::size_t u = (index + 1) % 3;
+        const std::size_t v = (index + 2) % 3;
+        if (std::abs(glm::dot(offset, board.axis[u])) > board.half[u] + tolerance ||
+            std::abs(glm::dot(offset, board.axis[v])) > board.half[v] + tolerance)
+            return false;
+        // The cursor ray itself must land strictly inside the face, clear of
+        // its boundary edges.
+        const Ray ray = camera.rayThrough(screen);
+        const double denom = glm::dot(ray.dir, normal);
+        if (std::abs(denom) < 1e-12) return false;
+        const double t = glm::dot(center - ray.origin, normal) / denom;
+        if (!(t > 0.0)) return false;
+        const Vec3 hit = ray.origin + ray.dir * t;
+        const Vec3 inside = hit - center;
+        const double margin = tolerance;
+        if (std::abs(glm::dot(inside, board.axis[u])) >= board.half[u] - margin ||
+            std::abs(glm::dot(inside, board.axis[v])) >= board.half[v] - margin)
+            return false;
+        if (cursorPoint) *cursorPoint = hit;
+        return true;
+    };
+
     const auto consider = [&](int targetGroup, BoardSnapKind kind, const Vec3& anchor,
                               const Vec3& translation, const Vec3& movingPoint, int priority,
-                              bool boardProximity) {
+                              bool boardProximity, const Vec3* cursorPoint = nullptr) {
         glm::dvec2 projectedAnchor;
-        if (!camera.project(anchor, projectedAnchor)) return;
+        if (!camera.project(cursorPoint ? *cursorPoint : anchor, projectedAnchor)) return;
         const auto fill = [&](BoardSnapCandidate& candidate) {
             candidate.valid = true;
             candidate.kind = kind;
@@ -680,6 +741,14 @@ BoardSnapCandidate findBoardSnap(const Document& document, const BoardShape& mov
                     std::abs(glm::dot(movingAxis.axis[0], targetAxis.axis[2])) > kParallel &&
                     std::abs(glm::dot(movingAxis.axis[2], targetAxis.axis[0])) > kParallel;
                 if (!sharedWidth || !swappedLengths) continue;
+                // A cube has no distinct length and thickness, so turning it
+                // upright is the same box pose as leaving it flat. Corner
+                // seating would then fire at every corner like an ordinary
+                // snap and hijack exact corner moves.
+                constexpr double kCubeTolerance = 1e-6;
+                if (std::abs(movingAxis.half[0] - movingAxis.half[2]) <= kCubeTolerance ||
+                    std::abs(targetAxis.half[0] - targetAxis.half[2]) <= kCubeTolerance)
+                    continue;
                 cornerMatched = true;
                 // Both ends and both sides of the target are offered; the
                 // cursor's nearest corner edge picks the corner when the board
@@ -797,8 +866,10 @@ BoardSnapCandidate findBoardSnap(const Document& document, const BoardShape& mov
                     : 0.0;
             const Vec3 seatedEnd =
                 targetEnd + t.axis[0] * (-static_cast<double>(targetEndSign) * overlap);
+            Vec3 endCursor;
+            const bool endOnFace = cursorOnFace(t, 0, targetEndSign, &endCursor);
             consider(targetGroup, BoardSnapKind::EndToEnd, targetEnd, seatedEnd - movingEnd,
-                     movingEnd, 4, true);
+                     movingEnd, 4, true, endOnFace ? &endCursor : nullptr);
 
             if (moving.halfPitch > kGeometryEpsilon && target.halfPitch > kGeometryEpsilon &&
                 std::abs(moving.halfPitch - target.halfPitch) <= 1e-5 &&
@@ -806,18 +877,31 @@ BoardSnapCandidate findBoardSnap(const Document& document, const BoardShape& mov
                 Vec3 newCenter = seatedEnd - m.axis[0] * (m.half[0] * movingEndSign);
                 newCenter += t.axis[1] * t.halfPitch;
                 consider(targetGroup, BoardSnapKind::JointSeat, targetEnd,
-                         newCenter - moving.center, movingEnd, 5, true);
+                         newCenter - moving.center, movingEnd, 5, true,
+                         endOnFace ? &endCursor : nullptr);
             }
         }
 
-        if (std::abs(glm::dot(moving.axis[2], target.axis[2])) > kParallel) {
-            const double align2 = glm::dot(moving.axis[2], target.axis[2]) >= 0.0 ? 1.0 : -1.0;
-            const int targetFaceSign = signOf(glm::dot(rawTarget - target.center, target.axis[2]));
-            const int movingFaceSign = -targetFaceSign * signOf(align2);
-            const Vec3 targetFace = target.faceCenter(2, targetFaceSign);
-            const Vec3 movingFace = moving.faceCenter(2, movingFaceSign);
-            consider(targetGroup, BoardSnapKind::FaceToFace, targetFace,
-                     targetFace - movingFace, movingFace, 3, true);
+        // Face to face: the moving board stacks on a face of the target. Every
+        // pair of parallel thickness axes is offered, so equal boxes with no
+        // intrinsically thicker axis can stack along any of their faces. The
+        // cursor anywhere over the target face counts, not only its centre.
+        for (const BoardAxisVariant& targetVariant : targetVariants) {
+            const BoardShape& t = targetVariant.shape;
+            for (const BoardAxisVariant& movingVariant : movingVariants) {
+                const BoardShape& m = movingVariant.shape;
+                if (std::abs(glm::dot(m.axis[2], t.axis[2])) <= kParallel) continue;
+                const double align2 = glm::dot(m.axis[2], t.axis[2]) >= 0.0 ? 1.0 : -1.0;
+                const int targetFaceSign = signOf(glm::dot(rawTarget - t.center, t.axis[2]));
+                const int movingFaceSign = -targetFaceSign * signOf(align2);
+                const Vec3 targetFace = t.faceCenter(2, targetFaceSign);
+                const Vec3 movingFace = m.faceCenter(2, movingFaceSign);
+                Vec3 faceCursor;
+                const bool faceOnCursor = cursorOnFace(t, 2, targetFaceSign, &faceCursor);
+                consider(targetGroup, BoardSnapKind::FaceToFace, targetFace,
+                         targetFace - movingFace, movingFace, 3, true,
+                         faceOnCursor ? &faceCursor : nullptr);
+            }
         }
 
         for (const BoardAxisVariant& targetVariant : targetVariants) {
@@ -835,13 +919,11 @@ BoardSnapCandidate findBoardSnap(const Document& document, const BoardShape& mov
                     (glm::dot(t.center, t.axis[2]) - t.extentAlong(t.axis[2])) -
                     (glm::dot(sideCenter, t.axis[2]) - m.extentAlong(t.axis[2]));
                 sideCenter += t.axis[2] * bottomDiff;
+                Vec3 sideCursor;
+                const bool sideOnCursor = cursorOnFace(t, 1, targetSideSign, &sideCursor);
                 consider(targetGroup, BoardSnapKind::FlushSide, targetSide,
-                         sideCenter - moving.center, movingSide, 2, true);
-
-                Vec3 centered = moving.center + rawDelta;
-                centered += t.axis[1] * glm::dot(t.center - centered, t.axis[1]);
-                consider(targetGroup, BoardSnapKind::CenteredWidth, t.center,
-                         centered - moving.center, moving.center, 1, false);
+                         sideCenter - moving.center, movingSide, 2, true,
+                         sideOnCursor ? &sideCursor : nullptr);
             }
         }
     }

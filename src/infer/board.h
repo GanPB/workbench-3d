@@ -50,7 +50,6 @@ enum class BoardSnapKind {
     EndToEnd,
     FaceToFace,
     FlushSide,
-    CenteredWidth,
     JointSeat,
     Corner
 };
@@ -84,6 +83,11 @@ BoardShape boardShapeForMesh(const Mesh& mesh, const Group& group, int groupId);
 /// The moving board when `faces` is exactly every face of one grouped board,
 /// or every face of one closed box-like solid that has not been grouped.
 BoardShape boardShapeForSelection(const Document& document, const std::vector<int>& faces);
+
+/// Recognises the faces of one closed ungrouped solid as a board. The caller
+/// already knows the faces form a closed component (for example from
+/// `closedSolidFacesAt`); this does not scan the mesh for components again.
+BoardShape boardShapeForClosedSolid(const Document& document, const std::vector<int>& faces);
 
 /// Faces of the closed solid component containing `face` (faces joining across
 /// shared edges), or empty when that component is open or `face` is invalid.

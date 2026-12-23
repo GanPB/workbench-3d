@@ -3477,6 +3477,88 @@ void hiddenGeometryIsNotPicked()
           "x-ray picks the corner the face hides");
 }
 
+/// The same hidden-geometry rule applies to the tools that pick edges and
+/// corners directly: Router and Fillet skip an edge behind a face unless X-ray
+/// is on, and Rotate and Scale hover the face instead of a hidden edge or corner.
+void hiddenGeometryIsNotPickedByRouterFilletRotateAndScale()
+{
+    wb::Document document;
+    Camera camera = testCamera();
+    document.addFace({wb::Vec3(0.0, 0.0, 0.0), wb::Vec3(2.0, 0.0, 0.0),
+                      wb::Vec3(2.0, 2.0, 0.0), wb::Vec3(0.0, 2.0, 0.0)});
+    document.extrudeFace(0, 1.0);
+    check(document.mesh().faceCount() == 6, "the box is built");
+
+    const wb::Vec3 hiddenEdgeMid =
+        0.5 * (wb::Vec3(0.0, 2.0, 0.0) + wb::Vec3(2.0, 2.0, 0.0));
+    const wb::Vec3 hiddenCorner(0.0, 2.0, 0.0);
+    check(wb::hiddenBehindFaces(document.mesh(), camera, hiddenEdgeMid),
+          "the box body hides its back bottom edge");
+    check(wb::hiddenBehindFaces(document.mesh(), camera, hiddenCorner),
+          "the box body hides its back bottom corner");
+
+    const wb::InferQuery onEdge = queryAt(camera, document, hiddenEdgeMid, 8.0);
+    const wb::InferQuery onCorner = queryAt(camera, document, hiddenCorner, 8.0);
+    const int rawEdge = wb::pickEdge(document.mesh(), camera, onEdge.screen, 8.0);
+    check(rawEdge >= 0, "a plain edge pick still finds the hidden edge");
+    wb::InferQuery xray = onEdge;
+    xray.seeThrough = true;
+
+    // Router: no edge under the cursor while the face covers it, so no preview
+    // and no cut; X-ray reaches the hidden edge.
+    {
+        wb::RouterTool router(document);
+        router.activate();
+        router.hover(onEdge);
+        check(!router.hasEdge(), "the router ignores an edge behind a face");
+        check(!router.click(onEdge), "clicking the hidden edge does not cut");
+        check(document.mesh().faceCount() == 6, "a hidden router pick changes nothing");
+        router.hover(xray);
+        check(router.hasEdge(), "x-ray lets the router pick the hidden edge");
+    }
+
+    // Fillet: the same rule.
+    {
+        wb::FilletTool fillet(document);
+        fillet.activate();
+        fillet.hover(onEdge);
+        check(fillet.hoveredEdge() < 0, "the fillet ignores an edge behind a face");
+        check(!fillet.click(onEdge) && !fillet.hasEdge(),
+              "the hidden edge cannot be selected for filleting");
+        fillet.hover(xray);
+        check(fillet.hoveredEdge() >= 0, "x-ray lets the fillet hover the hidden edge");
+    }
+
+    // Rotate and Scale: the hidden edge and corner are not hover targets.
+    {
+        wb::RotateTool rotate(document);
+        rotate.activate();
+        rotate.hover(onEdge);
+        check(rotate.hoveredKind() != wb::SelectionKind::Edge,
+              "rotate does not hover an edge behind a face");
+        check(rotate.hoveredFace() >= 0, "rotate hovers the face in front");
+        rotate.hover(onCorner);
+        check(rotate.hoveredKind() != wb::SelectionKind::Vertex,
+              "rotate does not hover a corner behind a face");
+        rotate.hover(xray);
+        check(rotate.hoveredKind() == wb::SelectionKind::Edge,
+              "x-ray lets rotate hover the hidden edge");
+    }
+    {
+        wb::ScaleTool scale(document);
+        scale.activate();
+        scale.hover(onEdge);
+        check(scale.hoveredKind() != wb::SelectionKind::Edge,
+              "scale does not hover an edge behind a face");
+        scale.hover(onCorner);
+        check(scale.hoveredKind() != wb::SelectionKind::Vertex,
+              "scale does not hover a corner behind a face");
+        scale.hover(xray);
+        check(scale.hoveredKind() == wb::SelectionKind::Edge,
+              "x-ray lets scale hover the hidden edge");
+    }
+}
+
 /// X-ray draws the faces as glass and shows the wireframe through them, so the
 /// drawing tools have to snap to what that reveals. Picking already honoured
 /// `seeThrough`; inference was the last place still treating a face as opaque.
@@ -13341,9 +13423,9 @@ void scaleTypedTargetSizeAndSnapping()
 }
 
 /// Board snapping: grouped boards are recognised by shape or by the Add Board
-/// tag, Move offers end-to-end, face-to-face, flush-side, centered-width,
-/// joint-seat and corner candidates near another board, free dragging still
-/// works, and each snapped move is one undo step that leaves the target alone.
+/// tag, Move offers end-to-end, face-to-face, flush-side, joint-seat and
+/// corner candidates near another board, free dragging still works, and each
+/// snapped move is one undo step that leaves the target alone.
 void boardSnappingAssemblesBoards()
 {
     Camera camera = testCamera();
@@ -13455,12 +13537,12 @@ void boardSnappingAssemblesBoards()
         check(document.undo(), "the stack move is one undo step");
     }
 
-    // Flush-side alignment: side faces touch, bottom faces sit flush and the
-    // length centres line up.
+    // Flush-side alignment: pointing at a side face puts the moving board
+    // beside the target, side faces touching and bottom faces flush.
     {
         wb::MoveTool move(document);
         startDrag(move);
-        const wb::Vec3 sideCenter(0.5, 0.1, 0.025);
+        const wb::Vec3 sideCenter(0.5, 0.0, 0.025);
         move.hover(queryAt(camera, document, sideCenter));
         check(move.boardSnap().valid && move.boardSnap().kind == wb::BoardSnapKind::FlushSide,
               "moving near a board side offers flush-side alignment");
@@ -13468,34 +13550,12 @@ void boardSnappingAssemblesBoards()
         wb::Vec3 low;
         wb::Vec3 high;
         groupBounds(document, moving, low, high);
-        check(near(low.x, 0.2, 1e-6) && near(high.x, 0.8, 1e-6) && near(low.y, 0.1, 1e-6) &&
-                  near(high.y, 0.2, 1e-6) && near(low.z, 0.0, 1e-6) && near(high.z, 0.05, 1e-6),
+        check(near(low.x, 0.2, 1e-6) && near(high.x, 0.8, 1e-6) && near(low.y, -0.1, 1e-6) &&
+                  near(high.y, 0.0, 1e-6) && near(low.z, 0.0, 1e-6) && near(high.z, 0.05, 1e-6),
               "the moving board lands side by side with flush bottoms");
         check(targetUnchanged(), "flush-side alignment leaves the target alone");
         checkValid(document, "after a flush-side board move");
         check(document.undo(), "the flush-side move is one undo step");
-    }
-
-    // Centered-width alignment: the moving board's width centre snaps to the
-    // target's width centre without snapping its height or length.
-    {
-        wb::MoveTool move(document);
-        startDrag(move);
-        const wb::Vec3 targetCenter(0.5, 0.05, 0.025);
-        move.hover(queryAt(camera, document, targetCenter));
-        check(move.boardSnap().valid && move.boardSnap().kind == wb::BoardSnapKind::CenteredWidth,
-              "near a board centre Move offers centered-width alignment");
-        check(move.click(queryAt(camera, document, targetCenter)),
-              "the centered-width move commits");
-        wb::Vec3 low;
-        wb::Vec3 high;
-        groupBounds(document, moving, low, high);
-        check(near((low.y + high.y) * 0.5, 0.05, 1e-6),
-              "the moving board is centred on the target's width");
-        check(near(low.z, 0.0, 1e-6),
-              "centered-width alignment does not stack the board");
-        checkValid(document, "after a centered-width board move");
-        check(document.undo(), "the centered-width move is one undo step");
     }
 
     // Joint seat: with a repeated pattern pitch on both boards, the end snap
@@ -13976,6 +14036,99 @@ void movingUngroupedBoardsAndFittingCutPieces()
     runCutPair(0.0811, "short cut pair");
 }
 
+/// Two equal drawn boxes stack with one drag: ungrouped closed cubes are picked
+/// whole as boards, and pointing anywhere over the target's top face snaps the
+/// moving box centred on top of it without moving close first.
+void stackingBoxesIsStraightforward()
+{
+    wb::Document document;
+    check(document.addFaceAndExtrude(
+              {{0.0, 0.0, 0.0}, {0.04, 0.0, 0.0}, {0.04, 0.04, 0.0}, {0.0, 0.04, 0.0}}, 0.04),
+          "the lower 40 mm box is built");
+    check(document.addFaceAndExtrude(
+              {{0.2, 0.2, 0.0}, {0.24, 0.2, 0.0}, {0.24, 0.24, 0.0}, {0.2, 0.24, 0.0}}, 0.04),
+          "the upper 40 mm box is built");
+    check(document.mesh().faceCount() == 12, "two closed boxes, twelve faces");
+
+    const auto boundsOf = [&](int firstFace, wb::Vec3& low, wb::Vec3& high) {
+        low = wb::Vec3(1e9);
+        high = wb::Vec3(-1e9);
+        const std::vector<int> faces = wb::closedSolidFacesAt(document.mesh(), firstFace);
+        check(faces.size() == 6, "the box is one closed solid");
+        for (int face : faces) {
+            for (int vertex : document.mesh().faceLoop(face)) {
+                const wb::Vec3& point = document.mesh().vertices()[vertex].position;
+                for (int axis = 0; axis < 3; ++axis) {
+                    low[axis] = std::min(low[axis], point[axis]);
+                    high[axis] = std::max(high[axis], point[axis]);
+                }
+            }
+        }
+    };
+
+    Camera view;
+    view.setViewport(1000, 800);
+    CameraView data;
+    data.target = wb::Vec3(0.1, 0.1, 0.04);
+    data.distance = 1.0;
+    data.yaw = -0.8;
+    data.pitch = 0.6;
+    data.orthoHeight = 0.3;
+    data.orthographic = true;
+    check(view.setView(data), "the stacking camera is set");
+
+    const wb::BoardShape lower =
+        wb::boardShapeForSelection(document, wb::closedSolidFacesAt(document.mesh(), 0));
+    check(lower.valid && lower.groupId == -1,
+          "an ungrouped cube is recognised as an ungrouped board");
+
+    wb::MoveTool move(document);
+    move.activate();
+    // Pick the upper box whole by clicking its top face.
+    const wb::Vec3 grab(0.22, 0.22, 0.04);
+    check(!move.click(queryAt(view, document, grab, 4.0)),
+          "clicking the upper box sets the move base");
+    check(move.faces().size() == 6,
+          "Move picks the whole ungrouped cube, got " + std::to_string(move.faces().size()) +
+              " faces");
+
+    // Point at the lower box's top face, off-centre and with the moving box
+    // still far away on screen, and the box stacks centred on top.
+    wb::Vec3 lowerLowBefore;
+    wb::Vec3 lowerHighBefore;
+    boundsOf(0, lowerLowBefore, lowerHighBefore);
+    const wb::InferQuery topQuery = queryAt(view, document, wb::Vec3(0.008, 0.008, 0.04), 4.0);
+    move.hover(topQuery);
+    check(move.boardSnap().valid && move.boardSnap().kind == wb::BoardSnapKind::FaceToFace &&
+              move.boardSnap().targetGroup == -1,
+          "pointing at the lower box's top face offers face-to-face stacking, got kind " +
+              std::to_string(static_cast<int>(move.boardSnap().kind)) + " valid " +
+              std::to_string(move.boardSnap().valid));
+    check(move.click(topQuery), "the stacking move commits");
+
+    wb::Vec3 upperLow;
+    wb::Vec3 upperHigh;
+    boundsOf(6, upperLow, upperHigh);
+    check(near(upperLow.x, 0.0, 1e-6) && near(upperHigh.x, 0.04, 1e-6) &&
+              near(upperLow.y, 0.0, 1e-6) && near(upperHigh.y, 0.04, 1e-6) &&
+              near(upperLow.z, 0.04, 1e-6) && near(upperHigh.z, 0.08, 1e-6),
+          "the upper box lands centred on top of the lower box");
+    wb::Vec3 lowerLowAfter;
+    wb::Vec3 lowerHighAfter;
+    boundsOf(0, lowerLowAfter, lowerHighAfter);
+    check(near(lowerLowAfter.x, lowerLowBefore.x, 1e-9) &&
+              near(lowerLowAfter.z, lowerLowBefore.z, 1e-9) &&
+              near(lowerHighAfter.z, lowerHighBefore.z, 1e-9),
+          "stacking leaves the lower box alone");
+    checkValid(document, "after stacking two boxes");
+    check(document.undo(), "the stacked move is one undo step");
+    wb::Vec3 undoneLow;
+    wb::Vec3 undoneHigh;
+    boundsOf(6, undoneLow, undoneHigh);
+    check(near(undoneLow.z, 0.0, 1e-9) && near(undoneHigh.z, 0.04, 1e-9),
+          "undo lifts the upper box back off the lower one");
+}
+
 int main()
 {
     routerToolCutsEdgeProfiles();
@@ -14049,6 +14202,7 @@ int main()
     theFaceUnderTheCursorBeatsHiddenGeometry();
     shapeOverASolidEdgeKeepsTheOverhang();
     hiddenGeometryIsNotPicked();
+    hiddenGeometryIsNotPickedByRouterFilletRotateAndScale();
     xraySnapsThroughTheGlass();
     toolsAbandonAHalfFinishedAction();
     pushPullOnHalfADividedTop();
@@ -14173,6 +14327,7 @@ int main()
     scaleTypedTargetSizeAndSnapping();
     boardSnappingAssemblesBoards();
     movingUngroupedBoardsAndFittingCutPieces();
+    stackingBoxesIsStraightforward();
     aCameraMoveDoesNotChangeALiveDrag();
     drawnLinesTransformWithTheSelection();
     typedArcBulge();

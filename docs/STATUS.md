@@ -1,5 +1,30 @@
 # Workbench — Status
 
+## Needs review
+
+These changes are committed on `dev` and need review before they go to `main`:
+
+- **Session 398 — face-anchored board snaps and cubes as boards.** Review the new snap rule (a snap fires anywhere over a target face, edges and corners keep exact snaps), ungrouped cubes as boards, the deterministic axis tie-break, and the removal of the Centered width snap.
+- **Session 397 — hidden edges are not picked by Router, Fillet, Rotate or Scale.** Review the shared visible edge/vertex pick check and the single component scan for ungrouped boards.
+
+## Session 398 — Boxes stack with one drag: face-anchored board snaps and cubes as boards
+
+- **Ungrouped cubes count as boards (`src/infer/board.{h,cpp}`).** Removed the perfect-cube rejection from the ungrouped board recognition, so drawn or cut closed cubes (for example two 40 mm boxes) are picked whole by Move, Rotate and Scale and act as snap targets. Base axes now break equal-extent ties toward X, then Y, then Z, so the ordering is deterministic: a cube reads Z as its thickness (face to face) and X as its length (end to end).
+- **Snaps trigger anywhere over the target face (`src/infer/board.cpp`).** The end-to-end, face-to-face and flush-side anchors used to be only the target face centre, so the cursor had to be within 24 px of that centre or the board had to be nearly at its landing spot (board proximity). Now, when the cursor ray lands strictly inside the target face and inference sees that face under the cursor, the snap measures the cursor from the ray's point on the face; pointing anywhere over the face triggers the snap. The boundary is excluded, so aiming at an edge or corner keeps the ordinary exact edge and corner snaps.
+- **Face-to-face stacks along any parallel thickness axis pair**, so equal boxes can stack on any face; corner seating is skipped when either board is a cube (no distinct length and thickness), which stops the corner snap from hijacking exact corner moves between cubes.
+- **Centered-width snap removed.** The face-directed snaps supersede it and it could no longer win (`BoardSnapKind::CenteredWidth`, its label, the Spanish entry and the guide bullet are gone).
+- **Tests/docs (`tests/tools_test.cpp`, `docs/USER_GUIDE.md`).** New `stackingBoxesIsStraightforward` builds two ungrouped 40 mm cubes, picks the upper one whole, hovers off-centre over the lower box's top face with the moving box still far away on screen, gets a face-to-face snap and lands the upper cube centred on top in one undo step. Updated the flush-side part of `boardSnappingAssemblesBoards` to point at the visible side face and removed its centered-width block; updated the board snapping section of the guide.
+
+**Verified.** Debug build clean; full `ctest --output-on-failure -j 4` passes **12/12**. Committed on `dev`; marked for review.
+
+## Session 397 — Hidden edges are not picked by Router, Fillet, Rotate or Scale
+
+- **Occlusion check for edge and corner picks (`src/tools/tools.cpp`).** `pickEdge` and `pickVertex` only test that a point projects on screen, so tools that call them directly picked edges and corners behind a face. Select, Move and Eraser already rejected them with `hiddenBehindFaces`; Router, Fillet, Rotate and Scale did not. Added `pickVisibleEdge` and `pickVisibleVertex` (same rule, skipped while `query.seeThrough` / X-ray is on) and used them in `RouterTool::pick` and `::click`, `FilletTool::selectEdge` and `::hover`, and the `RotateTool` and `ScaleTool` hover picks. Clicking a face-covered edge with Router now shows no preview and cuts nothing unless X-ray is on.
+- **One component scan per ungrouped-board pick (`src/infer/board.{h,cpp}`, `src/tools/tools.cpp`).** `ungroupedBoardFacesAt` ran `closedSolidFacesAt` and then `boardShapeForSelection`, which rescanned the mesh for face components. Added `boardShapeForClosedSolid`, which recognises the board from faces already known to form a closed component; `boardShapeForSelection` now uses it too.
+- **Tests (`tests/tools_test.cpp`).** Added `hiddenGeometryIsNotPickedByRouterFilletRotateAndScale`: a hidden back edge and corner of a box are ignored by Router (no preview, no cut), Fillet (cannot select), Rotate and Scale (face hovered instead), and each reaches the hidden edge again with `seeThrough` set.
+
+**Verified.** Debug build clean; full `ctest --output-on-failure -j 4` passes **12/12**. Committed on `dev`; marked for review.
+
 ## Session 396 — Move picks whole ungrouped boards, and cut pieces seat with socket overlap
 
 - **Ungrouped closed boards move as one piece (`src/infer/board.{h,cpp}`, `src/tools/tools.cpp`).**

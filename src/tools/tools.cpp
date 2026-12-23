@@ -624,7 +624,7 @@ std::vector<int> ungroupedBoardFacesAt(const Document& document, int face)
     const Mesh& mesh = document.mesh();
     if (face < 0 || face >= mesh.faceCount()) return {};
     std::vector<int> solid = closedSolidFacesAt(mesh, face);
-    if (solid.empty() || !boardShapeForSelection(document, solid).valid) return {};
+    if (solid.empty() || !boardShapeForClosedSolid(document, solid).valid) return {};
     return solid;
 }
 
@@ -693,6 +693,37 @@ bool selectionTouchesSolid(const Document& document, const std::vector<int>& fac
         }
     }
     return false;
+}
+
+/// Nearest edge within `tolerancePixels` that a face does not cover. With
+/// X-ray on nothing is hidden, the same rule the selection, move and eraser
+/// tools apply; without it an edge behind a surface is skipped.
+int pickVisibleEdge(const InferQuery& query, double tolerancePixels)
+{
+    if (!query.mesh || !query.camera) return -1;
+    const int edge =
+        pickEdge(*query.mesh, *query.camera, query.screen, tolerancePixels, query.cache);
+    if (edge < 0) return -1;
+    if (!query.seeThrough &&
+        hiddenBehindFaces(*query.mesh, *query.camera,
+                          closestPointOnHalfEdge(*query.mesh, *query.camera, edge,
+                                                 query.screen)))
+        return -1;
+    return edge;
+}
+
+/// Nearest vertex within `tolerancePixels` that a face does not cover.
+int pickVisibleVertex(const InferQuery& query, double tolerancePixels)
+{
+    if (!query.mesh || !query.camera) return -1;
+    const int vertex =
+        pickVertex(*query.mesh, *query.camera, query.screen, tolerancePixels, query.cache);
+    if (vertex < 0) return -1;
+    if (!query.seeThrough &&
+        hiddenBehindFaces(*query.mesh, *query.camera,
+                          query.mesh->vertices()[static_cast<std::size_t>(vertex)].position))
+        return -1;
+    return vertex;
 }
 
 const Component* findComponentById(const Document& document, int componentId)
@@ -5130,7 +5161,7 @@ void FilletTool::activate()
 void FilletTool::selectEdge(const InferQuery& query)
 {
     if (!query.camera || !query.mesh) return;
-    const int picked = pickEdge(*query.mesh, *query.camera, query.screen, 8.0, query.cache);
+    const int picked = pickVisibleEdge(query, 8.0);
     if (picked < 0) return;
 
     const HalfEdge& edge = query.mesh->halfEdges()[picked];
@@ -5168,7 +5199,7 @@ void FilletTool::hover(const InferQuery& query)
     preview_.clear();
     if (!query.camera || !query.mesh) return;
 
-    hoveredEdge_ = pickEdge(*query.mesh, *query.camera, query.screen, 8.0, query.cache);
+    hoveredEdge_ = pickVisibleEdge(query, 8.0);
     if (hoveredEdge_ < 0) return;
 
     const HalfEdge& edge = query.mesh->halfEdges()[hoveredEdge_];
@@ -5507,7 +5538,7 @@ void RouterTool::pick(const InferQuery& query)
         return;
     }
     const Mesh& mesh = document_.mesh();
-    const int picked = pickEdge(mesh, *query.camera, query.screen, 8.0, query.cache);
+    const int picked = pickVisibleEdge(query, 8.0);
     if (picked < 0) {
         clearHover();
         return;
@@ -5625,7 +5656,7 @@ bool RouterTool::click(const InferQuery& query)
     // Clicking the adjacent face away from the edge swaps which face the base
     // rides on instead of cutting; a key (Tab) does the same thing.
     if (hoveredEdge_ >= 0 && hoveredEdge_ < mesh.halfEdgeCount()) {
-        const int edgeAt = pickEdge(mesh, *query.camera, query.screen, 8.0, query.cache);
+        const int edgeAt = pickVisibleEdge(query, 8.0);
         if (edgeAt < 0) {
             const int faceAt = pickFace(mesh, *query.camera, query.screen, query.cache);
             if (faceAt == referenceFace_ || faceAt == otherFace_) {
@@ -5758,12 +5789,8 @@ void RotateTool::hover(const InferQuery& query)
     cursor_ = hit.point;
 
     if (!hasPivot_) {
-        hoveredVertex_ = pickVertex(*query.mesh, *query.camera, query.screen,
-                                    query.tolerancePixels, query.cache);
-        hoveredEdge_ = hoveredVertex_ < 0
-                           ? pickEdge(*query.mesh, *query.camera, query.screen,
-                                      query.tolerancePixels, query.cache)
-                           : -1;
+        hoveredVertex_ = pickVisibleVertex(query, query.tolerancePixels);
+        hoveredEdge_ = hoveredVertex_ < 0 ? pickVisibleEdge(query, query.tolerancePixels) : -1;
         hoveredSegment_ = hoveredEdge_ < 0 && query.segments
                               ? pickSegment(*query.segments, *query.camera, query.screen,
                                             query.tolerancePixels)
@@ -6291,12 +6318,8 @@ void ScaleTool::hover(const InferQuery& query)
     cursor_ = hit.point;
 
     if (!hasPivot_) {
-        hoveredVertex_ = pickVertex(*query.mesh, *query.camera, query.screen,
-                                    query.tolerancePixels, query.cache);
-        hoveredEdge_ = hoveredVertex_ < 0
-                           ? pickEdge(*query.mesh, *query.camera, query.screen,
-                                      query.tolerancePixels, query.cache)
-                           : -1;
+        hoveredVertex_ = pickVisibleVertex(query, query.tolerancePixels);
+        hoveredEdge_ = hoveredVertex_ < 0 ? pickVisibleEdge(query, query.tolerancePixels) : -1;
         hoveredSegment_ = hoveredEdge_ < 0 && query.segments
                               ? pickSegment(*query.segments, *query.camera, query.screen,
                                             query.tolerancePixels)

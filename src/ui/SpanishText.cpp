@@ -828,7 +828,6 @@ const Entry kSpanish[] = {
     {"End to end", "Extremo con extremo", nullptr},
     {"Face to face", "Cara con cara", nullptr},
     {"Flush side", "Lado enrasado", nullptr},
-    {"Centered width", "Ancho centrado", nullptr},
     {"Joint seat", "Asiento de unión", nullptr},
     {"Corner joint", "Esquina", nullptr},
     {"%1 · %2", "%1 · %2", nullptr},
