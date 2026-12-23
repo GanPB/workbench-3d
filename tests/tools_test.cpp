@@ -41,6 +41,76 @@ void check(bool condition, const std::string& what)
 
 bool near(double a, double b, double epsilon = 1e-9) { return std::abs(a - b) <= epsilon; }
 
+bool pointInPolygon2D(const std::vector<glm::dvec2>& polygon, const glm::dvec2& point)
+{
+    bool inside = false;
+    for (std::size_t i = 0, j = polygon.size() - 1; i < polygon.size(); j = i++) {
+        const glm::dvec2& a = polygon[i];
+        const glm::dvec2& b = polygon[j];
+        if (((a.y > point.y) != (b.y > point.y)) &&
+            point.x < (b.x - a.x) * (point.y - a.y) / (b.y - a.y) + a.x)
+            inside = !inside;
+    }
+    return inside;
+}
+
+// Samples the joint plane x = planeX inside the board's end rectangle and
+// checks that the two solids cover every sample point exactly once: no gap
+// and no overlap across the fitted seam.
+void checkFittedJointSeam(const wb::Document& document, int targetFace, int movingFace,
+                          double planeX, double y0, double y1, double z0, double z1,
+                          const std::string& what)
+{
+    const std::vector<int> targetFaces = wb::closedSolidFacesAt(document.mesh(), targetFace);
+    const std::vector<int> movingFaces = wb::closedSolidFacesAt(document.mesh(), movingFace);
+    const auto loopsOnPlane = [&](const std::vector<int>& faces) {
+        std::vector<std::vector<glm::dvec2>> loops;
+        for (int face : faces) {
+            if (document.mesh().faceNormal(face).x < 0.999) continue;
+            const std::vector<int> loop = document.mesh().faceLoop(face);
+            if (loop.empty()) continue;
+            bool onPlane = true;
+            std::vector<glm::dvec2> polygon;
+            for (int vertex : loop) {
+                const wb::Vec3& point = document.mesh().vertices()[vertex].position;
+                if (std::abs(point.x - planeX) > 1e-7) {
+                    onPlane = false;
+                    break;
+                }
+                polygon.emplace_back(point.z, point.y);
+            }
+            if (onPlane) loops.push_back(std::move(polygon));
+        }
+        return loops;
+    };
+    const auto targetLoops = loopsOnPlane(targetFaces);
+    const auto movingLoops = loopsOnPlane(movingFaces);
+    check(!targetLoops.empty() && !movingLoops.empty(),
+          "both solids have faces on the fitted joint plane " + what);
+    int gaps = 0;
+    int overlaps = 0;
+    const int columns = 240;
+    const int rows = 48;
+    for (int column = 0; column < columns; ++column) {
+        const double z = z0 + (column + 0.37) * (z1 - z0) / columns;
+        for (int row = 0; row < rows; ++row) {
+            const double y = y0 + (row + 0.41) * (y1 - y0) / rows;
+            const glm::dvec2 point(z, y);
+            int cover = 0;
+            for (const auto& polygon : targetLoops)
+                if (pointInPolygon2D(polygon, point)) ++cover;
+            for (const auto& polygon : movingLoops)
+                if (pointInPolygon2D(polygon, point)) ++cover;
+            if (cover == 0)
+                ++gaps;
+            else if (cover > 1)
+                ++overlaps;
+        }
+    }
+    check(gaps == 0 && overlaps == 0,
+          "the snapped pair covers the joint face with no gap and no overlap " + what);
+}
+
 void checkValid(const wb::Document& document, const std::string& when)
 {
     std::string error;
@@ -13875,6 +13945,467 @@ void boardSnappingAssemblesBoards()
               "the corner dovetail board lands fitted in the corner");
         checkValid(cornerCut, "after the corner dovetail move");
         check(cornerCut.undo(), "the corner dovetail move is one undo step");
+    }
+
+    // Dovetails on a 10 mm thick board mate from either primary direction and
+    // from either end of the mating board's broad face, with Fit evenly on or
+    // off. The mate is always the exact complement, so the corner snap lands
+    // the cut pair fitted for all four combinations.
+    for (bool fitEvenly : {true, false}) {
+        for (bool primaryLow : {true, false}) {
+            for (bool mateLow : {true, false}) {
+                wb::Document matePair;
+                matePair.addFaceAndExtrude(
+                    {{0.0, 0.0, 0.0}, {0.1, 0.0, 0.0}, {0.1, 0.01, 0.0}, {0.0, 0.01, 0.0}}, 0.1);
+                matePair.addFaceAndExtrude(
+                    {{0.5, 0.5, 0.0}, {0.51, 0.5, 0.0}, {0.51, 0.6, 0.0}, {0.5, 0.6, 0.0}}, 0.1);
+                const auto pairCamera = [](const wb::Vec3& target, double yaw, double ortho) {
+                    Camera viewCamera;
+                    viewCamera.setViewport(1000, 800);
+                    CameraView view;
+                    view.target = target;
+                    view.distance = 1.0;
+                    view.yaw = yaw;
+                    view.pitch = 0.0;
+                    view.orthoHeight = ortho;
+                    view.orthographic = true;
+                    check(viewCamera.setView(view), "the dovetail mate pair camera is set");
+                    return viewCamera;
+                };
+                const Camera pairFront = pairCamera(wb::Vec3(0.1, 0.005, 0.05), 0.0, 0.2);
+                const Camera pairBack =
+                    pairCamera(wb::Vec3(0.5, 0.55, 0.05), std::numbers::pi, 0.2);
+                wb::JointTool pairJoint(matePair);
+                pairJoint.setFamily(wb::JointFamily::ThroughDovetail);
+                check(pairJoint.previewPattern(4, 0.008, 0.005, 10.0, 0.010, fitEvenly),
+                      "the 4-dovetail mate pair settings are taken");
+                const wb::Vec3 primaryPoint = primaryLow ? wb::Vec3(0.1, 0.001, 0.05)
+                                                         : wb::Vec3(0.1, 0.009, 0.05);
+                const wb::InferQuery primaryQuery =
+                    queryAt(pairFront, matePair, primaryPoint, 6.0);
+                pairJoint.hover(primaryQuery);
+                check(pairJoint.click(primaryQuery),
+                      "the first piece takes its 4 dovetails in either direction");
+                pairJoint.setMateMode(true);
+                const wb::Vec3 matePoint =
+                    mateLow ? wb::Vec3(0.5, 0.501, 0.05) : wb::Vec3(0.5, 0.599, 0.05);
+                const wb::InferQuery mateQuery = queryAt(pairBack, matePair, matePoint, 6.0);
+                pairJoint.hover(mateQuery);
+                check(pairJoint.patternPolygons().size() == 5,
+                      "the mate preview has the five complementary gaps at either end");
+                check(pairJoint.click(mateQuery),
+                      "the second piece takes the complementary dovetails at either end");
+                checkValid(matePair, "after cutting both dovetail halves in either direction");
+
+                int pairMovingStart = -1;
+                for (int face = 0; face < matePair.mesh().faceCount(); ++face)
+                    if (matePair.mesh().faceCenter(face).x > 0.3) {
+                        pairMovingStart = face;
+                        break;
+                    }
+                check(pairMovingStart >= 0, "the cut second piece is found");
+                const std::vector<int> pairMovingFaces =
+                    wb::closedSolidFacesAt(matePair.mesh(), pairMovingStart);
+                int pairBaseFace = -1;
+                for (int face : pairMovingFaces) {
+                    const wb::Vec3 normal = matePair.mesh().faceNormal(face);
+                    const wb::Vec3 centre = matePair.mesh().faceCenter(face);
+                    if (normal.x > 0.99 && centre.x > 0.505) {
+                        pairBaseFace = face;
+                        break;
+                    }
+                }
+                check(pairBaseFace >= 0, "the cut second piece has a visible broad face");
+                const Camera pairMoveCamera =
+                    pairCamera(wb::Vec3(0.3, 0.25, 0.05), -0.8, 0.4);
+                wb::MoveTool pairMove(matePair);
+                pairMove.activate();
+                pairMove.setSelection(pairMovingFaces);
+                const wb::Vec3 pairBasePoint = matePair.mesh().faceCenter(pairBaseFace);
+                pairMove.hover(queryAt(pairMoveCamera, matePair, pairBasePoint, 6.0));
+                check(!pairMove.click(queryAt(pairMoveCamera, matePair, pairBasePoint, 6.0)),
+                      "the cut second piece base is set");
+                const wb::Vec3 pairTarget(0.1, 0.005, 0.05);
+                pairMove.hover(queryAt(pairMoveCamera, matePair, pairTarget, 6.0));
+                check(pairMove.boardSnap().valid &&
+                          pairMove.boardSnap().kind == wb::BoardSnapKind::Corner,
+                      "the complementary 4-dovetail pair offers the corner snap in either direction");
+                check(pairMove.click(queryAt(pairMoveCamera, matePair, pairTarget, 6.0)),
+                      "the complementary 4-dovetail move commits");
+                wb::Vec3 pairLow(1e9);
+                wb::Vec3 pairHigh(-1e9);
+                for (int face : wb::closedSolidFacesAt(matePair.mesh(), pairMovingStart))
+                    for (int vertex : matePair.mesh().faceLoop(face)) {
+                        const wb::Vec3& point = matePair.mesh().vertices()[vertex].position;
+                        for (int axis = 0; axis < 3; ++axis) {
+                            pairLow[axis] = std::min(pairLow[axis], point[axis]);
+                            pairHigh[axis] = std::max(pairHigh[axis], point[axis]);
+                        }
+                    }
+                const double mateLowY = mateLow ? 0.0 : -0.09;
+                const double mateHighY = mateLow ? 0.1 : 0.01;
+                check(near(pairLow.x, 0.09, 1e-6) && near(pairHigh.x, 0.1, 1e-6) &&
+                          near(pairLow.y, mateLowY, 1e-6) && near(pairHigh.y, mateHighY, 1e-6) &&
+                          near(pairLow.z, 0.0, 1e-6) && near(pairHigh.z, 0.1, 1e-6),
+                      "the complementary 4-dovetail pair lands fitted in the corner");
+                int pairTargetFace = -1;
+                for (int face = 0; face < matePair.mesh().faceCount(); ++face) {
+                    const wb::Vec3 normal = matePair.mesh().faceNormal(face);
+                    const wb::Vec3 centre = matePair.mesh().faceCenter(face);
+                    if (normal.x < -0.99 && std::abs(centre.x) < 1e-6) {
+                        pairTargetFace = face;
+                        break;
+                    }
+                }
+                check(pairTargetFace >= 0, "the cut first piece keeps its far end face");
+                if (pairTargetFace >= 0)
+                    checkFittedJointSeam(matePair, pairTargetFace, pairMovingStart, 0.1, 0.0,
+                                         0.01, 0.0, 0.1,
+                                         "for the 4-dovetail mate pair");
+                checkValid(matePair, "after snapping the complementary 4-dovetail pair");
+                check(matePair.undo(), "the complementary 4-dovetail move is one undo step");
+            }
+        }
+    }
+
+    // A custom dovetail row that exactly fills the face between its two far
+    // flares has no edge pin and cannot be cut cleanly: it must be refused
+    // with a message, not abort the process in std::clamp.
+    {
+        wb::Document exactFit;
+        exactFit.addFaceAndExtrude(
+            {{0.0, 0.0, 0.0}, {0.1, 0.0, 0.0}, {0.1, 0.01, 0.0}, {0.0, 0.01, 0.0}}, 0.1);
+        Camera exactCamera;
+        exactCamera.setViewport(1000, 800);
+        CameraView exactView;
+        exactView.target = wb::Vec3(0.1, 0.005, 0.05);
+        exactView.distance = 1.0;
+        exactView.yaw = 0.0;
+        exactView.pitch = 0.0;
+        exactView.orthoHeight = 0.2;
+        exactView.orthographic = true;
+        check(exactCamera.setView(exactView), "the exact-fit dovetail camera is set");
+        wb::JointTool exactJoint(exactFit);
+        exactJoint.setFamily(wb::JointFamily::ThroughDovetail);
+        check(exactJoint.previewPattern(4, 0.002, 0.024, 45.0, 0.010, false),
+              "the exact-fit 45 degree dovetail settings are taken");
+        exactJoint.hover(queryAt(exactCamera, exactFit, wb::Vec3(0.1, 0.001, 0.05), 6.0));
+        check(exactJoint.patternPolygons().empty(),
+              "an exact-fit custom dovetail row with no edge pin is refused");
+        check(std::string(exactJoint.prompt(wb::Unit::Millimeter).text).find("refused") !=
+                  std::string::npos,
+              "the exact-fit dovetail row reports a refusal");
+    }
+
+    // A custom dovetail row whose one far flare touches the face edge still
+    // cuts, and its mate cuts the triangular end gap instead of refusing.
+    {
+        wb::Document edgeTouch;
+        edgeTouch.addFaceAndExtrude(
+            {{0.0, 0.0, 0.0}, {0.1, 0.0, 0.0}, {0.1, 0.01, 0.0}, {0.0, 0.01, 0.0}}, 0.1);
+        edgeTouch.addFaceAndExtrude(
+            {{0.5, 0.5, 0.0}, {0.51, 0.5, 0.0}, {0.51, 0.6, 0.0}, {0.5, 0.6, 0.0}}, 0.1);
+        const auto edgeCamera = [](const wb::Vec3& target, double yaw) {
+            Camera viewCamera;
+            viewCamera.setViewport(1000, 800);
+            CameraView view;
+            view.target = target;
+            view.distance = 1.0;
+            view.yaw = yaw;
+            view.pitch = 0.0;
+            view.orthoHeight = 0.2;
+            view.orthographic = true;
+            check(viewCamera.setView(view), "the edge-touch dovetail camera is set");
+            return viewCamera;
+        };
+        const Camera edgeFront = edgeCamera(wb::Vec3(0.1, 0.005, 0.05), 0.0);
+        const Camera edgeBack = edgeCamera(wb::Vec3(0.5, 0.55, 0.05), std::numbers::pi);
+        wb::JointTool edgeJoint(edgeTouch);
+        edgeJoint.setFamily(wb::JointFamily::ThroughDovetail);
+        check(edgeJoint.previewPattern(4, 0.008, 0.005, 10.0, 0.010, false),
+              "the edge-touch custom dovetail settings are taken");
+        const wb::InferQuery edgePrimary =
+            queryAt(edgeFront, edgeTouch, wb::Vec3(0.1, 0.001, 0.02), 6.0);
+        edgeJoint.hover(edgePrimary);
+        check(edgeJoint.patternPolygons().size() == 4,
+              "the row pushed to the face edge still shows four sockets");
+        check(edgeJoint.click(edgePrimary), "the edge-touch dovetail row cuts");
+        edgeJoint.setMateMode(true);
+        const wb::InferQuery edgeMate =
+            queryAt(edgeBack, edgeTouch, wb::Vec3(0.5, 0.501, 0.05), 6.0);
+        edgeJoint.hover(edgeMate);
+        check(edgeJoint.patternPolygons().size() == 5,
+              "the mate preview includes the triangular edge gap");
+        check(edgeJoint.click(edgeMate), "the edge-touch mate cut succeeds");
+        checkValid(edgeTouch, "after cutting an edge-touch dovetail pair");
+
+        int edgeMovingStart = -1;
+        for (int face = 0; face < edgeTouch.mesh().faceCount(); ++face)
+            if (edgeTouch.mesh().faceCenter(face).x > 0.3) {
+                edgeMovingStart = face;
+                break;
+            }
+        check(edgeMovingStart >= 0, "the edge-touch second piece is found");
+        const std::vector<int> edgeMovingFaces =
+            wb::closedSolidFacesAt(edgeTouch.mesh(), edgeMovingStart);
+        int edgeBaseFace = -1;
+        for (int face : edgeMovingFaces) {
+            const wb::Vec3 normal = edgeTouch.mesh().faceNormal(face);
+            const wb::Vec3 centre = edgeTouch.mesh().faceCenter(face);
+            if (normal.x > 0.99 && centre.x > 0.505) {
+                edgeBaseFace = face;
+                break;
+            }
+        }
+        check(edgeBaseFace >= 0, "the edge-touch second piece has a visible broad face");
+        const Camera edgeMoveCamera = edgeCamera(wb::Vec3(0.3, 0.25, 0.05), -0.8);
+        wb::MoveTool edgeMove(edgeTouch);
+        edgeMove.activate();
+        edgeMove.setSelection(edgeMovingFaces);
+        const wb::Vec3 edgeBasePoint = edgeTouch.mesh().faceCenter(edgeBaseFace);
+        edgeMove.hover(queryAt(edgeMoveCamera, edgeTouch, edgeBasePoint, 6.0));
+        check(!edgeMove.click(queryAt(edgeMoveCamera, edgeTouch, edgeBasePoint, 6.0)),
+              "the edge-touch second piece base is set");
+        const wb::Vec3 edgeTarget(0.1, 0.005, 0.05);
+        edgeMove.hover(queryAt(edgeMoveCamera, edgeTouch, edgeTarget, 6.0));
+        check(edgeMove.boardSnap().valid &&
+                  edgeMove.boardSnap().kind == wb::BoardSnapKind::Corner,
+              "the edge-touch dovetail pair offers the corner snap");
+        check(edgeMove.click(queryAt(edgeMoveCamera, edgeTouch, edgeTarget, 6.0)),
+              "the edge-touch corner move commits");
+        wb::Vec3 edgeLow(1e9);
+        wb::Vec3 edgeHigh(-1e9);
+        for (int face : wb::closedSolidFacesAt(edgeTouch.mesh(), edgeMovingStart))
+            for (int vertex : edgeTouch.mesh().faceLoop(face)) {
+                const wb::Vec3& point = edgeTouch.mesh().vertices()[vertex].position;
+                for (int axis = 0; axis < 3; ++axis) {
+                    edgeLow[axis] = std::min(edgeLow[axis], point[axis]);
+                    edgeHigh[axis] = std::max(edgeHigh[axis], point[axis]);
+                }
+            }
+        check(near(edgeLow.x, 0.09, 1e-6) && near(edgeHigh.x, 0.1, 1e-6) &&
+                  near(edgeLow.y, 0.0, 1e-6) && near(edgeHigh.y, 0.1, 1e-6) &&
+                  near(edgeLow.z, 0.0, 1e-6) && near(edgeHigh.z, 0.1, 1e-6),
+              "the edge-touch board lands fitted in the corner");
+        int edgeTargetFace = -1;
+        for (int face = 0; face < edgeTouch.mesh().faceCount(); ++face) {
+            const wb::Vec3 normal = edgeTouch.mesh().faceNormal(face);
+            const wb::Vec3 centre = edgeTouch.mesh().faceCenter(face);
+            if (normal.x < -0.99 && std::abs(centre.x) < 1e-6) {
+                edgeTargetFace = face;
+                break;
+            }
+        }
+        check(edgeTargetFace >= 0, "the edge-touch first piece keeps its far end face");
+        if (edgeTargetFace >= 0)
+            checkFittedJointSeam(edgeTouch, edgeTargetFace, edgeMovingStart, 0.1, 0.0, 0.01,
+                                 0.0, 0.1, "for the edge-touch dovetail pair");
+        checkValid(edgeTouch, "after snapping the edge-touch dovetail pair");
+    }
+
+    // Three custom dovetails cut one at a time (count 1, Fit evenly off) at
+    // 45 degrees. The repeated slanted walls must not fool board recognition
+    // into a 45-degree frame, and the corner snap must seat the mate pair.
+    {
+        wb::Document sequence;
+        sequence.addFaceAndExtrude(
+            {{0.0, 0.0, 0.0}, {0.1, 0.0, 0.0}, {0.1, 0.01, 0.0}, {0.0, 0.01, 0.0}}, 0.1);
+        sequence.addFaceAndExtrude(
+            {{0.5, 0.5, 0.0}, {0.51, 0.5, 0.0}, {0.51, 0.6, 0.0}, {0.5, 0.6, 0.0}}, 0.1);
+        const auto sequenceCamera = [](const wb::Vec3& target, double yaw) {
+            Camera viewCamera;
+            viewCamera.setViewport(1000, 800);
+            CameraView view;
+            view.target = target;
+            view.distance = 1.0;
+            view.yaw = yaw;
+            view.pitch = 0.0;
+            view.orthoHeight = 0.2;
+            view.orthographic = true;
+            check(viewCamera.setView(view), "the sequential dovetail camera is set");
+            return viewCamera;
+        };
+        const Camera sequenceFront = sequenceCamera(wb::Vec3(0.1, 0.005, 0.05), 0.0);
+        const Camera sequenceBack =
+            sequenceCamera(wb::Vec3(0.5, 0.55, 0.05), std::numbers::pi);
+        wb::JointTool sequenceJoint(sequence);
+        sequenceJoint.setFamily(wb::JointFamily::ThroughDovetail);
+        check(sequenceJoint.previewPattern(1, 0.008, 0.005, 45.0, 0.010, false),
+              "the single-dovetail settings are taken");
+        for (double z : {0.02, 0.05, 0.08}) {
+            const wb::InferQuery primary = queryAt(sequenceFront, sequence, wb::Vec3(0.1, 0.001, z), 6.0);
+            sequenceJoint.hover(primary);
+            check(sequenceJoint.click(primary), "a single dovetail cut is added to the face");
+        }
+        checkValid(sequence, "after cutting three single dovetails");
+        sequenceJoint.setMateMode(true);
+        const wb::InferQuery sequenceMate =
+            queryAt(sequenceBack, sequence, wb::Vec3(0.5, 0.501, 0.05), 6.0);
+        sequenceJoint.hover(sequenceMate);
+        check(sequenceJoint.patternPolygons().size() == 4,
+              "the mate of three single dovetails shows the four gaps");
+        check(sequenceJoint.click(sequenceMate), "the mate of three single dovetails cuts");
+        checkValid(sequence, "after cutting the mate of three single dovetails");
+
+        int sequenceMovingStart = -1;
+        for (int face = 0; face < sequence.mesh().faceCount(); ++face)
+            if (sequence.mesh().faceCenter(face).x > 0.3) {
+                sequenceMovingStart = face;
+                break;
+            }
+        check(sequenceMovingStart >= 0, "the sequential second piece is found");
+        const std::vector<int> sequenceMovingFaces =
+            wb::closedSolidFacesAt(sequence.mesh(), sequenceMovingStart);
+        int sequenceBaseFace = -1;
+        for (int face : sequenceMovingFaces) {
+            const wb::Vec3 normal = sequence.mesh().faceNormal(face);
+            const wb::Vec3 centre = sequence.mesh().faceCenter(face);
+            if (normal.x > 0.99 && centre.x > 0.505) {
+                sequenceBaseFace = face;
+                break;
+            }
+        }
+        check(sequenceBaseFace >= 0, "the sequential second piece has a visible broad face");
+        const Camera sequenceMoveCamera =
+            sequenceCamera(wb::Vec3(0.3, 0.25, 0.05), -0.8);
+        wb::MoveTool sequenceMove(sequence);
+        sequenceMove.activate();
+        sequenceMove.setSelection(sequenceMovingFaces);
+        const wb::Vec3 sequenceBasePoint = sequence.mesh().faceCenter(sequenceBaseFace);
+        sequenceMove.hover(queryAt(sequenceMoveCamera, sequence, sequenceBasePoint, 6.0));
+        check(!sequenceMove.click(queryAt(sequenceMoveCamera, sequence, sequenceBasePoint, 6.0)),
+              "the sequential second piece base is set");
+        const wb::Vec3 sequenceTarget(0.1, 0.005, 0.05);
+        sequenceMove.hover(queryAt(sequenceMoveCamera, sequence, sequenceTarget, 6.0));
+        check(sequenceMove.boardSnap().valid &&
+                  sequenceMove.boardSnap().kind == wb::BoardSnapKind::Corner,
+              "the three single-dovetail pair offers the corner snap");
+        check(sequenceMove.click(queryAt(sequenceMoveCamera, sequence, sequenceTarget, 6.0)),
+              "the sequential corner move commits");
+        wb::Vec3 sequenceLow(1e9);
+        wb::Vec3 sequenceHigh(-1e9);
+        for (int face : wb::closedSolidFacesAt(sequence.mesh(), sequenceMovingStart))
+            for (int vertex : sequence.mesh().faceLoop(face)) {
+                const wb::Vec3& point = sequence.mesh().vertices()[vertex].position;
+                for (int axis = 0; axis < 3; ++axis) {
+                    sequenceLow[axis] = std::min(sequenceLow[axis], point[axis]);
+                    sequenceHigh[axis] = std::max(sequenceHigh[axis], point[axis]);
+                }
+            }
+        check(near(sequenceLow.x, 0.09, 1e-6) && near(sequenceHigh.x, 0.1, 1e-6) &&
+                  near(sequenceLow.y, 0.0, 1e-6) && near(sequenceHigh.y, 0.1, 1e-6) &&
+                  near(sequenceLow.z, 0.0, 1e-6) && near(sequenceHigh.z, 0.1, 1e-6),
+              "the three single-dovetail board lands fitted in the corner");
+        int sequenceTargetFace = -1;
+        for (int face = 0; face < sequence.mesh().faceCount(); ++face) {
+            const wb::Vec3 normal = sequence.mesh().faceNormal(face);
+            const wb::Vec3 centre = sequence.mesh().faceCenter(face);
+            if (normal.x < -0.99 && std::abs(centre.x) < 1e-6) {
+                sequenceTargetFace = face;
+                break;
+            }
+        }
+        check(sequenceTargetFace >= 0, "the sequential first piece keeps its far end face");
+        if (sequenceTargetFace >= 0)
+            checkFittedJointSeam(sequence, sequenceTargetFace, sequenceMovingStart, 0.1, 0.0, 0.01,
+                                 0.0, 0.1, "for the three single-dovetail pair");
+        checkValid(sequence, "after snapping the three single-dovetail pair");
+    }
+
+    // The corner snap also triggers from over the target's cut end face when
+    // the view is zoomed in so much that the face middle is more than 24 px
+    // from the corner edge: the pointer no longer has to sit on that edge.
+    {
+        wb::Document zoomed;
+        zoomed.addFaceAndExtrude(
+            {{0.0, 0.0, 0.0}, {0.1, 0.0, 0.0}, {0.1, 0.01, 0.0}, {0.0, 0.01, 0.0}}, 0.1);
+        zoomed.addFaceAndExtrude(
+            {{0.5, 0.5, 0.0}, {0.51, 0.5, 0.0}, {0.51, 0.6, 0.0}, {0.5, 0.6, 0.0}}, 0.1);
+        const auto zoomCamera = [](const wb::Vec3& target, double yaw, double ortho) {
+            Camera viewCamera;
+            viewCamera.setViewport(1000, 800);
+            CameraView view;
+            view.target = target;
+            view.distance = 1.0;
+            view.yaw = yaw;
+            view.pitch = 0.0;
+            view.orthoHeight = ortho;
+            view.orthographic = true;
+            check(viewCamera.setView(view), "the zoomed corner camera is set");
+            return viewCamera;
+        };
+        const Camera zoomFront = zoomCamera(wb::Vec3(0.1, 0.005, 0.05), 0.0, 0.2);
+        const Camera zoomBack = zoomCamera(wb::Vec3(0.5, 0.55, 0.05), std::numbers::pi, 0.2);
+        wb::JointTool zoomJoint(zoomed);
+        zoomJoint.setFamily(wb::JointFamily::ThroughDovetail);
+        zoomJoint.previewPattern(4, 0.008, 0.005, 10.0, 0.010, true);
+        const wb::InferQuery zoomPrimary =
+            queryAt(zoomFront, zoomed, wb::Vec3(0.1, 0.001, 0.05), 6.0);
+        zoomJoint.hover(zoomPrimary);
+        check(zoomJoint.click(zoomPrimary), "the zoomed pair takes its primary dovetails");
+        zoomJoint.setMateMode(true);
+        const wb::InferQuery zoomMate =
+            queryAt(zoomBack, zoomed, wb::Vec3(0.5, 0.501, 0.05), 6.0);
+        zoomJoint.hover(zoomMate);
+        check(zoomJoint.click(zoomMate), "the zoomed pair takes its mate dovetails");
+        checkValid(zoomed, "after cutting the zoomed dovetail pair");
+        int zoomMovingStart = -1;
+        for (int face = 0; face < zoomed.mesh().faceCount(); ++face)
+            if (zoomed.mesh().faceCenter(face).x > 0.3) {
+                zoomMovingStart = face;
+                break;
+            }
+        check(zoomMovingStart >= 0, "the zoomed second piece is found");
+        const std::vector<int> zoomMovingFaces =
+            wb::closedSolidFacesAt(zoomed.mesh(), zoomMovingStart);
+        int zoomBaseFace = -1;
+        for (int face : zoomMovingFaces) {
+            const wb::Vec3 normal = zoomed.mesh().faceNormal(face);
+            const wb::Vec3 centre = zoomed.mesh().faceCenter(face);
+            if (normal.x > 0.99 && centre.x > 0.505) {
+                zoomBaseFace = face;
+                break;
+            }
+        }
+        check(zoomBaseFace >= 0, "the zoomed second piece has a visible broad face");
+        const Camera zoomMoveCamera =
+            zoomCamera(wb::Vec3(0.1, 0.005, 0.05), -0.8, 0.10);
+        wb::MoveTool zoomMove(zoomed);
+        zoomMove.activate();
+        zoomMove.setSelection(zoomMovingFaces);
+        const wb::Vec3 zoomBasePoint = zoomed.mesh().faceCenter(zoomBaseFace);
+        zoomMove.hover(queryAt(zoomMoveCamera, zoomed, zoomBasePoint, 6.0));
+        check(!zoomMove.click(queryAt(zoomMoveCamera, zoomed, zoomBasePoint, 6.0)),
+              "the zoomed second piece base is set");
+        const wb::Vec3 zoomTarget(0.1, 0.005, 0.05);
+        const wb::InferQuery zoomTargetQuery =
+            queryAt(zoomMoveCamera, zoomed, zoomTarget, 6.0);
+        zoomMove.hover(zoomTargetQuery);
+        check(zoomMove.boardSnap().valid &&
+                  zoomMove.boardSnap().kind == wb::BoardSnapKind::Corner,
+              "the corner snap triggers from over the target end face at close zoom");
+        glm::dvec2 zoomAnchorScreen{0.0};
+        check(zoomMoveCamera.project(zoomMove.boardSnap().anchor, zoomAnchorScreen),
+              "the corner edge anchor projects at close zoom");
+        check(glm::distance(zoomAnchorScreen, zoomTargetQuery.screen) > 24.0,
+              "the cursor is more than 24 px from the corner edge at close zoom");
+        check(zoomMove.click(zoomTargetQuery), "the zoomed corner move commits");
+        wb::Vec3 zoomLow(1e9);
+        wb::Vec3 zoomHigh(-1e9);
+        for (int face : wb::closedSolidFacesAt(zoomed.mesh(), zoomMovingStart))
+            for (int vertex : zoomed.mesh().faceLoop(face)) {
+                const wb::Vec3& point = zoomed.mesh().vertices()[vertex].position;
+                for (int axis = 0; axis < 3; ++axis) {
+                    zoomLow[axis] = std::min(zoomLow[axis], point[axis]);
+                    zoomHigh[axis] = std::max(zoomHigh[axis], point[axis]);
+                }
+            }
+        check(near(zoomLow.x, 0.09, 1e-6) && near(zoomHigh.x, 0.1, 1e-6) &&
+                  near(zoomLow.y, 0.0, 1e-6) && near(zoomHigh.y, 0.1, 1e-6) &&
+                  near(zoomLow.z, 0.0, 1e-6) && near(zoomHigh.z, 0.1, 1e-6),
+              "the zoomed corner board lands fitted in the corner");
+        checkValid(zoomed, "after the zoomed corner move");
+        check(zoomed.undo(), "the zoomed corner move is one undo step");
     }
 
     // Away from the other board, dragging is still free.

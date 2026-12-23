@@ -787,7 +787,9 @@ spaces the fingers or tails automatically across the face; while it is checked, 
 width and pin/gap width fields are disabled because the spacing comes from the count and flare
 angle. Turn **Fit evenly** off to use the explicit tail/finger and pin/gap widths; the row then
 follows the pointer along the reference edge, and clamps so the whole row stays on the face (a
-dovetail leaves room for its flared corners). With the pointer at the middle of that edge the row
+dovetail leaves room for its flared corners). A dovetail row that would exactly fill the face and
+leave zero-width pins at both edges is refused; use a lower count, narrower widths or a lower
+angle. With the pointer at the middle of that edge the row
 sits centred. Custom tails can also be cut one at a time on the same end face (count 1, clicking
 each position): they add up to one primary pattern, and **Mate cut** complements all of them
 together. A pattern cut on an end face that an earlier joint already split (a dado across it, for
@@ -932,7 +934,8 @@ boards while moving** turns it off for free placement.
   aligned, so cut ends can meet at a right angle. A plain pair (no cuts on the meeting faces)
   centres on the width; a cut pair is offered only when the target's end cut reaches through the
   moving board's thickness and the two cut patterns truly complement each other in the corner
-  cube. Boards with equal length and width (a square end) use the same corner snap, which triggers
+  cube. Point near the target's corner edge, or over its cut end face to seat a fitted cut pair.
+  Boards with equal length and width (a square end) use the same corner snap, which triggers
   anywhere along the target's corner edge.
 
 Each snapped move is still one undo step and only the selected board moves; dragging away from

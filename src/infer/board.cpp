@@ -632,6 +632,7 @@ CornerJointFit matchCornerJoint(const Mesh& mesh, const BoardShape& target, int 
             std::max(areaTol, rectArea * 1e-6))
             continue;
         if (footprintsOverlap(targetFaces, clipped, overlapTol)) continue;
+
         if (lateral) *lateral = delta;
         return CornerJointFit::Fitted;
     }
@@ -898,10 +899,32 @@ BoardShape boardShapeFromFaces(const Mesh& mesh, const std::vector<int>& faces, 
     if (requireBox && (faces.size() != 6 || vertices.size() != 8)) return BoardShape{};
 
     std::vector<Vec3> normals;
+    std::vector<double> normalAreas;
     for (int face : faces) {
         const Vec3 normal = mesh.faceNormal(face);
         if (glm::length(normal) <= kGeometryEpsilon) continue;
-        normals.push_back(glm::normalize(normal));
+        const Vec3 unit = glm::normalize(normal);
+        normals.push_back(unit);
+        // Face area, so a few large box faces outvote many small cut walls
+        // whose normals happen to line up with another orthogonal frame.
+        double area = 0.0;
+        const std::vector<std::vector<int>> loops = mesh.faceLoops(face);
+        for (std::size_t loopIndex = 0; loopIndex < loops.size(); ++loopIndex) {
+            const std::vector<int>& loop = loops[loopIndex];
+            if (loop.size() < 3) continue;
+            double twice = 0.0;
+            for (std::size_t i = 0; i < loop.size(); ++i) {
+                const Vec3& p = mesh.vertices()[loop[i]].position;
+                const Vec3& q = mesh.vertices()[loop[(i + 1) % loop.size()]].position;
+                twice += glm::dot(glm::cross(p, q), unit);
+            }
+            const double loopArea = 0.5 * std::abs(twice);
+            if (loopIndex == 0)
+                area += loopArea;
+            else
+                area = std::max(0.0, area - loopArea);
+        }
+        normalAreas.push_back(area);
     }
     if (normals.size() < 3) return BoardShape{};
 
@@ -911,7 +934,8 @@ BoardShape boardShapeFromFaces(const Mesh& mesh, const std::vector<int>& faces, 
 
     bool found = false;
     std::array<Vec3, 3> bestAxes{};
-    double bestAligned = -1.0;
+    double bestAlignedCount = -1.0;
+    double bestAlignedArea = -1.0;
     double bestVolume = std::numeric_limits<double>::infinity();
     for (const Vec3& first : normals) {
         for (const Vec3& second : normals) {
@@ -944,25 +968,38 @@ BoardShape boardShapeFromFaces(const Mesh& mesh, const std::vector<int>& faces, 
             if (ext0 <= kWeldTolerance || ext1 <= kWeldTolerance || ext2 <= kWeldTolerance)
                 continue;
             double aligned = 0.0;
-            for (const Vec3& normal : normals) {
+            double alignedArea = 0.0;
+            for (std::size_t normalIndex = 0; normalIndex < normals.size(); ++normalIndex) {
+                const Vec3& normal = normals[normalIndex];
                 double best = 0.0;
                 for (int k = 0; k < 3; ++k)
                     best = std::max(best, std::abs(glm::dot(normal,
                                                            axes[static_cast<std::size_t>(k)])));
-                if (best >= 1.0 - kBoardBoxTolerance) aligned += 1.0;
+                if (best >= 1.0 - kBoardBoxTolerance) {
+                    aligned += 1.0;
+                    alignedArea += normalAreas[normalIndex];
+                }
             }
             const double volume = ext0 * ext1 * ext2;
-            if (!found || aligned > bestAligned + 1e-6 ||
-                (std::abs(aligned - bestAligned) <= 1e-6 && volume < bestVolume - 1e-9)) {
+            // Score by aligned area first: a board cut with a repeated joint
+            // adds many small slanted wall faces, and at 45 degrees their
+            // normals form an orthogonal frame of their own that can outnumber
+            // the true box faces. Area keeps the big box faces in charge.
+            if (!found || alignedArea > bestAlignedArea + 1e-12 ||
+                (std::abs(alignedArea - bestAlignedArea) <= 1e-12 &&
+                 (aligned > bestAlignedCount + 1e-6 ||
+                  (std::abs(aligned - bestAlignedCount) <= 1e-6 &&
+                   volume < bestVolume - 1e-9)))) {
                 found = true;
-                bestAligned = aligned;
+                bestAlignedCount = aligned;
+                bestAlignedArea = alignedArea;
                 bestVolume = volume;
                 bestAxes = axes;
             }
         }
     }
     if (!found) return BoardShape{};
-    if (requireBoardLike && bestAligned < 6.0 - 1e-6) return BoardShape{};
+    if (requireBoardLike && bestAlignedCount < 6.0 - 1e-6) return BoardShape{};
 
     double minProjection[3];
     double maxProjection[3];
@@ -1320,8 +1357,18 @@ BoardSnapCandidate findBoardSnap(const Document& document, const BoardShape& mov
                             corner + targetAxis.axis[1] * targetAxis.half[1];
                         const Vec3 anchor =
                             nearestPointOnEdge(camera, edgeStart, edgeEnd, screen);
+                        // A fitted cut pair also triggers from over the target's
+                        // cut end face, like the other face-directed snaps. The
+                        // corner edge sits on the face boundary, so on a narrow
+                        // end face pointing at the face middle could otherwise
+                        // be too far from it to offer the snap.
+                        Vec3 endCursor;
+                        const bool endOnFace = fit == CornerJointFit::Fitted &&
+                                               cursorOnFace(targetAxis, 0,
+                                                            cornerEndSign, &endCursor);
                         consider(targetGroup, BoardSnapKind::Corner, anchor,
-                                 newCenter - moving.center, moving.center, 6, true);
+                                 newCenter - moving.center, moving.center, 6, true,
+                                 endOnFace ? &endCursor : nullptr);
                     }
                 }
             }

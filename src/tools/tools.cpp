@@ -8774,14 +8774,20 @@ std::vector<std::vector<Vec3>> JointTool::patternAt(int face, const Vec3& point)
                         ? std::abs(pointerInward - cMaxInward) <
                               std::abs(pointerInward - cMinInward)
                         : maxEnd;
-                const double endInward = useMaxEnd ? cMaxInward : cMinInward;
-                const Vec3 inwardDirection =
-                    useMaxEnd ? -primaryInward3_ : primaryInward3_;
+                // The complement is laid out with v = 0 at the primary mouth,
+                // so the band's inner side must land on the same physical side
+                // as that mouth. At the max end the band spans
+                // [cMaxInward - height, cMaxInward] in primary inward
+                // coordinates; anchoring at its low side keeps v = 0 on the
+                // mouth side instead of mirroring the flare.
+                const double bandInward =
+                    useMaxEnd ? cMaxInward - primaryHeight_ : cMinInward;
+                const Vec3 inwardDirection = primaryInward3_;
 
                 const Vec3& p0 = mesh.vertices()[candidateLoop.front()].position;
                 const Vec3 anchor =
                     p0 + primaryAlong3_ * (cMinAlong - glm::dot(p0, primaryAlong3_)) +
-                    primaryInward3_ * (endInward - glm::dot(p0, primaryInward3_));
+                    primaryInward3_ * (bandInward - glm::dot(p0, primaryInward3_));
                 result.face = candidate;
                 result.width = primaryWidth_;
                 result.height = primaryHeight_;
@@ -9018,6 +9024,11 @@ std::vector<std::vector<Vec3>> JointTool::patternAt(int face, const Vec3& point)
             const double minStart = flare;
             const double maxStart = faceWidth - span - flare;
             if (maxStart < minStart - 1e-12) return -1.0;
+            // A row that exactly fills the face between its two far flares
+            // leaves minStart == maxStart up to rounding; clamp requires an
+            // ordered range, so a range this close to zero width takes the one
+            // start it has.
+            if (maxStart <= minStart) return minStart;
             return std::clamp(cursorU - span * 0.5, minStart, maxStart);
         };
 

@@ -55,13 +55,30 @@ JointPattern jointComplementFromPieces(double width, double height,
         // gap is empty at both ends. It is not a socket; skipping it leaves the
         // matching fingers and gaps without refusing the whole complement.
         if (bottomEmpty && topEmpty) continue;
-        if (bottomEmpty != topEmpty) return refuse(JointPatternRefusal::Overlap);
-        result.sockets.push_back({
-            {bottom.low, 0.0},
-            {bottom.high, 0.0},
-            {top.high, height},
-            {top.low, height},
-        });
+        // A gap that narrows to nothing at one end is a triangular socket: the
+        // flared tail's far corner touching the board edge makes an end gap
+        // that is empty at the far side and open at the mouth. Cut it as a
+        // triangle instead of refusing the exact-fit row.
+        if (topEmpty) {
+            result.sockets.push_back({
+                {bottom.low, 0.0},
+                {bottom.high, 0.0},
+                {top.low, height},
+            });
+        } else if (bottomEmpty) {
+            result.sockets.push_back({
+                {bottom.low, 0.0},
+                {top.high, height},
+                {top.low, height},
+            });
+        } else {
+            result.sockets.push_back({
+                {bottom.low, 0.0},
+                {bottom.high, 0.0},
+                {top.high, height},
+                {top.low, height},
+            });
+        }
     }
     if (result.sockets.empty()) return refuse(JointPatternRefusal::Overlap);
     return result;
@@ -156,6 +173,15 @@ JointPattern jointPattern2D(const JointPatternSettings& settings, JointPatternRe
         pieces.push_back({mouth.low, mouth.high, far.low, far.high});
     }
     if (pieces.empty()) return refuse(JointPatternRefusal::InvalidSettings);
+
+    // A dovetail row whose far flare reaches both face edges at once leaves no
+    // pin at either edge and a zero-width socket on both sides, which the cut
+    // cannot build cleanly. Refuse it so the card asks for smaller widths or a
+    // lower angle instead of producing broken geometry.
+    if (dovetail && pieces.front().farLow <= kWeldTolerance &&
+        pieces.back().farHigh >= settings.width - kWeldTolerance) {
+        return refuse(JointPatternRefusal::DoesNotFit);
+    }
 
     if (!settings.complement) {
         JointPattern result;
