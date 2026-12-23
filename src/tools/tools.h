@@ -526,6 +526,12 @@ public:
     /// user turns it off in Preferences.
     void setBoardSnapping(bool on) { boardSnapping_ = on; }
     bool boardSnapping() const { return boardSnapping_; }
+    /// Shift while dragging suspends board snapping for as long as it is held,
+    /// so a board can be set down over a snap target without being grabbed.
+    /// The ordinary geometry snaps are unaffected: this is only the board to
+    /// board override.
+    void setSuspendBoardSnap(bool on) { suspendBoardSnap_ = on; }
+    bool suspendBoardSnap() const { return suspendBoardSnap_; }
     /// Alt leaves the source geometry in place and moves a duplicate, which is
     /// the gesture the other modelers use for copy-and-place. The tool has no
     /// Qt, so the viewport hands the modifier state over. Switching mid-drag
@@ -615,6 +621,7 @@ private:
     bool hasBase_ = false;
     bool allowBelowGround_ = false;
     bool copyModifier_ = false;
+    bool suspendBoardSnap_ = false;
     bool arrayAvailable_ = false;
     int arrayPreviewCount_ = 0;
     std::vector<int> arrayFaces_;
@@ -742,6 +749,9 @@ private:
 /// Router bit names and starting settings for the bit catalog.
 const char* routerBitName(RouterBitKind kind);
 RouterBit defaultRouterBit(RouterBitKind kind);
+/// True for the bearing-guided bits. The other bits ride a fence, so the
+/// bearing-face cue has nothing to show and the switch is disabled.
+bool routerBitHasBearing(RouterBitKind kind);
 
 /// Router: hover or click a straight convex edge and cut a router-bit profile
 /// along it. The face the base rides on is the reference face; a bearing bit
@@ -792,15 +802,18 @@ private:
     RouterRefusal refusal_ = RouterRefusal::None;
     bool hasScreen_ = false;
     glm::dvec2 lastScreen_{0.0};
+    /// Where the router base sits along the hovered edge, under the cursor.
+    Vec3 baseAnchor_{0.0};
+    bool hasBaseAnchor_ = false;
     std::vector<Vec3> preview_;
 };
 
 /// The standard joints the Joint tool can cut. Groove is stopped inside the
 /// face; the others are open along an edge, which is the kernel's open cut.
-enum class JointPreset { Groove, Rabbet, Dado, HalfLap, Dovetail };
+enum class JointPreset { Groove, Rabbet, Dado, HalfLap, Dovetail, Mortise };
 
 /// How many presets there are, for the tables indexed by `JointPreset`.
-inline constexpr int kJointPresetCount = 5;
+inline constexpr int kJointPresetCount = 6;
 
 /// One gap between the joint's footprint and the face's edge, from the point on
 /// the footprint's side to the point on the face's edge. The distance is drawn

@@ -2846,7 +2846,8 @@ int main(int argc, char** argv)
         if (guide) {
             const QList<QFrame*> cards =
                 guide->findChildren<QFrame*>(QStringLiteral("guideCard"));
-            check(cards.size() == 23, "the guide has a card for every tool and camera mode");
+            check(cards.size() == 36,
+                  "the guide has a card for every tool, camera mode and window");
             bool everyCardComplete = true;
             bool everyDemoPlayable = true;
             bool lineShortcutShown = false;
@@ -2876,7 +2877,8 @@ int main(int argc, char** argv)
                     lineShortcutShown = true;
             }
             check(everyCardComplete, "every guide card has a title, a description and a demo");
-            check(everyDemoPlayable, "every guide card carries a playable animated demo");
+            check(everyDemoPlayable,
+                  "every tool and window card carries a playable animated demo");
             check(sawSelect && sawTape && sawPaint && sawWalk,
                   "the guide covers the core tools and camera modes");
             check(lineShortcutShown, "a guide card shows the tool's current shortcut");
@@ -2885,12 +2887,58 @@ int main(int argc, char** argv)
             // search narrows the icons, and clicking an icon shows its card.
             const QList<QToolButton*> iconButtons =
                 guide->findChildren<QToolButton*>(QStringLiteral("guideToolButton"));
-            check(iconButtons.size() == 23,
-                  "the guide shows an icon button for every tool and camera mode");
+            check(iconButtons.size() == 36,
+                  "the guide shows an icon button for every tool, camera mode and window");
             auto* guideSearch = guide->findChild<QLineEdit*>(QStringLiteral("guideSearch"));
             auto* guideStack = guide->findChild<QStackedWidget*>(QStringLiteral("guideStack"));
             check(guideSearch != nullptr && guideStack != nullptr,
                   "the guide has a search field and a card stack");
+
+            // The cards are grouped into sections: Tools opens by default and
+            // each window section opens when its header is clicked.
+            const QList<QToolButton*> sectionButtons =
+                guide->findChildren<QToolButton*>(QStringLiteral("guideSectionButton"));
+            check(sectionButtons.size() >= 6, "the guide groups its cards into sections");
+            QToolButton* jointsHeader = nullptr;
+            for (QToolButton* header : sectionButtons) {
+                if (header->text() == QStringLiteral("Joints")) jointsHeader = header;
+            }
+            QWidget* jointsBody = nullptr;
+            for (QWidget* body : guide->findChildren<QWidget*>(QStringLiteral("guideSectionBody"))) {
+                if (body->property("sectionIndex").toInt() == 1) jointsBody = body;
+            }
+            check(jointsHeader != nullptr && jointsBody != nullptr,
+                  "the Joints window has its own section");
+            check(jointsHeader && !jointsHeader->isChecked() && jointsBody &&
+                      jointsBody->isHidden(),
+                  "the window sections start collapsed");
+            if (jointsHeader && jointsBody) {
+                jointsHeader->click();
+                check(jointsHeader->isChecked() && !jointsBody->isHidden(),
+                      "clicking a section header opens it");
+                QToolButton* jointsButton = nullptr;
+                for (QToolButton* button : iconButtons) {
+                    if (button->property("toolName").toString() ==
+                        QStringLiteral("Rabbet joint"))
+                        jointsButton = button;
+                }
+                check(jointsButton != nullptr && !jointsButton->isHidden(),
+                      "an open section shows its entries");
+                if (jointsButton) {
+                    jointsButton->click();
+                    QFrame* jointsCard = qobject_cast<QFrame*>(guideStack->currentWidget());
+                    check(jointsCard && jointsCard->property("toolName").toString() ==
+                                           QStringLiteral("Rabbet joint"),
+                          "a window entry shows its card");
+                }
+                // Leave the guide as it opens, on the first tool.
+                for (QToolButton* button : iconButtons) {
+                    if (button->property("toolName").toString() == QStringLiteral("View")) {
+                        button->click();
+                        break;
+                    }
+                }
+            }
             if (guideSearch && guideStack) {
                 auto visibleIcons = [&iconButtons]() {
                     int count = 0;
@@ -2899,7 +2947,7 @@ int main(int argc, char** argv)
                     }
                     return count;
                 };
-                check(visibleIcons() == 23, "the guide starts with every tool icon shown");
+                check(visibleIcons() == 36, "the guide starts with every icon shown");
                 QFrame* firstCard = qobject_cast<QFrame*>(guideStack->currentWidget());
                 check(guideStack->isHidden() == false && firstCard &&
                           firstCard->property("toolName").toString() == QStringLiteral("View"),
@@ -2917,7 +2965,7 @@ int main(int argc, char** argv)
                               QStringLiteral("Tape Measure"),
                       "searching by name selects the tool card");
                 guideSearch->clear();
-                check(visibleIcons() == 23, "clearing the search shows every tool icon again");
+                check(visibleIcons() == 36, "clearing the search shows every icon again");
                 QToolButton* selectButton = nullptr;
                 for (QToolButton* button : iconButtons) {
                     if (button->property("toolName").toString() == QStringLiteral("Select"))

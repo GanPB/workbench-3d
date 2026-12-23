@@ -9998,7 +9998,13 @@ void jointPresetsCutBoards()
         check(near(joint.width(), 0.012) && near(joint.depth(), 0.025),
               "the dovetail preset is 12 mm at the mouth, 25 mm deep");
         joint.cyclePreset(1);
+        check(joint.preset() == wb::JointPreset::Mortise,
+              "the dovetail is followed by the mortise");
+        joint.cyclePreset(1);
         check(joint.preset() == wb::JointPreset::Groove, "the presets wrap at the end");
+        joint.cyclePreset(-1);
+        check(joint.preset() == wb::JointPreset::Mortise,
+              "the presets step back over the mortise");
         joint.cyclePreset(-1);
         check(joint.preset() == wb::JointPreset::Dovetail, "the presets wrap backwards");
     }
@@ -12095,6 +12101,32 @@ void boardToolPlacesQuickStock()
 /// Router tool: hover shows the profile, changing bit/depth or swapping the
 /// reference face updates it without touching the model, and one click cuts the
 /// profile as one undoable command.
+/// Mortising: a stopped rectangular pocket, four cutter widths along the face
+/// and one across it, cut where the pointer is.
+void mortiseJointCutsAPocket()
+{
+    Camera camera = testCamera();
+    wb::Document document;
+    check(document.addFace({{0.0, 0.0, 0.0}, {0.2, 0.0, 0.0}, {0.2, 0.1, 0.0}, {0.0, 0.1, 0.0}}),
+          "the mortise board is drawn");
+    check(document.extrudeFace(0, 0.05) >= 0, "the mortise board is 50 mm thick");
+    const double before = volume(document);
+
+    wb::JointTool tool(document);
+    tool.setPreset(wb::JointPreset::Mortise);
+    check(near(tool.width(), 0.012) && near(tool.depth(), 0.025),
+          "the mortise preset is a 12 mm cutter 25 mm deep");
+    const wb::Vec3 point(0.1, 0.05, 0.05);
+    tool.hover(queryAt(camera, document, point));
+    check(!tool.previewLines().empty(), "the mortise previews on the face");
+    check(tool.click(queryAt(camera, document, point)), "the mortise cuts");
+    checkValid(document, "after the mortise");
+    const double removed = before - volume(document);
+    check(removed > 1e-6 && removed <= 4.0 * 0.012 * 0.012 * 0.025 + 1e-9,
+          "the mortise removes a pocket within four cutter widths by one, got " +
+              std::to_string(removed));
+}
+
 void routerToolCutsEdgeProfiles()
 {
     Camera camera = testCamera();
@@ -12136,6 +12168,12 @@ void routerToolCutsEdgeProfiles()
     check(tool.bearingFace() < 0, "a bearingless bit has no bearing face cue");
     tool.setBearing(true);
     check(tool.bearingFace() >= 0, "the bearing face cue returns");
+    tool.setBitKind(wb::RouterBitKind::Straight);
+    check(!tool.bit().bearing && tool.bearingFace() < 0,
+          "a fence-guided bit rides no bearing");
+    tool.setBearing(true);
+    check(!tool.bit().bearing,
+          "the bearing cannot be switched on for a fence-guided bit");
 
     tool.setBitKind(wb::RouterBitKind::RoundOver);
     check(tool.previewDimensions(0.1, 0.1, 45.0), "the round-over dimensions are set");
@@ -13542,6 +13580,52 @@ void scaleTypedTargetSizeAndSnapping()
 /// tag, Move offers end-to-end, face-to-face, flush-side, joint-seat and
 /// corner candidates near another board, free dragging still works, and each
 /// snapped move is one undo step that leaves the target alone.
+/// A single Dovetail must look like a dovetail at any board size. The socket
+/// used to span the whole face with a fixed 2 mm flare, which on a 400 mm face
+/// made its walls 0.3 degrees apart and read as a straight slot. It now stops
+/// one cut depth in and tapers at the documented 12 -> 16 mm over 25 mm.
+void singleDovetailIsBoundedOnALargeFace()
+{
+    Camera camera = testCamera();
+    wb::Document document;
+    check(document.addFace({{0.0, 0.0, 0.0}, {0.4, 0.0, 0.0}, {0.4, 0.4, 0.0}, {0.0, 0.4, 0.0}}),
+          "the 400 mm plate is drawn");
+    check(document.extrudeFace(0, 0.4) >= 0, "the 400 mm cube is built");
+    const double before = volume(document);
+
+    wb::JointTool tool(document);
+    tool.setPreset(wb::JointPreset::Dovetail);
+    const wb::Vec3 point(0.2, 0.004, 0.4);
+    tool.hover(queryAt(camera, document, point));
+    check(tool.click(queryAt(camera, document, point)),
+          "the single dovetail cuts a large face");
+    checkValid(document, "after the large-face dovetail");
+    check(near(before - volume(document), 0.014 * 0.025 * 0.025, 1e-8),
+          "the socket removes its 12-16 mm trapezoid 25 mm in and 25 mm deep, got " +
+              std::to_string(before - volume(document)));
+
+    // The flare lives in the walls: at the socket's far edge the opening is the
+    // full 16 mm, while the whole socket stays 25 mm from the reference edge.
+    double farY = 0.0;
+    double farMinX = 1e9;
+    double farMaxX = -1e9;
+    for (const wb::Vertex& vertex : document.mesh().vertices()) {
+        const wb::Vec3& p = vertex.position;
+        if (p.z < 0.36 || p.z > 0.4001) continue;
+        if (p.x < 0.18 || p.x > 0.22) continue;
+        if (p.y > farY + 1e-9) {
+            farY = p.y;
+            farMinX = p.x;
+            farMaxX = p.x;
+        } else if (std::abs(p.y - farY) <= 1e-9) {
+            farMinX = std::min(farMinX, p.x);
+            farMaxX = std::max(farMaxX, p.x);
+        }
+    }
+    check(farY <= 0.026, "the socket stays within its 25 mm reach of the edge");
+    check(farMaxX - farMinX >= 0.0155, "the socket flares to 16 mm at its floor");
+}
+
 void boardSnappingAssemblesBoards()
 {
     Camera camera = testCamera();
@@ -13676,6 +13760,23 @@ void boardSnappingAssemblesBoards()
               "the area-selected board lands end to end");
         checkValid(document, "after an area-selected board move");
         check(document.undo(), "the area-selected board move is one undo step");
+    }
+
+    // Shift suspends board snapping, so a board can be placed over a snap
+    // target without being grabbed.
+    {
+        wb::MoveTool move(document);
+        startDrag(move);
+        const wb::Vec3 targetEnd(1.0, 0.05, 0.025);
+        move.setSuspendBoardSnap(true);
+        move.hover(queryAt(camera, document, targetEnd));
+        check(!move.boardSnap().valid,
+              "with Shift held the board does not snap over the target end");
+        move.setSuspendBoardSnap(false);
+        move.hover(queryAt(camera, document, targetEnd));
+        check(move.boardSnap().valid && move.boardSnap().kind == wb::BoardSnapKind::EndToEnd,
+              "releasing Shift offers the board snap again");
+        move.activate();
     }
 
     // Face-to-face stacking: the moving board sits centred on the target top.
@@ -14970,6 +15071,7 @@ void stackingBoxesIsStraightforward()
 
 int main()
 {
+    mortiseJointCutsAPocket();
     routerToolCutsEdgeProfiles();
     woodworkingDemoWalkthrough();
     jointPatternsCutAndMate();
@@ -15164,6 +15266,7 @@ int main()
     scaleHandleCanMirrorThroughThePivot();
     scaleHandleScalesOneAxis();
     scaleTypedTargetSizeAndSnapping();
+    singleDovetailIsBoundedOnALargeFace();
     boardSnappingAssemblesBoards();
     movingUngroupedBoardsAndFittingCutPieces();
     stackingBoxesIsStraightforward();

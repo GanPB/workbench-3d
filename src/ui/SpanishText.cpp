@@ -289,12 +289,91 @@ const Entry kSpanish[] = {
     {"&Help", "A&yuda", nullptr},
     {"Tool &Guide…", "&Guía de herramientas…", nullptr},
     {"Tool Guide", "Guía de herramientas", nullptr},
-    {"Pick a tool icon to see its gesture and how to use it. Shortcuts come from Settings → Preferences → Key bindings.",
-     "Elige el icono de una herramienta para ver su gesto y cómo usarla. Los atajos vienen de "
-     "Ajustes → Preferencias → Atajos.", nullptr},
-    {"Search tools…", "Buscar herramientas…", nullptr},
-    {"Search tools", "Buscar herramientas", nullptr},
-    {"No tools match your search.", "Ninguna herramienta coincide con tu búsqueda.", nullptr},
+    {"Open a section, then pick an icon to see its gesture and how to use it. The Tools "
+     "section lists every tool and camera mode; the others describe the windows the tools "
+     "open. Shortcuts come from Settings → Preferences → Key bindings.",
+     "Abre una sección y elige un icono para ver su gesto y cómo usarlo. La sección "
+     "Herramientas lista todas las herramientas y modos de cámara; las demás describen las "
+     "ventanas que abren. Los atajos vienen de Ajustes → Preferencias → Atajos.", nullptr},
+    {"Search the guide…", "Buscar en la guía…", nullptr},
+    {"Search the guide", "Buscar en la guía", nullptr},
+    {"Nothing matches your search.", "Nada coincide con tu búsqueda.", nullptr},
+    {"Tools", "Herramientas", nullptr},
+    {"Joints", "Ensambles", nullptr},
+    {"Router bit", "Fresa", nullptr},
+    {"Board stock", "Tablas", nullptr},
+    {"Round nose", "Nariz redonda", nullptr},
+    {"120 V-groove", "Ranura en V de 120", nullptr},
+    {"Cove", "Gola", nullptr},
+    {"Straight", "Recta", nullptr},
+    {"Roman ogee", "Gola romana", nullptr},
+    {"Double Roman", "Romano doble", nullptr},
+    {"Mortising", "Mortaja", nullptr},
+    {"Mortise", "Mortaja", nullptr},
+    {"Diameter", "Diámetro", nullptr},
+    {"Hover a straight convex edge to see the router base and its bit, then click to cut. Tab "
+     "swaps the reference face, [ and ] change bit; type a depth in the measurements box.",
+     "Pasa sobre una arista convexa recta para ver la base de la fresadora y su fresa, luego "
+     "haz clic para cortar. Tab cambia la cara de referencia, [ y ] cambian la fresa; escribe "
+     "una profundidad en la caja de medidas.",
+     nullptr},
+    {"Materials and Paint", "Materiales y pintura", nullptr},
+    {"Groups and Components", "Grupos y componentes", nullptr},
+    {"Rabbet joint", "Ensambles: rebaje", nullptr},
+    {"Groove joint", "Ensambles: ranura", nullptr},
+    {"Dado joint", "Ensambles: mortaja pasante", nullptr},
+    {"Half lap", "Media madera", nullptr},
+    {"Dovetails, repeated", "Cola de milano repetida", nullptr},
+    {"Router: round-over", "Fresa: redondeo", nullptr},
+    {"Router: chamfer", "Fresa: chaflán", nullptr},
+    {"Router: rabbeting", "Fresa: rebaje", nullptr},
+    {"J opens the Joints card beside the canvas. It lists the five single presets and the "
+     "Dovetails and Box joint families with the socket count, widths, depth, flare angle and Fit "
+     "evenly. Mate cut (or M) arms the complementary half after a primary cut, and [ or ] cycle "
+     "the presets. Shift+wheel sets the width or the count and Ctrl+wheel the depth without "
+     "leaving the canvas. Choosing the Joint tool brings the card back if it was closed.",
+     "J abre la tarjeta de ensambles junto al lienzo. Lista los cinco preajustes simples y las "
+     "familias de cola de milano y caja con el número de muescas, anchos, profundidad, ángulo y "
+     "Ajustar uniformemente. Corte de pareja (o M) arma la mitad complementaria tras un corte "
+     "primario, y [ o ] cambian el preajuste. Shift+rueda ajusta el ancho o el número y "
+     "Ctrl+rueda la profundidad sin salir del lienzo. Elegir la herramienta Ensamble trae la "
+     "tarjeta de vuelta si estaba cerrada.", nullptr},
+    {"U opens the Router bit card. Choose Round-over, Chamfer or Rabbeting, set the size, depth "
+     "and angle, and turn the Bearing face cue on or off; [ or ] cycle the bits. Hover a convex "
+     "edge for the sweep preview, Tab swaps the reference face, and a click cuts the profile as "
+     "ordinary face geometry. A bit or depth that does not fit the two faces is refused, and the "
+     "status line says why.",
+     "U abre la tarjeta de fresa. Elige Redondeo, Chaflán o Rebaje, ajusta el tamaño, la "
+     "profundidad y el ángulo, y activa o desactiva la guía de cara de apoyo; [ o ] cambian la "
+     "fresa. Pasa sobre una arista convexa para ver el barrido, Tab cambia la cara de "
+     "referencia, y un clic corta el perfil como geometría normal. Una fresa o profundidad que "
+     "no cabe en las dos caras se rechaza y la barra de estado explica por qué.", nullptr},
+    {"K opens the Board stock card with the nine dressed stock sizes and a length field. Clicking "
+     "a size or editing the length moves the preview, and [ or ] cycle the presets. Each placed "
+     "board is a closed grouped solid, so it moves, rotates, scales and snaps as one piece. The "
+     "tool stays armed with the last size for laying out several pieces in a row.",
+     "K abre la tarjeta de tablas con las nueve medidas cepilladas y un campo de longitud. "
+     "Elegir una medida o editar la longitud mueve la vista previa, y [ o ] cambian el "
+     "preajuste. Cada tabla colocada es un sólido cerrado agrupado, así que se mueve, gira, "
+     "escala y ajusta como una pieza. La herramienta sigue armada con la última medida para "
+     "colocar varias seguidas.", nullptr},
+    {"The Materials panel (the right rail's third icon, or View > Materials) holds Colors, Wood, "
+     "Surfaces and Patterns. Clicking a swatch fills the selection and arms Paint (B), so the next "
+     "face clicked takes the same material. Grain sets the direction for an object or for a single "
+     "face, and Plain clears both colour and texture.",
+     "El panel de materiales (el tercer icono de la barra derecha, o Ver > Materiales) contiene "
+     "Colores, Madera, Superficies y Patrones. Un clic en una muestra rellena la selección y "
+     "arma Pintura (B), así que la siguiente cara recibe el mismo material. Veta fija la "
+     "dirección para un objeto o para una cara, y Liso quita el color y la textura.", nullptr},
+    {"The Groups & Components panel lists every group and component with its face count and lets "
+     "you select, rename or remove it. Linked copies share a definition, have their own rows, and "
+     "can be made unique or exploded; Make Group is Ctrl+G and Ungroup is Ctrl+Shift+G. The "
+     "Properties panel beside it measures whatever is selected.",
+     "El panel de grupos y componentes lista cada grupo y componente con su número de caras y "
+     "permite seleccionarlo, renombrarlo o quitarlo. Las copias vinculadas comparten definición, "
+     "tienen su propia fila y se pueden hacer únicas o explotar; Crear grupo es Ctrl+G y "
+     "Desagrupar Ctrl+Shift+G. El panel de propiedades de al lado mide lo que esté seleccionado.",
+     nullptr},
     {"%1 demonstration", "Demostración de %1", nullptr},
     {"Show a card for each tool with an animated example and how to use it.",
      "Mostrar una tarjeta por herramienta con un ejemplo animado y cómo usarla.", nullptr},
@@ -911,6 +990,14 @@ const Entry kSpanish[] = {
      "or hold Alt to copy",
      "Mover %1 libremente, incluso bajo el suelo - haz clic en el punto de destino, escribe "
      "una distancia o mantén Alt para copiar",
+     nullptr},
+    {"Copy %1 freely - board snaps are off while Shift is held",
+     "Copiar %1 libremente - los ajustes a tableros están desactivados mientras mantienes "
+     "Shift",
+     nullptr},
+    {"Move %1 freely - board snaps are off while Shift is held",
+     "Mover %1 libremente - los ajustes a tableros están desactivados mientras mantienes "
+     "Shift",
      nullptr},
     {"Copy %1 down - click to drop it, type a distance, or hold Ctrl to go below the ground",
      "Copiar %1 hacia abajo - haz clic para dejarlo, escribe una distancia o mantén Ctrl "

@@ -97,6 +97,15 @@ std::vector<int> closedSolidFacesAt(const Mesh& mesh, int face);
 /// Whether `faces` is exactly one closed solid component of `mesh`.
 bool facesFormClosedSolid(const Mesh& mesh, const std::vector<int>& faces);
 
+/// A board read with its two long axes in either order, plus how many faces lie
+/// on its most detailed end. Kept with the prepared snap targets, because it is
+/// derived from a board's faces and does not change while that board travels.
+struct BoardAxisVariant {
+    BoardShape shape;
+    int penalty = 0;
+    int cutEnds = 0;
+};
+
 /// Finds the best board-to-board snap for `moving` against every other board
 /// in `document`. `rawTarget` is the free cursor target, `rawDelta` the free
 /// translation from the drag's base point, and `screen` the cursor position

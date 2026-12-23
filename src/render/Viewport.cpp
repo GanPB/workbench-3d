@@ -3711,10 +3711,12 @@ void Viewport::mousePressEvent(QMouseEvent* event)
         // the tape measures and resets, exactly as it always did.
         if (tool_ == ToolKind::TapeMeasure)
             tapeTool_.setKeepDimension(event->modifiers().testFlag(Qt::ControlModifier));
-        // Ctrl lets a move go under the grid; Alt leaves a copy behind.
+        // Ctrl lets a move go under the grid, Alt leaves a copy behind, and
+        // Shift suspends the board to board snaps for that drag.
         if (tool_ == ToolKind::Move) {
             moveTool_.setAllowBelowGround(event->modifiers().testFlag(Qt::ControlModifier));
             moveTool_.setCopyModifier(event->modifiers().testFlag(Qt::AltModifier));
+            moveTool_.setSuspendBoardSnap(event->modifiers().testFlag(Qt::ShiftModifier));
         }
         if (tool_ == ToolKind::Rotate)
             rotateTool_.setCopyModifier(event->modifiers().testFlag(Qt::AltModifier));
@@ -3981,6 +3983,9 @@ void Viewport::mouseMoveEvent(QMouseEvent* event)
         pushPullTool_.setCreateNew(event->modifiers().testFlag(Qt::ControlModifier));
     if (tool_ == ToolKind::Move) {
         moveTool_.setAllowBelowGround(event->modifiers().testFlag(Qt::ControlModifier));
+        // Shift suspends the board to board snaps, so a board can be placed
+        // over a snap target without being grabbed.
+        moveTool_.setSuspendBoardSnap(event->modifiers().testFlag(Qt::ShiftModifier));
         // Alt turns the drag into copy-and-place. The prompt names the verb the
         // next click would use, so it is refreshed when the modifier changes.
         const bool copying = event->modifiers().testFlag(Qt::AltModifier);

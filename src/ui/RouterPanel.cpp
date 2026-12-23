@@ -4,6 +4,7 @@
 
 #include <QButtonGroup>
 #include <QCheckBox>
+#include <QSignalBlocker>
 #include <QDoubleSpinBox>
 #include <QFrame>
 #include <QGridLayout>
@@ -21,6 +22,14 @@ constexpr wb::RouterBitKind kBits[] = {
     wb::RouterBitKind::RoundOver,
     wb::RouterBitKind::Chamfer,
     wb::RouterBitKind::Rabbet,
+    wb::RouterBitKind::Dovetail,
+    wb::RouterBitKind::RoundNose,
+    wb::RouterBitKind::VGroove,
+    wb::RouterBitKind::Cove,
+    wb::RouterBitKind::Straight,
+    wb::RouterBitKind::RomanOgee,
+    wb::RouterBitKind::DoubleRoman,
+    wb::RouterBitKind::Mortise,
 };
 
 }  // namespace
@@ -168,8 +177,9 @@ RouterPanel::RouterPanel(QWidget* parent) : QWidget(parent)
     layout->addWidget(bearing_);
 
     auto* hint = new QLabel(
-        tr("Hover a straight convex edge, then click to cut. Tab swaps the reference face, "
-           "[ and ] change bit; type a depth in the measurements box."),
+        tr("Hover a straight convex edge to see the router base and its bit, then click to "
+           "cut. Tab swaps the reference face, [ and ] change bit; type a depth in the "
+           "measurements box."),
         this);
     hint->setObjectName(QStringLiteral("routerHint"));
     hint->setWordWrap(true);
@@ -211,10 +221,31 @@ void RouterPanel::syncUnitLabels()
     if (sizeUnit_) sizeUnit_->setText(unit);
     if (depthUnit_) depthUnit_->setText(unit);
     const bool chamfer = bit_.kind == wb::RouterBitKind::Chamfer;
-    if (sizeLabel_) sizeLabel_->setText(chamfer ? tr("Leg") : tr("Width / radius"));
-    if (angleLabel_) angleLabel_->setVisible(chamfer);
-    if (angle_) angle_->setVisible(chamfer);
-    if (angleUnit_) angleUnit_->setVisible(chamfer);
+    const bool angled = chamfer || bit_.kind == wb::RouterBitKind::VGroove ||
+                        bit_.kind == wb::RouterBitKind::Dovetail;
+    if (sizeLabel_) {
+        switch (bit_.kind) {
+            case wb::RouterBitKind::RoundOver: sizeLabel_->setText(tr("Radius")); break;
+            case wb::RouterBitKind::Chamfer: sizeLabel_->setText(tr("Leg")); break;
+            case wb::RouterBitKind::Dovetail:
+            case wb::RouterBitKind::RoundNose:
+            case wb::RouterBitKind::VGroove:
+            case wb::RouterBitKind::Cove: sizeLabel_->setText(tr("Diameter")); break;
+            default: sizeLabel_->setText(tr("Width")); break;
+        }
+    }
+    if (angleLabel_) angleLabel_->setVisible(angled);
+    if (angle_) angle_->setVisible(angled);
+    if (angleUnit_) angleUnit_->setVisible(angled);
+    // Only a bearing-guided bit has a face for the bearing to ride on; the
+    // others are guided by a fence, so the cue is disabled and cleared.
+    const bool bearing = wb::routerBitHasBearing(bit_.kind);
+    if (bearing_) {
+        const QSignalBlocker blocker(bearing_);
+        bearing_->setEnabled(bearing);
+        if (!bearing) bearing_->setChecked(false);
+        if (!bearing) bit_.bearing = false;
+    }
 }
 
 void RouterPanel::setBit(const wb::RouterBit& bit)
@@ -247,7 +278,7 @@ void RouterPanel::emitBit()
     bit_.size = size_->value() * scale;
     bit_.depth = depth_->value() * scale;
     bit_.angleDegrees = angle_->value();
-    bit_.bearing = bearing_->isChecked();
+    bit_.bearing = bearing_->isChecked() && wb::routerBitHasBearing(bit_.kind);
     syncUnitLabels();
     emit bitChanged(bit_.size, bit_.depth, bit_.angleDegrees, bit_.bearing);
 }

@@ -279,6 +279,31 @@ Most tools use the same interaction pattern: click points, watch the preview, ty
 if needed, then click or press Enter to commit. Tool shortcuts are scoped to the viewport, so
 letters typed into the Measurements box do not change tools.
 
+**Every tool's extra controls, in one place.** Hold a modifier, press a key, or type into the
+Measurements box while the listed tool is active:
+
+| Tool | Extra controls while it is active |
+|---|---|
+| Select | **Shift-click** adds or removes an entity · drag a box to take everything it touches · **Delete** removes · **M** moves · turn X-ray on to pick through faces |
+| Move | **Alt** leaves a copy behind · **Shift** suspends the board-to-board snaps · **Ctrl** lets the move go below the ground · arrow keys lock an axis (**Up** is blue) · type a distance · **Esc** cancels |
+| Rotate | **Alt** leaves a rotated copy, then `*N` makes a polar array · type degrees · angles snap to quarter turns near 90° steps |
+| Scale | type a factor (`2`) or per-axis factors (`2,1,1`) · with a handle grabbed, type an absolute size (`900mm`) or a factor (`1.5x`) · drag the coloured box handles to scale one axis |
+| Push/Pull | **Ctrl** builds a separate volume instead of moving the face · type a distance (negative pushes in) · the drag snaps to parallel face planes |
+| Eraser | hold and drag to erase everything the stroke crosses; it takes no modifier keys |
+| Line | **Shift** locks the direction · arrow keys lock an axis · type a length · ending without a second point leaves a point |
+| Rectangle | click-drag or two clicks · type `width,depth`, or `width,depth,height` to draw it as a box |
+| Circle, Polygon | type a side count with `s` before drawing (`12s`) · type a radius · click-drag from the centre |
+| Arc | drag from the start to the end, then click the bulge |
+| Offset | type a distance (negative moves the boundary inward) |
+| Fillet | type a radius · **Esc** abandons the edge |
+| Tape Measure | **Ctrl** on the second point keeps the measurement as a dimension |
+| Protractor | clicks only; it takes no typed input |
+| Joint | **[** **]** cycle presets · **M** arms Mate cut · **←** **→** turn the reference edge · **Shift+wheel** width (or socket count with Fit evenly) · **Ctrl+wheel** depth · type `width,depth`, then **Enter** cuts |
+| Board | **[** **]** cycle the stock sizes · type a length |
+| Router | **[** **]** cycle the bits · **Tab** swaps the reference face · type a depth |
+| Text | type the label and press **Enter** · **Esc** closes the box |
+| Paint | click a swatch in Materials, then click faces to fill them |
+
 Drawing tools use a small crosshair cursor with an open centre: the arms stop short of the hotspot
 so the snap or anchor marker under the cursor stays visible while you aim. The Eraser and Push/Pull
 tools carry a small badge in the cursor's lower-right corner so they are recognisable at a glance;
@@ -509,6 +534,10 @@ that is itself part of an opening's boundary is still refused.
   thing Ctrl does for a move now. Either way the status bar reports the height the selection will
   land at — *lands 20 cm above the ground*, or below it once Ctrl allows the drop — so the height is
   readable before the click, not after it.
+- Board-to-board snaps can be suspended for a single drag: hold **Shift** while moving and the
+  board goes exactly where the pointer puts it, even over a snap target. Releasing Shift brings
+  the snaps back without ending the drag, and the Preferences switch is left alone. The status
+  line says the snaps are off while Shift is held.
 - Real geometry still wins: a vertex, midpoint, edge, face, point or guide on another object within
   reach under the cursor is the landing point, at its own height, so a selection can be set down
   exactly on another object or on a shelf without typing a distance.
@@ -703,6 +732,21 @@ where it is and only the outer boundary moves: offsetting a plate with a rectang
 grows or shrinks the plate and leaves the rectangle alone. An offset that would collapse the face,
 turn it inside out, or make the boundary cross itself is refused and changes nothing.
 
+### Fillet
+
+Press **I** (or choose **Fillet** on the command bar) to round a straight edge between two faces.
+Hover an edge: the rounded strip the fillet would build is previewed along it, and the status line
+shows the radius. Drag away from the edge to grow the radius and back to shrink it, or type a radius
+in the project's units; clicking commits the fillet. It is one undo step and the rounded strip is
+ordinary face geometry afterwards, so it can be painted, measured or filleted again.
+
+The radius has to fit the edge: a radius larger than the shorter of the two faces can take, a
+curved or concave edge, an edge shared with an opening, and a fillet that would bend a neighbouring
+face are refused with the reason in the status line, and the model is left unchanged. Two fillets
+that meet at a corner share a face there rather than blending into a rounded one; the second goes
+through while its radius fits the first one's arc segments, and a larger radius is refused. Finish
+the edge with **Esc**, or switch tools.
+
 ### Tape Measure
 
 Click a start point and an end point. The status bar shows the live distance, and the committed
@@ -774,6 +818,7 @@ Five presets cycle with **[** and **]**:
 | Dado | crosses the face from that edge to the far side | 12 mm wide, 8 mm deep |
 | Half lap | takes half of the face from the edge, then cuts into the end | half the face wide, 25 mm deep |
 | Dovetail | a flared socket across the end face, narrow at the mouth | 12 mm mouth (16 mm inside), 25 mm deep |
+| Mortise | a stopped rectangular pocket where the pointer is | 12 mm cutter, 4 widths long, 25 mm deep |
 
 The **Joints** card in the right rail lists the same presets with their width and depth in the
 project's units. The unit stands beside each field rather than inside it, so the whole field takes a
@@ -914,7 +959,10 @@ face of another board: the snap triggers when the cursor is close to that face's
 and the board lands with the snap named at the cursor and its move offset, while a dashed outline
 shows where it will land. Aiming at an edge or corner keeps the ordinary exact edge and corner
 snaps. Board snapping is on by default; **Preferences → Camera → Drawing → Snap boards to other
-boards while moving** turns it off for free placement.
+boards while moving** turns it off for free placement. While a drag is running, hold
+**Shift** to suspend board snaps for that drag only: the board goes exactly where the pointer
+puts it, even over a snap target, and releasing Shift brings the snaps back. Ctrl still only
+lets the move go below the ground, and Alt still leaves a copy behind.
 
 - **End to end** — the facing end meets the other board's end, centred on width and thickness.
   When both ends carry matching joint cuts, the snap overlaps the board boxes by the recess depth
@@ -948,11 +996,18 @@ and **Corner joint** after reopening the file.
 
 Press **U** (or choose **Router** on the command bar) to cut a router-bit profile along a straight
 convex edge. Choosing the tool opens the **Router bit** card: choose **Round-over**, **Chamfer** or
-**Rabbeting**, set the radius/width/leg, depth and (for a chamfer) angle in the project's units, and
+**Rabbeting**, **Dovetail**, **Round nose**, **120 V-groove**, **Cove**, **Straight**,
+**Roman ogee**, **Double Roman** or **Mortising**, set the size, depth and (where the bit uses
+one) the angle in the project's units, and
 turn the **Bearing face cue** switch on or off. `[` and `]` cycle the bits; typing a depth in the
 Measurements box updates the preview.
 
-Hover a straight convex edge to see the profile sweep along it before committing. The face the
+Hover a straight convex edge to see the profile sweep along it, with a translucent outline of
+the router base and its bit at the pointer: the base shows where the tool would sit on the
+material, and moving along the edge moves it. Bits that carry a bearing (**Round-over**,
+**Chamfer**, **Rabbeting**, **Roman ogee** and **Double Roman**) show the bearing face tinted
+as the guide; the fence-guided bits (**Dovetail**, **Round nose**, **120 V-groove**, **Cove**,
+**Straight** and **Mortising**) have no bearing face, so the switch is disabled for them. The face the
 router base rides on is tinted and labelled **Reference face**, and with the cue on the face across
 the edge is tinted separately and labelled **Bearing face**. The switch only shows or hides that cue
 and its wording in the status line: the cut itself depends on the bit kind, size, depth and angle,

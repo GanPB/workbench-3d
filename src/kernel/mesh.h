@@ -34,7 +34,21 @@ enum class FilletRefusal {
 /// The router-bit shapes the Router tool offers. A round-over bit cuts a
 /// quarter-circle profile, a chamfer bit a sloped face, and a rabbeting or
 /// flush-trim bit a straight step guided by a bearing.
-enum class RouterBitKind { RoundOver, Chamfer, Rabbet };
+enum class RouterBitKind {
+    RoundOver,
+    Chamfer,
+    Rabbet,
+    Dovetail,
+    RoundNose,
+    VGroove,
+    Cove,
+    Straight,
+    RomanOgee,
+    DoubleRoman,
+    Mortise
+};
+
+inline constexpr int kRouterBitKindCount = 11;
 
 /// One router bit and the depth it is set to cut, in metres. `size` is the
 /// round-over radius, the chamfer's leg along the reference face, or the

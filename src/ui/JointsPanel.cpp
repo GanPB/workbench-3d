@@ -23,7 +23,7 @@ namespace {
 /// then the dovetail socket.
 constexpr wb::JointPreset kPresets[] = {
     wb::JointPreset::Rabbet, wb::JointPreset::Groove, wb::JointPreset::Dado,
-    wb::JointPreset::HalfLap, wb::JointPreset::Dovetail,
+    wb::JointPreset::HalfLap, wb::JointPreset::Dovetail, wb::JointPreset::Mortise,
 };
 
 constexpr wb::JointFamily kFamilies[] = {

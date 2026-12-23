@@ -3367,8 +3367,8 @@ double routerShapedHeight(const RouterBit& bit)
             return bit.size * std::tan(std::clamp(bit.angleDegrees, 5.0, 85.0) *
                                        std::numbers::pi / 180.0);
         case RouterBitKind::Rabbet: return bit.size;
+        default: return std::max(bit.size, bit.depth);
     }
-    return bit.size;
 }
 
 std::vector<glm::dvec2> routerProfile(const RouterBit& bit)
@@ -3424,12 +3424,87 @@ std::vector<glm::dvec2> routerProfile(const RouterBit& bit)
             }
             break;
         }
-        case RouterBitKind::Rabbet: {
-            // A bearing-guided rabbeting bit cuts a rectangular step: the
-            // width comes off the reference face and the depth off the bearing
-            // face, leaving a straight land between them.
+        case RouterBitKind::Rabbet:
+        case RouterBitKind::Straight:
+        case RouterBitKind::Mortise: {
+            // A square step: the width comes off the reference face and the
+            // depth off the bearing face, leaving a straight land between them.
             add(size, 0.0);
             add(size, depth);
+            add(0.0, depth);
+            break;
+        }
+        case RouterBitKind::Dovetail: {
+            // The cutter is wider at the bottom, so the wall slopes outward
+            // with depth: a dovetail groove at the edge.
+            const double flare = depth * std::tan(std::clamp(bit.angleDegrees, 5.0, 45.0) *
+                                                  std::numbers::pi / 180.0);
+            add(size, 0.0);
+            add(size + flare, depth);
+            add(0.0, depth);
+            break;
+        }
+        case RouterBitKind::RoundNose: {
+            // A round-nose cutter leaves a rounded flute along the edge. The
+            // profile runs from the reference face to the other face, arching
+            // down to the cutter's half diameter, so every strip has width.
+            const double radius = size * 0.5;
+            const double bulge = std::min(depth, radius);
+            constexpr int kSegments = 6;
+            add(size, 0.0);
+            for (int i = 1; i < kSegments; ++i) {
+                const double phi = std::numbers::pi * static_cast<double>(i) / kSegments;
+                add(radius + radius * std::cos(phi), bulge * std::sin(phi));
+            }
+            add(0.0, 0.0);
+            break;
+        }
+        case RouterBitKind::VGroove: {
+            // A 120-degree V: both walls leave the surface at 60 degrees.
+            const double halfAngle = std::clamp(bit.angleDegrees, 30.0, 85.0) *
+                                     std::numbers::pi / 180.0;
+            const double mouth = size;
+            const double apex = std::min(depth, mouth * 0.5 * std::tan(halfAngle));
+            add(mouth, 0.0);
+            add(mouth * 0.5, apex);
+            add(0.0, 0.0);
+            break;
+        }
+        case RouterBitKind::Cove: {
+            // A concave quarter round: the arc is centred on the edge corner.
+            const double radius = std::min(size, depth);
+            constexpr int kSegments = 8;
+            for (int i = 0; i <= kSegments; ++i) {
+                const double phi = std::numbers::pi * 0.5 * static_cast<double>(i) / kSegments;
+                add(radius * std::cos(phi), radius * std::sin(phi));
+            }
+            if (depth > radius + 1e-9) add(0.0, depth);
+            break;
+        }
+        case RouterBitKind::RomanOgee: {
+            // A convex roll above a concave sweep, the classic ogee step.
+            const double roll = std::min(size * 0.35, depth * 0.35);
+            const double sweep = std::min(size * 0.65, depth * 0.65);
+            add(size, 0.0);
+            add(size - roll * 0.3, roll * 0.3);
+            add(size - roll * 0.7, roll * 0.9);
+            add(size - roll, roll * 1.2);
+            add(size - roll - sweep * 0.3, roll * 1.2 + sweep * 0.35);
+            add(size - roll - sweep * 0.7, roll * 1.2 + sweep * 0.8);
+            add(size - roll - sweep, roll * 1.2 + sweep);
+            add(0.0, std::max(depth, roll * 1.2 + sweep));
+            break;
+        }
+        case RouterBitKind::DoubleRoman: {
+            // Two rolls over a deeper cove: the double Roman pattern.
+            const double roll = std::min(size * 0.22, depth * 0.22);
+            add(size, 0.0);
+            add(size - roll * 0.5, roll * 0.5);
+            add(size - roll, roll * 1.4);
+            add(size - roll * 2.0, roll * 0.6);
+            add(size - roll * 3.0, roll * 1.8);
+            add(size * 0.45, std::max(depth * 0.6, roll * 2.2));
+            add(size * 0.2, depth * 0.85);
             add(0.0, depth);
             break;
         }

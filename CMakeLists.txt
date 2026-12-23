@@ -254,6 +254,19 @@ set(WORKBENCH_GUIDE_RESOURCES
     resources/guide/text.gif
     resources/guide/view.gif
     resources/guide/walk.gif
+    resources/guide/board_stock.gif
+    resources/guide/groups_components.gif
+    resources/guide/joint_dado.gif
+    resources/guide/joint_dovetail.gif
+    resources/guide/joint_groove.gif
+    resources/guide/joint_half_lap.gif
+    resources/guide/joint_pattern_box.gif
+    resources/guide/joint_pattern_dovetails.gif
+    resources/guide/joint_rabbet.gif
+    resources/guide/materials.gif
+    resources/guide/router_chamfer.gif
+    resources/guide/router_rabbet.gif
+    resources/guide/router_roundover.gif
 )
 qt_add_resources(workbench "workbench_guide"
     PREFIX "/"
@@ -571,6 +584,23 @@ if (BUILD_TESTING)
         wb_model
     )
     workbench_warnings(screenshot_check)
+
+    # Dev-only: renders the real tool windows offscreen into the frames the
+    # Tool Guide's window demos are built from (resources/guide/assemble_guide_gifs.py).
+    add_executable(guide_capture tools/guide_capture.cpp ${WORKBENCH_SHELL_SOURCES})
+    target_include_directories(guide_capture PRIVATE src)
+    target_compile_definitions(guide_capture PRIVATE
+        WORKBENCH_VERSION="${PROJECT_VERSION}"
+        WORKBENCH_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}"
+    )
+    target_link_libraries(guide_capture PRIVATE
+        Qt6::Widgets
+        Qt6::OpenGL
+        Qt6::OpenGLWidgets
+        OpenGL::GL
+        wb_model
+    )
+    workbench_warnings(guide_capture)
 
     add_test(NAME screenshot_check COMMAND screenshot_check)
     set_tests_properties(screenshot_check PROPERTIES

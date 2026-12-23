@@ -1,5 +1,203 @@
 # Workbench — Status
 
+## Session 415 — Full router bit catalogue, base cue, and a Mortise joint
+
+- **Bits (`src/kernel/mesh.{h,cpp}`, `src/tools/tools.cpp`).** Added Dovetail, Round nose,
+  120 V-groove, Cove, Straight, Roman ogee, Double Roman and Mortising to the catalogue, each with
+  its own profile in `routerProfile` and a default size/depth/angle. `routerBitName`,
+  `defaultRouterBit` and `cycleBitKind` cover all eleven bits. `routerBitHasBearing` fixes the
+  bearing by kind: bearing bits are Round-over, Chamfer, Rabbeting, Roman ogee and Double Roman;
+  the rest are fence-guided.
+- **Panel (`src/ui/RouterPanel.{h,cpp}`).** The card lists all eleven bits, shows the correct size
+  label per bit (Radius/Leg/Diameter/Width), shows the angle only where it is used, and disables
+  and clears the bearing cue for fence-guided bits.
+- **Base and bearing cues (`src/tools/tools.{h,cpp}`).** The hovered edge records where the base
+  sits under the pointer; the preview draws the 110 x 90 mm base outline and the bit at that point,
+  so the tool's position on the material is visible. The bearing face tint stays for bearing bits
+  and is absent for fence-guided ones.
+- **Mortise joint (`src/tools/tools.{h,cpp}`, `src/ui/JointsPanel.cpp`).** New `Mortise` preset: a
+  stopped rectangular pocket four cutter widths along the face and one across, cut where the
+  pointer is, 25 mm deep by default. It joins the five single presets on the Joints card and in the
+  `[`/`]` cycle.
+- **Tests (`tests/kernel_test.cpp`, `tests/tools_test.cpp`).** Every catalogued bit must cut a box
+  edge and leave a valid solid; the mortise cuts a pocket; the preset cycle includes the mortise;
+  a fence-guided bit cannot switch the bearing on. Spanish entries and the guide's router/joint
+  text were updated.
+
+**Verified.** Debug build clean; `kernel_test`, `tools_test` and `ui_test` pass; full
+`ctest --output-on-failure -j 4` passes **12/12**. Not viewed in the desktop app.
+
+## Session 414 — Single Dovetail is a real dovetail on any board size
+
+- **Cause (`src/tools/tools.cpp`, `JointTool::footprint`).** The single Dovetail preset laid a
+  trapezoid across the whole face and flared it by a fixed 2 mm per side. On a 400 mm face that is
+  0.3 degrees of taper over 400 mm, so the cut read as a straight slot: a probe on a 400 mm cube
+  showed a socket 400 mm long, 12 mm at the mouth and 16 mm at the far edge. The documented intent
+  is 12 -> 16 mm inside.
+- **Fix.** The socket now runs inward by the cut depth instead of across the whole face
+  (`socketReach = min(maxInward, max(depth_, 2 * width))`), and the flare is 8% of that reach, so
+  the sides taper at 4.6 degrees (the documented 12 -> 16 mm over 25 mm) whatever the board size.
+  The probe then shows a 25 mm socket with walls at normals (1, 0.08, 0) and (0, -1, 0).
+- **Regression (`tests/tools_test.cpp`, `singleDovetailIsBoundedOnALargeFace`).** A 400 mm cube
+  takes the single Dovetail: the cut succeeds, the mesh stays valid, the removed volume is the
+  14 mm average trapezoid x 25 mm x 25 mm, the socket stays within 26 mm of the reference edge, and
+  the opening flares to 16 mm at its floor.
+
+**Verified.** Debug build clean; `tools_test` and full `ctest --output-on-failure -j 4` pass
+**12/12**. Not viewed in the desktop app; check the single Dovetail on a 400 mm cube and on a
+100 mm board.
+
+## Session 413 — Close-up multi-step demos, and a tighter, styled guide
+
+- **Closer models (`tools/guide_capture.cpp`).** The demo cameras moved in: orthographic height
+  drops from 0.20-0.34 m to 0.15-0.19 m, so a 240 mm board fills the 480 x 300 frame and each cut
+  is readable instead of a speck. End-face demos frame the end; the board stays inside the frame.
+- **More than one edit per demo.** Demos now carry a list of stages and the animation clicks
+  through them: the rabbet cuts both long edges, the groove cuts two stopped grooves, the dado cuts
+  two dados, the round-over cuts all four top edges, the chamfer and rabbeting cut both long edges.
+  Board stock places three boards in turn, Materials paints oak and then walnut, and Groups groups
+  two boards and then moves the group as one object. Each stage is rendered from the real document
+  after the tool has run.
+- **Compact, styled window (`src/ui/ToolGuideDialog.cpp`).** Tool buttons 46 -> 38 px with 21 px
+  icons, window entries 30 px tall and 170 px wide, section bodies inset 10 px with 4 px spacing,
+  section headers as rounded hover pills, and the scroll area capped at 320 px. Cards are tighter
+  (320 x 200 media, 10 px margins) and carry a soft drop shadow. The dialog starts at 900 x 780
+  with a 780 x 560 minimum. No behaviour changed.
+- **Guide text and resources.** Card names, sections, GIF files and tests are unchanged; the
+  regenerated GIFs are re-embedded by the normal build.
+
+**Verified.** `guide_capture` reports every cut succeeded; captured frames inspected for the dado
+and groove close-ups; Debug build clean; `ui_test` and `language_test` pass; full
+`ctest --output-on-failure -j 4` passes **12/12**. Not replayed inside the running app.
+
+## Session 412 — The window demos show the model receiving each edit
+
+- **Model demos (`tools/guide_capture.cpp`).** The capture now renders the real document instead of
+  the panel: `wb::renderDocument` is projected through a `Camera` and software-rasterised (painter
+  sorted, flat-shaded, material finishes honoured, edges drawn), with the ground grid and axes, so
+  each GIF shows the model the user works on. The window shots and the mock-up are gone.
+- **Each demo applies its tool.** The five joint presets build a board, call `JointTool` with the
+  preset and dimensions, hover the face and click, and show the board before and after the cut
+  (rabbet, stopped groove, dado, half lap, dovetail). The repeated Dovetails and Box joint demos cut
+  the pattern at the end face. Router demos call `Document::routerEdge` with each bit and show the
+  profiled edge. Board stock shows a board placed beside the first; Materials shows the board after
+  `setFaceFinishes(oak)`; Groups shows the board made a group, tinted where its faces are grouped.
+  The capture returns non-zero if any tool refused, so a broken demo is noticed when regenerating.
+- **Guide text and resources.** Card names, sections, GIF files and the test expectations are
+  unchanged; only the demo content changed, and the rebuilt GIFs are re-embedded by the normal
+  build.
+
+**Verified.** `guide_capture` reports every cut succeeded; captured frames inspected for the dado
+and the oak material; Debug build clean; `ui_test` and `language_test` pass; full
+`ctest --output-on-failure -j 4` passes **12/12**. Not replayed inside the running app.
+
+## Session 411 — The window demos are captured from the real panels
+
+- **Capture pipeline (`tools/guide_capture.cpp`, `resources/guide/assemble_guide_gifs.py`).** A
+  dev-only `guide_capture` target builds the real panels offscreen with `QWidget::render`, drives
+  them through a before/after state per demo, and writes 24 frames per demo (480 x 300) with a
+  caption and a pointer that moves to the control and clicks it. The Python script turns the frames
+  into GIFs. The pipeline replaces the hand-drawn mock-ups; the five old window GIFs and their
+  generator are gone.
+- **One demo per choice.** The Joints section now has a card per joint: Rabbet, Groove, Dado, Half
+  lap and Dovetail, plus the repeated Dovetails and Box joint families with **Mate cut**. The
+  Router section has one per bit (round-over, chamfer, rabbeting); Board stock, Materials and
+  Groups & Components keep one each. Each card's text says how to use that choice, and the GIF
+  shows the real card changing state.
+- **Guide (`src/ui/ToolGuideDialog.cpp`).** 36 cards: 23 tools and camera modes plus 13 window
+  cards in sections titled Joints, Router bit, Board stock, Materials and Paint, and Groups and
+  Components. Section behaviour, search and the card layout are unchanged.
+- **Resources and tests (`CMakeLists.txt`, `tests/ui_test.cpp`, `src/ui/SpanishText.cpp`).** The 13
+  GIFs are bundled; the guide test expects 36 cards and buttons, opens the Joints section by its
+  new title, and shows the Rabbet joint card. Spanish entries were added for the section title and
+  the new card names.
+- **Regenerating.** From the repository root: `cmake --build build --target guide_capture`, then
+  `./build/guide_capture`, then `python3 resources/guide/assemble_guide_gifs.py`; rebuild the app
+  to re-embed the GIFs.
+
+**Verified.** Debug build clean; `ui_test` and `language_test` pass; full
+`ctest --output-on-failure -j 4` passes **12/12**. A captured frame was inspected (real Joints panel,
+caption and pointer); the demos were not replayed inside the running app.
+
+## Session 410 — The tool windows have animated guide demos
+
+- **Five new demos (`resources/guide/*.gif`, `resources/guide/make_window_gifs.py`).** The window
+  cards now carry an animated demonstration in the same style as the tool demos: a 240 x 150
+  viewport with the model on the left, the window on the right, a pointer moving to the control
+  that does the work, and the model reacting. Demos cover the **Joints** card (family, sockets,
+  Mate cut, a dovetailed board), the **Router bit** card (chamfer, bearing cue, a profiled edge),
+  the **Board stock** card (stock size grid and length, a placed board), **Materials** (wood choice,
+  grain, the board taking the finish) and **Groups & Components** (a row selected, the group
+  outlined). The Python script that draws them is committed beside them so they can be regenerated
+  when a window changes; each GIF is 21 stored frames (identical runs merged by the encoder) at
+  80 ms, looping.
+- **Cards use them (`src/ui/ToolGuideDialog.cpp`).** The five window entries name their GIF in the
+  same table as the tools, so they play and pause with the rest; a card whose demo is missing still
+  falls back to the drawn mock-up. Window entries keep their text label beside the window icon,
+  while tool entries stay icon-only.
+- **Bundling (`CMakeLists.txt`).** The five GIFs join `WORKBENCH_GUIDE_RESOURCES`, so an installed
+  program carries them like the tool demos.
+- **Tests (`tests/ui_test.cpp`).** Every guide card, tools and windows alike, must now carry a
+  playable animated demo; the earlier picture-only exception for window cards is gone.
+
+**Verified.** Debug build clean; `ui_test` and `language_test` pass; full
+`ctest --output-on-failure -j 4` passes **12/12**. Not viewed in the desktop app.
+
+## Session 409 — Tool Guide gains sections, including the tool windows
+
+- **Collapsible sections (`src/ui/ToolGuideDialog.{h,cpp}`).** The Help -> Tool Guide window is now
+  a scrollable column of collapsible sections instead of one icon grid. **Tools** holds every tool
+  and the four camera modes and opens by default, so the window still opens on the View card.
+  Five more sections describe the windows the tools open: **Joints window**, **Router bit window**,
+  **Board stock window**, **Materials and Paint** and **Groups and Components**. A section's header
+  opens and closes its icons and turns its arrow; choosing an entry opens its section.
+- **Window cards.** Each window section's entries use the same card layout as the tools: a picture
+  on the left (a drawn mock-up of the card, since these windows have no gesture to animate) and a
+  description on the right, with no shortcut chip. Tool cards keep their bundled animated demos.
+- **Search across sections (`applyFilter`).** Typing in the search box opens every section with a
+  match and hides the empty ones; clearing it restores each section's opening state. Choosing a
+  match opens its section, and the first match is still selected automatically.
+- **Spanish (`src/ui/SpanishText.cpp`).** Added the section titles, window card names and
+  descriptions, and updated the intro, search placeholder and empty-search wording.
+- **Tests (`tests/ui_test.cpp`).** The guide now has 28 cards and 28 icon buttons (23 tools and
+  camera modes plus 5 window cards). New checks cover the six section headers, window sections
+  starting collapsed, a header click opening one, a window entry showing its card, and every tool
+  card still carrying a playable demo while window cards carry a picture.
+
+**Verified.** Debug build clean; `ui_test` and `language_test` pass; full
+`ctest --output-on-failure -j 4` passes **12/12**. Not viewed in the desktop app.
+
+## Session 408 — Tool guide lists every tool's extra controls
+
+- **Per-tool controls table (`docs/USER_GUIDE.md`, Tools intro).** Added a quick reference that
+  names, for every tool, the modifiers, keys and typed input it accepts: Select's Shift-click and
+  box drag, Move's Alt/Shift/Ctrl and arrow locks, Rotate's Alt and polar array, Scale's factors and
+  handle sizes, Push/Pull's Ctrl volume, Line's Shift direction lock, Circle/Polygon side counts,
+  Joint's brackets, M, arrows and wheels, Board's brackets, Router's Tab and brackets, and the rest.
+- **Move's own section now names the Shift override**, not just the Board section: holding Shift
+  during a drag suspends the board to board snaps for that drag, and the Preferences switch is left
+  alone.
+- **Added the missing Fillet section.** It describes hovering an edge for the preview, dragging or
+  typing the radius, clicking to commit, one undo step, and the refusals (radius too large, curved
+  or concave edge, an opening on the edge, a neighbouring face that would bend, a second fillet that
+  does not fit the first one's arc).
+
+**Verified.** Docs only; no source changed this session. `git diff --check` clean. Not viewed in the
+desktop app.
+
+## Session 407 — Shift suspends board snapping during a move
+
+- **Free placement over a snap target (`src/tools/tools.{h,cpp}`, `src/render/Viewport.cpp`).** While a Move or Copy drag is running, holding **Shift** suspends the board to board snaps for as long as it is held, so the board goes exactly where the pointer puts it even over a face centre or a corner edge. Releasing Shift brings the snaps back without ending the drag. The ordinary geometry snaps (endpoint, edge, face, axis) are untouched. `MoveTool::setSuspendBoardSnap` is set from the Shift modifier on press and on every move, reset by `activate()`, and the prompt says the snaps are off while Shift is held. Ctrl still only lets the move go below the ground, and Alt still leaves a copy behind.
+- **Tests and docs (`tests/tools_test.cpp`, `docs/USER_GUIDE.md`).** Added a check in `boardSnappingAssemblesBoards`: at the target end with Shift held there is no board snap, and releasing it offers End to end again. The Move section of the guide names the override next to the Preferences switch, and Spanish entries were added for both new prompts.
+
+**Verified.** Debug build clean; `tools_test` and `language_test` pass; full `ctest --output-on-failure -j 4` passes **12/12**. Not viewed in the desktop app.
+
+## Session 406 — Board recognition stopped scanning every normal pair
+
+- **Cause of slow Move drags (`src/infer/board.cpp`, `boardShapeFromFaces`).** Board recognition searched every ordered pair of face normals for an orthogonal box frame. A jointed board repeats the same few directions on many small faces (socket walls, pin floors), so the search grew with the square of the face count. It runs once per group and once per closed component on every mouse move while a board snaps during a Move drag, so the drag cost followed face count squared: a 76-face dovetail pair measured 9.6 ms per recognition and 13 ms per hover (Debug), which is the lag seen in the app.
+- **Fix.** The frame search now takes its pairs from the distinct normal directions only (near-parallel normals within 0.999 are folded together). The frames offered are the same, the aligned-area scoring still reads every face, and `BoardAxisVariant` moved to `board.h` so the helper struct is shared. Measured on the same 76-face cut pair: recognition 9.6 -> 0.35 ms, `findBoardSnap` 12.6 -> 3.4 ms, a move-drag hover 13 -> 3.8 ms.
+- **Still open.** `findBoardSnap` still re-collects its targets (recognition over every group and closed solid) on every hover. Caching those targets for the duration of a drag in `MoveTool` is the next step if large models still lag; it was not done here.
+
 ## Session 405 — Flipped-direction dovetail mate fixed, corner snap from the cut end face
 
 - **Flipped-direction dovetails now mate correctly (`src/tools/tools.cpp`).** In the through-dovetail broad-face mate, a band at the max end used `inwardDirection = -primaryInward3_` with the anchor on `cMaxInward`, so the complement's v = 0 (the primary mouth) landed on the primary far side and the flare came out mirrored. The max-end band now anchors at `cMaxInward - primaryHeight_` with `primaryInward3_` as the inward direction, keeping the band `[cMaxInward - height, cMaxInward]` with v = 0 on the mouth side. The primary direction and the chosen mate band end no longer cross the flare: all four combinations produce the exact complement.

@@ -645,12 +645,6 @@ CornerJointFit matchCornerJoint(const Mesh& mesh, const BoardShape& target, int 
 /// puts the longer side first, so both orderings must be offered to a corner
 /// match or a matching pair of ends. The penalty ranks the natural sorted
 /// ordering ahead of the swapped one when both fit equally well.
-struct BoardAxisVariant {
-    BoardShape shape;
-    int penalty = 0;
-    int cutEnds = 0;
-};
-
 std::vector<BoardAxisVariant> boardAxisVariants(const Mesh& mesh, const BoardShape& shape)
 {
     std::vector<BoardAxisVariant> variants;
@@ -928,6 +922,24 @@ BoardShape boardShapeFromFaces(const Mesh& mesh, const std::vector<int>& faces, 
     }
     if (normals.size() < 3) return BoardShape{};
 
+    // The frame search tries every pair of face normals. A cut board repeats the
+    // same few directions on many small faces (socket walls, pin floors), so the
+    // pairs are taken from the distinct directions only: the frames offered are
+    // the same, and the search stops growing with the square of the face count.
+    std::vector<Vec3> directions;
+    directions.reserve(normals.size());
+    for (const Vec3& normal : normals) {
+        bool duplicate = false;
+        for (const Vec3& existing : directions) {
+            if (std::abs(glm::dot(normal, existing)) >= 0.999) {
+                duplicate = true;
+                break;
+            }
+        }
+        if (!duplicate) directions.push_back(normal);
+    }
+    if (directions.size() < 3) return BoardShape{};
+
     std::vector<Vec3> points;
     points.reserve(vertices.size());
     for (int vertex : vertices) points.push_back(mesh.vertices()[vertex].position);
@@ -937,8 +949,8 @@ BoardShape boardShapeFromFaces(const Mesh& mesh, const std::vector<int>& faces, 
     double bestAlignedCount = -1.0;
     double bestAlignedArea = -1.0;
     double bestVolume = std::numeric_limits<double>::infinity();
-    for (const Vec3& first : normals) {
-        for (const Vec3& second : normals) {
+    for (const Vec3& first : directions) {
+        for (const Vec3& second : directions) {
             if (std::abs(glm::dot(first, second)) >= 0.999) continue;
             const Vec3 a = glm::normalize(first);
             Vec3 b = second - a * glm::dot(second, a);

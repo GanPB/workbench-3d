@@ -2909,6 +2909,7 @@ void MoveTool::activate()
     hasBase_ = false;
     allowBelowGround_ = false;
     copyModifier_ = false;
+    suspendBoardSnap_ = false;
     snap_ = SnapHit{};
     hoveredFace_ = -1;
     hoveredEdge_ = -1;
@@ -3195,7 +3196,8 @@ void MoveTool::hover(const InferQuery& query)
 
     boardSnap_ = BoardSnapCandidate{};
     boardSnapPreview_.clear();
-    if (hasBase_ && boardSnapping_ && movingBoard_.valid && query.lockedAxis < 0) {
+    if (hasBase_ && boardSnapping_ && !suspendBoardSnap_ && movingBoard_.valid &&
+        query.lockedAxis < 0) {
         const Vec3 rawTarget = hit.point;
         const Vec3 rawDelta = rawTarget - base_;
         BoardSnapCandidate candidate = findBoardSnap(document_, movingBoard_, rawTarget, rawDelta,
@@ -3635,6 +3637,14 @@ Prompt MoveTool::prompt(Unit unit) const
     // The verb is part of the sentence: a language cannot glue "Move" onto a
     // translated amount, so each state has one entry per verb.
     const std::string amount = formatLength(distance(), unit);
+    // Shift is the temporary override: the drag follows the pointer exactly,
+    // even over another board, and release puts the snaps back.
+    if (suspendBoardSnap_ && boardSnapping_)
+        return copying()
+                   ? Prompt{"Copy %1 freely - board snaps are off while Shift is held", nullptr,
+                            amount}
+                   : Prompt{"Move %1 freely - board snaps are off while Shift is held", nullptr,
+                            amount};
     if (allowBelowGround_)
         return copying()
                    ? Prompt{"Copy %1 freely, below the ground included - click the target point, or "
@@ -5441,8 +5451,23 @@ const char* routerBitName(RouterBitKind kind)
         case RouterBitKind::RoundOver: return "Round-over";
         case RouterBitKind::Chamfer: return "Chamfer";
         case RouterBitKind::Rabbet: return "Rabbeting";
+        case RouterBitKind::Dovetail: return "Dovetail";
+        case RouterBitKind::RoundNose: return "Round nose";
+        case RouterBitKind::VGroove: return "120 V-groove";
+        case RouterBitKind::Cove: return "Cove";
+        case RouterBitKind::Straight: return "Straight";
+        case RouterBitKind::RomanOgee: return "Roman ogee";
+        case RouterBitKind::DoubleRoman: return "Double Roman";
+        case RouterBitKind::Mortise: return "Mortising";
     }
     return "";
+}
+
+bool routerBitHasBearing(RouterBitKind kind)
+{
+    return kind == RouterBitKind::RoundOver || kind == RouterBitKind::Chamfer ||
+           kind == RouterBitKind::Rabbet || kind == RouterBitKind::RomanOgee ||
+           kind == RouterBitKind::DoubleRoman;
 }
 
 RouterBit defaultRouterBit(RouterBitKind kind)
@@ -5467,6 +5492,54 @@ RouterBit defaultRouterBit(RouterBitKind kind)
             bit.depth = 0.010;
             bit.angleDegrees = 45.0;
             bit.bearing = true;
+            break;
+        case RouterBitKind::Dovetail:
+            bit.size = 0.012;
+            bit.depth = 0.012;
+            bit.angleDegrees = 10.0;
+            bit.bearing = false;
+            break;
+        case RouterBitKind::RoundNose:
+            bit.size = 0.012;
+            bit.depth = 0.006;
+            bit.angleDegrees = 45.0;
+            bit.bearing = false;
+            break;
+        case RouterBitKind::VGroove:
+            bit.size = 0.012;
+            bit.depth = 0.006;
+            bit.angleDegrees = 60.0;
+            bit.bearing = false;
+            break;
+        case RouterBitKind::Cove:
+            bit.size = 0.012;
+            bit.depth = 0.008;
+            bit.angleDegrees = 45.0;
+            bit.bearing = false;
+            break;
+        case RouterBitKind::Straight:
+            bit.size = 0.012;
+            bit.depth = 0.010;
+            bit.angleDegrees = 45.0;
+            bit.bearing = false;
+            break;
+        case RouterBitKind::RomanOgee:
+            bit.size = 0.010;
+            bit.depth = 0.010;
+            bit.angleDegrees = 45.0;
+            bit.bearing = true;
+            break;
+        case RouterBitKind::DoubleRoman:
+            bit.size = 0.012;
+            bit.depth = 0.012;
+            bit.angleDegrees = 45.0;
+            bit.bearing = true;
+            break;
+        case RouterBitKind::Mortise:
+            bit.size = 0.012;
+            bit.depth = 0.025;
+            bit.angleDegrees = 45.0;
+            bit.bearing = false;
             break;
     }
     return bit;
@@ -5541,13 +5614,13 @@ void RouterTool::setBitKind(RouterBitKind kind)
 void RouterTool::cycleBitKind(int step)
 {
     int index = static_cast<int>(bit_.kind) + (step < 0 ? -1 : 1);
-    index = (index % 3 + 3) % 3;
+    index = (index % kRouterBitKindCount + kRouterBitKindCount) % kRouterBitKindCount;
     setBitKind(static_cast<RouterBitKind>(index));
 }
 
 void RouterTool::setBearing(bool bearing)
 {
-    bit_.bearing = bearing;
+    bit_.bearing = bearing && routerBitHasBearing(bit_.kind);
     updatePreview();
 }
 
@@ -5613,6 +5686,10 @@ void RouterTool::pick(const InferQuery& query)
     hoveredEdge_ = picked;
     referenceFace_ = reference;
     otherFace_ = reference == faceA ? faceB : faceA;
+    hasBaseAnchor_ = query.camera != nullptr;
+    if (hasBaseAnchor_) {
+        baseAnchor_ = closestPointOnHalfEdge(mesh, *query.camera, picked, query.screen);
+    }
     updatePreview();
 }
 
@@ -5684,6 +5761,29 @@ void RouterTool::updatePreview()
     for (std::size_t k = 0; k < profile.size(); ++k) {
         preview_.push_back(endA[k]);
         preview_.push_back(endB[k]);
+    }
+    // The router base, so its position on the material is visible. It straddles
+    // the edge: 110 mm along it and 90 mm across, with the bit at the anchor.
+    if (hasBaseAnchor_) {
+        constexpr double kHalfAlong = 0.055;
+        constexpr double kHalfAcross = 0.045;
+        const Vec3 along = E * kHalfAlong;
+        const Vec3 across = TA * kHalfAcross;
+        const Vec3 corners[4] = {baseAnchor_ - along - across, baseAnchor_ + along - across,
+                                 baseAnchor_ + along + across, baseAnchor_ - along + across};
+        for (int i = 0; i < 4; ++i) {
+            preview_.push_back(corners[i]);
+            preview_.push_back(corners[(i + 1) % 4]);
+        }
+        const Vec3 bitAlong = E * 0.008;
+        const Vec3 bitAcross = TA * 0.008;
+        const Vec3 bitCorners[4] = {baseAnchor_ - bitAlong, baseAnchor_ + bitAlong,
+                                    baseAnchor_ + bitAlong + bitAcross,
+                                    baseAnchor_ - bitAlong + bitAcross};
+        for (int i = 0; i < 4; ++i) {
+            preview_.push_back(bitCorners[i]);
+            preview_.push_back(bitCorners[(i + 1) % 4]);
+        }
     }
 }
 
@@ -7166,6 +7266,7 @@ const char* jointPresetName(JointPreset preset)
         case JointPreset::Dado: return "Dado";
         case JointPreset::HalfLap: return "Half lap";
         case JointPreset::Dovetail: return "Dovetail";
+        case JointPreset::Mortise: return "Mortise";
     }
     return "";
 }
@@ -7190,6 +7291,7 @@ double jointDefaultDepth(JointPreset preset)
         case JointPreset::Dado: return 0.008;
         case JointPreset::HalfLap: return 0.025;
         case JointPreset::Dovetail: return 0.025;
+        case JointPreset::Mortise: return 0.025;
     }
     return 0.012;
 }
@@ -8410,7 +8512,7 @@ std::vector<Vec3> JointTool::footprint(int face, const Vec3& point,
     // the face, so the board's thickness must not cap it. A dado is capped by
     // the edge's span: an unclamped width made `maxAlong - width` smaller than
     // `minAlong`, which is an inverted range and aborts std::clamp.
-    if (preset_ == JointPreset::Dado) {
+    if (preset_ == JointPreset::Dado || preset_ == JointPreset::Mortise) {
         width = std::min(width, spanAlong);
     } else if (preset_ != JointPreset::Dovetail) {
         // These joints start at the edge and run inward, so their width is
@@ -8439,22 +8541,28 @@ std::vector<Vec3> JointTool::footprint(int face, const Vec3& point,
 
     std::vector<Vec3> corners;
     if (preset_ == JointPreset::Dovetail) {
-        // A socket, narrow at the mouth and flared toward the far side, so the
+        // A socket, narrow at the mouth and flared toward the floor, so the
         // matching tail cannot pull straight out. The flare is in the face:
-        // push/pull extrudes straight, which is what makes the undercut.
-        constexpr double kFlare = 0.002;
+        // push/pull extrudes straight, which is what makes the undercut. The
+        // socket runs inward by the cut depth instead of across the whole
+        // face: spanning a 400 mm face with a fixed 2 mm flare made the walls
+        // 0.3 degrees apart, which read as a straight slot. At the fix the
+        // sides taper 4.6 degrees (the documented 12 -> 16 mm over 25 mm).
+        const double socketReach = std::min(maxInward, std::max(depth_, 2.0 * width));
+        if (socketReach <= kGeometryEpsilon) return {};
+        const double flare = socketReach * 0.08;
         const double mouth0 = std::clamp(cursorAlong - width * 0.5, minAlong, maxAlong);
         const double mouth1 = std::clamp(cursorAlong + width * 0.5, minAlong, maxAlong);
         if (mouth1 - mouth0 <= kGeometryEpsilon) return {};
-        const double far0 = std::max(minAlong, mouth0 - kFlare);
-        const double far1 = std::min(maxAlong, mouth1 + kFlare);
+        const double far0 = std::max(minAlong, mouth0 - flare);
+        const double far1 = std::min(maxAlong, mouth1 + flare);
         addGap(minAlong, mouth0, 0.0, 0.0, mouth0 - minAlong);
         addGap(mouth1, maxAlong, 0.0, 0.0, maxAlong - mouth1);
         corners = {
             edgeStart3 + along3 * mouth0,
             edgeStart3 + along3 * mouth1,
-            edgeStart3 + along3 * far1 + inward3 * maxInward,
-            edgeStart3 + along3 * far0 + inward3 * maxInward,
+            edgeStart3 + along3 * far1 + inward3 * socketReach,
+            edgeStart3 + along3 * far0 + inward3 * socketReach,
         };
     } else {
         double a0 = 0.0;
@@ -8503,6 +8611,22 @@ std::vector<Vec3> JointTool::footprint(int face, const Vec3& point,
                 const double reach = spanReach(a0, a1);
                 if (!std::isfinite(reach) || reach <= kGeometryEpsilon) return {};
                 b1 = std::min(maxInward, reach);
+                if (b1 - b0 <= kGeometryEpsilon) return {};
+                break;
+            }
+            case JointPreset::Mortise: {
+                // A stopped pocket for a mortise: the cutter's width across the
+                // face and four cutter widths along it, centred under the
+                // pointer so the position on the material is chosen.
+                const double halfLength = 2.0 * width;
+                a0 = std::clamp(cursorAlong - halfLength, minAlong, maxAlong);
+                a1 = std::clamp(cursorAlong + halfLength, minAlong, maxAlong);
+                if (a1 - a0 <= kGeometryEpsilon) return {};
+                const double reach = spanReach(a0, a1);
+                if (!std::isfinite(reach) || reach <= kGeometryEpsilon) return {};
+                b0 = std::clamp(cursorInward - width * 0.5, 0.0,
+                                std::max(0.0, reach - width));
+                b1 = std::min(reach, b0 + width);
                 if (b1 - b0 <= kGeometryEpsilon) return {};
                 break;
             }

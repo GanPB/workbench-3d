@@ -1726,6 +1726,26 @@ void testRoutingEdges()
     wb::Mesh sheet;
     sheet.addFaceWelded({wb::Vec3(0.0, 0.0, 0.0), wb::Vec3(1.0, 0.0, 0.0),
                          wb::Vec3(1.0, 1.0, 0.0), wb::Vec3(0.0, 1.0, 0.0)});
+    // The rest of the catalogue: each bit cuts its own profile and leaves a
+    // valid, closed solid behind.
+    for (wb::RouterBitKind kind :
+         {wb::RouterBitKind::Dovetail, wb::RouterBitKind::RoundNose,
+          wb::RouterBitKind::VGroove, wb::RouterBitKind::Cove,
+          wb::RouterBitKind::Straight, wb::RouterBitKind::RomanOgee,
+          wb::RouterBitKind::DoubleRoman, wb::RouterBitKind::Mortise}) {
+        wb::Mesh shaped = wb::makeBox(1.0);
+        const int shapedEdge = findVerticalEdge(shaped, 1.0, 0.0);
+        check(shapedEdge >= 0, "the edge to profile is found");
+        wb::RouterRefusal shapedRefusal = wb::RouterRefusal::None;
+        const int cut = shaped.routerEdge(shapedEdge, {kind, 0.05, 0.03, 45.0, false},
+                                          &shapedRefusal);
+        check(cut >= 0, "router bit " + std::to_string(static_cast<int>(kind)) +
+                            " cuts its profile");
+        check(shapedRefusal == wb::RouterRefusal::None, "the bit cut has no refusal");
+        checkValid(shaped, "after a catalogued router bit");
+        check(volumeOf(wb::triangulate(shaped)) < 1.0, "the bit removes material");
+    }
+
     refusal = wb::RouterRefusal::None;
     check(sheet.routerEdge(0, round, &refusal) == -1,
           "an open border edge cannot be routed");
