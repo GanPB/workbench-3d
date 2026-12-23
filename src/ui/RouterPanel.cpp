@@ -160,9 +160,10 @@ RouterPanel::RouterPanel(QWidget* parent) : QWidget(parent)
     fields->setColumnStretch(1, 1);
     layout->addLayout(fields);
 
-    bearing_ = new QCheckBox(tr("Bearing-guided bit"), this);
+    bearing_ = new QCheckBox(tr("Bearing face cue"), this);
     bearing_->setObjectName(QStringLiteral("routerBearing"));
-    bearing_->setToolTip(tr("Show and follow the bearing face along the edge."));
+    bearing_->setToolTip(
+        tr("Show the face a bearing would ride on. Use it to set up the same cut in the shop."));
     bearing_->setFocusPolicy(Qt::NoFocus);
     layout->addWidget(bearing_);
 

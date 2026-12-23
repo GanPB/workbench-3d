@@ -9870,6 +9870,52 @@ void jointPresetsCutBoards()
     }
 
     {
+        // A groove preview stays on the side face near the board's end. The
+        // side is only 20 mm thick, too narrow for the 10 mm stops at each end
+        // of a groove running across the thickness; the nearest-edge rule used
+        // to pick the short end edge and drop the preview there. Every preset
+        // keeps its preview near the end and in the middle.
+        wb::Document document;
+        makeBoard(document);
+        wb::JointTool joint(document);
+        Camera front;
+        front.setViewport(1000, 800);
+        CameraView view;
+        view.target = wb::Vec3(0.1, 0.0, 0.01);
+        view.distance = 1.0;
+        view.yaw = -std::numbers::pi * 0.5;
+        view.pitch = 0.0;
+        view.orthoHeight = 0.1;
+        view.orthographic = true;
+        check(front.setView(view), "the joint side camera is set");
+
+        const wb::Vec3 nearEnd(0.196, 0.0, 0.01);
+        const wb::Vec3 middle(0.1, 0.0, 0.01);
+        for (wb::JointPreset preset :
+             {wb::JointPreset::Groove, wb::JointPreset::Rabbet, wb::JointPreset::Dado,
+              wb::JointPreset::HalfLap, wb::JointPreset::Dovetail}) {
+            const std::string name = wb::jointPresetName(preset);
+            joint.setPreset(preset);
+            joint.hover(queryAt(front, document, nearEnd, 6.0));
+            check(joint.hasFace(), name + ": the side face is picked near its end");
+            check(!joint.previewLines().empty(),
+                  name + ": the preview stays near the board end");
+            joint.hover(queryAt(front, document, middle, 6.0));
+            check(!joint.previewLines().empty(),
+                  name + ": the preview stays at the middle of the board side");
+        }
+        joint.setPreset(wb::JointPreset::Groove);
+        joint.hover(queryAt(front, document, nearEnd, 6.0));
+        const double before = volume(document);
+        check(joint.click(queryAt(front, document, nearEnd, 6.0)),
+              "the groove near the side's end is cut");
+        check(near(before - volume(document), (0.2 - 0.02) * 0.006 * 0.006, 1e-9),
+              "the end-side groove runs the length of the board, got " +
+                  std::to_string(before - volume(document)));
+        checkValid(document, "after a groove near the side's end");
+    }
+
+    {
         wb::Document document;
         wb::JointTool joint(document);
         joint.setPreset(wb::JointPreset::HalfLap);
@@ -13558,8 +13604,8 @@ void boardSnappingAssemblesBoards()
         check(document.undo(), "the flush-side move is one undo step");
     }
 
-    // Joint seat: with a repeated pattern pitch on both boards, the end snap
-    // shifts the cut ends by the matching half pitch along the width.
+    // Joint seat needs real complementary cuts: plain boards whose groups
+    // carry a matching pitch in their metadata must not offer it.
     {
         check(document.setGroupJointPitch(target, 0.04), "the target board records its joint pitch");
         check(document.setGroupJointPitch(moving, 0.04), "the moving board records its joint pitch");
@@ -13568,18 +13614,221 @@ void boardSnappingAssemblesBoards()
         startDrag(move);
         const wb::Vec3 targetEnd(1.0, 0.05, 0.025);
         move.hover(queryAt(camera, document, targetEnd));
+        check(!(move.boardSnap().valid && move.boardSnap().kind == wb::BoardSnapKind::JointSeat),
+              "matching pitch metadata without matching cuts does not offer the joint seat");
+        check(document.setGroupJointPitch(target, 0.0) &&
+                  document.setGroupJointPitch(moving, 0.0),
+              "the test boards drop their joint pitch");
+        document.clearHistory();
+    }
+
+    // Joint seat with a real matched pair: two boards get one box-joint cut
+    // each, then the moving board snaps onto the target with its cut pattern
+    // interlocked and no lateral offset.
+    {
+        wb::Document cut;
+        cut.addFaceAndExtrude(
+            {{0.0, 0.0, 0.0}, {0.05, 0.0, 0.0}, {0.05, 0.1, 0.0}, {0.0, 0.1, 0.0}}, 0.02);
+        cut.addFaceAndExtrude(
+            {{0.0, 0.2, 0.0}, {0.05, 0.2, 0.0}, {0.05, 0.3, 0.0}, {0.0, 0.3, 0.0}}, 0.02);
+        const auto sideCamera = [](const wb::Vec3& target, double yaw) {
+            Camera view;
+            view.setViewport(1000, 800);
+            CameraView data;
+            data.target = target;
+            data.distance = 1.0;
+            data.yaw = yaw;
+            data.pitch = 0.0;
+            data.orthoHeight = 0.1;
+            data.orthographic = true;
+            check(view.setView(data), "the box joint camera is set");
+            return view;
+        };
+        wb::JointTool joint(cut);
+        joint.setFamily(wb::JointFamily::BoxJoint);
+        check(joint.previewPattern(4, 0.01, 0.01, 10.0, 0.01, true),
+              "the box joint pattern settings are taken");
+        joint.hover(queryAt(sideCamera(wb::Vec3(0.025, 0.0, 0.01), -std::numbers::pi * 0.5),
+                            cut, wb::Vec3(0.025, 0.0, 0.01), 6.0));
+        check(joint.click(queryAt(sideCamera(wb::Vec3(0.025, 0.0, 0.01), -std::numbers::pi * 0.5),
+                                   cut, wb::Vec3(0.025, 0.0, 0.01), 6.0)),
+              "the target board takes its box-joint cut");
+        joint.setMateMode(true);
+        joint.hover(queryAt(sideCamera(wb::Vec3(0.025, 0.3, 0.01), std::numbers::pi * 0.5),
+                            cut, wb::Vec3(0.025, 0.3, 0.01), 6.0));
+        check(joint.click(queryAt(sideCamera(wb::Vec3(0.025, 0.3, 0.01), std::numbers::pi * 0.5),
+                                   cut, wb::Vec3(0.025, 0.3, 0.01), 6.0)),
+              "the moving board takes its matching box-joint cut");
+        checkValid(cut, "after cutting the matched box-joint pair");
+
+        int movingFace = -1;
+        for (int face = 1; face < cut.mesh().faceCount(); ++face)
+            if (cut.mesh().faceCenter(face).y > 0.15) {
+                movingFace = face;
+                break;
+            }
+        check(movingFace >= 0, "the moving cut board is found");
+        std::vector<int> movingFaces = wb::closedSolidFacesAt(cut.mesh(), movingFace);
+        Camera moveCamera;
+        moveCamera.setViewport(1000, 800);
+        {
+            CameraView data;
+            data.target = wb::Vec3(0.025, 0.15, 0.01);
+            data.distance = 1.0;
+            data.yaw = -0.8;
+            data.pitch = 0.0;
+            data.orthoHeight = 0.35;
+            data.orthographic = true;
+            check(moveCamera.setView(data), "the joint move camera is set");
+        }
+        wb::MoveTool move(cut);
+        move.activate();
+        move.setSelection(movingFaces);
+        const wb::Vec3 basePoint(0.05, 0.25, 0.01);
+        move.hover(queryAt(moveCamera, cut, basePoint, 6.0));
+        check(!move.click(queryAt(moveCamera, cut, basePoint, 6.0)),
+              "the cut board base is set");
+        const wb::Vec3 targetEnd(0.025, 0.0, 0.01);
+        move.hover(queryAt(moveCamera, cut, targetEnd, 6.0));
         check(move.boardSnap().valid && move.boardSnap().kind == wb::BoardSnapKind::JointSeat,
-              "two cut boards offer the joint-seat candidate");
-        check(move.click(queryAt(camera, document, targetEnd)), "the joint-seat move commits");
-        wb::Vec3 low;
-        wb::Vec3 high;
-        groupBounds(document, moving, low, high);
-        check(near(low.x, 1.0, 1e-6) && near(high.x, 1.6, 1e-6), "the cut ends meet at the joint");
-        check(near(low.y, 0.02, 1e-6) && near(high.y, 0.12, 1e-6),
-              "the joint seat lands at the matching half pitch");
-        check(targetUnchanged(), "the joint seat leaves the target alone");
-        checkValid(document, "after a joint-seat board move");
-        check(document.undo(), "the joint-seat move is one undo step");
+              "two boards with complementary cuts offer the joint-seat candidate");
+        check(move.click(queryAt(moveCamera, cut, targetEnd, 6.0)),
+              "the joint-seat move commits");
+        wb::Vec3 low(1e9);
+        wb::Vec3 high(-1e9);
+        for (int face : wb::closedSolidFacesAt(cut.mesh(), movingFace)) {
+            for (int vertex : cut.mesh().faceLoop(face)) {
+                const wb::Vec3& point = cut.mesh().vertices()[vertex].position;
+                for (int axis = 0; axis < 3; ++axis) {
+                    low[axis] = std::min(low[axis], point[axis]);
+                    high[axis] = std::max(high[axis], point[axis]);
+                }
+            }
+        }
+        check(near(low.x, 0.0, 1e-6) && near(high.x, 0.05, 1e-6) &&
+                  near(low.y, -0.09, 1e-6) && near(high.y, 0.01, 1e-6) &&
+                  near(low.z, 0.0, 1e-6) && near(high.z, 0.02, 1e-6),
+              "the cut ends interlock at the joint with no lateral shift");
+        checkValid(cut, "after the joint-seat board move");
+        check(cut.undo(), "the joint-seat move is one undo step");
+    }
+
+    // Corner joint with a matched dovetail pair: the target end is cut with
+    // through dovetails and the upright board's broad face takes the mate cut.
+    // The corner snap lands the pieces interlocked in the corner cube.
+    {
+        wb::Document cornerCut;
+        cornerCut.addFaceAndExtrude(
+            {{0.0, 0.0, 0.0}, {0.2, 0.0, 0.0}, {0.2, 0.1, 0.0}, {0.0, 0.1, 0.0}}, 0.012);
+        cornerCut.addFaceAndExtrude(
+            {{0.5, 0.2, 0.0}, {0.8, 0.2, 0.0}, {0.8, 0.3, 0.0}, {0.5, 0.3, 0.0}}, 0.012);
+        int movingStart = -1;
+        for (int face = 0; face < cornerCut.mesh().faceCount(); ++face)
+            if (cornerCut.mesh().faceCenter(face).y > 0.15) {
+                movingStart = face;
+                break;
+            }
+        std::vector<int> movingStartFaces = wb::closedSolidFacesAt(cornerCut.mesh(), movingStart);
+        std::vector<int> turnVertices;
+        for (int face : movingStartFaces)
+            for (int vertex : cornerCut.mesh().faceLoop(face))
+                if (std::find(turnVertices.begin(), turnVertices.end(), vertex) ==
+                    turnVertices.end())
+                    turnVertices.push_back(vertex);
+        const wb::BoardShape beforeTurn = wb::boardShapeForSelection(cornerCut, movingStartFaces);
+        check(beforeTurn.valid &&
+                  cornerCut.rotateVertices(turnVertices, beforeTurn.center, wb::Vec3(0.0, 1.0, 0.0),
+                                           std::numbers::pi * 0.5),
+              "the corner moving board turns upright");
+        const auto endCamera = [](const wb::Vec3& target, double yaw) {
+            Camera view;
+            view.setViewport(1000, 800);
+            CameraView data;
+            data.target = target;
+            data.distance = 1.0;
+            data.yaw = yaw;
+            data.pitch = 0.0;
+            data.orthoHeight = 0.2;
+            data.orthographic = true;
+            check(view.setView(data), "the corner dovetail camera is set");
+            return view;
+        };
+        wb::JointTool joint(cornerCut);
+        joint.setFamily(wb::JointFamily::ThroughDovetail);
+        check(joint.previewPattern(4, 0.02, 0.02, 10.0, 0.012, true),
+              "the corner dovetail pattern settings are taken");
+        const wb::Vec3 primaryPoint(0.2, 0.05, 0.006);
+        joint.hover(queryAt(endCamera(primaryPoint, 0.0), cornerCut, primaryPoint, 6.0));
+        check(joint.click(queryAt(endCamera(primaryPoint, 0.0), cornerCut, primaryPoint, 6.0)),
+              "the corner target end takes its dovetails");
+        joint.setMateMode(true);
+        const wb::Vec3 matePoint(0.656, 0.25, -0.13);
+        joint.hover(queryAt(endCamera(matePoint, 0.0), cornerCut, matePoint, 6.0));
+        check(!joint.patternPolygons().empty() &&
+                  joint.click(queryAt(endCamera(matePoint, 0.0), cornerCut, matePoint, 6.0)),
+              "the corner mate cut is taken on the upright board");
+        checkValid(cornerCut, "after cutting the corner dovetail pair");
+
+        int movingNow = -1;
+        for (int face = 0; face < cornerCut.mesh().faceCount(); ++face)
+            if (cornerCut.mesh().faceCenter(face).x > 0.3) {
+                movingNow = face;
+                break;
+            }
+        check(movingNow >= 0, "the cut moving board is found");
+        std::vector<int> movingFaces = wb::closedSolidFacesAt(cornerCut.mesh(), movingNow);
+        int baseFace = -1;
+        for (int face : movingFaces) {
+            const wb::Vec3 normal = cornerCut.mesh().faceNormal(face);
+            const wb::Vec3 centre = cornerCut.mesh().faceCenter(face);
+            if (normal.x > 0.99 && centre.x > 0.6) {
+                baseFace = face;
+                break;
+            }
+        }
+        check(baseFace >= 0, "the corner moving board has a visible broad face");
+        const wb::Vec3 basePoint = cornerCut.mesh().faceCenter(baseFace);
+        Camera moveCamera;
+        moveCamera.setViewport(1000, 800);
+        {
+            CameraView data;
+            data.target = wb::Vec3(0.4, 0.1, 0.1);
+            data.distance = 1.0;
+            data.yaw = -0.8;
+            data.pitch = 0.0;
+            data.orthoHeight = 0.4;
+            data.orthographic = true;
+            check(moveCamera.setView(data), "the corner dovetail move camera is set");
+        }
+        wb::MoveTool move(cornerCut);
+        move.activate();
+        move.setSelection(movingFaces);
+        move.hover(queryAt(moveCamera, cornerCut, basePoint, 6.0));
+        check(!move.click(queryAt(moveCamera, cornerCut, basePoint, 6.0)),
+              "the corner moving board base is set");
+        const wb::Vec3 targetEnd(0.2, 0.05, 0.006);
+        move.hover(queryAt(moveCamera, cornerCut, targetEnd, 6.0));
+        check(move.boardSnap().valid && move.boardSnap().kind == wb::BoardSnapKind::Corner,
+              "matched corner dovetails offer the corner-joint candidate");
+        check(move.click(queryAt(moveCamera, cornerCut, targetEnd, 6.0)),
+              "the corner dovetail move commits");
+        wb::Vec3 low(1e9);
+        wb::Vec3 high(-1e9);
+        for (int face : wb::closedSolidFacesAt(cornerCut.mesh(), movingNow)) {
+            for (int vertex : cornerCut.mesh().faceLoop(face)) {
+                const wb::Vec3& point = cornerCut.mesh().vertices()[vertex].position;
+                for (int axis = 0; axis < 3; ++axis) {
+                    low[axis] = std::min(low[axis], point[axis]);
+                    high[axis] = std::max(high[axis], point[axis]);
+                }
+            }
+        }
+        check(near(low.x, 0.188, 1e-6) && near(high.x, 0.2, 1e-6) &&
+                  near(low.y, 0.0, 1e-6) && near(high.y, 0.1, 1e-6) &&
+                  near(low.z, 0.0, 1e-6) && near(high.z, 0.3, 1e-6),
+              "the corner dovetail board lands fitted in the corner");
+        checkValid(cornerCut, "after the corner dovetail move");
+        check(cornerCut.undo(), "the corner dovetail move is one undo step");
     }
 
     // Away from the other board, dragging is still free.

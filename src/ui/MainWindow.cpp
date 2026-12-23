@@ -1185,6 +1185,7 @@ bool MainWindow::restoreRecoverySnapshot(const wb::RecoverySnapshot& snapshot, Q
     refreshProperties();
     if (!currentPath_.isEmpty()) noteRecentProject(currentPath_);
     wb::removeRecoverySnapshot(snapshot);
+    autoSavedRevision_ = 0;
     return true;
 }
 
@@ -1227,6 +1228,13 @@ void MainWindow::autoSave()
     if (!autoSaveEnabled_ || viewport_ == nullptr) return;
     if (!isModified()) return;
 
+    // Nothing changed since the last recovery copy: writing the same snapshot
+    // again and showing the toast on every tick is noise. Remembering the
+    // revision the snapshot was written at keeps the timer quiet until the
+    // document changes again.
+    const std::uint64_t revision = viewport_->document().revision();
+    if (revision == autoSavedRevision_) return;
+
     // The snapshot is a separate recovery file: the user's own document is only
     // ever replaced by an explicit Save or Save As. A failed write leaves the
     // document modified so the next tick tries again and a manual save still
@@ -1235,6 +1243,7 @@ void MainWindow::autoSave()
     if (!wb::writeRecoverySnapshot(viewport_->document(), recoveryDirectory().toStdString(),
                                    currentPath_.toStdString(), &error))
         return;
+    autoSavedRevision_ = revision;
     if (autoSaveNotificationEnabled_)
         showSaveToast(
             tr("Auto-saved a recovery copy of %1")
@@ -2753,6 +2762,7 @@ void MainWindow::newDocument()
 {
     if (!maybeSave()) return;
     wb::clearRecoverySnapshot(recoveryDirectory().toStdString(), currentPath_.toStdString());
+    autoSavedRevision_ = 0;
 
     viewport_->document().clear();
     viewport_->document().clearHistory();
@@ -2770,6 +2780,7 @@ bool MainWindow::openProject(const QString& path)
 {
     if (path.isEmpty() || !maybeSave()) return false;
     wb::clearRecoverySnapshot(recoveryDirectory().toStdString(), currentPath_.toStdString());
+    autoSavedRevision_ = 0;
 
     const QFileInfo info(path);
     const bool sketchUp = info.suffix().compare(QLatin1String("skp"), Qt::CaseInsensitive) == 0;
@@ -2800,6 +2811,7 @@ bool MainWindow::createProject(const QString& path)
 {
     if (path.isEmpty() || !maybeSave()) return false;
     wb::clearRecoverySnapshot(recoveryDirectory().toStdString(), currentPath_.toStdString());
+    autoSavedRevision_ = 0;
 
     viewport_->document().clear();
     viewport_->document().clearHistory();
@@ -2847,6 +2859,7 @@ bool MainWindow::saveDocument()
         return false;
     }
     savedRevision_ = viewport_->document().revision();
+    autoSavedRevision_ = 0;
     wb::clearRecoverySnapshot(recoveryDirectory().toStdString(), currentPath_.toStdString());
     updateWindowTitle();
     noteRecentProject(currentPath_);
@@ -2877,6 +2890,7 @@ bool MainWindow::saveDocumentAs()
     if (previousPath != path)
         wb::clearRecoverySnapshot(recoveryDirectory().toStdString(), previousPath.toStdString());
     wb::clearRecoverySnapshot(recoveryDirectory().toStdString(), path.toStdString());
+    autoSavedRevision_ = 0;
     currentPath_ = path;
     savedRevision_ = viewport_->document().revision();
     updateWindowTitle();
@@ -2981,6 +2995,7 @@ void MainWindow::closeEvent(QCloseEvent* event)
     // Saved, discarded or never modified: no recovery copy should outlive the
     // window for this document.
     wb::clearRecoverySnapshot(recoveryDirectory().toStdString(), currentPath_.toStdString());
+    autoSavedRevision_ = 0;
     event->accept();
 }
 

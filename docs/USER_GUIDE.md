@@ -922,37 +922,45 @@ boards while moving** turns it off for free placement.
   another.
 - **Flush side** — the boards sit side by side and touch along their width, with their bottom
   faces flush and their length centres lined up.
-- **Joint seat** — when a repeated box-joint or dovetail pattern was cut on both boards, an end
-  snap shifts the joined ends by the pattern's half pitch across the width so the fingers seat
-  together, and overlaps them by the recess depth like an end-to-end join.
+- **Joint seat** — offered only when both boards carry real matching joint cuts: the cut depths
+  agree, the end cross-sections match, and the material faces on the two end planes fit together
+  as exact complements inside the cross-section. The snap lines the pattern up across the width
+  and overlaps the ends by the recess depth so the fingers fill the sockets. Boards with a matching
+  pitch in their metadata but no complementary cuts do not offer it.
 - **Corner joint** — a board turned upright around the shared width axis snaps to the other
   board's end with each end face flush against the other board's outer broad face and the widths
-  centred, so cut box-joint ends can meet at a right angle. Boards with equal length and width
-  (a square end) use the same corner snap, which triggers anywhere along the target's corner edge.
+  aligned, so cut ends can meet at a right angle. A plain pair (no cuts on the meeting faces)
+  centres on the width; a cut pair is offered only when the target's end cut reaches through the
+  moving board's thickness and the two cut patterns truly complement each other in the corner
+  cube. Boards with equal length and width (a square end) use the same corner snap, which triggers
+  anywhere along the target's corner edge.
 
 Each snapped move is still one undo step and only the selected board moves; dragging away from
 other boards stays completely free. Ungrouped non-board solids, grouped non-board solids and open
-geometry do not offer board snaps. A placed board's Add Board tag and the pitch of a pattern cut on
-it are saved with the project, so cut boards remain recognised and still offer **Joint seat** after
-reopening the file.
+geometry do not offer board snaps. A placed board's Add Board tag is saved with the project so
+cut boards remain recognised, and complementary cuts on saved boards still offer **Joint seat**
+and **Corner joint** after reopening the file.
 
 ### Router
 
 Press **U** (or choose **Router** on the command bar) to cut a router-bit profile along a straight
 convex edge. Choosing the tool opens the **Router bit** card: choose **Round-over**, **Chamfer** or
 **Rabbeting**, set the radius/width/leg, depth and (for a chamfer) angle in the project's units, and
-turn the bearing-guided switch on or off. `[` and `]` cycle the bits; typing a depth in the
+turn the **Bearing face cue** switch on or off. `[` and `]` cycle the bits; typing a depth in the
 Measurements box updates the preview.
 
 Hover a straight convex edge to see the profile sweep along it before committing. The face the
-router base rides on is tinted and labelled **Reference face**, and for a bearing bit the face the
-bearing follows is tinted separately and labelled **Bearing face**. **Tab** (or clicking the other
-face away from the edge) swaps which face is the reference. The preview follows the bit and depth:
+router base rides on is tinted and labelled **Reference face**, and with the cue on the face across
+the edge is tinted separately and labelled **Bearing face**. The switch only shows or hides that cue
+and its wording in the status line: the cut itself depends on the bit kind, size, depth and angle,
+so the same result can be set up in the shop without a bearing by using a fence or a depth stop.
+**Tab** (or clicking the other face away from the edge) swaps which face is the reference. The preview follows the bit and depth:
 a shallow round-over leaves a land at the cut depth, a full-depth round-over reaches the bearing
 face, a chamfer clips at its leg, and a rabbet cuts a straight rectangular step. Click the edge to
 cut; the profiled strips and end caps are one undoable command and ordinary geometry afterwards.
 Adjacent edges can all be routed in turn: each new cut trims the earlier strips and meets them
-in a clean miter, with no overlapping faces at the shared corner.
+in a clean miter, with no overlapping faces at the shared corner. All twelve edges of a box can be
+rounded in turn, including the top edges after the bottom edges.
 
 A bit or depth that does not fit the two faces, or an open, concave, coplanar, curved or too-short
 edge, is refused with the reason in the status line and leaves the model unchanged.
@@ -976,7 +984,7 @@ that end if the end is hard to reach: the preview finds the nearest matching end
 complementary fingers. Click to cut board B. Undo twice if you want to start the joint again.
 
 **Round the edge.** Press **U** (or choose **Router**) and open the **Router bit** card. Choose
-**Round-over**, set both size and depth to **6 mm**, and leave the bearing-guided switch on. Hover
+**Round-over**, set both size and depth to **6 mm**, and leave the **Bearing face cue** switch on. Hover
 the round-over board's front long top edge (the edge where its top meets its front face). The top
 and front faces tint blue and amber as **Reference face** and **Bearing face**; **Tab** swaps them
 if the base should ride on the other one. Click the edge to cut the profile. The result is ordinary
@@ -1063,7 +1071,9 @@ A document that has unsaved changes is also written to a recovery snapshot on a 
 picks one, three, five or ten minutes (five by default); the interval is only shown while auto-save
 is on. The snapshot is a separate `.wb` copy kept in Workbench 3D's per-user recovery folder, not
 the user's own file: Save is the only thing that replaces the project file, and an untitled
-document still gets a snapshot. A crash or power cut therefore costs at most one interval of work.
+document still gets a snapshot. A new snapshot is written, and the auto-save toast shown, only when
+the document has changed since the last recovery copy, so an idle window stays quiet. A crash or
+power cut therefore costs at most one interval of work.
 Saving, Save As, New, Open and closing the window normally remove the document's snapshot. If a
 snapshot is still there next time Workbench 3D starts, it offers to **Restore** it (as an unsaved
 document still attached to the original path, marked with `*`) or **Discard** it; closing that

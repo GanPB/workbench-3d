@@ -365,9 +365,14 @@ void JointsPanel::updateFields()
     // Only a half lap reads zero as "half the face". The other presets need a
     // real width, so zero is not offered to them as a special value.
     width_->setSpecialValueText(preset_ == wb::JointPreset::HalfLap ? tr("Half") : QString());
-    width_->setMinimum(preset_ == wb::JointPreset::HalfLap
-                           ? 0.0
-                           : wb::kMetersPerMillimeter / wb::unitInMeters(unit_));
+    const double minLength = wb::kMetersPerMillimeter / wb::unitInMeters(unit_);
+    width_->setMinimum(preset_ == wb::JointPreset::HalfLap ? 0.0 : minLength);
+    // The tool refuses a zero depth or a zero custom width, so the card must
+    // not let a field show a value the cut cannot use.
+    depth_->setMinimum(minLength);
+    tailWidth_->setMinimum(minLength);
+    pinWidth_->setMinimum(minLength);
+    patternDepth_->setMinimum(minLength);
     // The unit stands outside the fields, so a click anywhere in a field puts the
     // caret in the number: with it as the spin box's suffix, the same click had
     // to miss the "mm" to reach the digits.

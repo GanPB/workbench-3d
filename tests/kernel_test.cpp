@@ -2648,6 +2648,75 @@ void testRoutingAdjacentBoxEdges()
         }
         check(box.faceCount() > 8, "both edges add their profiled faces");
     }
+
+    // A round-over on all twelve edges of a box. A small bit leaves thin
+    // slivers where two round-over strips meet near a corner. Trimming one
+    // takes a split with a temporary open boundary that the new profile face
+    // fills later; the split guard used to refuse it once a side face already
+    // carried a round-over from the bottom edge.
+    {
+        const wb::RouterBit round{wb::RouterBitKind::RoundOver, 0.01, 0.01, 45.0, true};
+        wb::Mesh box = wb::makeBox(1.0);
+        const auto edgeBetween = [&](wb::Vec3 nA, wb::Vec3 nB, wb::Vec3 axis, double coord) {
+            for (int h = 0; h < box.halfEdgeCount(); ++h) {
+                const wb::HalfEdge& edge = box.halfEdges()[h];
+                if (edge.twin < 0 || edge.face < 0 || edge.twin <= h) continue;
+                const wb::HalfEdge& twin = box.halfEdges()[edge.twin];
+                if (twin.face < 0) continue;
+                const wb::Vec3 fa = box.faces()[edge.face].normal;
+                const wb::Vec3 fb = box.faces()[twin.face].normal;
+                const bool match = (glm::dot(fa, nA) > 0.99 && glm::dot(fb, nB) > 0.99) ||
+                                   (glm::dot(fa, nB) > 0.99 && glm::dot(fb, nA) > 0.99);
+                if (!match) continue;
+                const wb::Vec3 p0 = box.vertices()[edge.origin].position;
+                const wb::Vec3 p1 = box.vertices()[twin.origin].position;
+                if (std::abs(glm::dot(p0, axis) - coord) > 1e-6) continue;
+                if (std::abs(glm::dot(p1, axis) - coord) > 1e-6) continue;
+                return fa.z >= fb.z ? h : edge.twin;
+            }
+            return -1;
+        };
+        struct RouteSpec {
+            const char* name;
+            wb::Vec3 first;
+            wb::Vec3 second;
+            wb::Vec3 axis;
+            double coord;
+        };
+        const std::vector<RouteSpec> edges = {
+            {"bottom front", {0.0, 0.0, -1.0}, {0.0, -1.0, 0.0}, {0.0, 0.0, 1.0}, 0.0},
+            {"bottom right", {0.0, 0.0, -1.0}, {1.0, 0.0, 0.0}, {0.0, 0.0, 1.0}, 0.0},
+            {"bottom back", {0.0, 0.0, -1.0}, {0.0, 1.0, 0.0}, {0.0, 0.0, 1.0}, 0.0},
+            {"bottom left", {0.0, 0.0, -1.0}, {-1.0, 0.0, 0.0}, {0.0, 0.0, 1.0}, 0.0},
+            {"top front", {0.0, 0.0, 1.0}, {0.0, -1.0, 0.0}, {0.0, 0.0, 1.0}, 1.0},
+            {"top right", {0.0, 0.0, 1.0}, {1.0, 0.0, 0.0}, {0.0, 0.0, 1.0}, 1.0},
+            {"top back", {0.0, 0.0, 1.0}, {0.0, 1.0, 0.0}, {0.0, 0.0, 1.0}, 1.0},
+            {"top left", {0.0, 0.0, 1.0}, {-1.0, 0.0, 0.0}, {0.0, 0.0, 1.0}, 1.0},
+            {"side x1y0", {1.0, 0.0, 0.0}, {0.0, -1.0, 0.0}, {0.0, 1.0, 0.0}, 0.0},
+            {"side x1y1", {1.0, 0.0, 0.0}, {0.0, 1.0, 0.0}, {1.0, 0.0, 0.0}, 1.0},
+            {"side x0y1", {-1.0, 0.0, 0.0}, {0.0, 1.0, 0.0}, {0.0, 1.0, 0.0}, 1.0},
+            {"side x0y0", {-1.0, 0.0, 0.0}, {0.0, -1.0, 0.0}, {1.0, 0.0, 0.0}, 0.0},
+        };
+        for (const RouteSpec& spec : edges) {
+            const int edge = edgeBetween(spec.first, spec.second, spec.axis, spec.coord);
+            wb::RouterRefusal refusal = wb::RouterRefusal::None;
+            const int first = edge >= 0 ? box.routerEdge(edge, round, &refusal) : -1;
+            const std::string step = std::string(" on the ") + spec.name + " edge";
+            check(first >= 0 && refusal == wb::RouterRefusal::None,
+                  std::string("the round-over succeeds") + step +
+                      " (edge " + std::to_string(edge) + " refusal " +
+                      std::to_string(static_cast<int>(refusal)) + ")");
+            const std::string after = std::string("after rounding") + step;
+            checkValid(box, after.c_str());
+            check(facesArePlanar(box), std::string("every face stays planar") + step);
+            check(freeHalfEdges(box) == 0, std::string("the solid stays closed") + step);
+        }
+        const double volume = volumeOf(wb::triangulate(box));
+        check(near(volume, 0.999743817, 1e-5),
+              "all twelve round-overs remove the right volume, got " +
+                  std::to_string(volume));
+        check(box.faceCount() > 90, "all twelve round-overs add their profiled faces");
+    }
 }
 
 int main()

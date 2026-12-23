@@ -7311,17 +7311,11 @@ void JointTool::setPreset(JointPreset preset)
     mateMode_ = false;
     patternPolygons_.clear();
     preset_ = preset;
-    if (!wasSingle) {
-        // Returning to single cuts restores the width and depth they had, not
-        // the dimensions the repeated pattern last used.
-        const int index = static_cast<int>(preset_);
-        width_ = index >= 0 && index < kJointPresetCount ? presetWidth_[index]
-                                                        : jointDefaultWidth(preset_);
-        depth_ = index >= 0 && index < kJointPresetCount ? presetDepth_[index]
-                                                        : jointDefaultDepth(preset_);
-    }
-    // A half lap's zero width asks footprint() for half the face, which is what
-    // it removes; a typed width overrides it.
+    // Returning to single cuts restores the width and depth they had, not the
+    // dimensions the repeated pattern last used. A half lap's zero width asks
+    // footprint() for half the face, which is what it removes; a typed width
+    // overrides it.
+    (void)wasSingle;
     const int index = static_cast<int>(preset);
     width_ = index >= 0 && index < kJointPresetCount ? presetWidth_[index]
                                                     : jointDefaultWidth(preset);
@@ -7335,6 +7329,9 @@ void JointTool::setPreset(JointPreset preset)
 
 void JointTool::cyclePreset(int step)
 {
+    // Presets are single cuts; the bracket keys must not pull a pattern family
+    // back to One joint behind the user's back.
+    if (family_ != JointFamily::Single) return;
     int index = static_cast<int>(preset_) + (step < 0 ? -1 : 1);
     index = (index % kJointPresetCount + kJointPresetCount) % kJointPresetCount;
     setPreset(static_cast<JointPreset>(index));
@@ -8144,12 +8141,34 @@ std::vector<Vec3> JointTool::footprint(int face, const Vec3& point,
     points.reserve(loop.size());
     for (int vertex : loop) points.push_back(to2D(mesh.vertices()[vertex].position));
 
+    // A stopped groove needs room for its end stops along the edge's own
+    // direction. A board's narrow side has no such room across the thickness,
+    // so a short end edge there cannot carry a groove: skip it instead of
+    // letting the nearest-edge rule pick it and make the preview vanish near
+    // the ends.
+    const auto edgeFitsGroove = [&](std::size_t i) {
+        const glm::dvec2 a = points[i];
+        const glm::dvec2 d = points[(i + 1) % points.size()] - a;
+        const double length = glm::length(d);
+        if (length <= kGeometryEpsilon) return false;
+        const glm::dvec2 dir = d / length;
+        double low = std::numeric_limits<double>::infinity();
+        double high = -low;
+        for (const glm::dvec2& p : points) {
+            const double along = glm::dot(p - a, dir);
+            low = std::min(low, along);
+            high = std::max(high, along);
+        }
+        return high - low > 2.0 * kJointEndMargin + kGeometryEpsilon;
+    };
+
     // The nearest boundary edge is the joint's reference: a rabbet is flush
     // with it, a dado runs in from it, and a groove runs parallel to it.
     const glm::dvec2 cursor = to2D(point);
     std::size_t edge = 0;
     double best = std::numeric_limits<double>::infinity();
     for (std::size_t i = 0; i < points.size(); ++i) {
+        if (preset_ == JointPreset::Groove && !edgeFitsGroove(i)) continue;
         const glm::dvec2 a = points[i];
         const glm::dvec2 b = points[(i + 1) % points.size()];
         const glm::dvec2 ab = b - a;
@@ -8238,6 +8257,7 @@ std::vector<Vec3> JointTool::footprint(int face, const Vec3& point,
         double safeBest = std::numeric_limits<double>::infinity();
         for (std::size_t i = 0; i < points.size(); ++i) {
             if (edgeIsOpen(i)) continue;
+            if (preset_ == JointPreset::Groove && !edgeFitsGroove(i)) continue;
             const std::size_t far = farEdge(i);
             if (far >= points.size() || edgeIsOpen(far)) continue;
             const double distance = distanceTo(i);

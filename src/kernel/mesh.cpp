@@ -1977,7 +1977,8 @@ int Mesh::splitFaceBesideOpening(int face, const std::vector<Vec3>& polygon)
     return shapeIndex;
 }
 
-int Mesh::splitFaceByPolygon(int face, const std::vector<Vec3>& polygon)
+int Mesh::splitFaceByPolygon(int face, const std::vector<Vec3>& polygon,
+                             bool allowTemporaryFreeEdges)
 {
     if (face < 0 || face >= faceCount()) return -1;
     if (polygon.size() < 3) return -1;
@@ -2552,11 +2553,13 @@ int Mesh::splitFaceByPolygon(int face, const std::vector<Vec3>& polygon)
         if (edge.twin >= 0 || edge.face < 0 || edge.face >= faceCount()) continue;
         ++freeAfter[faces_[static_cast<std::size_t>(edge.face)].id];
     }
-    for (const auto& [id, before] : freeEdgesByFace) {
-        const auto it = freeAfter.find(id);
-        if (it != freeAfter.end() && it->second > before) {
-            *this = std::move(backup);
-            return -1;
+    if (!allowTemporaryFreeEdges) {
+        for (const auto& [id, before] : freeEdgesByFace) {
+            const auto it = freeAfter.find(id);
+            if (it != freeAfter.end() && it->second > before) {
+                *this = std::move(backup);
+                return -1;
+            }
         }
     }
 
@@ -3809,7 +3812,7 @@ int Mesh::routerEdge(int halfEdge, const RouterBit& bit, RouterRefusal* refusal)
                 if (!scratch.removeFace(innerFace)) return false;
                 continue;
             }
-            if (scratch.splitFaceByPolygon(target, cleaned) < 0) return false;
+            if (scratch.splitFaceByPolygon(target, cleaned, true) < 0) return false;
             bool removed = false;
             for (int guard = 0; guard < 64; ++guard) {
                 int cutCell = -1;

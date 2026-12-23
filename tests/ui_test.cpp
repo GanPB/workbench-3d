@@ -726,6 +726,29 @@ int main(int argc, char** argv)
     check(!QFileInfo::exists(path + QStringLiteral(".bak")),
           "auto-save no longer writes a backup beside the document");
 
+    // A timer tick with nothing changed since the last recovery copy writes
+    // nothing and shows no toast.
+    {
+        auto* toastText = window.findChild<QLabel*>(QStringLiteral("saveToastText"));
+        check(toastText != nullptr, "the window has its save toast text");
+        if (toastText) {
+            toastText->setText(QStringLiteral("unchanged"));
+            check(QMetaObject::invokeMethod(&window, "autoSave"),
+                  "the idle auto-save tick runs");
+            check(toastText->text() == QStringLiteral("unchanged"),
+                  "an idle auto-save tick shows no notification");
+            wb::Document& doc = viewport->document();
+            check(doc.addText(wb::Vec3(4.0, 4.0, 0.0), "Changed"),
+                  "the auto-save test changes the document");
+            check(QMetaObject::invokeMethod(&window, "autoSave"),
+                  "the auto-save after a change runs");
+            check(toastText->text().startsWith(QStringLiteral("Auto-saved")),
+                  "an auto-save with a change shows the notification");
+            check(doc.eraseText(static_cast<int>(doc.texts().size()) - 1),
+                  "the auto-save test removes its added label");
+        }
+    }
+
     // A manual save writes the document itself and confirms itself over the
     // canvas: the same toast as the background write, reading "Saved <file>"
     // rather than "Auto-saved".

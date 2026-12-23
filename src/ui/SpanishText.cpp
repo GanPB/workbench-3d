@@ -1177,9 +1177,10 @@ const Entry kSpanish[] = {
     {"Width / radius", "Anchura / radio", nullptr},
     {"Leg", "Cateto", nullptr},
     {"Angle", "Ángulo", nullptr},
-    {"Bearing-guided bit", "Fresa con rodamiento", nullptr},
-    {"Show and follow the bearing face along the edge.",
-     "Muestra y sigue la cara de rodamiento a lo largo de la arista.", nullptr},
+    {"Bearing face cue", "Indicador de cara de rodamiento", nullptr},
+    {"Show the face a bearing would ride on. Use it to set up the same cut in the shop.",
+     "Muestra la cara sobre la que rodaría un rodamiento. Úsala para preparar el mismo corte "
+     "en el taller.", nullptr},
     {"Hover a straight convex edge, then click to cut. Tab swaps the reference face, "
      "[ and ] change bit; type a depth in the measurements box.",
      "Pasa sobre una arista recta convexa y haz clic para cortar. Tab cambia la cara de "

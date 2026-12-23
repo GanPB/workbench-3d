@@ -246,6 +246,10 @@ private:
     /// Document revision at the last save, so "modified" is a comparison rather
     /// than a flag that some code path forgets to clear.
     std::uint64_t savedRevision_ = 0;
+    /// Document revision the last recovery snapshot was written at, so an
+    /// unchanged modified document is neither written nor announced again on
+    /// every timer tick. Zero whenever the snapshot is cleared.
+    std::uint64_t autoSavedRevision_ = 0;
     QGridLayout* paletteLayout_ = nullptr;
     QList<QToolButton*> paletteButtons_;
     QToolButton* moreToolsButton_ = nullptr;

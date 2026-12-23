@@ -209,7 +209,11 @@ public:
     /// The result is their union, covered exactly once, so no coplanar faces
     /// stack. Returns a new face index, or -1 when the polygon is not on the
     /// face's plane or the arrangement fails.
-    int splitFaceByPolygon(int face, const std::vector<Vec3>& polygon);
+    /// `allowTemporaryFreeEdges` lets a caller that fills the cut boundary
+    /// later (the router sweep, which adds the profile faces after trimming)
+    /// split a face that already has a temporary open edge.
+    int splitFaceByPolygon(int face, const std::vector<Vec3>& polygon,
+                           bool allowTemporaryFreeEdges = false);
 
     /// Splits a holed face beside one of its openings: the drawn polygon lies
     /// in the face region and along the rim of one or more openings, so the

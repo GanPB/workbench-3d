@@ -139,6 +139,505 @@ double endCutDepth(const Mesh& mesh, const BoardShape& shape, int axisIndex, int
     return std::isfinite(best) ? best : 0.0;
 }
 
+/// A face fragment on a cut board end, projected into the end plane's 2D
+/// frame: `outer` and any `holes` are closed loops in metres from the centre
+/// of the board's bounding end face.
+struct EndFootprintFace {
+    std::vector<glm::dvec2> outer;
+    std::vector<std::vector<glm::dvec2>> holes;
+};
+
+double footprintLoopArea2(const std::vector<glm::dvec2>& loop)
+{
+    double twice = 0.0;
+    for (std::size_t i = 0; i < loop.size(); ++i) {
+        const glm::dvec2& a = loop[i];
+        const glm::dvec2& b = loop[(i + 1) % loop.size()];
+        twice += a.x * b.y - a.y * b.x;
+    }
+    return twice;
+}
+
+bool footprintLoopContains(const std::vector<glm::dvec2>& loop, const glm::dvec2& point)
+{
+    bool inside = false;
+    const std::size_t count = loop.size();
+    for (std::size_t i = 0, j = count - 1; i < count; j = i++) {
+        const glm::dvec2& a = loop[i];
+        const glm::dvec2& b = loop[j];
+        if (((a.y > point.y) != (b.y > point.y)) &&
+            point.x < (b.x - a.x) * (point.y - a.y) / (b.y - a.y) + a.x)
+            inside = !inside;
+    }
+    return inside;
+}
+
+bool footprintContains(const EndFootprintFace& face, const glm::dvec2& point)
+{
+    if (!footprintLoopContains(face.outer, point)) return false;
+    for (const std::vector<glm::dvec2>& hole : face.holes)
+        if (footprintLoopContains(hole, point)) return false;
+    return true;
+}
+
+double footprintSegmentDistance(const glm::dvec2& a, const glm::dvec2& b,
+                                const glm::dvec2& point)
+{
+    const glm::dvec2 ab = b - a;
+    const double length2 = glm::dot(ab, ab);
+    const double t =
+        length2 <= 1e-18 ? 0.0 : std::clamp(glm::dot(point - a, ab) / length2, 0.0, 1.0);
+    return glm::length(point - (a + ab * t));
+}
+
+double footprintBoundaryDistance(const EndFootprintFace& face, const glm::dvec2& point)
+{
+    double best = std::numeric_limits<double>::infinity();
+    const auto scan = [&](const std::vector<glm::dvec2>& loop) {
+        for (std::size_t i = 0; i < loop.size(); ++i)
+            best = std::min(best,
+                            footprintSegmentDistance(loop[i], loop[(i + 1) % loop.size()], point));
+    };
+    scan(face.outer);
+    for (const std::vector<glm::dvec2>& hole : face.holes) scan(hole);
+    return best;
+}
+
+bool footprintStrictlyInside(const EndFootprintFace& face, const glm::dvec2& point, double tol)
+{
+    return footprintContains(face, point) && footprintBoundaryDistance(face, point) > tol;
+}
+
+/// A point strictly inside the face's outer loop. A simple polygon's area
+/// centroid can fall outside it (a clipped, non-convex complement does), so
+/// use the centroid of the first ear triangle instead.
+glm::dvec2 footprintInteriorPoint(const EndFootprintFace& face)
+{
+    const std::vector<glm::dvec2>& loop = face.outer;
+    const std::size_t count = loop.size();
+    if (count >= 3) {
+        const double orientation = footprintLoopArea2(loop) >= 0.0 ? 1.0 : -1.0;
+        for (std::size_t i = 0; i < count; ++i) {
+            const glm::dvec2& a = loop[(i + count - 1) % count];
+            const glm::dvec2& b = loop[i];
+            const glm::dvec2& c = loop[(i + 1) % count];
+            const double turn = (b.x - a.x) * (c.y - b.y) - (b.y - a.y) * (c.x - b.x);
+            if (turn * orientation <= 1e-18) continue;
+            bool empty = true;
+            for (std::size_t j = 0; j < count && empty; ++j) {
+                if (j == i || j == (i + count - 1) % count || j == (i + 1) % count) continue;
+                const glm::dvec2& p = loop[j];
+                const double d1 = (b.x - a.x) * (p.y - a.y) - (b.y - a.y) * (p.x - a.x);
+                const double d2 = (c.x - b.x) * (p.y - b.y) - (c.y - b.y) * (p.x - b.x);
+                const double d3 = (a.x - c.x) * (p.y - c.y) - (a.y - c.y) * (p.x - c.x);
+                if (d1 * orientation > 1e-18 && d2 * orientation > 1e-18 &&
+                    d3 * orientation > 1e-18)
+                    empty = false;
+            }
+            if (empty) return (a + b + c) / 3.0;
+        }
+    }
+    double twice = 0.0;
+    glm::dvec2 sum(0.0);
+    for (std::size_t i = 0; i < loop.size(); ++i) {
+        const glm::dvec2& p = loop[i];
+        const glm::dvec2& q = loop[(i + 1) % loop.size()];
+        const double cross = p.x * q.y - q.x * p.y;
+        twice += cross;
+        sum += (p + q) * cross;
+    }
+    if (std::abs(twice) > 1e-18) return sum / (3.0 * twice);
+    glm::dvec2 average(0.0);
+    for (const glm::dvec2& p : loop) average += p;
+    return loop.empty() ? average : average / static_cast<double>(loop.size());
+}
+
+bool footprintSegmentsCross(const glm::dvec2& a, const glm::dvec2& b, const glm::dvec2& c,
+                            const glm::dvec2& d, double tol)
+{
+    const auto side = [](const glm::dvec2& p, const glm::dvec2& q, const glm::dvec2& r) {
+        return (q.x - p.x) * (r.y - p.y) - (q.y - p.y) * (r.x - p.x);
+    };
+    const double s1 = side(a, b, c);
+    const double s2 = side(a, b, d);
+    const double s3 = side(c, d, a);
+    const double s4 = side(c, d, b);
+    const double e1 = tol * glm::length(b - a) + 1e-18;
+    const double e2 = tol * glm::length(d - c) + 1e-18;
+    return ((s1 > e1 && s2 < -e1) || (s1 < -e1 && s2 > e1)) &&
+           ((s3 > e2 && s4 < -e2) || (s3 < -e2 && s4 > e2));
+}
+
+/// True when any face of `first` overlaps any face of `second` with positive
+/// area. Shared boundaries, where two complementary footprints meet, do not
+/// count as overlap.
+bool footprintsOverlap(const std::vector<EndFootprintFace>& first,
+                       const std::vector<EndFootprintFace>& second, double tol)
+{
+    const auto partLoops = [](const EndFootprintFace& face) {
+        std::vector<const std::vector<glm::dvec2>*> result;
+        result.push_back(&face.outer);
+        for (const std::vector<glm::dvec2>& hole : face.holes) result.push_back(&hole);
+        return result;
+    };
+    for (const EndFootprintFace& a : first) {
+        for (const EndFootprintFace& b : second) {
+            const auto loopsA = partLoops(a);
+            const auto loopsB = partLoops(b);
+            for (const std::vector<glm::dvec2>* loopA : loopsA) {
+                for (std::size_t i = 0; i < loopA->size(); ++i) {
+                    const glm::dvec2& a0 = (*loopA)[i];
+                    const glm::dvec2& a1 = (*loopA)[(i + 1) % loopA->size()];
+                    for (const std::vector<glm::dvec2>* loopB : loopsB) {
+                        for (std::size_t j = 0; j < loopB->size(); ++j) {
+                            if (footprintSegmentsCross(a0, a1, (*loopB)[j],
+                                                       (*loopB)[(j + 1) % loopB->size()], tol))
+                                return true;
+                        }
+                    }
+                }
+            }
+            for (const std::vector<glm::dvec2>* loopA : loopsA)
+                for (const glm::dvec2& p : *loopA)
+                    if (footprintStrictlyInside(b, p, tol)) return true;
+            for (const std::vector<glm::dvec2>* loopB : loopsB)
+                for (const glm::dvec2& p : *loopB)
+                    if (footprintStrictlyInside(a, p, tol)) return true;
+            if (footprintStrictlyInside(b, footprintInteriorPoint(a), tol)) return true;
+            if (footprintStrictlyInside(a, footprintInteriorPoint(b), tol)) return true;
+        }
+    }
+    return false;
+}
+
+/// The faces of `shape`'s board that lie on its `endSign` end plane facing
+/// outward, in the plane frame (`frameU`, `frameV`) from that face's centre.
+std::vector<EndFootprintFace> collectEndFootprint(const Mesh& mesh, const BoardShape& shape,
+                                                  int endSign, const Vec3& frameU,
+                                                  const Vec3& frameV, double tolerance)
+{
+    std::vector<EndFootprintFace> faces;
+    const Vec3 endCentre = shape.faceCenter(0, endSign);
+    const Vec3 outward = shape.axis[0] * static_cast<double>(endSign);
+    for (int faceId : shape.faceIds) {
+        const int face = mesh.faceIndexById(faceId);
+        if (face < 0 || face >= mesh.faceCount()) continue;
+        Vec3 normal = mesh.faceNormal(face);
+        if (glm::length(normal) <= kGeometryEpsilon) continue;
+        normal = glm::normalize(normal);
+        if (glm::dot(normal, outward) < 0.999) continue;
+        const std::vector<std::vector<int>> loops = mesh.faceLoops(face);
+        if (loops.empty() || loops.front().size() < 3) continue;
+        bool onPlane = true;
+        for (const std::vector<int>& loop : loops) {
+            for (int vertex : loop) {
+                if (vertex < 0 || vertex >= mesh.vertexCount()) {
+                    onPlane = false;
+                    break;
+                }
+                const Vec3 offset = mesh.vertices()[vertex].position - endCentre;
+                if (std::abs(glm::dot(offset, shape.axis[0])) > tolerance) {
+                    onPlane = false;
+                    break;
+                }
+            }
+            if (!onPlane) break;
+        }
+        if (!onPlane) continue;
+        const auto project = [&](const std::vector<int>& loop) {
+            std::vector<glm::dvec2> flat;
+            flat.reserve(loop.size());
+            for (int vertex : loop) {
+                const Vec3 offset = mesh.vertices()[vertex].position - endCentre;
+                flat.emplace_back(glm::dot(offset, frameU), glm::dot(offset, frameV));
+            }
+            return flat;
+        };
+        EndFootprintFace footprint;
+        footprint.outer = project(loops.front());
+        for (std::size_t i = 1; i < loops.size(); ++i) {
+            if (loops[i].size() < 3) continue;
+            footprint.holes.push_back(project(loops[i]));
+        }
+        if (std::abs(footprintLoopArea2(footprint.outer)) <= 1e-14) continue;
+        faces.push_back(std::move(footprint));
+    }
+    return faces;
+}
+
+/// Finds the lateral offset along `target.axis[1]` that seats the moving
+/// board's cut end against the target's cut end, when their end footprints
+/// are exact complements. Returns false when the cut ends do not match.
+bool matchCutEnds(const Mesh& mesh, const BoardShape& target, int targetEndSign,
+                  const BoardShape& moving, int movingEndSign, double* lateral)
+{
+    const Vec3 uAxis = target.axis[1];
+    const Vec3 vAxis = target.axis[2];
+    const double halfU = target.half[1];
+    const double halfV = target.half[2];
+    const double rectArea = 4.0 * halfU * halfV;
+    const double extent = 2.0 * std::max(halfU, halfV);
+    if (!(rectArea > kGeometryEpsilon)) return false;
+    const double planeTol = std::max(1e-6, extent * 1e-4);
+    const double overlapTol = std::max(1e-6, extent * 1e-5);
+
+    const std::vector<EndFootprintFace> targetFaces =
+        collectEndFootprint(mesh, target, targetEndSign, uAxis, vAxis, planeTol);
+    const std::vector<EndFootprintFace> movingFaces =
+        collectEndFootprint(mesh, moving, movingEndSign, uAxis, vAxis, planeTol);
+    if (targetFaces.empty() || movingFaces.empty()) return false;
+
+    const auto faceArea = [](const EndFootprintFace& face) {
+        double area = 0.5 * std::abs(footprintLoopArea2(face.outer));
+        for (const std::vector<glm::dvec2>& hole : face.holes)
+            area -= 0.5 * std::abs(footprintLoopArea2(hole));
+        return area;
+    };
+    double targetArea = 0.0;
+    for (const EndFootprintFace& face : targetFaces) targetArea += faceArea(face);
+    double movingArea = 0.0;
+    for (const EndFootprintFace& face : movingFaces) movingArea += faceArea(face);
+    const double areaTol = std::max(1e-10, rectArea * 1e-6);
+    if (!(targetArea > areaTol) || !(movingArea > areaTol)) return false;
+    // Complementary ends tile the cross-section: no more and no less.
+    if (std::abs(targetArea + movingArea - rectArea) > areaTol) return false;
+
+    // Candidate offsets come from matching boundary vertices on the same edge
+    // of the cross-section, where the cuts' mouths and gaps meet the face
+    // edges. Translating one footprint by an amount that lands a boundary
+    // vertex on the other's is the only way two exact complements can line up.
+    std::vector<double> candidates;
+    const auto collect = [&](const std::vector<EndFootprintFace>& faces,
+                             std::vector<glm::dvec2>& out) {
+        const auto scan = [&](const std::vector<glm::dvec2>& loop) {
+            for (const glm::dvec2& p : loop)
+                if (std::abs(std::abs(p.y) - halfV) <= planeTol) out.push_back(p);
+        };
+        for (const EndFootprintFace& face : faces) {
+            scan(face.outer);
+            for (const std::vector<glm::dvec2>& hole : face.holes) scan(hole);
+        }
+    };
+    std::vector<glm::dvec2> targetBoundary;
+    std::vector<glm::dvec2> movingBoundary;
+    collect(targetFaces, targetBoundary);
+    collect(movingFaces, movingBoundary);
+    for (const glm::dvec2& t : targetBoundary) {
+        for (const glm::dvec2& m : movingBoundary) {
+            if (std::abs(t.y - m.y) > planeTol) continue;
+            candidates.push_back(t.x - m.x);
+        }
+    }
+    std::sort(candidates.begin(), candidates.end(), [](double a, double b) {
+        if (std::abs(a) != std::abs(b)) return std::abs(a) < std::abs(b);
+        return a < b;
+    });
+    candidates.erase(
+        std::unique(candidates.begin(), candidates.end(),
+                    [](double a, double b) { return std::abs(a - b) <= 1e-9; }),
+        candidates.end());
+
+    const auto withinRectangle = [&](const std::vector<EndFootprintFace>& faces, double shift) {
+        const auto check = [&](const std::vector<glm::dvec2>& loop) {
+            for (const glm::dvec2& p : loop) {
+                if (std::abs(p.x + shift) > halfU + planeTol) return false;
+                if (std::abs(p.y) > halfV + planeTol) return false;
+            }
+            return true;
+        };
+        for (const EndFootprintFace& face : faces) {
+            if (!check(face.outer)) return false;
+            for (const std::vector<glm::dvec2>& hole : face.holes)
+                if (!check(hole)) return false;
+        }
+        return true;
+    };
+    if (!withinRectangle(targetFaces, 0.0)) return false;
+
+    for (double delta : candidates) {
+        std::vector<EndFootprintFace> shifted = movingFaces;
+        const auto shiftLoop = [&](std::vector<glm::dvec2>& loop) {
+            for (glm::dvec2& p : loop) p.x += delta;
+        };
+        for (EndFootprintFace& face : shifted) {
+            shiftLoop(face.outer);
+            for (std::vector<glm::dvec2>& hole : face.holes) shiftLoop(hole);
+        }
+        if (footprintsOverlap(targetFaces, shifted, overlapTol)) continue;
+        if (lateral) *lateral = delta;
+        return true;
+    }
+    return false;
+}
+
+/// Clips a 2D polygon to the rectangle [-halfU, halfU] x [-halfV, halfV]
+/// (Sutherland-Hodgman). Returns the clipped loop, which may be empty.
+std::vector<glm::dvec2> clipFootprintToRectangle(const std::vector<glm::dvec2>& polygon,
+                                                 double halfU, double halfV)
+{
+    std::vector<glm::dvec2> current = polygon;
+    const auto clipHalfPlane = [&current](const auto& inside, const auto& cross) {
+        std::vector<glm::dvec2> next;
+        if (current.empty()) return;
+        for (std::size_t i = 0; i < current.size(); ++i) {
+            const glm::dvec2& a = current[i];
+            const glm::dvec2& b = current[(i + 1) % current.size()];
+            const bool inA = inside(a);
+            const bool inB = inside(b);
+            if (inA) next.push_back(a);
+            if (inA != inB) next.push_back(cross(a, b));
+        }
+        current = std::move(next);
+    };
+    clipHalfPlane([halfU](const glm::dvec2& p) { return p.x >= -halfU; },
+                  [halfU](const glm::dvec2& a, const glm::dvec2& b) {
+                      const double t = (-halfU - a.x) / (b.x - a.x);
+                      return glm::dvec2(-halfU, a.y + (b.y - a.y) * t);
+                  });
+    clipHalfPlane([halfU](const glm::dvec2& p) { return p.x <= halfU; },
+                  [halfU](const glm::dvec2& a, const glm::dvec2& b) {
+                      const double t = (halfU - a.x) / (b.x - a.x);
+                      return glm::dvec2(halfU, a.y + (b.y - a.y) * t);
+                  });
+    clipHalfPlane([halfV](const glm::dvec2& p) { return p.y >= -halfV; },
+                  [halfV](const glm::dvec2& a, const glm::dvec2& b) {
+                      const double t = (-halfV - a.y) / (b.y - a.y);
+                      return glm::dvec2(a.x + (b.x - a.x) * t, -halfV);
+                  });
+    clipHalfPlane([halfV](const glm::dvec2& p) { return p.y <= halfV; },
+                  [halfV](const glm::dvec2& a, const glm::dvec2& b) {
+                      const double t = (halfV - a.y) / (b.y - a.y);
+                      return glm::dvec2(a.x + (b.x - a.x) * t, halfV);
+                  });
+    return current;
+}
+
+/// Outcome of checking a corner joint candidate against the two cut faces.
+enum class CornerJointFit { Plain, Mismatch, Fitted };
+
+/// Checks a corner pose where the target's `endSign` end faces the moving
+/// board's thickness. A plain pair (no cuts on either face) returns Plain. Two
+/// cut faces return Fitted with the lateral offset along `target.axis[1]` only
+/// when the target's end depth equals the moving thickness, the moving cut is
+/// through (the same open pattern on both broad faces), and the two footprints
+/// are exact complements inside the target's end cross-section. Any other
+/// combination returns Mismatch, so the snap is not offered for non-matching
+/// cuts.
+CornerJointFit matchCornerJoint(const Mesh& mesh, const BoardShape& target, int endSign,
+                                const BoardShape& moving, int sideSign, double* lateral)
+{
+    const double halfU = target.half[1];
+    const double halfV = target.half[2];
+    const double rectArea = 4.0 * halfU * halfV;
+    const double extent = 2.0 * std::max(halfU, halfV);
+    if (!(rectArea > kGeometryEpsilon)) return CornerJointFit::Mismatch;
+    const double planeTol = std::max(1e-6, extent * 1e-4);
+    const double overlapTol = std::max(1e-6, extent * 1e-5);
+
+    const double targetDepth = endCutDepth(mesh, target, 0, endSign);
+    BoardShape broad = moving;
+    std::swap(broad.axis[0], broad.axis[2]);
+    std::swap(broad.half[0], broad.half[2]);
+    const std::vector<EndFootprintFace> movingPlus =
+        collectEndFootprint(mesh, broad, 1, target.axis[1], target.axis[2], planeTol);
+    const std::vector<EndFootprintFace> movingMinus =
+        collectEndFootprint(mesh, broad, -1, target.axis[1], target.axis[2], planeTol);
+    const auto totalArea = [](const std::vector<EndFootprintFace>& faces) {
+        double area = 0.0;
+        for (const EndFootprintFace& face : faces) {
+            area += 0.5 * std::abs(footprintLoopArea2(face.outer));
+            for (const std::vector<glm::dvec2>& hole : face.holes)
+                area -= 0.5 * std::abs(footprintLoopArea2(hole));
+        }
+        return area;
+    };
+    const double broadRectArea = 4.0 * broad.half[1] * broad.half[2];
+    const double areaTol = std::max(1e-10, broadRectArea * 1e-6);
+    const double plusArea = totalArea(movingPlus);
+    const double minusArea = totalArea(movingMinus);
+    const bool movingCut = plusArea < broadRectArea - areaTol &&
+                           minusArea < broadRectArea - areaTol &&
+                           std::abs(plusArea - minusArea) <= areaTol;
+    const bool movingWhole = std::abs(plusArea - broadRectArea) <= areaTol &&
+                             std::abs(minusArea - broadRectArea) <= areaTol;
+    if (targetDepth <= kGeometryEpsilon && movingWhole) return CornerJointFit::Plain;
+    if (targetDepth <= kGeometryEpsilon || !movingCut) return CornerJointFit::Mismatch;
+    // The target's socket depth must reach exactly through the moving board.
+    const double movingThickness = 2.0 * broad.half[0];
+    if (std::abs(targetDepth - movingThickness) > 1e-5) return CornerJointFit::Mismatch;
+
+    const std::vector<EndFootprintFace> targetFaces =
+        collectEndFootprint(mesh, target, endSign, target.axis[1], target.axis[2], planeTol);
+    if (targetFaces.empty()) return CornerJointFit::Mismatch;
+    const double targetArea = totalArea(targetFaces);
+    if (!(targetArea > areaTol) || targetArea >= rectArea - areaTol)
+        return CornerJointFit::Mismatch;
+    // The vertical placement of the moving broad face in the corner pose: its
+    // length end is flush with the target's thickness face.
+    const double verticalShift =
+        static_cast<double>(sideSign) * (target.half[2] - moving.half[0]);
+
+    // Candidate lateral offsets line up boundary vertices at the same height.
+    std::vector<glm::dvec2> movingBoundary;
+    const auto collect = [&](const std::vector<EndFootprintFace>& faces, double shift,
+                             std::vector<glm::dvec2>& out) {
+        const auto scan = [&](const std::vector<glm::dvec2>& loop) {
+            for (const glm::dvec2& p : loop) out.emplace_back(p.x, p.y + shift);
+        };
+        for (const EndFootprintFace& face : faces) {
+            scan(face.outer);
+            for (const std::vector<glm::dvec2>& hole : face.holes) scan(hole);
+        }
+    };
+    std::vector<glm::dvec2> targetBoundary;
+    collect(targetFaces, 0.0, targetBoundary);
+    collect(movingPlus, verticalShift, movingBoundary);
+    collect(movingMinus, verticalShift, movingBoundary);
+    std::vector<double> candidates;
+    for (const glm::dvec2& t : targetBoundary) {
+        for (const glm::dvec2& m : movingBoundary) {
+            if (std::abs(t.y - m.y) > planeTol) continue;
+            if (std::abs(t.y) > halfV + planeTol) continue;
+            candidates.push_back(t.x - m.x);
+        }
+    }
+    std::sort(candidates.begin(), candidates.end(), [](double a, double b) {
+        if (std::abs(a) != std::abs(b)) return std::abs(a) < std::abs(b);
+        return a < b;
+    });
+    candidates.erase(
+        std::unique(candidates.begin(), candidates.end(),
+                    [](double a, double b) { return std::abs(a - b) <= 1e-9; }),
+        candidates.end());
+
+    for (double delta : candidates) {
+        // Clip the moving broad-face material to the target cross-section.
+        std::vector<EndFootprintFace> clipped;
+        for (const EndFootprintFace& face : movingPlus) {
+            std::vector<glm::dvec2> loop = face.outer;
+            for (glm::dvec2& p : loop) {
+                p.x += delta;
+                p.y += verticalShift;
+            }
+            loop = clipFootprintToRectangle(loop, halfU, halfV);
+            if (loop.size() < 3) continue;
+            if (std::abs(footprintLoopArea2(loop)) <= 1e-14) continue;
+            clipped.push_back({std::move(loop), {}});
+        }
+        if (clipped.empty()) continue;
+        double clippedArea = 0.0;
+        for (const EndFootprintFace& face : clipped)
+            clippedArea += 0.5 * std::abs(footprintLoopArea2(face.outer));
+        if (std::abs(targetArea + clippedArea - rectArea) >
+            std::max(areaTol, rectArea * 1e-6))
+            continue;
+        if (footprintsOverlap(targetFaces, clipped, overlapTol)) continue;
+        if (lateral) *lateral = delta;
+        return CornerJointFit::Fitted;
+    }
+    return CornerJointFit::Mismatch;
+}
+
 /// The board seen with its two non-thickness axes read either way. A board
 /// whose width is longer than its length (a short cut-off piece) still has a
 /// cross-section end face that can meet another board's end; sorting by extent
@@ -632,6 +1131,29 @@ BoardSnapCandidate findBoardSnap(const Document& document, const BoardShape& mov
         if (shape.valid) targets.push_back({std::move(shape), -1});
     }
 
+    // During a live drag the mesh is already at the previous cursor position
+    // while `moving` still describes the board where the drag began. Find the
+    // shift between the two so end footprints are read from the right place.
+    Vec3 movingShift(0.0);
+    {
+        const Mesh& mesh = document.mesh();
+        Vec3 low(std::numeric_limits<double>::max());
+        Vec3 high(-std::numeric_limits<double>::max());
+        bool any = false;
+        for (int faceId : moving.faceIds) {
+            const int face = mesh.faceIndexById(faceId);
+            if (face < 0 || face >= mesh.faceCount()) continue;
+            for (int vertex : mesh.faceLoop(face)) {
+                if (vertex < 0 || vertex >= mesh.vertexCount()) continue;
+                const Vec3& point = mesh.vertices()[vertex].position;
+                low = glm::min(low, point);
+                high = glm::max(high, point);
+                any = true;
+            }
+        }
+        if (any) movingShift = (low + high) * 0.5 - moving.center;
+    }
+
     const auto signOf = [](double value) { return value >= 0.0 ? 1 : -1; };
 
     // True when the cursor is over the inside of the target's board face on
@@ -768,6 +1290,16 @@ BoardSnapCandidate findBoardSnap(const Document& document, const BoardShape& mov
                 // corner.
                 for (const int cornerEndSign : {-1, 1}) {
                     for (const int cornerSideSign : {-1, 1}) {
+                        // Only offer the corner pose for plain boards, or for
+                        // cut boards whose patterns truly complement each
+                        // other inside the target's end cross-section.
+                        double lateral = 0.0;
+                        BoardShape liveMoving = movingAxis;
+                        liveMoving.center += movingShift;
+                        const CornerJointFit fit = matchCornerJoint(
+                            document.mesh(), targetAxis, cornerEndSign, liveMoving,
+                            cornerSideSign, &lateral);
+                        if (fit == CornerJointFit::Mismatch) continue;
                         Vec3 newCenter = target.center;
                         newCenter += targetAxis.axis[0] *
                                      (static_cast<double>(cornerEndSign) *
@@ -775,6 +1307,7 @@ BoardSnapCandidate findBoardSnap(const Document& document, const BoardShape& mov
                         newCenter += targetAxis.axis[2] *
                                      (static_cast<double>(cornerSideSign) *
                                       (targetAxis.half[2] - movingAxis.half[0]));
+                        newCenter += targetAxis.axis[1] * lateral;
                         const Vec3 corner =
                             target.center +
                             targetAxis.axis[0] *
@@ -881,14 +1414,26 @@ BoardSnapCandidate findBoardSnap(const Document& document, const BoardShape& mov
             consider(targetGroup, BoardSnapKind::EndToEnd, targetEnd, seatedEnd - movingEnd,
                      movingEnd, 4, true, endOnFace ? &endCursor : nullptr);
 
-            if (moving.halfPitch > kGeometryEpsilon && target.halfPitch > kGeometryEpsilon &&
-                std::abs(moving.halfPitch - target.halfPitch) <= 1e-5 &&
-                std::abs(glm::dot(m.axis[1], t.axis[1])) > kParallel) {
-                Vec3 newCenter = seatedEnd - m.axis[0] * (m.half[0] * movingEndSign);
-                newCenter += t.axis[1] * t.halfPitch;
-                consider(targetGroup, BoardSnapKind::JointSeat, targetEnd,
-                         newCenter - moving.center, movingEnd, 5, true,
-                         endOnFace ? &endCursor : nullptr);
+            // Joint seat: offer the interlocked pose only when both cut ends
+            // exist at the same depth, their cross-sections match, and their
+            // end-plane footprints complement each other exactly. Two boards
+            // with the same pitch in their metadata but non-matching cuts
+            // must not offer it.
+            constexpr double kJointMatchTolerance = 1e-5;
+            if (targetDepth > kGeometryEpsilon && movingDepth > kGeometryEpsilon &&
+                std::abs(targetDepth - movingDepth) <= kJointMatchTolerance &&
+                bestFiniteMismatch && bestMismatch <= kJointMatchTolerance) {
+                double lateral = 0.0;
+                BoardShape liveM = m;
+                liveM.center += movingShift;
+                if (matchCutEnds(document.mesh(), t, targetEndSign, liveM, movingEndSign,
+                                 &lateral)) {
+                    Vec3 newCenter = seatedEnd - m.axis[0] * (m.half[0] * movingEndSign);
+                    newCenter += t.axis[1] * lateral;
+                    consider(targetGroup, BoardSnapKind::JointSeat, targetEnd,
+                             newCenter - moving.center, movingEnd, 5, true,
+                             endOnFace ? &endCursor : nullptr);
+                }
             }
         }
 
