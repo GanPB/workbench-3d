@@ -3037,11 +3037,50 @@ void MoveTool::updateMovingBoard()
 {
     movingBoard_ = BoardShape{};
     movingBoardGroup_ = -1;
-    if (faces_.empty() || !edges_.empty() || !vertexIndices_.empty() || !pointIndices_.empty() ||
-        !segmentIndices_.empty() || !instanceIds_.empty())
-        return;
+    if (faces_.empty()) return;
+    // An area selection catches a board's faces along with its border edges and
+    // vertices. Those extra picks belong to the same board, so they must not
+    // stop board snapping; unrelated lines, points or placements still do.
+    if (!pointIndices_.empty() || !segmentIndices_.empty() || !instanceIds_.empty()) return;
     movingBoard_ = boardShapeForSelection(document_, faces_);
-    if (movingBoard_.valid) movingBoardGroup_ = movingBoard_.groupId;
+    if (!movingBoard_.valid) return;
+    const Mesh& mesh = document_.mesh();
+    std::vector<char> selectedFace(static_cast<std::size_t>(mesh.faceCount()), 0);
+    for (int face : faces_) {
+        if (face >= 0 && face < mesh.faceCount()) selectedFace[static_cast<std::size_t>(face)] = 1;
+    }
+    std::vector<char> selectedVertex(static_cast<std::size_t>(mesh.vertexCount()), 0);
+    for (int face = 0; face < mesh.faceCount(); ++face) {
+        if (!selectedFace[static_cast<std::size_t>(face)]) continue;
+        for (int vertex : mesh.faceLoop(face)) {
+            if (vertex >= 0 && vertex < mesh.vertexCount())
+                selectedVertex[static_cast<std::size_t>(vertex)] = 1;
+        }
+    }
+    for (int edgeIndex : edges_) {
+        if (edgeIndex < 0 || edgeIndex >= mesh.halfEdgeCount()) return;
+        const HalfEdge& edge = mesh.halfEdges()[static_cast<std::size_t>(edgeIndex)];
+        const bool onFace = edge.face >= 0 && edge.face < mesh.faceCount() &&
+                            selectedFace[static_cast<std::size_t>(edge.face)];
+        const int twin = edge.twin;
+        const bool onTwin = twin >= 0 && twin < mesh.halfEdgeCount() &&
+                            mesh.halfEdges()[static_cast<std::size_t>(twin)].face >= 0 &&
+                            mesh.halfEdges()[static_cast<std::size_t>(twin)].face < mesh.faceCount() &&
+                            selectedFace[static_cast<std::size_t>(
+                                mesh.halfEdges()[static_cast<std::size_t>(twin)].face)];
+        if (!onFace && !onTwin) {
+            movingBoard_ = BoardShape{};
+            return;
+        }
+    }
+    for (int vertex : vertexIndices_) {
+        if (vertex < 0 || vertex >= mesh.vertexCount() ||
+            !selectedVertex[static_cast<std::size_t>(vertex)]) {
+            movingBoard_ = BoardShape{};
+            return;
+        }
+    }
+    movingBoardGroup_ = movingBoard_.groupId;
 }
 
 bool MoveTool::hitIsMovingGeometry(const SnapHit& snap) const

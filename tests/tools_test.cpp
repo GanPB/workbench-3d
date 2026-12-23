@@ -13562,6 +13562,52 @@ void boardSnappingAssemblesBoards()
               "undo restores the moving board to its start");
     }
 
+    // Area selection adds the board's border edges and vertices to its faces;
+    // those picks must not turn off board snapping.
+    {
+        const std::vector<int> pickedFaces = groupFaces(document, moving);
+        std::vector<int> pickedEdges;
+        std::vector<int> pickedVertices;
+        for (int face : pickedFaces) {
+            for (int vertex : document.mesh().faceLoop(face)) {
+                if (std::find(pickedVertices.begin(), pickedVertices.end(), vertex) ==
+                    pickedVertices.end())
+                    pickedVertices.push_back(vertex);
+            }
+        }
+        for (int edge = 0; edge < document.mesh().halfEdgeCount(); ++edge) {
+            const wb::HalfEdge& half = document.mesh().halfEdges()[edge];
+            if (std::find(pickedFaces.begin(), pickedFaces.end(), half.face) != pickedFaces.end() ||
+                (half.twin >= 0 &&
+                 std::find(pickedFaces.begin(), pickedFaces.end(),
+                           document.mesh().halfEdges()[half.twin].face) != pickedFaces.end()))
+                pickedEdges.push_back(edge);
+        }
+        check(!pickedEdges.empty() && !pickedVertices.empty(),
+              "the area selection brings the board's edges and vertices");
+        wb::MoveTool move(document);
+        move.activate();
+        move.setSelection(pickedFaces, pickedEdges, pickedVertices);
+        move.hover(queryAt(camera, document, basePoint));
+        check(!move.click(queryAt(camera, document, basePoint)),
+              "the area-selected board base is set");
+        const wb::Vec3 targetEnd(1.0, 0.05, 0.025);
+        move.hover(queryAt(camera, document, targetEnd));
+        check(move.boardSnap().valid && move.boardSnap().kind == wb::BoardSnapKind::EndToEnd &&
+                  move.boardSnap().targetGroup == target,
+              "an area-selected board offers the end-to-end snap");
+        check(move.click(queryAt(camera, document, targetEnd)),
+              "the area-selected board snap commits");
+        wb::Vec3 low;
+        wb::Vec3 high;
+        groupBounds(document, moving, low, high);
+        check(near(low.x, 1.0, 1e-6) && near(high.x, 1.6, 1e-6) &&
+                  near(low.y, 0.0, 1e-6) && near(high.y, 0.1, 1e-6),
+              "the area-selected board lands end to end");
+        checkValid(document, "after an area-selected board move");
+        check(document.undo(), "the area-selected board move is one undo step");
+    }
+
     // Face-to-face stacking: the moving board sits centred on the target top.
     {
         wb::MoveTool move(document);
@@ -13631,11 +13677,11 @@ void boardSnappingAssemblesBoards()
             {{0.0, 0.0, 0.0}, {0.05, 0.0, 0.0}, {0.05, 0.1, 0.0}, {0.0, 0.1, 0.0}}, 0.02);
         cut.addFaceAndExtrude(
             {{0.0, 0.2, 0.0}, {0.05, 0.2, 0.0}, {0.05, 0.3, 0.0}, {0.0, 0.3, 0.0}}, 0.02);
-        const auto sideCamera = [](const wb::Vec3& target, double yaw) {
+        const auto sideCamera = [](const wb::Vec3& center, double yaw) {
             Camera view;
             view.setViewport(1000, 800);
             CameraView data;
-            data.target = target;
+            data.target = center;
             data.distance = 1.0;
             data.yaw = yaw;
             data.pitch = 0.0;
@@ -13684,9 +13730,9 @@ void boardSnappingAssemblesBoards()
         wb::MoveTool move(cut);
         move.activate();
         move.setSelection(movingFaces);
-        const wb::Vec3 basePoint(0.05, 0.25, 0.01);
-        move.hover(queryAt(moveCamera, cut, basePoint, 6.0));
-        check(!move.click(queryAt(moveCamera, cut, basePoint, 6.0)),
+        const wb::Vec3 cutBasePoint(0.05, 0.25, 0.01);
+        move.hover(queryAt(moveCamera, cut, cutBasePoint, 6.0));
+        check(!move.click(queryAt(moveCamera, cut, cutBasePoint, 6.0)),
               "the cut board base is set");
         const wb::Vec3 targetEnd(0.025, 0.0, 0.01);
         move.hover(queryAt(moveCamera, cut, targetEnd, 6.0));
@@ -13740,11 +13786,11 @@ void boardSnappingAssemblesBoards()
                   cornerCut.rotateVertices(turnVertices, beforeTurn.center, wb::Vec3(0.0, 1.0, 0.0),
                                            std::numbers::pi * 0.5),
               "the corner moving board turns upright");
-        const auto endCamera = [](const wb::Vec3& target, double yaw) {
+        const auto endCamera = [](const wb::Vec3& center, double yaw) {
             Camera view;
             view.setViewport(1000, 800);
             CameraView data;
-            data.target = target;
+            data.target = center;
             data.distance = 1.0;
             data.yaw = yaw;
             data.pitch = 0.0;
@@ -13787,7 +13833,7 @@ void boardSnappingAssemblesBoards()
             }
         }
         check(baseFace >= 0, "the corner moving board has a visible broad face");
-        const wb::Vec3 basePoint = cornerCut.mesh().faceCenter(baseFace);
+        const wb::Vec3 cornerBasePoint = cornerCut.mesh().faceCenter(baseFace);
         Camera moveCamera;
         moveCamera.setViewport(1000, 800);
         {
@@ -13803,8 +13849,8 @@ void boardSnappingAssemblesBoards()
         wb::MoveTool move(cornerCut);
         move.activate();
         move.setSelection(movingFaces);
-        move.hover(queryAt(moveCamera, cornerCut, basePoint, 6.0));
-        check(!move.click(queryAt(moveCamera, cornerCut, basePoint, 6.0)),
+        move.hover(queryAt(moveCamera, cornerCut, cornerBasePoint, 6.0));
+        check(!move.click(queryAt(moveCamera, cornerCut, cornerBasePoint, 6.0)),
               "the corner moving board base is set");
         const wb::Vec3 targetEnd(0.2, 0.05, 0.006);
         move.hover(queryAt(moveCamera, cornerCut, targetEnd, 6.0));
