@@ -2514,10 +2514,10 @@ void Viewport::updateOverlay()
     // reference line stays dotted at every zoom level. The builder is shared
     // with the render check, which samples the pixels it produces.
     const auto appendDashedLine = [this, &overlay](const wb::Vec3& from, const wb::Vec3& to,
-                                                   const glm::vec3& color) {
+                                                   const glm::vec3& color, double stride = 1.8) {
         const wb::Vec3 middle = 0.5 * (from + to);
         wb::overlay::appendDashedLine(overlay, renderReference_, from, to,
-                                      camera_.worldPerPixelAt(middle), color);
+                                      camera_.worldPerPixelAt(middle), color, 1.0f, stride);
     };
 
     // A protractor's angle guide is reference, so it is drawn dashed at a
@@ -2717,19 +2717,20 @@ void Viewport::updateOverlay()
 
         const bool isCreateTool = tool_ == ToolKind::Line || tool_ == ToolKind::Rectangle ||
                                   tool_ == ToolKind::Circle || tool_ == ToolKind::Polygon ||
-                                  tool_ == ToolKind::Arc || tool_ == ToolKind::Board;
+                                  tool_ == ToolKind::Arc || tool_ == ToolKind::Board ||
+                                  tool_ == ToolKind::Joint;
         // Creation previews use a distinct amber so the shape being drawn
         // stands out against existing dark-ink model edges; the eraser uses
         // crimson so marked edges and lines stand out from the model.
         glm::vec3 color = tool_ == ToolKind::Eraser
                               ? glm::vec3(0.90f, 0.16f, 0.16f)
-                              : (isCreateTool ? glm::vec3(0.88f, 0.44f, 0.08f)
+                              : (isCreateTool ? wb::overlay::kPreviewAmber
                                               : glm::vec3(kInk[0], kInk[1], kInk[2]));
         // A mate cut draws the complementary pins on the mating board, so its
-        // preview switches from the model ink to an emerald accent that matches
-        // the card's button and banner.
+        // preview switches from amber to an emerald accent that matches the
+        // card's button and banner.
         if (tool_ == ToolKind::Joint && jointTool_.mateMode())
-            color = glm::vec3(0.10f, 0.60f, 0.44f);
+            color = wb::overlay::kJointMateColor;
         if (tool_ == ToolKind::Line && preview.size() >= 2) {
             // A line that follows a world axis takes that axis's colour, whether
             // it got there by inference or by the Shift lock.
@@ -2764,13 +2765,25 @@ void Viewport::updateOverlay()
         }
 
         if (tool_ == ToolKind::Joint) {
-            // The joint's walls and floor sit inside the board, so they are drawn
-            // dashed: a solid line there read as geometry that was already cut.
+            // The joint's walls and floor sit inside the board. A translucent
+            // dark wash makes the hidden cavity read as a volume on any finish,
+            // and bright, closely dashed edges show its depth without reading
+            // as geometry already cut. A mate cut uses the same emerald as its
+            // mouth.
+            const bool mate = jointTool_.mateMode();
+            const glm::vec3 depthColor =
+                mate ? wb::overlay::kJointMateDepthColor : wb::overlay::kJointDepthColor;
+            const glm::vec3 fillColor =
+                mate ? wb::overlay::kJointMateDepthFillColor : wb::overlay::kJointDepthFillColor;
+            const std::vector<wb::Vec3>& depthFaces = jointTool_.depthPreviewFaces();
+            for (std::size_t i = 0; i + 2 < depthFaces.size(); i += 3)
+                wb::overlay::appendTriangle(overlayFill, renderReference_, depthFaces[i],
+                                            depthFaces[i + 1], depthFaces[i + 2], fillColor,
+                                            wb::overlay::kJointDepthFillAlpha);
             const std::vector<wb::Vec3>& depthPreview = jointTool_.depthPreviewLines();
-            const glm::vec3 depthColor = jointTool_.mateMode() ? glm::vec3(0.24f, 0.76f, 0.58f)
-                                                              : glm::vec3(0.88f, 0.62f, 0.34f);
             for (std::size_t i = 0; i + 1 < depthPreview.size(); i += 2)
-                appendDashedLine(depthPreview[i], depthPreview[i + 1], depthColor);
+                appendDashedLine(depthPreview[i], depthPreview[i + 1], depthColor,
+                                 wb::overlay::kJointDashedStride);
         }
 
         // Dotted alignment lines through the anchor and the point under the
@@ -2988,6 +3001,10 @@ void Viewport::emitToolStatus()
     }
     if (tool_ == ToolKind::Move && moveTool_.boardSnap().valid)
         status += tr("  ·  %1").arg(boardSnapName(moveTool_.boardSnap().kind));
+    if (tool_ == ToolKind::Joint && pointerDevice_ == PointerDevice::Touchpad &&
+        jointTool_.hasFace())
+        status += tr("  ·  on a touchpad, Alt + swipe sizes it and Alt + Ctrl + swipe "
+                     "deepens it");
     if (axisLock_ >= 0) {
         static const char* const names[3] = {"red (X)", "green (Y)", "blue (Z)"};
         status += tr("  ·  %1 axis locked, press the arrow again to release")
@@ -4845,21 +4862,58 @@ void Viewport::wheelEvent(QWheelEvent* event)
     const double sx = viewport.x / std::max(1.0, static_cast<double>(width()));
     const double sy = viewport.y / std::max(1.0, static_cast<double>(height()));
 
+    // A touchpad's scroll is a stream of small samples, not wheel notches. A
+    // whole notch still counts as a wheel even when Touchpad is the selected
+    // device, so a mouse plugged into a laptop keeps its wheel.
+    const QPoint angle = event->angleDelta();
+    const bool wholeNotch = (angle.y() != 0 || angle.x() != 0) &&
+                            angle.y() % 120 == 0 && angle.x() % 120 == 0;
+    const bool fineAngle = angle.x() % 120 != 0 || angle.y() % 120 != 0;
+    const bool touchpadSwipe = pointerDevice_ == PointerDevice::Touchpad && !wholeNotch;
+
     // Over a joint face the modifiers size the joint instead of moving the
     // view: Shift changes the width and Ctrl the depth, one millimetre a notch,
     // so a joint can be fitted without leaving the board for the card. The
     // preview, its readouts and the card all follow through setJointDimensions.
-    if (tool_ == ToolKind::Joint && jointTool_.hasFace() &&
-        (event->modifiers() & (Qt::ShiftModifier | Qt::ControlModifier))) {
-        double notches = static_cast<double>(event->angleDelta().y()) / 120.0;
-        if (notches == 0.0) notches = event->pixelDelta().y() / kSwipePixelsPerNotch;
+    // On a touchpad Shift and Ctrl belong to the camera gestures (pan, orbit
+    // and zoom), so there Alt (Option) does the sizing instead: Alt + swipe
+    // changes the width or the socket count and Alt + Ctrl + swipe the depth.
+    // A wheel keeps Shift and Ctrl. On macOS Qt reports the Control key as
+    // MetaModifier and Command as ControlModifier, so both count as Ctrl here.
+    const Qt::KeyboardModifiers modifiers = event->modifiers();
+    const bool ctrlDown = modifiers.testFlag(Qt::ControlModifier) ||
+                          modifiers.testFlag(Qt::MetaModifier);
+    const bool jointSizing =
+        tool_ == ToolKind::Joint && jointTool_.hasFace() &&
+        (touchpadSwipe ? modifiers.testFlag(Qt::AltModifier)
+                       : modifiers.testFlag(Qt::ShiftModifier) || ctrlDown);
+    if (jointSizing) {
+        double notches = 0.0;
+        if (touchpadSwipe) {
+            QPointF swipe = event->pixelDelta();
+            if (swipe.isNull())
+                swipe = fineAngle ? QPointF(angle)
+                                  : QPointF(angle) * (kSwipePixelsPerNotch / 120.0);
+            // With Shift held, Qt on macOS may move the scroll to the x axis.
+            notches = (swipe.y() != 0.0 ? swipe.y() : swipe.x()) / kSwipePixelsPerNotch;
+        } else {
+            notches = static_cast<double>(angle.y()) / 120.0;
+            if (notches == 0.0) notches = static_cast<double>(angle.x()) / 120.0;
+            if (notches == 0.0) {
+                const QPointF pixels = event->pixelDelta();
+                notches = (pixels.y() != 0.0 ? pixels.y() : pixels.x()) /
+                          kSwipePixelsPerNotch;
+            }
+        }
         if (notches == 0.0) {
             event->ignore();
             return;
         }
         constexpr double kMillimetre = 0.001;
         const double change = notches * kMillimetre;
-        if (event->modifiers().testFlag(Qt::ShiftModifier)) {
+        const bool sizingWidth =
+            touchpadSwipe ? !ctrlDown : modifiers.testFlag(Qt::ShiftModifier);
+        if (sizingWidth) {
             if (jointTool_.patternMode()) {
                 // A repeated pattern's size is its socket count while it fits
                 // evenly, or its finger and gap widths when they are set by
@@ -4919,10 +4973,7 @@ void Viewport::wheelEvent(QWheelEvent* event)
     // mouse, which may report notches, fine deltas or only pixels, zooms. A
     // whole notch zooms even with Touchpad selected, so a laptop with a mouse
     // plugged in keeps its wheel.
-    const QPoint angle = event->angleDelta();
-    const bool wholeNotch = angle.y() != 0 && angle.y() % 120 == 0 && angle.x() % 120 == 0;
-    const bool fineAngle = angle.x() % 120 != 0 || angle.y() % 120 != 0;
-    if (pointerDevice_ == PointerDevice::Touchpad && !wholeNotch) {
+    if (touchpadSwipe) {
         QPointF swipe = event->pixelDelta();
         if (swipe.isNull())
             swipe = fineAngle ? QPointF(angle)

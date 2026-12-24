@@ -11,6 +11,21 @@
 namespace wb {
 namespace overlay {
 
+// The preview colours the viewport and the render check share. Creation
+// previews are amber; a mate cut is emerald. The joint's hidden walls and
+// floor use a darker wash under brighter dashed edges, so the cut's depth
+// reads against every wood finish instead of matching light oak.
+inline const glm::vec3 kPreviewAmber{0.88f, 0.44f, 0.08f};
+inline const glm::vec3 kJointMateColor{0.10f, 0.60f, 0.44f};
+inline const glm::vec3 kJointDepthColor{1.00f, 0.45f, 0.00f};
+inline const glm::vec3 kJointDepthFillColor{0.58f, 0.20f, 0.02f};
+inline const glm::vec3 kJointMateDepthColor{0.05f, 0.85f, 0.55f};
+inline const glm::vec3 kJointMateDepthFillColor{0.02f, 0.35f, 0.24f};
+inline constexpr float kJointDepthFillAlpha = 0.42f;
+// Short gaps keep the hidden edges dashed without letting them disappear
+// into the grain.
+inline constexpr double kJointDashedStride = 1.4;
+
 // Overlay geometry is written straight into the interleaved buffers the
 // viewport hands the renderer: three floats of position relative to a reference
 // point, then three of colour. Moving it out of the viewport keeps the shapes in
@@ -59,7 +74,7 @@ inline void appendTriangle(std::vector<float>& data, const Vec3& origin, const V
 /// reference line from producing a huge number of dashes from close in.
 inline void appendDashedLine(std::vector<float>& data, const Vec3& origin, const Vec3& from,
                              const Vec3& to, double pixel, const glm::vec3& color,
-                             float alpha = 1.0f)
+                             float alpha = 1.0f, double stride = 1.8)
 {
     const Vec3 delta = to - from;
     double length = glm::length(delta);
@@ -75,7 +90,7 @@ inline void appendDashedLine(std::vector<float>& data, const Vec3& origin, const
     }
 
     const double dash = std::max(pixel * 6.0, 1e-12);
-    const double step = dash * 1.8;
+    const double step = dash * stride;
     for (double offset = 0.0; offset < length; offset += step) {
         const double tail = std::min(offset + dash, length);
         appendLine(data, origin, start + direction * offset, start + direction * tail, color,

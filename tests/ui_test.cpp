@@ -2059,6 +2059,7 @@ int main(int argc, char** argv)
               "the joint wheel test's face is drawn");
         canvas->setTool(ToolKind::Joint);
         canvas->setJointPreset(wb::JointPreset::Groove);
+        canvas->setPointerDevice(Viewport::PointerDevice::Mouse);
 
         glm::dvec2 centre;
         check(camera.project(wb::Vec3(51.0, 1.0, 0.0), centre),
@@ -2089,6 +2090,16 @@ int main(int argc, char** argv)
         check(std::abs(camera.distance() - 8.0) < 1e-12,
               "sizing the joint does not zoom the camera");
 
+        // On macOS Qt reports the Control key as MetaModifier and a Shift
+        // wheel may arrive on the x axis; both must still size the joint.
+        wheel(QPoint(0, 120), Qt::MetaModifier);
+        check(canvas->jointDepth() > depth + 0.001,
+              "Meta+wheel deepens the joint like Ctrl");
+        const double widthBeforeAxisSwap = canvas->jointWidth();
+        wheel(QPoint(40, 0), Qt::ShiftModifier);
+        check(std::abs(canvas->jointWidth() - (widthBeforeAxisSwap + 0.001 / 3.0)) < 1e-9,
+              "a Shift wheel on the x axis widens the joint");
+
         // A half lap starts at Half (zero width): a scroll up gives a real
         // width, and scrolling below 1 mm returns to Half rather than pinning
         // at the minimum.
@@ -2108,7 +2119,75 @@ int main(int argc, char** argv)
         check(std::abs(canvas->jointWidth() - 0.001) < 1e-9,
               "a groove's width stops at 1 mm");
 
+        // A trackpad's Shift + swipe pans even while the pointer is over a
+        // hovered joint face; it must not be read as the joint's wheel shortcut.
+        canvas->setPointerDevice(Viewport::PointerDevice::Touchpad);
+        canvas->setSwipeAction(Viewport::SwipeAction::Orbit);
+        const double beforeSwipeWidth = canvas->jointWidth();
+        const glm::dvec3 beforeSwipeTarget = camera.target();
+        wheel(QPoint(0, 40), Qt::ShiftModifier);
+        check(std::abs(canvas->jointWidth() - beforeSwipeWidth) < 1e-12,
+              "Shift + trackpad swipe does not resize a hovered joint");
+        check(glm::distance(camera.target(), beforeSwipeTarget) > 1e-9,
+              "Shift + trackpad swipe pans over a hovered joint face");
+
+        // On a touchpad Alt takes over the sizing a wheel gives to Shift and
+        // Ctrl: Alt + swipe changes the width, Alt + Ctrl + swipe the depth,
+        // and the view stays where it is.
+        const double widthBeforeAlt = canvas->jointWidth();
+        const double depthBeforeAlt = canvas->jointDepth();
+        const glm::dvec3 targetBeforeAlt = camera.target();
+        const double distanceBeforeAlt = camera.distance();
+        const auto swipeWith = [canvas, at](const QPoint& pixels,
+                                            Qt::KeyboardModifiers mods) {
+            QWheelEvent event(at, canvas->mapToGlobal(at), pixels, QPoint(0, 0),
+                              Qt::NoButton, mods, Qt::NoScrollPhase, false);
+            QCoreApplication::sendEvent(canvas, &event);
+        };
+        swipeWith(QPoint(0, 40), Qt::AltModifier);
+        check(std::abs(canvas->jointWidth() - (widthBeforeAlt + 0.001)) < 1e-9,
+              "Alt + trackpad swipe widens a hovered joint");
+        check(std::abs(canvas->jointDepth() - depthBeforeAlt) < 1e-12,
+              "Alt + trackpad swipe leaves the depth alone");
+        swipeWith(QPoint(0, 40), Qt::AltModifier | Qt::ControlModifier);
+        check(std::abs(canvas->jointDepth() - (depthBeforeAlt + 0.001)) < 1e-9,
+              "Alt + Ctrl + trackpad swipe deepens a hovered joint");
+        check(std::abs(canvas->jointWidth() - (widthBeforeAlt + 0.001)) < 1e-9,
+              "Alt + Ctrl + trackpad swipe leaves the width as Alt left it");
+        check(glm::distance(camera.target(), targetBeforeAlt) < 1e-12 &&
+                  std::abs(camera.distance() - distanceBeforeAlt) < 1e-12,
+              "sizing a joint with Alt and a trackpad swipe leaves the view alone");
+
+        // On macOS the Control key is MetaModifier: Alt + Meta + swipe must
+        // deepen like Alt + Ctrl + swipe.
+        swipeWith(QPoint(0, 40), Qt::AltModifier | Qt::MetaModifier);
+        check(std::abs(canvas->jointDepth() - (depthBeforeAlt + 0.002)) < 1e-9,
+              "Alt + Meta (Mac Control) + trackpad swipe deepens a hovered joint");
+        check(std::abs(canvas->jointWidth() - (widthBeforeAlt + 0.001)) < 1e-9,
+              "Alt + Meta + trackpad swipe leaves the width alone");
+        canvas->setPointerDevice(Viewport::PointerDevice::Mouse);
+
         canvas->setTool(ToolKind::Select);
+    }
+
+    // Escape leaves the measurements box: it clears typed numbers and returns
+    // the keyboard to the canvas without clicking outside first.
+    {
+        Viewport* canvas = window.viewport();
+        auto* box = window.findChild<QLineEdit*>(QStringLiteral("measurementsBox"));
+        check(box != nullptr, "the bottom bar names the measurements box");
+        if (box) {
+            canvas->setTool(ToolKind::Line);
+            box->setFocus();
+            box->setText(QStringLiteral("50"));
+            check(window.focusWidget() == box, "the measurements box holds the keyboard while typing");
+            QKeyEvent esc(QEvent::KeyPress, Qt::Key_Escape, Qt::NoModifier);
+            QCoreApplication::sendEvent(box, &esc);
+            check(box->text().isEmpty(), "Escape clears the measurements box");
+            check(window.focusWidget() == canvas,
+                  "Escape returns the keyboard to the canvas");
+            canvas->setTool(ToolKind::Select);
+        }
     }
 
     // The command bar's camera tools are view modes. Position Camera waits for

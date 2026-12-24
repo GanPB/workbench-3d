@@ -1,5 +1,125 @@
 # Workbench — Status
 
+## Session 434 — A click at the move's base point accepts the move
+
+- **Move (`src/tools/tools.cpp`).** When the selection is already following
+  the pointer and the second click lands back at the base point (within
+  `kWeldTolerance`), the gesture now ends where it stands: a live drag is
+  cancelled back to its start with no undo step, a copy gesture creates
+  nothing, and the tool clears `hasBase_`, the pre-drag mesh flag, the board
+  snap and the preview so the object is released.
+- **Tests (`tests/tools_test.cpp`).** New `moveClickAtBaseAcceptsTheMove`
+  checks the pick, the live drag, the second click releasing the object, the
+  geometry staying put, no undo step, and the same release with Alt copy held.
+- **Verified.** Debug build clean; `tools_test` passes the new checks and
+  keeps only the same 33 pre-existing demo-board failures from the local
+  `projects/box_joint_router_demo.wb` edit; `ui_test` all checks passed;
+  `render_smoke` passed. Not viewed in the desktop app; check the second click
+  by hand.
+
+## Session 433 — Readable joint preview inside the board
+
+- **Preview colours (`src/render/Overlay.h`, `src/render/Viewport.cpp`).**
+  The joint preview's hidden walls and floor were a pale tan dashed line that
+  nearly matched light oak. The non-mate mouth is now the same amber as the
+  other creation previews; the hidden cavity gets a translucent dark orange
+  fill (`alpha 0.42`) under bright orange dashed edges, with shorter gaps
+  (`stride 1.4`) so the depth stays visible. A mate cut keeps emerald, with a
+  brighter emerald line and darker emerald fill. The colours live in
+  `wb::overlay` so the viewport and the render check share them.
+- **Fill geometry (`src/tools/tools.{h,cpp}`).** `JointTool` now exposes
+  `depthPreviewFaces()`: the walls and floor of every previewed footprint
+  (single preset or repeated pattern) as triangles, cleared with the rest of
+  the preview.
+- **Docs (`docs/USER_GUIDE.md`).** The Joint section now says the mouth is
+  amber, green for a mate, and describes the shaded hidden cavity with dashed
+  depth lines.
+- **Tests.** `tools_test` checks the fill triangle count and that its vertices
+  stay between the face and the cut's depth, and that leaving the face clears
+  it. `render_smoke` now uses the shared preview colours and checks that the
+  cavity centre warms up when the fill is drawn; the dashed check samples exact
+  pixels so tight dashes are still measured. `tools_test` still reports the 33
+  pre-existing demo-board failures from the local `projects/box_joint_router_demo.wb`
+  edit; no new failures. `render_smoke` passed and its frames were inspected.
+
+## Session 432 — Alt + trackpad sizing works with the Mac Control key
+
+- **User report.** With Touchpad selected and Fit evenly off, Shift + swipe
+  and Ctrl + swipe did not change the dovetail values on the user's machine
+  (Arch Linux). The user then noticed sizing had moved to Alt + swipe; Shift
+  and Ctrl stay with the camera gestures by request, so no further change was
+  made. The Mac Control/Command fix and the status hint stay for Mac users.
+- **Ctrl is now Control or Meta (`src/render/Viewport.cpp`).** On macOS Qt
+  reports the Control key as `MetaModifier` (and Command as
+  `ControlModifier`), so **Alt + Ctrl + swipe** never reached the depth branch
+  there. `ctrlDown` now accepts both, for the touchpad swipe and the mouse
+  wheel. Alt + swipe still sizes the width and Alt + Ctrl + swipe the depth.
+- **Transposed deltas.** With Shift held, Qt on macOS can report the scroll on
+  the x axis. A whole notch now counts on either axis, and the joint sizing
+  step falls back to x when y is zero (pixel or angle delta), so a Shift wheel
+  or Alt + swipe still sizes the joint. This also stops a Shift-transposed
+  wheel from being read as a fine swipe when Touchpad is selected.
+- **On-canvas hint.** While the Joint tool hovers a face with Touchpad
+  selected, the status bar appends "on a touchpad, Alt + swipe sizes it and
+  Alt + Ctrl + swipe deepens it". Spanish entry added in
+  `src/ui/SpanishText.cpp`; `docs/USER_GUIDE.md` notes the Mac Control/Command
+  equivalence and the status hint.
+- **Tests (`tests/ui_test.cpp`).** The joint wheel block now starts on Mouse
+  (the earlier swipe tests left Touchpad on), and adds checks for Meta+wheel
+  depth, a Shift x-axis wheel widening, and Alt + Meta + swipe deepening.
+- **Verified.** Debug build clean; `ui_test` all checks passed;
+  `language_test` passed. Still not tested by hand on the user's trackpad.
+
+## Session 431 — Alt + swipe sizes a hovered joint on a touchpad
+
+- **Sizing moved to Alt on a touchpad (`src/render/Viewport.cpp`).** Session 430
+  gave Shift + swipe over a joint face back to the camera pan, which also took
+  away the only way a touchpad sized a joint. Over a hovered joint face a
+  touchpad now uses Alt (Option): **Alt + swipe** changes the width or, on a
+  repeated pattern, the socket count or the finger and gap widths; **Alt + Ctrl +
+  swipe** changes the depth. Shift + swipe stays a pan gesture over any board or
+  joint preview. A wheel still uses Shift and Ctrl, so a mouse is unchanged.
+  The swipe step is read from the pixel delta (40 px per millimetre, the same
+  rate as before) and falls back to a fine angle delta when no pixel delta is
+  reported.
+- **Hints and docs.** The Joints card hint and the Joint tool guide name the
+  touchpad gesture; `docs/USER_GUIDE.md` has it in the gesture rule, the tool
+  table and the joint sizing paragraph. Spanish entries updated in
+  `src/ui/SpanishText.cpp`.
+- **Tests (`tests/ui_test.cpp`).** Added checks that Alt + a touchpad swipe
+  widens a hovered joint, Alt + Ctrl + swipe deepens it, and neither moves the
+  view. The earlier Shift + swipe pan check and the mouse wheel checks still
+  pass.
+- **Verified.** Debug build clean; `ui_test` all checks passed;
+  `language_test` passed. Not tested by hand on a trackpad; confirm that the
+  desktop delivers Alt + swipe to the canvas as a wheel event on your machine.
+
+## Session 430 — Measurements box Escape and trackpad pan over joints
+
+- **Committed the Mate cut/card work as `320f398`.** All Session 428 and 429
+  files are in; the pre-existing local edits to
+  `projects/box_joint_router_demo.wb` and the `mateCamera` hunk in
+  `tests/tools_test.cpp` were left out of the commit.
+- **Escape leaves the measurements box (`src/ui/MainWindow.cpp`).** The box is
+  named `measurementsBox` and watched by the window's event filter. Escape
+  clears the typed text (which also drops the live preview) and returns keyboard
+  focus to the canvas, so tool keys work again without clicking outside.
+- **Trackpad pan over a joint (`src/render/Viewport.cpp`).** The Shift/Ctrl
+  wheel shortcut for sizing a hovered joint now runs only for wheel notches.
+  A touchpad's Shift + swipe stays a pan gesture even while the cursor is over
+  a joint face, where it used to be read as the joint width change. The
+  touchpad/whole-notch classification was moved above that branch so both paths
+  share it. Mouse Shift+wheel over a joint face still sizes the joint by
+  design, and middle-drag pan is unchanged.
+- **Docs (`docs/USER_GUIDE.md`).** Noted Escape in the Measurements box and
+  that Shift + swipe still pans over a board or joint preview.
+- **Tests (`tests/ui_test.cpp`).** Added checks that Shift + a touchpad swipe
+  over a hovered joint face pans without resizing the joint, and that Escape
+  clears the measurements box and hands the window's focus back to the canvas.
+- **Verified.** Debug build clean; `ui_test` all checks passed;
+  `language_test` passed. Not tested by hand on a trackpad; check the swipe
+  gesture in the desktop app.
+
 ## Session 429 — Visible Mate cut button and clearer card sections
 
 - **Mate cut is a button now (`src/ui/JointsPanel.{h,cpp}`).** The checkbox is

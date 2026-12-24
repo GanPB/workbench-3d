@@ -123,7 +123,8 @@ const GuideCard kCards[] = {
      wb::LucideGlyph::Protractor},
     {"Joint", "joint.gif", "J",
      "Hover a face to preview a joint cut at the nearest edge. Click to cut, [ or ] cycles presets, "
-     "and the Joints card sets width and depth; Shift+wheel changes width and Ctrl+wheel depth.",
+     "and the Joints card sets width and depth; Shift+wheel changes width and Ctrl+wheel depth, "
+     "and on a touchpad Alt + swipe changes width and Alt + Ctrl + swipe depth.",
      wb::LucideGlyph::Joint},
     {"Offset", "offset.gif", "F",
      "Click a face, then click again or type a distance. Positive grows the boundary, negative "

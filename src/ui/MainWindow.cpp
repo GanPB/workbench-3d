@@ -20,6 +20,7 @@
 #include <QGuiApplication>
 #include <QImage>
 #include <QInputDialog>
+#include <QKeyEvent>
 #include <QFileInfo>
 #include <QHBoxLayout>
 #include <QKeySequence>
@@ -1907,6 +1908,18 @@ bool MainWindow::eventFilter(QObject* watched, QEvent* event)
         layoutSidePanels();
         layoutSaveToast();
     }
+    if (watched == measurements_ && event->type() == QEvent::KeyPress) {
+        auto* key = static_cast<QKeyEvent*>(event);
+        if (key->key() == Qt::Key_Escape) {
+            // Escape leaves the measurements box: clears typed numbers, drops
+            // the live preview and gives the keyboard back to the canvas, so
+            // tool shortcuts work without clicking outside first.
+            measurements_->clear();
+            viewport_->setFocus();
+            key->accept();
+            return true;
+        }
+    }
     return QMainWindow::eventFilter(watched, event);
 }
 
@@ -2054,6 +2067,8 @@ void MainWindow::createBottomBar()
     auto* label = new QLabel(tr("Measurements:"), bar);
 
     measurements_ = new QLineEdit(bar);
+    measurements_->setObjectName(QStringLiteral("measurementsBox"));
+    measurements_->installEventFilter(this);
     measurements_->setFixedWidth(170);
     measurements_->setAlignment(Qt::AlignRight);
     measurements_->setPlaceholderText(tr("type 20,20"));

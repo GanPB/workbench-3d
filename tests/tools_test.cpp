@@ -2435,6 +2435,44 @@ void moveWorksInALevelView()
     checkValid(document, "after a free move in a level view");
 }
 
+/// Clicking back at the base point accepts the move where it stands: the
+/// gesture ends and the geometry stays put instead of staying on the pointer.
+void moveClickAtBaseAcceptsTheMove()
+{
+    Camera camera = testCamera();
+    wb::Document document;
+    document.addFace({wb::Vec3(0.0, 0.0, 1.0), wb::Vec3(4.0, 0.0, 1.0),
+                      wb::Vec3(4.0, 4.0, 1.0), wb::Vec3(0.0, 4.0, 1.0)});
+    document.clearHistory();
+    const std::size_t startVertices = document.mesh().vertexCount();
+    const wb::Vec3 startCentre = document.mesh().faceCenter(0);
+    const wb::InferQuery pick = queryAt(camera, document, wb::Vec3(2.0, 2.0, 1.0));
+
+    wb::MoveTool tool(document);
+    tool.activate();
+    tool.setSelection({0});
+    check(!tool.click(pick), "the move click takes the base point");
+    check(tool.hasBase() && document.moveInProgress(),
+          "the object follows the pointer before the second click");
+    check(!tool.click(pick), "a click at the same point accepts the move");
+    check(!tool.hasBase(), "the accepted move lets go of the object");
+    check(!document.moveInProgress(), "the drag is over after the second click");
+    check(glm::distance(document.mesh().faceCenter(0), startCentre) < 1e-12 &&
+              document.mesh().vertexCount() == startVertices,
+          "the accepted move leaves the object where it was");
+    check(!document.undo(), "an accepted move at the base point adds no undo step");
+
+    // With Alt (copy) held, a click at the base point also lets go and leaves
+    // no copy behind.
+    tool.activate();
+    tool.setSelection({0});
+    tool.setCopyModifier(true);
+    check(!tool.click(pick), "the copy gesture takes its base point");
+    check(!tool.click(pick), "a copy click at the same point accepts the gesture");
+    check(!tool.hasBase() && document.mesh().vertexCount() == startVertices,
+          "the accepted copy at the base point adds nothing");
+}
+
 /// Offset replaces a face with an inner face plus a ring, in the same plane.
 void offsetKeepsThePlaneTiled()
 {
@@ -10351,8 +10389,20 @@ void jointPreviewShowsItsDepth()
         floor = near(depth[i].z, -joint.depth(), 1e-12);
     check(floor, "the floor outline is drawn at the joint's depth");
 
+    // The same walls and floor as triangles for the translucent fill: two
+    // triangles per wall plus the floor fan, all inside the cut's depth.
+    const std::vector<wb::Vec3>& faces = joint.depthPreviewFaces();
+    const std::size_t expected = (corners * 2 + (corners - 2)) * 3;
+    check(faces.size() == expected,
+          "the preview fills the walls and the floor, got " + std::to_string(faces.size()));
+    bool inBoard = !faces.empty();
+    for (const wb::Vec3& point : faces)
+        inBoard = inBoard && point.z <= 1e-12 && point.z >= -joint.depth() - 1e-12;
+    check(inBoard, "the preview fill stays inside the cut's depth");
+
     joint.hover(queryAt(camera, document, wb::Vec3(3.0, 3.0, 0.0)));
     check(joint.depthPreviewLines().empty(), "leaving the face clears the depth preview");
+    check(joint.depthPreviewFaces().empty(), "leaving the face clears the depth fill");
 }
 
 /// A cut leaves the tool armed: the preset, its size and the turned direction
@@ -15168,6 +15218,7 @@ int main()
     moveFollowsThePointerInHeight();
     moveIsNotCapturedByAWorldAxis();
     moveWorksInALevelView();
+    moveClickAtBaseAcceptsTheMove();
     offsetKeepsThePlaneTiled();
     pushPullToFace();
     nonUniformScale();

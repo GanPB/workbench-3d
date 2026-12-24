@@ -3431,7 +3431,19 @@ bool MoveTool::click(const InferQuery& query)
     }
 
     const Vec3 delta = target_ - base_;
-    if (glm::length(delta) <= kWeldTolerance) return false;
+    if (glm::length(delta) <= kWeldTolerance) {
+        // A click back at the base point accepts the move where it stands:
+        // end the gesture and let the geometry go instead of leaving the
+        // object attached to the pointer. A drag is cancelled back to its
+        // start (no undo step); a copy gesture creates nothing.
+        if (document_.moveInProgress()) document_.cancelMove();
+        hasBase_ = false;
+        preDragValid_ = false;
+        boardSnap_ = BoardSnapCandidate{};
+        boardSnapPreview_.clear();
+        preview_.clear();
+        return false;
+    }
     return commit(delta);
 }
 
@@ -7430,6 +7442,7 @@ void JointTool::activate()
     resolvedEdge_ = -1;
     preview_.clear();
     depthPreview_.clear();
+    depthPreviewFaces_.clear();
     gaps_.clear();
     patternPolygons_.clear();
     patternFace_ = -1;
@@ -8192,20 +8205,48 @@ bool JointTool::cut(const Vec3& point)
     refusal_ = PushPullRefusal::None;
     tooBig_ = false;
     centered_ = false;
-    resolvedEdge_ = -1;
+        resolvedEdge_ = -1;
     preview_.clear();
     depthPreview_.clear();
+    depthPreviewFaces_.clear();
     gaps_.clear();
     return true;
+
 }
 
 void JointTool::updatePreview()
 {
     preview_.clear();
     depthPreview_.clear();
+    depthPreviewFaces_.clear();
     gaps_.clear();
     patternPolygons_.clear();
     if (face_ < 0) return;
+
+    // The walls and the floor as triangles, for the translucent fill that
+    // makes the hidden cavity read as a volume inside the board. Every joint
+    // footprint is a convex polygon, so the floor fans from its first corner.
+    const auto appendDepthFaces = [this](const std::vector<Vec3>& loop, const Vec3& intoBoard) {
+        if (loop.size() < 3) return;
+        for (std::size_t i = 0; i < loop.size(); ++i) {
+            const Vec3& a = loop[i];
+            const Vec3& b = loop[(i + 1) % loop.size()];
+            const Vec3 aDeep = a + intoBoard;
+            const Vec3 bDeep = b + intoBoard;
+            depthPreviewFaces_.push_back(a);
+            depthPreviewFaces_.push_back(b);
+            depthPreviewFaces_.push_back(bDeep);
+            depthPreviewFaces_.push_back(a);
+            depthPreviewFaces_.push_back(bDeep);
+            depthPreviewFaces_.push_back(aDeep);
+        }
+        const Vec3 firstDeep = loop.front() + intoBoard;
+        for (std::size_t i = 1; i + 1 < loop.size(); ++i) {
+            depthPreviewFaces_.push_back(firstDeep);
+            depthPreviewFaces_.push_back(loop[i] + intoBoard);
+            depthPreviewFaces_.push_back(loop[i + 1] + intoBoard);
+        }
+    };
 
     if (patternMode()) {
         patternPolygons_ = patternAt(face_, point_);
@@ -8228,6 +8269,7 @@ void JointTool::updatePreview()
                 depthPreview_.push_back(loop[i] + intoBoard);
                 depthPreview_.push_back(loop[(i + 1) % loop.size()] + intoBoard);
             }
+            appendDepthFaces(loop, intoBoard);
         }
         return;
     }
@@ -8254,6 +8296,7 @@ void JointTool::updatePreview()
         depthPreview_.push_back(loop[i] + intoBoard);
         depthPreview_.push_back(loop[(i + 1) % loop.size()] + intoBoard);
     }
+    appendDepthFaces(loop, intoBoard);
 }
 
 std::vector<Vec3> JointTool::footprint(int face, const Vec3& point,
@@ -9432,6 +9475,7 @@ bool JointTool::cutPattern(const Vec3& point)
     if (polygons.empty()) {
         preview_.clear();
         depthPreview_.clear();
+        depthPreviewFaces_.clear();
         patternPolygons_.clear();
         return false;
     }
@@ -9610,6 +9654,7 @@ bool JointTool::cutPattern(const Vec3& point)
     resolvedEdge_ = -1;
     preview_.clear();
     depthPreview_.clear();
+    depthPreviewFaces_.clear();
     gaps_.clear();
     patternPolygons_.clear();
     patternFace_ = -1;

@@ -192,6 +192,14 @@ Shift and Ctrl + swipe take the other two motions, so all three stay one gesture
 | Pan | Orbit | Zoom |
 | Zoom | Orbit | Pan |
 
+The Shift and Ctrl wheel shortcuts of a tool need a whole wheel notch. A touchpad's Shift + swipe
+still pans the view while the pointer rests over a board or a joint preview; it is never taken as
+a joint width change. On a touchpad the Joint tool takes **Alt** (**Option**) instead: over a joint
+face, **Alt + swipe** changes the width or the socket count and **Alt + Ctrl + swipe** the depth, in
+the same 1 mm steps as the wheel. On a Mac, the Control key or the Command key both count as Ctrl
+for this shortcut. While the Joint tool hovers a face on a touchpad, the status bar names the
+gesture.
+
 **General -> Interface language** switches the program's own words between English and Spanish: menus,
 panels, dialogs, the measurements box and the drawing tools' hints in the status bar. The language is
 saved with the other settings and applied the next time Workbench 3D starts, because each of those
@@ -298,7 +306,7 @@ Measurements box while the listed tool is active:
 | Fillet | type a radius · **Esc** abandons the edge |
 | Tape Measure | **Ctrl** on the second point keeps the measurement as a dimension |
 | Protractor | clicks only; it takes no typed input |
-| Joint | **[** **]** cycle presets · **M** arms Mate cut · **←** **→** turn the reference edge · **Shift+wheel** width (or socket count with Fit evenly) · **Ctrl+wheel** depth · type `width,depth`, then **Enter** cuts |
+| Joint | **[** **]** cycle presets · **M** arms Mate cut · **←** **→** turn the reference edge · **Shift+wheel** width (or socket count with Fit evenly) · **Ctrl+wheel** depth · touchpad: **Alt + swipe** width, **Alt + Ctrl + swipe** depth · type `width,depth`, then **Enter** cuts |
 | Board | **[** **]** cycle the stock sizes · type a length |
 | Router | **[** **]** cycle the bits · **Tab** swaps the reference face · type a depth |
 | Text | type the label and press **Enter** · **Esc** closes the box |
@@ -852,7 +860,7 @@ recomputes it, and one click cuts the whole pattern as a single undo step. A pat
 or too wide for the face is refused with the reason in the status line and leaves the board alone.
 After the first pattern is cut, the grayed-out **Cut matching pins** button (or **M**) unlocks.
 Click it to arm the mate cut: the button turns solid accent, a green banner names the mode, and the
-preview on the mating board changes from the ink colour to green while you cut the matching pins
+preview on the mating board changes from amber to green while you cut the matching pins
 (fingers for a box joint). Leave it unchecked to cut another primary pattern. Switching the family
 away from the one that was cut leaves the button disabled until that family has its own primary cut,
 and undoing the primary cut forgets it so the button waits for a fresh cut. Reopening a saved
@@ -888,14 +896,19 @@ starts at **Half** (half the face): scrolling up gives a real 1 mm width, and sc
 1 mm returns to Half. The other presets stop at 1 mm rather than dropping to zero. On a repeated
 **Dovetails** or **Box joint** pattern, **Shift+wheel** changes the socket count while **Fit
 Evenly** is on, or the finger and gap widths when **Fit Evenly** is off; **Ctrl+wheel** still sets
-the pattern depth, and the readout shows the socket count beside the depth.
+the pattern depth, and the readout shows the socket count beside the depth. On a touchpad, where
+Shift and Ctrl belong to the camera gestures, hold **Alt** (**Option**) over the joint face
+instead: **Alt + swipe** changes the width or, on a repeated pattern, the socket count or the
+finger and gap widths, and **Alt + Ctrl + swipe** changes the depth, in the same 1 mm steps. On a
+Mac, the Control key or the Command key both count as Ctrl.
 
 Each preset keeps the width and depth it was last given, so stepping through the presets with
 **[** and **]** comes back to the size already chosen instead of the shipped default.
 
-The preview shows the cut's depth as well as its mouth: the footprint's corners drop into the board
-and a floor joins them, so the joint's depth can be compared with the board's thickness before the
-click. A cut leaves the tool armed — the preset, its size and a turned direction all survive — so a
+The preview shows the cut's depth as well as its mouth: the footprint is outlined in amber (green
+for a mate cut), and its corners drop into the board to a floor as bright dashed lines. The hidden
+walls and floor are also shaded with a dark translucent wash, so the cavity reads as a volume on
+any wood finish and the joint's depth can be compared with the board's thickness before the click. A cut leaves the tool armed — the preset, its size and a turned direction all survive — so a
 run of joints is one hover and one click each. A stopped groove leaves the board face with an
 opening, and that face still takes further joints: the next groove goes beside the first as long as
 its footprint stays in the board and does not cross the opening. A joint butted against an existing
@@ -1384,6 +1397,10 @@ one undo step. The box appears in the viewport while the height is still being t
 walls and top, shaded so the volume reads as solid and the face it stands on still shows through the
 fill — and only Enter makes it geometry. A negative height boxes the other side of that face. The box is an ordinary face and push: a height that would fold a neighbour over,
 land on a face already there, or drive through another part is refused and nothing is added.
+
+Press Escape while the Measurements box has the keyboard to clear what is typed, drop the live
+preview and return to the canvas. The active tool stays selected, and tool keys work again without
+clicking outside the box first.
 
 The default millimetre workflow uses whole millimetres: `0`, `1`, `2`, and so on. Bare
 millimetre values such as `20.5` are rejected, and millimetre readouts are rounded to the nearest

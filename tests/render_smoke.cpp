@@ -1141,7 +1141,7 @@ int main(int argc, char** argv)
             ok = false;
         }
 
-        const glm::vec3 amber(0.88f, 0.44f, 0.08f);
+        const glm::vec3 amber = wb::overlay::kPreviewAmber;
         std::vector<float> boxLines;
         const std::vector<wb::Vec3>& outline = boxTool.previewLines();
         for (std::size_t i = 0; i + 1 < outline.size(); i += 2)
@@ -1401,8 +1401,8 @@ int main(int argc, char** argv)
             ok = false;
         } else {
             std::vector<float> lines;
-            const glm::vec3 mouthColor(0.88f, 0.44f, 0.08f);
-            const glm::vec3 depthColor(0.88f, 0.62f, 0.34f);
+            const glm::vec3 mouthColor = wb::overlay::kPreviewAmber;
+            const glm::vec3 depthColor = wb::overlay::kJointDepthColor;
             for (std::size_t i = 0; i + 1 < joint.previewLines().size(); i += 2)
                 wb::overlay::appendLine(lines, wb::Vec3(0.0), joint.previewLines()[i],
                                         joint.previewLines()[i + 1], mouthColor);
@@ -1413,7 +1413,7 @@ int main(int argc, char** argv)
                 const wb::Vec3& b = joint.depthPreviewLines()[i + 1];
                 wb::overlay::appendDashedLine(lines, wb::Vec3(0.0), a, b,
                                               jointCamera.worldPerPixelAt(0.5 * (a + b)),
-                                              depthColor);
+                                              depthColor, 1.0f, wb::overlay::kJointDashedStride);
             }
 
             meshRenderer.setMesh(&gl, wb::triangulate(jointDocument.mesh()));
@@ -1427,22 +1427,21 @@ int main(int argc, char** argv)
             // The preview's ink is warm — red well above blue — unlike the pale
             // cool background and the grey grid, so a grid line cannot pass for
             // a drawn joint.
-            const auto jointInk = [&jointFrame](int x, int y) {
-                for (int dy = -1; dy <= 1; ++dy) {
-                    for (int dx = -1; dx <= 1; ++dx) {
-                        const int px = x + dx;
-                        const int py = y + dy;
-                        if (px < 0 || py < 0 || px >= jointFrame.width() ||
-                            py >= jointFrame.height())
-                            continue;
-                        const QRgb pixel = jointFrame.pixel(px, py);
-                        if (qRed(pixel) > qBlue(pixel) + 40 && qRed(pixel) > 130) return true;
-                    }
-                }
+            const auto jointInkAt = [&jointFrame](int x, int y) {
+                if (x < 0 || y < 0 || x >= jointFrame.width() || y >= jointFrame.height())
+                    return false;
+                const QRgb pixel = jointFrame.pixel(x, y);
+                return qRed(pixel) > qBlue(pixel) + 40 && qRed(pixel) > 130;
+            };
+            const auto jointInk = [&jointInkAt](int x, int y) {
+                for (int dy = -1; dy <= 1; ++dy)
+                    for (int dx = -1; dx <= 1; ++dx)
+                        if (jointInkAt(x + dx, y + dy)) return true;
                 return false;
             };
-            const auto coverage = [&jointCamera, &jointInk](const wb::Vec3& a,
-                                                            const wb::Vec3& b) {
+            const auto coverage = [&jointCamera, &jointInk, &jointInkAt](const wb::Vec3& a,
+                                                                         const wb::Vec3& b,
+                                                                         bool near) {
                 int ax = 0;
                 int ay = 0;
                 int bx = 0;
@@ -1457,17 +1456,20 @@ int main(int argc, char** argv)
                     const int x = static_cast<int>(std::lround(ax + (bx - ax) * t));
                     const int y = static_cast<int>(std::lround(ay + (by - ay) * t));
                     ++samples;
-                    if (jointInk(x, y)) ++drawn;
+                    if (near ? jointInk(x, y) : jointInkAt(x, y)) ++drawn;
                 }
                 return static_cast<double>(drawn) / samples;
             };
 
             const std::vector<wb::Vec3>& mouth = joint.previewLines();
             const std::vector<wb::Vec3>& depth = joint.depthPreviewLines();
-            const double mouthCoverage = coverage(mouth[0], mouth[1]);
-            const double wallCoverage = coverage(depth[0], depth[1]);
-            std::printf("render_smoke: joint preview coverage mouth %.2f wall %.2f\n",
-                        mouthCoverage, wallCoverage);
+            const double mouthCoverage = coverage(mouth[0], mouth[1], true);
+            const double wallCoverage = coverage(depth[0], depth[1], true);
+            const double mouthExact = coverage(mouth[0], mouth[1], false);
+            const double wallExact = coverage(depth[0], depth[1], false);
+            std::printf("render_smoke: joint preview coverage mouth %.2f wall %.2f "
+                        "(exact %.2f / %.2f)\n",
+                        mouthCoverage, wallCoverage, mouthExact, wallExact);
             if (mouthCoverage < 0.85) {
                 std::printf("render_smoke: the joint's footprint is not drawn\n");
                 ok = false;
@@ -1477,13 +1479,59 @@ int main(int argc, char** argv)
                 ok = false;
             }
             // Dashed, because the walls are inside the board: a solid wall would
-            // read as geometry already cut.
-            if (wallCoverage > 0.9 * mouthCoverage) {
+            // read as geometry already cut. The exact-pixel samples see the
+            // gaps that a 3x3 neighbourhood fills in.
+            if (wallExact > 0.9 * mouthExact) {
                 std::printf("render_smoke: the joint's depth is not dashed\n");
+                ok = false;
+            }
+
+            // The hidden walls and floor carry a translucent fill so the cavity
+            // reads as a volume on the board's finish. Fill the same triangles
+            // the viewport uses and check the footprint's centre warms up.
+            const std::vector<wb::Vec3>& faces = joint.depthPreviewFaces();
+            std::vector<float> fill;
+            for (std::size_t i = 0; i + 2 < faces.size(); i += 3)
+                wb::overlay::appendTriangle(fill, wb::Vec3(0.0), faces[i], faces[i + 1],
+                                            faces[i + 2], wb::overlay::kJointDepthFillColor,
+                                            wb::overlay::kJointDepthFillAlpha);
+            wb::Vec3 centre(0.0);
+            for (const wb::Vec3& point : mouth) centre += point;
+            if (!mouth.empty()) centre /= static_cast<double>(mouth.size());
+            int cx = 0;
+            int cy = 0;
+            const bool centreOnScreen =
+                projectToPixel(jointCamera.viewProjection(), centre, cx, cy);
+            const auto warmthAround = [](const QImage& image, int x, int y) {
+                int warmth = 0;
+                for (int dy = -1; dy <= 1; ++dy)
+                    for (int dx = -1; dx <= 1; ++dx) {
+                        const QRgb pixel = image.pixel(x + dx, y + dy);
+                        warmth = std::max(warmth, qRed(pixel) - qBlue(pixel));
+                    }
+                return warmth;
+            };
+            const bool centreInFrame = centreOnScreen && cx >= 1 && cx < kWidth - 1 &&
+                                       cy >= 1 && cy < kHeight - 1;
+            const int warmthBefore = centreInFrame ? warmthAround(jointFrame, cx, cy) : 0;
+            meshRenderer.setOverlayFill(&gl, fill);
+            renderFrame(gl, grid, jointCamera, &meshRenderer);
+            const QImage jointFillFrame = fbo.toImage().convertToFormat(QImage::Format_RGB32);
+            jointFillFrame.save(QStringLiteral("render_joint_preview_fill.png"));
+            const int warmthAfter = centreInFrame ? warmthAround(jointFillFrame, cx, cy) : 0;
+            if (faces.empty() || faces.size() % 3 != 0) {
+                std::printf("render_smoke: the joint preview produced no fill triangles\n");
+                ok = false;
+            }
+            if (!centreInFrame || warmthAfter < warmthBefore + 20) {
+                std::printf("render_smoke: the joint preview fill did not warm the cavity "
+                            "(%d -> %d)\n",
+                            warmthBefore, warmthAfter);
                 ok = false;
             }
         }
         meshRenderer.setOverlay(&gl, {});
+        meshRenderer.setOverlayFill(&gl, {});
     }
 
     // --- A face with an opening must not be filled across it ----------------

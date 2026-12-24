@@ -447,10 +447,12 @@ const Entry kSpanish[] = {
      "ángulo y haz clic en un punto de la segunda arista para dejar la lectura y una línea de "
      "guía.", nullptr},
     {"Hover a face to preview a joint cut at the nearest edge. Click to cut, [ or ] cycles presets, "
-     "and the Joints card sets width and depth; Shift+wheel changes width and Ctrl+wheel depth.",
+     "and the Joints card sets width and depth; Shift+wheel changes width and Ctrl+wheel depth, "
+     "and on a touchpad Alt + swipe changes width and Alt + Ctrl + swipe depth.",
      "Pasa el puntero por una cara para previsualizar un corte de unión en la arista más cercana. "
      "Haz clic para cortar, [ o ] cambian el preajuste y la tarjeta Uniones fija ancho y "
-     "profundidad; Mayús+rueda cambia el ancho y Ctrl+rueda la profundidad.", nullptr},
+     "profundidad; Mayús+rueda cambia el ancho y Ctrl+rueda la profundidad, y en un panel táctil, "
+     "Alt + gesto cambia el ancho y Alt + Ctrl + gesto la profundidad.", nullptr},
     {"Click a face, then click again or type a distance. Positive grows the boundary, negative "
      "shrinks it, and every opening on the face offsets with it.",
      "Haz clic en una cara y luego otra vez o escribe una distancia. Positiva agranda el borde, "
@@ -1175,10 +1177,12 @@ const Entry kSpanish[] = {
     {"Half", "Mitad", nullptr},
     {"Minimize joints", "Minimizar uniones", nullptr},
     {"Pick a joint, then click a board face. [ and ] cycle presets; while hovering, ← and → "
-     "turn the joint, Shift+wheel sizes it and Ctrl+wheel deepens it. After the first pattern "
-     "cut, Cut matching unlocks; click it or press M to cut the pins on the mating board.",
+     "turn the joint, Shift+wheel sizes it and Ctrl+wheel deepens it; on a touchpad Alt + swipe "
+     "sizes it and Alt + Ctrl + swipe deepens it. After the first pattern cut, Cut matching "
+     "unlocks; click it or press M to cut the pins on the mating board.",
      "Elige una unión y luego haz clic en una cara del tablero. [ y ] cambian de tipo; con el "
      "cursor sobre la cara, ← y → giran la unión, Mayús+rueda cambia la anchura y Ctrl+rueda la "
+     "profundidad; en un panel táctil, Alt + gesto cambia el tamaño y Alt + Ctrl + gesto la "
      "profundidad. Tras el primer patrón, Cortar correspondientes se desbloquea; haz clic o "
      "pulsa M para cortar las espigas en la tabla pareja.",
      nullptr},
@@ -1208,6 +1212,10 @@ const Entry kSpanish[] = {
     {"Joint takes a width, or width,depth.",
      "Unión usa una anchura, o anchura,profundidad.", nullptr},
     {" - centred on the face", " - centrado en la cara", nullptr},
+    {"  ·  on a touchpad, Alt + swipe sizes it and Alt + Ctrl + swipe deepens it",
+     "  ·  en un panel táctil, Alt + gesto cambia el tamaño y Alt + Ctrl + gesto cambia la "
+     "profundidad",
+     nullptr},
     {"Joint: refused - the cut would pass through the board and leave no floor",
      "Unión: rechazada - el corte atravesaría el tablero y no dejaría fondo", nullptr},
     {"Joint: refused - a face with an opening cannot carry this joint",

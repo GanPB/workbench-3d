@@ -936,6 +936,9 @@ public:
     /// down by the joint's depth, then the floor outline, so how deep the cut
     /// goes is visible before it is committed.
     const std::vector<Vec3>& depthPreviewLines() const { return depthPreview_; }
+    /// The cut's walls and floor as triangles, for the translucent preview
+    /// fill that makes the hidden cavity read as a volume inside the board.
+    const std::vector<Vec3>& depthPreviewFaces() const { return depthPreviewFaces_; }
     /// The gaps beside the previewed footprint, one for each side of the face
     /// the joint leaves free. Empty when there is no footprint.
     const std::vector<JointGap>& gaps() const { return gaps_; }
@@ -1035,6 +1038,7 @@ private:
     mutable int resolvedEdge_ = -1;
     std::vector<Vec3> preview_;
     std::vector<Vec3> depthPreview_;
+    std::vector<Vec3> depthPreviewFaces_;
     std::vector<JointGap> gaps_;
 };
 

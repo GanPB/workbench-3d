@@ -379,9 +379,10 @@ JointsPanel::JointsPanel(QWidget* parent)
 
     auto* hint = new QLabel(
         tr("Pick a joint, then click a board face. [ and ] cycle presets; while hovering, "
-           "\u2190 and \u2192 turn the joint, Shift+wheel sizes it and Ctrl+wheel deepens it. "
-           "After the first pattern cut, Cut matching unlocks; click it or press M to cut the "
-           "pins on the mating board."),
+           "\u2190 and \u2192 turn the joint, Shift+wheel sizes it and Ctrl+wheel deepens it; "
+           "on a touchpad Alt + swipe sizes it and Alt + Ctrl + swipe deepens it. After the "
+           "first pattern cut, Cut matching unlocks; click it or press M to cut the pins on "
+           "the mating board."),
         this);
     hint->setObjectName(QStringLiteral("jointsHint"));
     hint->setWordWrap(true);
