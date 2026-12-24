@@ -1,5 +1,58 @@
 # Workbench — Status
 
+## Session 424 — Router profile review and Joint options review
+
+- **Router profiles (`src/kernel/mesh.cpp`, `src/tools/tools.cpp`,
+  `src/ui/RouterPanel.cpp`).** Dovetail treats `size` as the widest cutter
+  diameter and narrows the mouth by the flare; a tiny inward nudge at the
+  bottom corner keeps a square cutter (`size == depth`) from failing the
+  adjacent miter. Round nose keeps radius = size/2 and clips a shallow pass to
+  a flat floor. 120 V-groove uses the angle as the wall angle from the surface
+  and clamps the apex to depth and half-size; default depth is 3 mm. Cove uses
+  radius = size/2 and clips shallow passes; default depth is 6 mm. Roman ogee
+  is an S-curve of two elliptical quarter arcs inside size x depth, and Double
+  Roman is a monotone wavy S inside the same bounds. The Dovetail angle field
+  caps at 45 degrees. Curved corner strips for Round nose, Cove and 120
+  V-groove subtract the previous cut void built from its stored profile.
+- **Joint options review (`src/tools/tools.{h,cpp}`, `src/render/Viewport.cpp`,
+  `src/ui/JointsPanel.cpp`, `docs/USER_GUIDE.md`).** Mate mode now shows the
+  primary pattern's count, widths, angle and fit setting instead of editable
+  live values that the mate cut ignored; those controls are disabled while
+  Mate cut is checked, and a mate cut uses the primary socket count for group
+  pitch. Docs correct the single-preset count to six and list Mortise.
+- **Verified.** `kernel_test`, `tools_test`, `language_test`, `ui_test` pass;
+  `router_corner_probe` reports every bit valid=1, free=0 with both adjacent
+  cuts succeeding. Ray-cast occupancy probes show exact two-edge corner
+  occupancy for nine bits, 8/21,952 cells off for Cove, 57 off for Roman ogee
+  and 28 off for Double Roman. All twelve edges route for eight bits; Cove and
+  Double Roman refuse four edges and Mortising refuses two when the earlier
+  cut opening makes subtracting the next prism fail. Curved bits also leave
+  more faces than straight bits after twelve cuts.
+
+## Session 421 — Review fixes: router records and corner closure
+
+- **Records follow geometry (`src/kernel/mesh.{h,cpp}`).** `RouterCutRecord` now
+  stores the stable ids of the cut edge's end vertices, not world positions. A
+  record is resolved through `vertexIndexById`, so it survives a move, is
+  ignored when an end vertex is deleted, and is dropped by `Mesh::clear()` (which
+  used to leave stale records after a new document).
+- **Fit relaxation matches its comment.** The corner fit test is skipped only
+  when the new profile extent is no larger than the recorded cut reach (was
+  twice the reach).
+- **Rim closure stays on the cut.** Free loops that contain an edge the mesh
+  already had before the cut are left alone, so an opening or open border near
+  the cut is not capped. After the closure, any remaining new free half-edge
+  refuses the cut with `RebuildFailed` instead of saving an open mesh.
+- **Cleanup.** Removed the dead `CornerSeam` refusal and its English/Spanish
+  text, the unused `centroid` and the always-true `addCap` return path.
+- **120 V-groove.** Default angle is 30 degrees so the walls leave the surface
+  at 30 degrees each and the included V is 120 degrees, as the name says. The
+  profile clamps the angle to the panel's 5-85 range.
+- **Tests and docs.** `routerCornersStayClosed` now calls `checkValid`, checks
+  volume, verifies records clear with the mesh, and that an over-large bit is
+  refused at a small corner cut. `docs/ROUTER_CORNERS.md` title and notes
+  updated.
+
 ## Session 420 — Router corner seams fixed
 
 - **Fix (`src/kernel/mesh.cpp`).** Router cuts now close their corner: after the strips and caps

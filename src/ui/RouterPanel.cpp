@@ -223,6 +223,11 @@ void RouterPanel::syncUnitLabels()
     const bool chamfer = bit_.kind == wb::RouterBitKind::Chamfer;
     const bool angled = chamfer || bit_.kind == wb::RouterBitKind::VGroove ||
                         bit_.kind == wb::RouterBitKind::Dovetail;
+    if (angle_) {
+        const double maxAngle = bit_.kind == wb::RouterBitKind::Dovetail ? 45.0 : 85.0;
+        angle_->setMaximum(maxAngle);
+        angle_->setValue(std::min(angle_->value(), maxAngle));
+    }
     if (sizeLabel_) {
         switch (bit_.kind) {
             case wb::RouterBitKind::RoundOver: sizeLabel_->setText(tr("Radius")); break;

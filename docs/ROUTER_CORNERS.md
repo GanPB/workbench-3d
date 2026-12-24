@@ -1,7 +1,14 @@
-# Router corner seams — open kernel bug
+# Router corner seams
 
-Status: **fixed (session 420).** Every catalogued bit now cuts two edges that
-meet at a corner and leaves a closed solid. After the cut is built, any free
+Status: **fixed for the two-edge probe (session 420/424), with known
+multi-edge limits.** Session 424 rewrote the curved profiles to match their
+names and added prism-void clipping for Round nose, Cove and 120 V-groove.
+Two-edge cuts close for every bit (probe: valid=1, free=0). Remaining limits:
+Cove is 8 cells and Roman ogee/Double Roman 57/28 cells off a ray-cast
+occupancy check at a two-edge corner; over all twelve box edges Cove and
+Double Roman refuse 4 edges and Mortising 2 (RebuildFailed when subtracting
+the next prism from a face already carrying a cut opening), and curved bits
+leave many more faces than straight bits. After the cut is built, any free
 rim inside the cut's neighbourhood is closed: a planar rim gets the missing
 face, a non-planar one (two curved profiles meeting) is fanned to a centre
 vertex. The profile-fit test is skipped at an end that meets a cut of
@@ -17,9 +24,16 @@ over-large bit is still refused there.
   with the surrounding faces) and added as a face when planar, or fanned to a
   centre vertex when not.
 - A strip or cap that cannot be added is skipped instead of failing the whole
-  cut; the rim closure then fills what is left.
-- `tests/kernel_test.cpp` (`routerCornersStayClosed`) now requires every bit to
-  cut both edges and leave `free=0`.
+  cut; the rim closure then fills what is left. A free rim that the mesh already
+  had before the cut is left alone, and any new free edge still open after the
+  closure refuses the cut instead of saving an open solid.
+- Cut records store stable vertex ids, not world positions, so they follow the
+  geometry when it moves, are dropped when `Mesh::clear()` runs, and are ignored
+  when an end vertex is gone. The fit test is skipped only when the new profile
+  is no larger than the cut it meets.
+- `tests/kernel_test.cpp` (`routerCornersStayClosed`) requires every bit to cut
+  both edges, leave a valid mesh and `free=0`, and checks that records clear
+  with the mesh and that an over-large bit is refused at a small corner cut.
 
 ## What shipped before (session 419, superseded)
 

@@ -1629,8 +1629,8 @@ void testErasingASplitVertex()
 /// Router profiles and edge sweeps: round-over, chamfer and rabbet each remove
 /// their own cross-section, refuse edges they cannot ride, and leave a valid
 /// closed solid behind.
-/// Adjacent router cuts: the bits that can miter keep a closed corner, and the
-/// profiles that cannot yet are refused there instead of leaving an open seam.
+/// Adjacent router cuts: every bit cuts both edges at a shared corner and
+/// leaves a valid closed solid behind.
 void routerCornersStayClosed()
 {
     const double s = 0.1;
@@ -1653,32 +1653,74 @@ void routerCornersStayClosed()
         }
         return bestDistance < 0.03 ? best : -1;
     };
-    struct Kind {
-        wb::RouterBitKind kind;
-        bool miter;
+    const wb::RouterBitKind kinds[] = {
+        wb::RouterBitKind::RoundOver,  wb::RouterBitKind::Chamfer,
+        wb::RouterBitKind::Rabbet,     wb::RouterBitKind::Mortise,
+        wb::RouterBitKind::Straight,   wb::RouterBitKind::Dovetail,
+        wb::RouterBitKind::RoundNose,  wb::RouterBitKind::VGroove,
+        wb::RouterBitKind::Cove,       wb::RouterBitKind::RomanOgee,
+        wb::RouterBitKind::DoubleRoman,
     };
-    const Kind kinds[] = {
-        {wb::RouterBitKind::RoundOver, true},  {wb::RouterBitKind::Chamfer, true},
-        {wb::RouterBitKind::Rabbet, true},     {wb::RouterBitKind::Mortise, true},
-        {wb::RouterBitKind::Straight, false},  {wb::RouterBitKind::Dovetail, false},
-        {wb::RouterBitKind::RoundNose, false}, {wb::RouterBitKind::VGroove, false},
-        {wb::RouterBitKind::Cove, false},      {wb::RouterBitKind::RomanOgee, false},
-        {wb::RouterBitKind::DoubleRoman, false},
-    };
-    for (const Kind& entry : kinds) {
+    for (wb::RouterBitKind kind : kinds) {
         wb::Mesh mesh = wb::makeBox(s);
         const int edgeA = topEdge(mesh, wb::Vec3(s * 0.5, 0.0, s), wb::Vec3(1.0, 0.0, 0.0));
-        const wb::RouterBit bit{entry.kind, 0.02, 0.015, 45.0, false};
+        const wb::RouterBit bit{kind, 0.02, 0.015, 45.0, false};
         wb::RouterRefusal refusal = wb::RouterRefusal::None;
         check(edgeA >= 0 && mesh.routerEdge(edgeA, bit, &refusal) >= 0,
               "the first router corner edge cuts");
+        checkValid(mesh, "after the first router corner cut");
         check(freeHalfEdges(mesh) == 0, "the first cut leaves a closed solid");
         const int edgeB = topEdge(mesh, wb::Vec3(s, s * 0.5, s), wb::Vec3(0.0, 1.0, 0.0));
         refusal = wb::RouterRefusal::None;
         const int second = edgeB >= 0 ? mesh.routerEdge(edgeB, bit, &refusal) : -1;
         check(second >= 0, "the adjacent corner cut succeeds");
+        checkValid(mesh, "after the second router corner cut");
         check(freeHalfEdges(mesh) == 0, "the corner is a closed solid");
+        check(volumeOf(wb::triangulate(mesh)) < s * s * s &&
+                  volumeOf(wb::triangulate(mesh)) > 0.0,
+              "the corner cut removes material and keeps the box solid");
     }
+
+    // The cut records belong to their vertices: clearing the mesh drops them,
+    // and an over-large bit is still refused at a corner.
+    wb::Mesh cleared = wb::makeBox(s);
+    const int clearEdge = topEdge(cleared, wb::Vec3(s * 0.5, 0.0, s), wb::Vec3(1.0, 0.0, 0.0));
+    const wb::RouterBit chamfer{wb::RouterBitKind::Chamfer, 0.02, 0.015, 45.0, false};
+    check(clearEdge >= 0 && cleared.routerEdge(clearEdge, chamfer) >= 0,
+          "the edge cuts before the clear check");
+    check(!cleared.routerCuts().empty(), "a router cut is recorded");
+    cleared.clear();
+    check(cleared.routerCuts().empty(), "clearing a mesh drops its router cut records");
+
+    // Records follow the vertices they name when the geometry moves.
+    wb::Mesh moved = wb::makeBox(s);
+    const int moveEdgeA = topEdge(moved, wb::Vec3(s * 0.5, 0.0, s), wb::Vec3(1.0, 0.0, 0.0));
+    check(moveEdgeA >= 0 && moved.routerEdge(moveEdgeA, chamfer) >= 0,
+          "the edge cuts before the move check");
+    std::vector<int> allVertices(static_cast<std::size_t>(moved.vertexCount()));
+    for (int i = 0; i < moved.vertexCount(); ++i) allVertices[static_cast<std::size_t>(i)] = i;
+    check(moved.moveVertices(allVertices, wb::Vec3(0.3, 0.0, 0.0)),
+          "the routed box moves");
+    const int moveEdgeB =
+        topEdge(moved, wb::Vec3(s + 0.3, s * 0.5, s), wb::Vec3(0.0, 1.0, 0.0));
+    check(moveEdgeB >= 0 && moved.routerEdge(moveEdgeB, chamfer) >= 0,
+          "the adjacent cut still succeeds after the move");
+    check(freeHalfEdges(moved) == 0, "the moved corner stays a closed solid");
+
+    wb::Mesh oversized = wb::makeBox(s);
+    const int smallEdge =
+        topEdge(oversized, wb::Vec3(s * 0.5, 0.0, s), wb::Vec3(1.0, 0.0, 0.0));
+    const wb::RouterBit smallBit{wb::RouterBitKind::Chamfer, 0.005, 0.005, 45.0, false};
+    check(smallEdge >= 0 && oversized.routerEdge(smallEdge, smallBit) >= 0,
+          "the small corner cut succeeds");
+    const int bigEdge =
+        topEdge(oversized, wb::Vec3(s, s * 0.5, s), wb::Vec3(0.0, 1.0, 0.0));
+    const wb::RouterBit bigBit{wb::RouterBitKind::Chamfer, 0.15, 0.15, 45.0, false};
+    wb::RouterRefusal bigRefusal = wb::RouterRefusal::None;
+    check(bigEdge >= 0 && oversized.routerEdge(bigEdge, bigBit, &bigRefusal) < 0 &&
+              bigRefusal == wb::RouterRefusal::RadiusTooLarge,
+          "an over-large bit is refused at a small cut corner");
+    check(freeHalfEdges(oversized) == 0, "the refused corner leaves the mesh closed");
 }
 
 void testRoutingEdges()

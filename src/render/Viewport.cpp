@@ -1467,11 +1467,31 @@ void Viewport::setJointDimensions(double width, double depth)
 
 wb::JointFamily Viewport::jointFamily() const { return jointTool_.family(); }
 
-int Viewport::jointPatternCount() const { return jointTool_.patternCount(); }
-double Viewport::jointTailWidth() const { return jointTool_.tailWidth(); }
-double Viewport::jointPinWidth() const { return jointTool_.pinWidth(); }
-double Viewport::jointAngleDegrees() const { return jointTool_.angleDegrees(); }
-bool Viewport::jointFitEvenly() const { return jointTool_.fitEvenly(); }
+int Viewport::jointPatternCount() const
+{
+    return jointTool_.mateMode() ? jointTool_.primaryPatternCount()
+                                 : jointTool_.patternCount();
+}
+double Viewport::jointTailWidth() const
+{
+    return jointTool_.mateMode() ? jointTool_.primaryPatternTailWidth()
+                                 : jointTool_.tailWidth();
+}
+double Viewport::jointPinWidth() const
+{
+    return jointTool_.mateMode() ? jointTool_.primaryPatternPinWidth()
+                                 : jointTool_.pinWidth();
+}
+double Viewport::jointAngleDegrees() const
+{
+    return jointTool_.mateMode() ? jointTool_.primaryPatternAngleDegrees()
+                                 : jointTool_.angleDegrees();
+}
+bool Viewport::jointFitEvenly() const
+{
+    return jointTool_.mateMode() ? jointTool_.primaryPatternFitEvenly()
+                                 : jointTool_.fitEvenly();
+}
 bool Viewport::jointMateMode() const { return jointTool_.mateMode(); }
 bool Viewport::jointMateAvailable() const { return jointTool_.mateAvailable(); }
 

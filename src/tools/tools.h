@@ -878,6 +878,13 @@ public:
     /// of the last pattern cut, at the same width, height and settings.
     bool mateMode() const { return mateMode_; }
     bool hasPrimaryCut() const { return hasPrimaryCut_; }
+    /// The remembered primary pattern's settings. Mate mode uses these instead
+    /// of the live fields, so the card can show what the mate will actually cut.
+    int primaryPatternCount() const { return primaryCount_; }
+    double primaryPatternTailWidth() const { return primaryTailWidth_; }
+    double primaryPatternPinWidth() const { return primaryPinWidth_; }
+    double primaryPatternAngleDegrees() const { return primaryAngle_; }
+    bool primaryPatternFitEvenly() const { return primaryFitEvenly_; }
     /// True when mate mode can do something: a primary pattern cut exists in
     /// the current family. The card uses this to enable its Mate cut box.
     bool mateAvailable() const { return hasPrimaryCut_ && family_ == primaryFamily_; }

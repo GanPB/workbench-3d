@@ -809,7 +809,7 @@ joint its direction and its open side, the point under the cursor sets where alo
 and the footprint is previewed before anything changes. Click to cut; the whole thing is one undo
 step.
 
-Five presets cycle with **[** and **]**:
+Six presets cycle with **[** and **]**:
 
 | Preset | Shape | Default |
 |---|---|---|
@@ -864,7 +864,7 @@ of that broad face to choose which end of the board takes the corner. The mate a
 the boards are already seated against each other in the corner: only the board under the pointer
 is cut, and the primary board is left alone. Set the primary dovetail depth to the mating board's thickness so the two halves meet; the through mate ignores the depth. A
 **Box joint** corner mate stays a stopped cut, so set its depth to the mating board's thickness.
-Switching back to **One joint** restores the five single presets and the dimensions each one was
+Switching back to **One joint** restores the six single presets and the dimensions each one was
 last left at.
 
 The joint takes its direction from the face edge nearest the cursor, which on a square face can
@@ -1016,9 +1016,11 @@ so the same result can be set up in the shop without a bearing by using a fence 
 a shallow round-over leaves a land at the cut depth, a full-depth round-over reaches the bearing
 face, a chamfer clips at its leg, and a rabbet cuts a straight rectangular step. Click the edge to
 cut; the profiled strips and end caps are one undoable command and ordinary geometry afterwards.
-Adjacent edges can all be routed in turn: each new cut trims the earlier strips and meets them
-in a clean miter, with no overlapping faces at the shared corner. All twelve edges of a box can be
-rounded in turn, including the top edges after the bottom edges.
+Adjacent edges can be routed in turn: each new cut trims the earlier strips and meets them
+at the shared corner. On a box this works around every edge for round-over, chamfer, rabbeting,
+straight, dovetail, round nose, 120 V-groove and Roman ogee; the full twelve-edge sequence can
+refuse a corner for Cove, Double Roman and Mortising when an earlier cut opening makes the next
+subtraction fail. In that case the cut is refused without changing the model.
 
 A bit or depth that does not fit the two faces, or an open, concave, coplanar, curved or too-short
 edge, is refused with the reason in the status line and leaves the model unchanged.

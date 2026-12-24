@@ -3435,98 +3435,119 @@ std::vector<glm::dvec2> routerProfile(const RouterBit& bit)
             break;
         }
         case RouterBitKind::Dovetail: {
-            // The cutter is wider at the bottom, so the wall slopes outward
-            // with depth: a dovetail groove at the edge.
+            // The cutter is wider at the bottom by `size` (its diameter at the
+            // widest cut), so the mouth at the reference face is narrower by
+            // the flare.
             const double flare = depth * std::tan(std::clamp(bit.angleDegrees, 5.0, 45.0) *
                                                   std::numbers::pi / 180.0);
-            add(size, 0.0);
-            add(size + flare, depth);
+            const double mouth = std::max(size - flare, size * 0.02);
+            add(mouth, 0.0);
+            // A tiny inward nudge keeps a square cutter (size == depth) from
+            // landing its bottom corner exactly on the diagonal of an adjacent
+            // miter, which made the planar cell degenerate and fail to rebuild.
+            add(size * (1.0 - 1e-6), depth);
             add(0.0, depth);
             break;
         }
         case RouterBitKind::RoundNose: {
-            // A round-nose cutter leaves a rounded flute along the edge. The
-            // profile runs from the reference face to the other face, arching
-            // down to the cutter's half diameter, so every strip has width.
+            // A round-nose cutter cuts a half-round flute along the edge. The
+            // radius is half the diameter; a shallow pass keeps the same radius
+            // and clips it at the cut depth with a flat floor.
             const double radius = size * 0.5;
-            const double bulge = std::min(depth, radius);
-            constexpr int kSegments = 6;
-            add(size, 0.0);
-            for (int i = 1; i < kSegments; ++i) {
-                const double phi = std::numbers::pi * static_cast<double>(i) / kSegments;
-                add(radius + radius * std::cos(phi), bulge * std::sin(phi));
+            if (radius <= kGeometryEpsilon) return {};
+            const double clip = std::min(depth, radius);
+            const double maxPhi = std::asin(std::clamp(clip / radius, 0.0, 1.0));
+            constexpr int kHalfSegments = 3;
+            for (int i = 0; i <= kHalfSegments; ++i) {
+                const double phi = maxPhi * static_cast<double>(i) / kHalfSegments;
+                add(radius + radius * std::cos(phi), radius * std::sin(phi));
             }
-            add(0.0, 0.0);
+            add(radius - radius * std::cos(maxPhi), clip);
+            for (int i = 1; i <= kHalfSegments; ++i) {
+                const double phi = std::numbers::pi -
+                                   maxPhi + maxPhi * static_cast<double>(i) / kHalfSegments;
+                add(radius + radius * std::cos(phi), radius * std::sin(phi));
+            }
             break;
         }
         case RouterBitKind::VGroove: {
-            // A 120-degree V: both walls leave the surface at 60 degrees.
-            const double halfAngle = std::clamp(bit.angleDegrees, 30.0, 85.0) *
+            // A V-groove whose walls leave the surface at angleDegrees each. The
+            // depth sets the mouth width; `size` caps the mouth at the bit's
+            // diameter so the angle never changes.
+            const double halfAngle = std::clamp(bit.angleDegrees, 5.0, 85.0) *
                                      std::numbers::pi / 180.0;
-            const double mouth = size;
-            const double apex = std::min(depth, mouth * 0.5 * std::tan(halfAngle));
+            const double maxMouth = size;
+            const double maxDepth = maxMouth * 0.5 * std::tan(halfAngle);
+            const double apex = std::min(depth, maxDepth);
+            const double mouth = std::min(maxMouth, 2.0 * apex / std::tan(halfAngle));
             add(mouth, 0.0);
             add(mouth * 0.5, apex);
             add(0.0, 0.0);
             break;
         }
         case RouterBitKind::Cove: {
-            // A concave quarter round: the arc is centred on the edge corner.
-            const double radius = std::min(size, depth);
+            // A concave quarter round: the arc is centred on the edge corner and
+            // its radius is half the bit diameter. A shallow pass keeps the
+            // radius and stops at the cut depth with a flat land.
+            const double radius = size * 0.5;
+            if (radius <= kGeometryEpsilon) return {};
+            const double clip = std::min(depth, radius);
+            const double maxPhi = std::asin(std::clamp(clip / radius, 0.0, 1.0));
             constexpr int kSegments = 8;
             for (int i = 0; i <= kSegments; ++i) {
-                const double phi = std::numbers::pi * 0.5 * static_cast<double>(i) / kSegments;
+                const double phi = maxPhi * static_cast<double>(i) / kSegments;
                 add(radius * std::cos(phi), radius * std::sin(phi));
             }
-            if (depth > radius + 1e-9) add(0.0, depth);
+            add(0.0, depth);
             break;
         }
         case RouterBitKind::RomanOgee: {
-            // A convex roll above a concave sweep, the classic ogee step.
-            const double roll = std::min(size * 0.35, depth * 0.35);
-            const double sweep = std::min(size * 0.65, depth * 0.65);
+            // A convex roll over a concave sweep, an S-curve inside size x depth.
+            constexpr int kSegments = 3;
             add(size, 0.0);
-            add(size - roll * 0.3, roll * 0.3);
-            add(size - roll * 0.7, roll * 0.9);
-            add(size - roll, roll * 1.2);
-            add(size - roll - sweep * 0.3, roll * 1.2 + sweep * 0.35);
-            add(size - roll - sweep * 0.7, roll * 1.2 + sweep * 0.8);
-            add(size - roll - sweep, roll * 1.2 + sweep);
-            add(0.0, std::max(depth, roll * 1.2 + sweep));
+            for (int i = 1; i <= kSegments; ++i) {
+                const double theta = 0.5 * std::numbers::pi * static_cast<double>(i) / kSegments;
+                add(0.5 * size * (1.0 + std::cos(theta)),
+                    0.5 * depth * std::sin(theta));
+            }
+            for (int i = 1; i <= kSegments; ++i) {
+                const double theta = 0.5 * std::numbers::pi +
+                                     0.5 * std::numbers::pi * static_cast<double>(i) / kSegments;
+                add(0.5 * size * (1.0 + std::cos(theta)),
+                    depth - 0.5 * depth * std::sin(theta));
+            }
             break;
         }
         case RouterBitKind::DoubleRoman: {
-            // Two shallow rolls over a deeper cove, kept monotone so the
-            // strips and the end cap stay simple.
-            add(size, 0.0);
-            add(size * 0.82, depth * 0.16);
-            add(size * 0.62, depth * 0.42);
-            add(size * 0.40, depth * 0.66);
-            add(size * 0.16, depth * 0.88);
-            add(0.0, depth);
+            // Two shallow rolls over a deeper cove, kept monotone inside
+            // size x depth.
+            constexpr int kSegments = 8;
+            for (int i = 0; i <= kSegments; ++i) {
+                const double t = static_cast<double>(i) / kSegments;
+                add(size * (1.0 - t),
+                    depth * (t - 0.08 * std::sin(2.0 * std::numbers::pi * t)));
+            }
             break;
         }
     }
     return points;
 }
 
-namespace {
-
-/// The reach of the largest router cut recorded at an edge end, or zero when
-/// this end has none.
-double routerCutReachNear(const std::vector<Mesh::RouterCutRecord>& cuts, const Vec3& point,
-                          double reach)
+double Mesh::routerCutReachNear(const Vec3& point, double reach) const
 {
     double best = 0.0;
-    for (const Mesh::RouterCutRecord& cut : cuts) {
-        if (glm::distance(point, cut.a) <= cut.reach + reach ||
-            glm::distance(point, cut.b) <= cut.reach + reach)
-            best = std::max(best, cut.reach);
+    for (const RouterCutRecord& cut : routerCuts_) {
+        const int ends[2] = {cut.aVertex, cut.bVertex};
+        for (int id : ends) {
+            const int index = vertexIndexById(id);
+            if (index < 0) continue;
+            if (glm::distance(point, vertices_[static_cast<std::size_t>(index)].position) <=
+                cut.reach + reach)
+                best = std::max(best, cut.reach);
+        }
     }
     return best;
 }
-
-}  // namespace
 
 RouterRefusal Mesh::routerEdgeRefusal(int halfEdge, const RouterBit& bit) const
 {
@@ -3573,12 +3594,12 @@ RouterRefusal Mesh::routerEdgeRefusal(int halfEdge, const RouterBit& bit) const
     if (maxAcross <= kGeometryEpsilon || maxDown <= kGeometryEpsilon)
         return RouterRefusal::InvalidEdge;
     const double extent = std::max(maxAcross, maxDown);
-    const double priorReachA = routerCutReachNear(routerCuts_, posA, extent * 0.5);
-    const double priorReachB = routerCutReachNear(routerCuts_, posB, extent * 0.5);
+    const double priorReachA = routerCutReachNear(posA, extent * 0.5);
+    const double priorReachB = routerCutReachNear(posB, extent * 0.5);
     // The fit test is skipped only where the new profile is no larger than the
     // cut it meets: an over-large bit must still be refused at a corner.
-    const bool priorA = priorReachA > 0.0 && extent <= priorReachA * 2.0 + 1e-6;
-    const bool priorB = priorReachB > 0.0 && extent <= priorReachB * 2.0 + 1e-6;
+    const bool priorA = priorReachA > 0.0 && extent <= priorReachA + 1e-6;
+    const bool priorB = priorReachB > 0.0 && extent <= priorReachB + 1e-6;
     // The profile has to fit on both faces beside the edge. Measure from both
     // ends of the edge itself rather than from the next loop vertex: an
     // earlier router cut shortens the neighbouring edge, its end vertices no
@@ -3634,6 +3655,8 @@ int Mesh::routerEdge(int halfEdge, const RouterBit& bit, RouterRefusal* refusal)
     const int b = halfEdges_[hB].origin;
     const Vec3 posA = vertices_[a].position;
     const Vec3 posB = vertices_[b].position;
+    const int idA = vertices_[a].id;
+    const int idB = vertices_[b].id;
     const Vec3 edgeVec = posB - posA;
     const double edgeLength = glm::length(edgeVec);
     if (edgeLength <= kGeometryEpsilon) return refuse(RouterRefusal::InvalidEdge);
@@ -3655,12 +3678,12 @@ int Mesh::routerEdge(int halfEdge, const RouterBit& bit, RouterRefusal* refusal)
     if (maxAcross <= kGeometryEpsilon || maxDown <= kGeometryEpsilon)
         return refuse(RouterRefusal::InvalidEdge);
     const double extent = std::max(maxAcross, maxDown);
-    const double priorReachA = routerCutReachNear(routerCuts_, posA, extent * 0.5);
-    const double priorReachB = routerCutReachNear(routerCuts_, posB, extent * 0.5);
+    const double priorReachA = routerCutReachNear(posA, extent * 0.5);
+    const double priorReachB = routerCutReachNear(posB, extent * 0.5);
     // The fit test is skipped only where the new profile is no larger than the
     // cut it meets: an over-large bit must still be refused at a corner.
-    const bool priorA = priorReachA > 0.0 && extent <= priorReachA * 2.0 + 1e-6;
-    const bool priorB = priorReachB > 0.0 && extent <= priorReachB * 2.0 + 1e-6;
+    const bool priorA = priorReachA > 0.0 && extent <= priorReachA + 1e-6;
+    const bool priorB = priorReachB > 0.0 && extent <= priorReachB + 1e-6;
     if ((!priorA && !pointWithinFace(faceA, posA + TA * maxAcross)) ||
         (!priorB && !pointWithinFace(faceA, posB + TA * maxAcross)) ||
         (!priorA && !pointWithinFace(faceB, posA + TB * maxDown)) ||
@@ -3765,8 +3788,85 @@ int Mesh::routerEdge(int halfEdge, const RouterBit& bit, RouterRefusal* refusal)
     const bool hasColor = hasFaceColor(faceA);
     const Vec3 color = hasColor ? faceColor(faceA) : Vec3(0.0);
     const FaceFinish finish = faceFinish(faceA);
+    const int referenceFaceId = faces_[faceA].id;
+    const int bearingFaceId = faces_[faceB].id;
+
+    // Earlier cuts that meet this edge end: each removed void is the union of
+    // the triangular prisms fanned from the old edge corner over its profile.
+    // A new strip is clipped outside each prism so it meets the old cut directly.
+    struct CutHalfspace {
+        Vec3 normal{0.0};
+        double offset = 0.0;
+    };
+    using CutPrism = std::vector<CutHalfspace>;
+    const bool useVoidClip = bit.kind == RouterBitKind::RoundNose ||
+                             bit.kind == RouterBitKind::Cove ||
+                             bit.kind == RouterBitKind::VGroove;
+    std::vector<CutPrism> cutPrisms;
+    for (const RouterCutRecord& cut : routerCuts_) {
+        if (!useVoidClip) break;
+        bool near = false;
+        const int ends[2] = {cut.aVertex, cut.bVertex};
+        for (int id : ends) {
+            const int index = vertexIndexById(id);
+            if (index < 0) continue;
+            const Vec3 p = vertices_[static_cast<std::size_t>(index)].position;
+            if (glm::distance(p, posA) <= cut.reach + extent ||
+                glm::distance(p, posB) <= cut.reach + extent)
+                near = true;
+        }
+        if (!near || cut.profile.size() < 2) continue;
+        const int ia = vertexIndexById(cut.aVertex);
+        const int ib = vertexIndexById(cut.bVertex);
+        const int refFace = faceIndexById(cut.referenceFaceId);
+        const int bearFace = faceIndexById(cut.bearingFaceId);
+        if (ia < 0 || ib < 0 || refFace < 0 || bearFace < 0) continue;
+        const Vec3 oldA = vertices_[static_cast<std::size_t>(ia)].position;
+        const Vec3 oldB = vertices_[static_cast<std::size_t>(ib)].position;
+        const Vec3 oldE = glm::normalize(oldB - oldA);
+        const Vec3 oldTA =
+            glm::normalize(glm::cross(faces_[static_cast<std::size_t>(refFace)].normal, oldE));
+        const Vec3 oldTB =
+            glm::normalize(glm::cross(oldE, faces_[static_cast<std::size_t>(bearFace)].normal));
+        std::vector<glm::dvec2> fan{{0.0, 0.0}};
+        for (const glm::dvec2& p : cut.profile) fan.push_back(p);
+        for (std::size_t t = 0; t + 1 < fan.size(); ++t) {
+            glm::dvec2 a = fan[t];
+            glm::dvec2 b = fan[t + 1];
+            const double twice = a.x * b.y - b.x * a.y;
+            if (std::abs(twice) <= 1e-12) continue;
+            if (twice < 0.0) std::swap(a, b);
+            const glm::dvec2 pts[3] = {{0.0, 0.0}, a, b};
+            CutPrism prism;
+            for (int e = 0; e < 3; ++e) {
+                const glm::dvec2 p = pts[e];
+                const glm::dvec2 q = pts[(e + 1) % 3];
+                const double ax = -(q.y - p.y);
+                const double bx = q.x - p.x;
+                const double c = (q.y - p.y) * p.x - (q.x - p.x) * p.y;
+                const Vec3 normal = ax * oldTA + bx * oldTB;
+                prism.push_back({normal, c - glm::dot(oldA, normal)});
+            }
+            cutPrisms.push_back(std::move(prism));
+        }
+    }
 
     Mesh scratch = *this;
+
+    // Free edges the mesh already had before this cut, by vertex id pair. The
+    // rim closure must not cap an opening or open border that was already there.
+    std::vector<std::pair<int, int>> preExistingFree;
+    for (const HalfEdge& edge : halfEdges_) {
+        if (edge.twin >= 0 || edge.next < 0) continue;
+        const int fromId = vertices_[edge.origin].id;
+        const int toId = vertices_[halfEdges_[edge.next].origin].id;
+        preExistingFree.emplace_back(std::min(fromId, toId), std::max(fromId, toId));
+    }
+    const auto wasFreeBefore = [&](int fromId, int toId) {
+        const std::pair<int, int> key(std::min(fromId, toId), std::max(fromId, toId));
+        return std::find(preExistingFree.begin(), preExistingFree.end(), key) !=
+               preExistingFree.end();
+    };
 
     const auto coords = [&](const Vec3& point) {
         const Vec3 relative = point - posA;
@@ -4017,6 +4117,37 @@ int Mesh::routerEdge(int halfEdge, const RouterBit& bit, RouterRefusal* refusal)
             areaVector += glm::cross(polygon[i] - polygon[0], polygon[i + 1] - polygon[0]);
         if (0.5 * glm::length(areaVector) <= 1e-12) continue;
         const Vec3 polygonNormal = glm::normalize(areaVector);
+        if (useVoidClip) {
+            // Subtract each old triangular prism from the strip. The strip is
+            // convex, so it splits into one convex piece per half-space.
+            std::vector<std::vector<Vec3>> pieces{polygon};
+            for (const CutPrism& prism : cutPrisms) {
+                std::vector<std::vector<Vec3>> nextPieces;
+                for (std::vector<Vec3> piece : pieces) {
+                    for (const CutHalfspace& plane : prism) {
+                        const auto value = [&](const Vec3& point) {
+                            return glm::dot(point, plane.normal) + plane.offset;
+                        };
+                        std::vector<Vec3> outside = clipPolygon(
+                            piece, [&](const Vec3& point) { return -value(point); }, 1e-9);
+                        if (outside.size() >= 3) nextPieces.push_back(std::move(outside));
+                        piece = clipPolygon(std::move(piece), value, 1e-9);
+                        if (piece.size() < 3) break;
+                    }
+                }
+                pieces = std::move(nextPieces);
+                if (pieces.empty()) break;
+            }
+            for (std::vector<Vec3>& piece : pieces) {
+                if (piece.size() < 3) continue;
+                areaVector = Vec3(0.0);
+                for (std::size_t i = 1; i + 1 < piece.size(); ++i)
+                    areaVector += glm::cross(piece[i] - piece[0], piece[i + 1] - piece[0]);
+                if (0.5 * glm::length(areaVector) <= 1e-12) continue;
+                profilePolygons.push_back(std::move(piece));
+            }
+            continue;
+        }
         // A strip parallel to the reference face (the flat land a rabbet bit
         // leaves) keeps its full span and meets the earlier cut by trimming
         // that cut, not by being clipped away.
@@ -4145,12 +4276,11 @@ int Mesh::routerEdge(int halfEdge, const RouterBit& bit, RouterRefusal* refusal)
         const int added = scratch.addFace(loop);
         // A cap whose edge is already closed by a neighbouring face is a
         // duplicate; leave it to the rim closure.
-        if (added < 0) return true;
+        if (added < 0) return;
         newFaceIds.push_back(scratch.faceId(added));
-        return true;
     };
-    if (needCapA && !addCap(posA, true)) return refuse(RouterRefusal::RebuildFailed);
-    if (needCapB && !addCap(posB, false)) return refuse(RouterRefusal::RebuildFailed);
+    if (needCapA) addCap(posA, true);
+    if (needCapB) addCap(posB, false);
 
     {
         const double reach = std::max(maxAcross, maxDown) * 4.0;
@@ -4163,11 +4293,6 @@ int Mesh::routerEdge(int halfEdge, const RouterBit& bit, RouterRefusal* refusal)
                                  : 0.0;
             return glm::distance(point, posA + edgeVector * t) <= reach;
         };
-        Vec3 centroid(0.0);
-        for (int v = 0; v < scratch.vertexCount(); ++v)
-            centroid += scratch.vertices_[v].position;
-        centroid /= static_cast<double>(std::max(1, scratch.vertexCount()));
-
         // Closing a rim can expose a smaller one where a fan triangle failed,
         // so repeat until nothing more can be closed. Three passes is plenty
         // for the strips a router profile can produce at a corner.
@@ -4193,8 +4318,16 @@ int Mesh::routerEdge(int halfEdge, const RouterBit& bit, RouterRefusal* refusal)
                 std::vector<int> loopVertices = {startVertex};
                 int current = free[seed];
                 bool closed = false;
+                bool usesPreExisting = false;
                 for (std::size_t guard = 0; guard <= free.size(); ++guard) {
                     used[static_cast<std::size_t>(freeIndex[current])] = 1;
+                    const int fromId =
+                        scratch.vertices_[scratch.halfEdges_[current].origin].id;
+                    const int toId =
+                        scratch.vertices_[scratch.halfEdges_[scratch.halfEdges_[current].next]
+                                              .origin]
+                            .id;
+                    if (wasFreeBefore(fromId, toId)) usesPreExisting = true;
                     const int destination =
                         scratch.halfEdges_[scratch.halfEdges_[current].next].origin;
                     loopVertices.push_back(destination);
@@ -4213,7 +4346,7 @@ int Mesh::routerEdge(int halfEdge, const RouterBit& bit, RouterRefusal* refusal)
                     if (next < 0) break;
                     current = next;
                 }
-                if (!closed || loopVertices.size() < 4) continue;
+                if (!closed || loopVertices.size() < 4 || usesPreExisting) continue;
                 loopVertices.pop_back();
                 std::vector<Vec3> points;
                 bool near = true;
@@ -4276,10 +4409,26 @@ int Mesh::routerEdge(int halfEdge, const RouterBit& bit, RouterRefusal* refusal)
         }
     }
 
+    // Any free half-edge left must be one the mesh already had. A new one means
+    // the cut left a hole; refuse instead of saving an open solid.
+    for (int h = 0; h < scratch.halfEdgeCount(); ++h) {
+        const HalfEdge& edge = scratch.halfEdges_[static_cast<std::size_t>(h)];
+        if (edge.twin >= 0 || edge.next < 0) continue;
+        const int fromId = scratch.vertices_[edge.origin].id;
+        const int toId = scratch.vertices_[scratch.halfEdges_[edge.next].origin].id;
+        if (!wasFreeBefore(fromId, toId)) return refuse(RouterRefusal::RebuildFailed);
+    }
+
     std::string error;
     if (!scratch.validate(&error)) return refuse(RouterRefusal::RebuildFailed);
-    scratch.routerCuts_.push_back(RouterCutRecord{posA, posB,
-                                                  std::max(maxAcross, maxDown)});
+    RouterCutRecord record;
+    record.aVertex = idA;
+    record.bVertex = idB;
+    record.reach = std::max(maxAcross, maxDown);
+    record.referenceFaceId = referenceFaceId;
+    record.bearingFaceId = bearingFaceId;
+    record.profile = profile;
+    scratch.routerCuts_.push_back(std::move(record));
     int firstNewId = -1;
     for (int id : newFaceIds) {
         if (scratch.faceIndexById(id) >= 0) {
@@ -6542,6 +6691,7 @@ void Mesh::clear()
     faceColors_.clear();
     faceFinishes_.clear();
     smoothEdges_.clear();
+    routerCuts_.clear();
     nextVertexId_ = 0;
     nextEdgeId_ = 0;
     nextFaceId_ = 0;

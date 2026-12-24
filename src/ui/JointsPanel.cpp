@@ -327,7 +327,10 @@ JointsPanel::JointsPanel(QWidget* parent)
         emitPattern();
     });
     connect(mate_, &QCheckBox::toggled, this, [this] {
-        if (!updating_) emit mateModeChanged(mate_->isChecked());
+        if (!updating_) {
+            updateVisibility();
+            emit mateModeChanged(mate_->isChecked());
+        }
     });
 
     updateFields();
@@ -399,14 +402,20 @@ void JointsPanel::updateVisibility()
     if (angle_) angle_->setVisible(dovetail);
     // Fit evenly derives the spacing, so the hand-entered widths do not apply
     // until the box is unchecked; dim them rather than taking edits that do
-    // nothing.
-    const bool customWidths = !fitEvenly_ || !fitEvenly_->isChecked();
+    // nothing. Mate mode uses the remembered primary pattern, so its count,
+    // widths, angle and fit box are read-only there; depth still sets the cut.
+    const bool mateOn = mate_ && mate_->isChecked();
+    const bool customWidths = !mateOn && (!fitEvenly_ || !fitEvenly_->isChecked());
     for (QDoubleSpinBox* field : {tailWidth_, pinWidth_}) {
         if (field) field->setEnabled(customWidths);
     }
     for (QLabel* label : {tailUnit_, pinUnit_, tailLabel_, pinLabel_}) {
         if (label) label->setEnabled(customWidths);
     }
+    if (count_) count_->setEnabled(!mateOn);
+    if (angle_) angle_->setEnabled(!mateOn);
+    if (angleLabel_) angleLabel_->setEnabled(!mateOn);
+    if (fitEvenly_) fitEvenly_->setEnabled(!mateOn);
     const bool mateEnabled = !single && mate_->property("available").toBool();
     const bool wasUpdating = updating_;
     mate_->setEnabled(mateEnabled);
@@ -480,6 +489,7 @@ void JointsPanel::setMateMode(bool on)
     updating_ = true;
     mate_->setChecked(on);
     updating_ = false;
+    updateVisibility();
 }
 
 void JointsPanel::setMateAvailable(bool available)
@@ -493,6 +503,7 @@ void JointsPanel::setMateAvailable(bool available)
         mate_->setChecked(false);
         updating_ = false;
     }
+    updateVisibility();
 }
 
 void JointsPanel::syncUnitLabels()

@@ -78,7 +78,6 @@ enum class RouterRefusal {
     RadiusTooLarge,
     OpeningBoundary,
     RoundedCorner,
-    CornerSeam,
     RebuildFailed
 };
 
@@ -182,13 +181,19 @@ struct Face {
 /// edge automatically stitches onto it.
 class Mesh {
 public:
-    /// A router cut this mesh already carries, used to keep a corner safe: a
-    /// profile that cannot miter into it yet is refused there instead of
-    /// leaving an open seam. The endpoints are the cut edge's original ends.
+    /// A router cut this mesh already carries. A cut end that meets one of
+    /// comparable size skips the profile-fit test there. The endpoints are the
+    /// stable ids of the cut edge's original ends, so the record follows the
+    /// geometry when it moves and is ignored once an end vertex is gone.
     struct RouterCutRecord {
-        Vec3 a{0.0};
-        Vec3 b{0.0};
+        int aVertex = -1;
+        int bVertex = -1;
         double reach = 0.0;
+        /// The cut's reference and bearing face ids and its 2D profile, kept so
+        /// a later corner cut can clip its strips against this cut's swept void.
+        int referenceFaceId = -1;
+        int bearingFaceId = -1;
+        std::vector<glm::dvec2> profile;
     };
     const std::vector<RouterCutRecord>& routerCuts() const { return routerCuts_; }
 
@@ -793,6 +798,10 @@ private:
 
     /// Boundary loop of a group of faces that are being merged.
     std::vector<std::vector<int>> boundaryCyclesOf(const std::vector<int>& members) const;
+
+    /// Largest recorded cut reach at a vertex id resolved near `point`, or zero
+    /// when no still-existing cut end lies within `reach` of it.
+    double routerCutReachNear(const Vec3& point, double reach) const;
 
     /// Cuts this mesh has already taken, for corner handling. Cleared with the
     /// mesh and not saved, so a reopened file starts without records.

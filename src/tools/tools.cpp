@@ -5507,13 +5507,13 @@ RouterBit defaultRouterBit(RouterBitKind kind)
             break;
         case RouterBitKind::VGroove:
             bit.size = 0.012;
-            bit.depth = 0.006;
-            bit.angleDegrees = 60.0;
+            bit.depth = 0.003;
+            bit.angleDegrees = 30.0;
             bit.bearing = false;
             break;
         case RouterBitKind::Cove:
             bit.size = 0.012;
-            bit.depth = 0.008;
+            bit.depth = 0.006;
             bit.angleDegrees = 45.0;
             bit.bearing = false;
             break;
@@ -5568,9 +5568,6 @@ const char* routerRefusalText(RouterRefusal refusal)
             return "Router: refused - the bit or depth is too large for the faces beside the edge";
         case RouterRefusal::OpeningBoundary:
             return "Router: refused - an edge on an opening cannot be routed";
-        case RouterRefusal::CornerSeam:
-            return "Router: refused - that corner already has a cut this bit cannot miter yet; "
-                   "route it first, or use round-over, chamfer or rabbeting there";
         case RouterRefusal::RoundedCorner:
             return "Router: refused - the edge ends at a rounded corner";
         case RouterRefusal::RebuildFailed:
@@ -9527,8 +9524,9 @@ bool JointTool::cutPattern(const Vec3& point)
         return false;
     }
 
-    if (cutGroup >= 0 && patternWidth_ > kGeometryEpsilon && count_ > 0)
-        document_.setGroupJointPitch(cutGroup, patternWidth_ / static_cast<double>(count_));
+    const int pitchCount = mateMode_ ? primaryCount_ : count_;
+    if (cutGroup >= 0 && patternWidth_ > kGeometryEpsilon && pitchCount > 0)
+        document_.setGroupJointPitch(cutGroup, patternWidth_ / static_cast<double>(pitchCount));
 
     if (!mateMode_ && family_ != JointFamily::Single) {
         bool merged = false;

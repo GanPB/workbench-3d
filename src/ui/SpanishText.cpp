@@ -311,11 +311,6 @@ const Entry kSpanish[] = {
     {"Mortising", "Mortaja", nullptr},
     {"Mortise", "Mortaja", nullptr},
     {"Diameter", "Diámetro", nullptr},
-    {"Router: refused - that corner already has a cut this bit cannot miter yet; route it "
-     "first, or use round-over, chamfer or rabbeting there",
-     "Fresadora: rechazado - esa esquina ya tiene un corte que esta fresa aún no puede "
-     "ingletar; córtala primero o usa redondeo, chaflán o rebaje allí",
-     nullptr},
     {"Hover a straight convex edge to see the router base and its bit, then click to cut. Tab "
      "swaps the reference face, [ and ] change bit; type a depth in the measurements box.",
      "Pasa sobre una arista convexa recta para ver la base de la fresadora y su fresa, luego "
