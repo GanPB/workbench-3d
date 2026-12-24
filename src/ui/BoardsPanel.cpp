@@ -43,9 +43,11 @@ void BoardsPanel::applyStyle()
         "#boardsPanel { background: @panel; border: 1px solid @panelBorder; "
         "border-radius: 15px; }"
         "QLabel#boardsTitle { color: @ink; font-size: 14px; font-weight: 600; }"
+        "QLabel#boardsSection { color: @muted; font-size: 11px; font-weight: 600; }"
         "QLabel#boardsHint { color: @hint; font-size: 11px; }"
         "QLabel#boardsField { color: @ink; font-size: 12px; }"
         "QLabel#boardsUnit { color: @hint; font-size: 11px; }"
+        "QFrame#boardsDivider { background: @softBorder; border: none; }"
         "QPushButton { background: @control; border: 1px solid @border; border-radius: 7px; "
         "color: @controlText; padding: 5px 8px; text-align: left; }"
         "QPushButton:hover { background: @hover; }"
@@ -85,9 +87,15 @@ BoardsPanel::BoardsPanel(QWidget* parent) : QWidget(parent)
     layout->addLayout(header);
 
     auto* separator = new QFrame(this);
-    separator->setFrameShape(QFrame::HLine);
-    separator->setFrameShadow(QFrame::Plain);
+    separator->setObjectName(QStringLiteral("boardsDivider"));
+    separator->setFrameShape(QFrame::NoFrame);
+    separator->setAttribute(Qt::WA_StyledBackground, true);
+    separator->setFixedHeight(1);
     layout->addWidget(separator);
+
+    auto* stockLabel = new QLabel(tr("Stock"), this);
+    stockLabel->setObjectName(QStringLiteral("boardsSection"));
+    layout->addWidget(stockLabel);
 
     choices_ = new QButtonGroup(this);
     choices_->setExclusive(true);
@@ -117,6 +125,13 @@ BoardsPanel::BoardsPanel(QWidget* parent) : QWidget(parent)
         });
     }
     layout->addLayout(presets);
+
+    auto* stockDivider = new QFrame(this);
+    stockDivider->setObjectName(QStringLiteral("boardsDivider"));
+    stockDivider->setFrameShape(QFrame::NoFrame);
+    stockDivider->setAttribute(Qt::WA_StyledBackground, true);
+    stockDivider->setFixedHeight(1);
+    layout->addWidget(stockDivider);
 
     auto* fields = new QGridLayout();
     fields->setContentsMargins(0, 4, 0, 0);

@@ -1,5 +1,64 @@
 # Workbench — Status
 
+## Session 429 — Visible Mate cut button and clearer card sections
+
+- **Mate cut is a button now (`src/ui/JointsPanel.{h,cpp}`).** The checkbox is
+  gone. A full-width **Cut matching pins (M)** button (fingers for a box joint)
+  sits on its own row after a divider. It is disabled with a dashed border until
+  a primary pattern cut exists, then unlocks with an accent outline. Clicking it
+  checks it solid accent, shows an accent banner saying **Mate cut is on: click
+  the mating board to cut the pins**, and still works the same as before through
+  `mateModeChanged` / `setJointMateMode`. Pressing **M** still toggles it.
+- **Mate state on the canvas (`src/render/Viewport.cpp`, `src/tools/tools.cpp`).**
+  While mate mode is armed, the joint preview and depth lines draw in emerald
+  instead of the model ink, the canvas shows an emerald badge naming the mode
+  and piece, and the status prompt says "Joint: mate cut - ... matching half".
+- **Card layout (`src/ui/JointsPanel.cpp`, `RouterPanel.cpp`, `BoardsPanel.cpp`,
+  `FinishPanel.cpp`).** Added small section captions (Joint type, Preset,
+  Pattern, Bit, Stock) and hairline dividers between the choice grid and the
+  fields below; the family buttons read as tabs with an accent label when
+  chosen, the third family spans the row, disabled spin fields dim visibly, and
+  the Materials card separates its categories with the same hairline.
+- **Docs and translations (`docs/USER_GUIDE.md`, `src/ui/ToolGuideDialog.cpp`,
+  `src/ui/SpanishText.cpp`).** Updated the Joints section, the guide cards and
+  the Spanish table for the new labels, button, tooltips, banner and prompt.
+- **Tests (`tests/ui_test.cpp`).** The card checks look for the `jointMate`
+  button, its family-specific label, the unchecked-but-enabled unlock, the
+  checked state after arming, and the banner showing and hiding with mate mode
+  and undo.
+- **Verified.** Debug build clean; `ui_test` all checks passed;
+  `language_test` passed; `tools_test` keeps only the same 33 pre-existing
+  demo-board failures from the locally modified
+  `projects/box_joint_router_demo.wb` (left untouched). Not viewed in the
+  desktop app; check the new card layout, button and badge by hand.
+
+## Session 428 — Clearer Mate cut flow after a pattern cut
+
+- **No auto-arm (`src/tools/tools.cpp`).** The first pass turned Mate cut on by
+  itself after a primary pattern cut. The user rejected that: with Mate cut
+  checked right away, a second set of tails would be read as a mate cut. The
+  tool file is back to the committed cut logic, so Mate cut stays unchecked and
+  the user can draw more primary tails whenever they want.
+- **Unlock, not check (`src/ui/JointsPanel.cpp`, `src/ui/MainWindow.cpp`).**
+  The Mate cut box stays locked (disabled) until a primary pattern cut exists in
+  the current family, then unlocks unchecked. The user ticks it, or presses M,
+  to cut the matching half. The checked box uses the accent colour and bold
+  text; its tooltip explains the locked, unlocked and on states; the card hint
+  says Mate cut unlocks after the first pattern cut. Spanish entries updated.
+  `MainWindow::syncJointsPanel` sets availability before the checked state,
+  because the availability call unchecks a box it would disable.
+- **Docs and guide (`docs/USER_GUIDE.md`, `src/ui/ToolGuideDialog.cpp`).**
+  Updated the Joints section and the Dovetails and Box joint guide cards.
+- **Tests (`tests/tools_test.cpp`, `tests/ui_test.cpp`).** Checks that Mate cut
+  unlocks after a primary cut and after the first custom tail while staying
+  unchecked, that it stays on after the matching half is cut once checked, and
+  that the card box is enabled and unchecked after the primary cut.
+- **Verified.** Debug build clean; `ui_test` all checks passed;
+  `language_test` passed; `tools_test` passes the new checks and keeps only the
+  same 33 pre-existing demo-board failures from the locally modified
+  `projects/box_joint_router_demo.wb` (left untouched). Not viewed in the
+  desktop app; check the accent styling, the tooltips and the hint by hand.
+
 ## Session 427 — Tenon preset for the Mortise
 
 - **Feature (`src/tools/tools.{h,cpp}`, `src/model/document.{h,cpp}`,

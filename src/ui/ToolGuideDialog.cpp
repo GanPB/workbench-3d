@@ -185,13 +185,14 @@ const GuideCard kCards[] = {
      wb::LucideGlyph::Joint, false, 1},
     {"Dovetails, repeated", "joint_pattern_dovetails.gif", "",
      "Choose the Dovetails family, set the count and Fit evenly (or the tail and pin widths), "
-     "then cut the end face. Tick Mate cut or press M to cut the complement on the second "
-     "board, and seat the pair with the Corner joint snap.",
+     "then cut the end face. The Cut matching pins button (or M) then unlocks: click it and "
+     "cut the pins on the second board, and seat the pair with the Corner joint snap.",
      wb::LucideGlyph::Joint, false, 1},
     {"Box joint", "joint_pattern_box.gif", "",
-     "Choose the Box joint family, set the count and depth, and cut the end face. Mate cut (or "
-     "M) cuts the fingers on the second board. With Fit evenly off the row follows the pointer "
-     "along the reference edge and clamps to the face.",
+     "Choose the Box joint family, set the count and depth, and cut the end face. The Cut "
+     "matching fingers button (or M) then unlocks: click it and cut the fingers on the second "
+     "board. With Fit evenly off the row follows the pointer along the reference edge and clamps "
+     "to the face.",
      wb::LucideGlyph::Joint, false, 1},
 
     // --- The Router bit card: one card per bit --------------------------

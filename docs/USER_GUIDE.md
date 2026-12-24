@@ -850,11 +850,14 @@ preview. With **Fit evenly** on, the row is fixed across the face and the pointe
 the reference edge (and ←/→ turns it). The preview shows every socket before you commit, changing the count or angle
 recomputes it, and one click cuts the whole pattern as a single undo step. A pattern that is too dense
 or too wide for the face is refused with the reason in the status line and leaves the board alone.
-After the first pattern is cut, the **Mate cut** box (or **M**) arms the complementary half. Switching
-the family away from the one that was cut leaves **Mate cut** disabled until that family has its own
-primary cut, and undoing the primary cut forgets it so **Mate cut** waits for a fresh cut. Reopening a
-saved project recovers a primary pattern already cut in its geometry, selecting that family and
-leaving **Mate cut** ready for its second board. Hover
+After the first pattern is cut, the grayed-out **Cut matching pins** button (or **M**) unlocks.
+Click it to arm the mate cut: the button turns solid accent, a green banner names the mode, and the
+preview on the mating board changes from the ink colour to green while you cut the matching pins
+(fingers for a box joint). Leave it unchecked to cut another primary pattern. Switching the family
+away from the one that was cut leaves the button disabled until that family has its own primary cut,
+and undoing the primary cut forgets it so the button waits for a fresh cut. Reopening a saved
+project recovers a primary pattern already cut in its geometry, selecting that family and leaving
+the button ready for its second board. Hover
 the mating board: the tool prefers the face under the pointer when it already matches, and otherwise
 finds the nearest parallel face with the same width and height as the first board, keeping the first
 cut's orientation. Hovering the end face, or any face near that end, finds the matching end; the
@@ -1046,7 +1049,7 @@ them (`Round-over board`). Open it with **Open project...** or from a terminal:
 card. Switch the family to **Box joint**, keep **Fit evenly** on, set the socket count to **4** and
 the depth to **28 mm**, then hover the *bottom long edge* of board A's right-hand end face, the one
 facing the gap across from board B. The four sockets preview across the end grain; click to cut
-board A. Now tick **Mate cut** (or press **M**) and hover board B's facing end, or a side face near
+board A. Now click **Cut matching fingers** (or press **M**) and hover board B's facing end, or a side face near
 that end if the end is hard to reach: the preview finds the nearest matching end face and shows the
 complementary fingers. Click to cut board B. Undo twice if you want to start the joint again.
 

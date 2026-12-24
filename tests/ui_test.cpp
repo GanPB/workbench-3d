@@ -1160,7 +1160,7 @@ int main(int argc, char** argv)
                        : nullptr;
             auto* fitEvenly =
                 joints ? joints->findChild<QCheckBox*>(QStringLiteral("jointFitEvenly")) : nullptr;
-            auto* mate = joints ? joints->findChild<QCheckBox*>(QStringLiteral("jointMate")) : nullptr;
+            auto* mate = joints ? joints->findChild<QPushButton*>(QStringLiteral("jointMate")) : nullptr;
             auto* widthField = joints ? joints->findChild<QDoubleSpinBox*>(QStringLiteral("jointWidth")) : nullptr;
             auto* depthField = joints ? joints->findChild<QDoubleSpinBox*>(QStringLiteral("jointDepth")) : nullptr;
             auto* angleField = joints ? joints->findChild<QDoubleSpinBox*>(QStringLiteral("jointAngle")) : nullptr;
@@ -1209,6 +1209,8 @@ int main(int argc, char** argv)
                 }
                 check(mate != nullptr && !mate->isEnabled(),
                       "mate mode waits until a primary pattern has been cut");
+                check(mate != nullptr && mate->text().contains(QStringLiteral("fingers")),
+                      "the Mate cut button names the fingers a box joint will cut");
                 auto* single = joints->findChild<QToolButton*>(QStringLiteral("jointFamily0"));
                 if (single) {
                     single->click();
@@ -1305,18 +1307,30 @@ int main(int argc, char** argv)
 
         auto* jointsPanel = window.findChild<JointsPanel*>();
         auto* mateBox = jointsPanel
-                            ? jointsPanel->findChild<QCheckBox*>(QStringLiteral("jointMate"))
+                            ? jointsPanel->findChild<QPushButton*>(QStringLiteral("jointMate"))
                             : nullptr;
-        check(canvas->jointMateAvailable(), "a primary pattern cut arms Mate cut");
-        check(mateBox != nullptr && mateBox->isEnabled(),
-              "the card enables Mate cut after a primary pattern cut");
+        auto* modeBanner =
+            jointsPanel ? jointsPanel->findChild<QLabel*>(QStringLiteral("jointsMode")) : nullptr;
+        check(canvas->jointMateAvailable(), "a primary pattern cut unlocks Mate cut");
+        check(!canvas->jointMateMode(), "Mate cut waits for the user to arm it");
+        check(mateBox != nullptr && mateBox->isEnabled() && !mateBox->isChecked(),
+              "the card enables Mate cut unchecked after a primary pattern cut");
+        check(modeBanner != nullptr && modeBanner->isHidden(),
+              "the mate banner stays hidden until Mate cut is armed");
         canvas->setJointMateMode(true);
         check(canvas->jointMateMode(), "Mate cut is armed");
+        check(mateBox != nullptr && mateBox->isChecked(),
+              "arming Mate cut checks the card's button");
+        check(modeBanner != nullptr && !modeBanner->isHidden() &&
+                  modeBanner->text().contains(QStringLiteral("fingers")),
+              "arming Mate cut shows the banner naming the fingers on a box joint");
         check(canvas->undo(), "the pattern cut undoes");
         check(!canvas->jointMateAvailable() && !canvas->jointMateMode(),
               "undoing the primary cut disarms Mate cut");
         check(mateBox != nullptr && !mateBox->isEnabled() && !mateBox->isChecked(),
-              "undo disables the card's Mate cut box");
+              "undo disables the card's Mate cut button");
+        check(modeBanner != nullptr && modeBanner->isHidden(),
+              "undo hides the mate banner");
         canvas->setJointMateMode(true);
         check(!canvas->jointMateMode(), "Mate cut cannot arm without a primary cut");
 

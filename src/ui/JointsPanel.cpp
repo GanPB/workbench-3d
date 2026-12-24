@@ -43,6 +43,32 @@ QString familyName(wb::JointFamily family)
     return QString();
 }
 
+/// What the complementary half is called in the card: dovetails cut pins into
+/// the mating board, a box joint cuts fingers. It keeps the Mate cut button and
+/// its banner naming the piece the user is about to cut.
+QString matePart(wb::JointFamily family)
+{
+    if (family == wb::JointFamily::BoxJoint) return JointsPanel::tr("fingers");
+    return JointsPanel::tr("pins");
+}
+
+QFrame* divider(QWidget* parent)
+{
+    auto* line = new QFrame(parent);
+    line->setObjectName(QStringLiteral("jointsDivider"));
+    line->setFrameShape(QFrame::NoFrame);
+    line->setAttribute(Qt::WA_StyledBackground, true);
+    line->setFixedHeight(1);
+    return line;
+}
+
+QLabel* sectionLabel(const QString& text, QWidget* parent)
+{
+    auto* label = new QLabel(text, parent);
+    label->setObjectName(QStringLiteral("jointsSection"));
+    return label;
+}
+
 }  // namespace
 
 void JointsPanel::applyStyle()
@@ -51,19 +77,37 @@ void JointsPanel::applyStyle()
         "#jointsPanel { background: @panel; border: 1px solid @panelBorder; "
         "border-radius: 15px; }"
         "QLabel#jointsTitle { color: @ink; font-size: 14px; font-weight: 600; }"
+        "QLabel#jointsSection { color: @muted; font-size: 11px; font-weight: 600; }"
         "QLabel#jointsHint { color: @hint; font-size: 11px; }"
         "QLabel#jointsField { color: @ink; font-size: 12px; }"
         "QLabel#jointsUnit { color: @hint; font-size: 11px; }"
+        "QFrame#jointsDivider { background: @softBorder; border: none; }"
         "QPushButton { background: @control; border: 1px solid @border; border-radius: 7px; "
         "color: @controlText; padding: 5px 8px; text-align: left; }"
         "QPushButton:hover { background: @hover; }"
         "QPushButton:checked { background: @selected; border: 1px solid @accent; }"
-        "QToolButton { background: @control; border: 1px solid @border; border-radius: 6px; "
-        "color: @controlText; padding: 4px 5px; font-size: 11px; }"
+        "QPushButton:disabled { background: @disabledSurface; border: 1px solid @border; "
+        "color: @faint; }"
+        "QToolButton { background: @control; border: 1px solid @border; border-radius: 7px; "
+        "color: @controlText; padding: 5px 8px; font-size: 12px; }"
         "QToolButton:hover { background: @hover; }"
-        "QToolButton:checked { background: @selected; border: 1px solid @accent; }"
+        "QToolButton[jointFamily=\"true\"]:checked { background: @selected;"
+        " border: 1px solid @accent; color: @accent; font-weight: 600; }"
+        "QPushButton#jointMate { text-align: center; font-weight: 600; padding: 7px 10px;"
+        " background: @control; border: 1px solid @accent; color: @accent; }"
+        "QPushButton#jointMate:hover { background: @hover; }"
+        "QPushButton#jointMate:disabled { background: @disabledSurface;"
+        " border: 1px dashed @border; color: @faint; }"
+        "QPushButton#jointMate:checked { background: @accent; border: 1px solid @accent;"
+        " color: @accentText; }"
+        "QPushButton#jointMate:checked:hover { background: @accentHover; }"
+        "QLabel#jointsMode { background: @selected; border: 1px solid @accent;"
+        " border-radius: 7px; color: @accent; font-size: 11px; font-weight: 600;"
+        " padding: 6px 8px; }"
         "QDoubleSpinBox, QSpinBox { background: @control; border: 1px solid @border; "
         "border-radius: 6px; color: @controlText; padding: 2px 4px; }"
+        "QDoubleSpinBox:disabled, QSpinBox:disabled { color: @faint;"
+        " background: @disabledSurface; }"
         "QCheckBox { color: @ink; font-size: 11px; }"
         "QToolButton#jointsCollapse { background: transparent; border: none; color: @muted; "
         "font-size: 16px; padding: 1px 6px; }"
@@ -100,11 +144,9 @@ JointsPanel::JointsPanel(QWidget* parent)
     header->addWidget(collapse);
     layout->addLayout(header);
 
-    auto* separator = new QFrame(this);
-    separator->setFrameShape(QFrame::HLine);
-    separator->setFrameShadow(QFrame::Plain);
-    layout->addWidget(separator);
+    layout->addWidget(divider(this));
 
+    layout->addWidget(sectionLabel(tr("Joint type"), this));
     auto* families = new QGridLayout();
     families->setContentsMargins(0, 0, 0, 0);
     families->setHorizontalSpacing(4);
@@ -120,17 +162,24 @@ JointsPanel::JointsPanel(QWidget* parent)
         button->setFocusPolicy(Qt::NoFocus);
         button->setCursor(Qt::PointingHandCursor);
         button->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
+        button->setProperty("jointFamily", true);
         familyGroup->addButton(button);
         familyButtons_.push_back(button);
-        families->addWidget(button, i / 2, i % 2);
+        // Two short names fit on the first row; the third spans the card so
+        // the group reads as a set of tabs rather than a two-column grid with
+        // a hole in it.
+        if (i == 2)
+            families->addWidget(button, 1, 0, 1, 2);
+        else
+            families->addWidget(button, i / 2, i % 2);
         connect(button, &QToolButton::clicked, this, [this, family] {
             family_ = family;
             updateVisibility();
             emit familyChosen(family);
         });
     }
-    families->addWidget(new QLabel(this), 1, 1);
     layout->addLayout(families);
+    layout->addWidget(divider(this));
 
     choices_ = new QButtonGroup(this);
     choices_->setExclusive(true);
@@ -141,6 +190,7 @@ JointsPanel::JointsPanel(QWidget* parent)
     singleLayout->setContentsMargins(0, 0, 0, 0);
     singleLayout->setSpacing(7);
 
+    singleLayout->addWidget(sectionLabel(tr("Preset"), single));
     auto* presets = new QGridLayout();
     presets->setContentsMargins(0, 0, 0, 0);
     presets->setHorizontalSpacing(4);
@@ -163,6 +213,7 @@ JointsPanel::JointsPanel(QWidget* parent)
         });
     }
     singleLayout->addLayout(presets);
+    singleLayout->addWidget(divider(single));
 
     auto* fields = new QGridLayout();
     fields->setContentsMargins(0, 0, 0, 0);
@@ -210,6 +261,7 @@ JointsPanel::JointsPanel(QWidget* parent)
     patternLayout->setContentsMargins(0, 0, 0, 0);
     patternLayout->setSpacing(5);
 
+    patternLayout->addWidget(sectionLabel(tr("Pattern"), pattern));
     auto* patternGrid = new QGridLayout();
     patternGrid->setContentsMargins(0, 0, 0, 0);
     patternGrid->setHorizontalSpacing(6);
@@ -290,6 +342,7 @@ JointsPanel::JointsPanel(QWidget* parent)
     patternGrid->addWidget(patternDepthUnit_, row++, 2);
     patternGrid->setColumnStretch(1, 1);
     patternLayout->addLayout(patternGrid);
+    patternLayout->addWidget(divider(pattern));
 
     auto* options = new QHBoxLayout();
     options->setContentsMargins(0, 0, 0, 0);
@@ -298,21 +351,37 @@ JointsPanel::JointsPanel(QWidget* parent)
     fitEvenly_->setToolTip(tr("Space the tails and pins automatically across the face. Widths are "
                               "set automatically; uncheck to set them yourself."));
     fitEvenly_->setFocusPolicy(Qt::NoFocus);
-    mate_ = new QCheckBox(tr("Mate cut"), pattern);
-    mate_->setObjectName(QStringLiteral("jointMate"));
-    mate_->setToolTip(tr("Cut the matching half on the mating board (M)."));
-    mate_->setFocusPolicy(Qt::NoFocus);
-    mate_->setEnabled(false);
     options->addWidget(fitEvenly_);
-    options->addWidget(mate_);
     options->addStretch(1);
     patternLayout->addLayout(options);
+
+    // The complementary half is the one action that unlocks after the first
+    // cut, so it sits on a line of its own as a button: grayed out with a dashed
+    // edge until a pattern exists, then outlined in the accent colour, and solid
+    // accent while it is armed. The banner below says the pins are being drawn.
+    patternLayout->addWidget(divider(pattern));
+    mate_ = new QPushButton(tr("Cut matching %1 (M)").arg(matePart(family_)), pattern);
+    mate_->setObjectName(QStringLiteral("jointMate"));
+    mate_->setCheckable(true);
+    mate_->setFocusPolicy(Qt::NoFocus);
+    mate_->setCursor(Qt::PointingHandCursor);
+    mate_->setEnabled(false);
+    mate_->setToolTip(tr("Locked: cut the first pattern. This button then unlocks to cut the "
+                          "matching %1.")
+                           .arg(matePart(family_)));
+    patternLayout->addWidget(mate_);
+    mateBanner_ = new QLabel(pattern);
+    mateBanner_->setObjectName(QStringLiteral("jointsMode"));
+    mateBanner_->setWordWrap(true);
+    mateBanner_->hide();
+    patternLayout->addWidget(mateBanner_);
     layout->addWidget(pattern);
 
     auto* hint = new QLabel(
         tr("Pick a joint, then click a board face. [ and ] cycle presets; while hovering, "
            "\u2190 and \u2192 turn the joint, Shift+wheel sizes it and Ctrl+wheel deepens it. "
-           "After a pattern cut, M arms Mate cut."),
+           "After the first pattern cut, Cut matching unlocks; click it or press M to cut the "
+           "pins on the mating board."),
         this);
     hint->setObjectName(QStringLiteral("jointsHint"));
     hint->setWordWrap(true);
@@ -327,7 +396,7 @@ JointsPanel::JointsPanel(QWidget* parent)
         if (!updating_) updateVisibility();
         emitPattern();
     });
-    connect(mate_, &QCheckBox::toggled, this, [this] {
+    connect(mate_, &QPushButton::toggled, this, [this] {
         if (!updating_) {
             updateVisibility();
             emit mateModeChanged(mate_->isChecked());
@@ -425,6 +494,26 @@ void JointsPanel::updateVisibility()
         mate_->setChecked(false);
         updating_ = wasUpdating;
     }
+    const QString part = matePart(family_);
+    mate_->setText(tr("Cut matching %1 (M)").arg(part));
+    if (!mateEnabled) {
+        mate_->setToolTip(tr("Locked: cut the first pattern. This button then unlocks to cut the "
+                              "matching %1.")
+                               .arg(part));
+    } else if (mate_->isChecked()) {
+        mate_->setToolTip(tr("On: click the mating board to cut the matching %1. Click again or "
+                              "press M to cut another pattern.")
+                               .arg(part));
+    } else {
+        mate_->setToolTip(tr("Ready: click this or press M, then click the mating board to cut "
+                              "the matching %1.")
+                               .arg(part));
+    }
+    if (mateBanner_) {
+        const bool on = mateEnabled && mate_->isChecked();
+        mateBanner_->setText(tr("Mate cut is on: click the mating board to cut %1").arg(part));
+        mateBanner_->setVisible(on);
+    }
 }
 
 void JointsPanel::setPreset(wb::JointPreset preset)
@@ -497,13 +586,6 @@ void JointsPanel::setMateAvailable(bool available)
 {
     if (!mate_) return;
     mate_->setProperty("available", available);
-    const bool enabled = available && family_ != wb::JointFamily::Single;
-    mate_->setEnabled(enabled);
-    if (!enabled && mate_->isChecked()) {
-        updating_ = true;
-        mate_->setChecked(false);
-        updating_ = false;
-    }
     updateVisibility();
 }
 

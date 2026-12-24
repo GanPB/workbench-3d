@@ -12393,6 +12393,8 @@ void jointPatternsCutAndMate()
               "the first board is cut with a box joint");
         const double afterPrimary = volume(document);
         check(joint.hasPrimaryCut(), "the primary board is recorded");
+        check(joint.mateAvailable(), "Mate cut unlocks after a primary pattern cut");
+        check(!joint.mateMode(), "Mate cut waits for the user to arm it");
         joint.setMateMode(true);
         check(joint.mateMode(), "mate mode can be armed");
 
@@ -12402,6 +12404,7 @@ void jointPatternsCutAndMate()
               "the mating board gets the four complementary sockets");
         check(joint.click(queryAt(camera, document, wb::Vec3(0.1, 0.21, 0.02))),
               "the mating board is cut");
+        check(joint.mateMode(), "Mate cut stays on after the matching half is cut");
         checkValid(document, "after cutting both halves of a box joint");
         check(near(afterPrimary - volume(document), 0.01 * 0.012, 1e-6),
               "the mating board removes the matching volume");
@@ -13034,6 +13037,10 @@ void jointPatternsCutAndMate()
             check(joint.patternPolygons().size() == 1,
                   "the next custom tail previews on the cut end face");
             check(joint.click(query), "a custom dovetail tail is cut");
+            if (i == 0) {
+                check(joint.mateAvailable(), "Mate cut unlocks after the first custom tail");
+                check(!joint.mateMode(), "Mate cut does not arm itself after a custom tail");
+            }
             checkValid(document, "after cutting a custom dovetail tail");
         }
         joint.setMateMode(true);

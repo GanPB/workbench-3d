@@ -216,7 +216,8 @@ void FinishPanel::applyStyle()
         "#finishPanel { background: @panel; border: 1px solid @panelBorder; "
         "border-radius: 15px; }"
         "QLabel#finishTitle { color: @ink; font-size: 14px; font-weight: 600; }"
-        "QLabel#finishCategory { color: @hint; font-size: 11px; font-weight: 600; }"
+        "QLabel#finishCategory { color: @muted; font-size: 11px; font-weight: 600; }"
+        "QFrame#finishDivider { background: @softBorder; border: none; }"
         "QLabel#finishStatus { color: @ink; font-size: 12px; }"
         "QLabel#finishHint { color: @hint; font-size: 11px; }"
         "QPushButton { background: @control; border: 1px solid @border; border-radius: 7px; "
@@ -261,9 +262,20 @@ FinishPanel::FinishPanel(QWidget* parent)
     layout->addLayout(header);
 
     auto* separator = new QFrame(this);
-    separator->setFrameShape(QFrame::HLine);
-    separator->setFrameShadow(QFrame::Plain);
+    separator->setObjectName(QStringLiteral("finishDivider"));
+    separator->setFrameShape(QFrame::NoFrame);
+    separator->setAttribute(Qt::WA_StyledBackground, true);
+    separator->setFixedHeight(1);
     layout->addWidget(separator);
+
+    const auto addDivider = [this, layout]() {
+        auto* line = new QFrame(this);
+        line->setObjectName(QStringLiteral("finishDivider"));
+        line->setFrameShape(QFrame::NoFrame);
+        line->setAttribute(Qt::WA_StyledBackground, true);
+        line->setFixedHeight(1);
+        layout->addWidget(line);
+    };
 
     choices_ = new QButtonGroup(this);
     choices_->setExclusive(true);
@@ -288,6 +300,7 @@ FinishPanel::FinishPanel(QWidget* parent)
         colors->addWidget(button, i / 4, i % 4);
     }
     layout->addLayout(colors);
+    addDivider();
 
     // --- Woods --------------------------------------------------------------
     auto* woodsLabel = new QLabel(tr("Wood"), this);
@@ -318,6 +331,7 @@ FinishPanel::FinishPanel(QWidget* parent)
     woods->addWidget(pine, 1, 0);
     woods->addWidget(mahogany, 1, 1);
     layout->addLayout(woods);
+    addDivider();
 
     // --- Surfaces -----------------------------------------------------------
     auto* surfacesLabel = new QLabel(tr("Surfaces"), this);
@@ -344,6 +358,7 @@ FinishPanel::FinishPanel(QWidget* parent)
     surfaces->addWidget(brick, 0, 1);
     surfaces->addWidget(concrete, 1, 0);
     layout->addLayout(surfaces);
+    addDivider();
 
     // --- Patterns -----------------------------------------------------------
     auto* patternsLabel = new QLabel(tr("Patterns"), this);
@@ -370,6 +385,7 @@ FinishPanel::FinishPanel(QWidget* parent)
     patterns->addWidget(stripes, 0, 1);
     patterns->addWidget(herringbone, 1, 0);
     layout->addLayout(patterns);
+    addDivider();
 
     // --- Grain --------------------------------------------------------------
     // A grain direction can live on the group or component, or on the selected

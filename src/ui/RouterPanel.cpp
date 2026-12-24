@@ -40,16 +40,18 @@ void RouterPanel::applyStyle()
         "#routerPanel { background: @panel; border: 1px solid @panelBorder; "
         "border-radius: 15px; }"
         "QLabel#routerTitle { color: @ink; font-size: 14px; font-weight: 600; }"
+        "QLabel#routerSection { color: @muted; font-size: 11px; font-weight: 600; }"
         "QLabel#routerHint { color: @hint; font-size: 11px; }"
         "QLabel#routerField { color: @ink; font-size: 12px; }"
         "QLabel#routerUnit { color: @hint; font-size: 11px; }"
+        "QFrame#routerDivider { background: @softBorder; border: none; }"
         "QPushButton { background: @control; border: 1px solid @border; border-radius: 7px; "
         "color: @controlText; padding: 5px 8px; text-align: left; }"
         "QPushButton:hover { background: @hover; }"
         "QPushButton:checked { background: @selected; border: 1px solid @accent; }"
         "QDoubleSpinBox { background: @control; border: 1px solid @border; border-radius: 6px; "
         "color: @controlText; padding: 2px 4px; }"
-        "QDoubleSpinBox:disabled { color: @hint; }"
+        "QDoubleSpinBox:disabled { color: @faint; background: @disabledSurface; }"
         "QCheckBox { color: @ink; font-size: 12px; }"
         "QToolButton { border: none; color: @muted; font-size: 16px; padding: 1px 6px; }"
         "QToolButton:hover { background: @hover; border-radius: 4px; }")));
@@ -85,9 +87,15 @@ RouterPanel::RouterPanel(QWidget* parent) : QWidget(parent)
     layout->addLayout(header);
 
     auto* separator = new QFrame(this);
-    separator->setFrameShape(QFrame::HLine);
-    separator->setFrameShadow(QFrame::Plain);
+    separator->setObjectName(QStringLiteral("routerDivider"));
+    separator->setFrameShape(QFrame::NoFrame);
+    separator->setAttribute(Qt::WA_StyledBackground, true);
+    separator->setFixedHeight(1);
     layout->addWidget(separator);
+
+    auto* bitLabel = new QLabel(tr("Bit"), this);
+    bitLabel->setObjectName(QStringLiteral("routerSection"));
+    layout->addWidget(bitLabel);
 
     choices_ = new QButtonGroup(this);
     choices_->setExclusive(true);
@@ -116,6 +124,13 @@ RouterPanel::RouterPanel(QWidget* parent) : QWidget(parent)
         });
     }
     layout->addLayout(bits);
+
+    auto* bitDivider = new QFrame(this);
+    bitDivider->setObjectName(QStringLiteral("routerDivider"));
+    bitDivider->setFrameShape(QFrame::NoFrame);
+    bitDivider->setAttribute(Qt::WA_StyledBackground, true);
+    bitDivider->setFixedHeight(1);
+    layout->addWidget(bitDivider);
 
     auto* fields = new QGridLayout();
     fields->setContentsMargins(0, 4, 0, 0);

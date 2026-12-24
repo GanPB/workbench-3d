@@ -9654,7 +9654,8 @@ Prompt JointTool::prompt(Unit unit) const
         Prompt result;
         if (mateMode_) {
             result.text =
-                "Joint: click the mating board end to cut the complementary %1 pattern";
+                "Joint: mate cut - click the mating board end to cut the matching half of the "
+                "%1 pattern";
             result.name = jointFamilyName(family_);
         } else {
             result.text =

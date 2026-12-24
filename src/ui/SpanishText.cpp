@@ -330,13 +330,15 @@ const Entry kSpanish[] = {
     {"Router: rabbeting", "Fresa: rebaje", nullptr},
     {"J opens the Joints card beside the canvas. It lists the seven single presets and the "
      "Dovetails and Box joint families with the socket count, widths, depth, flare angle and Fit "
-     "evenly. Mate cut (or M) arms the complementary half after a primary cut, and [ or ] cycle "
-     "the presets. Shift+wheel sets the width or the count and Ctrl+wheel the depth without "
-     "leaving the canvas. Choosing the Joint tool brings the card back if it was closed.",
+     "evenly. Cut matching (or M) unlocks after a primary cut and arms the pins on the mating "
+     "board, and [ or ] cycle the presets. Shift+wheel sets the width or the count and Ctrl+wheel "
+     "the depth without leaving the canvas. Choosing the Joint tool brings the card back if it "
+     "was closed.",
      "J abre la tarjeta de ensambles junto al lienzo. Lista los siete preajustes simples y las "
      "familias de cola de milano y caja con el número de muescas, anchos, profundidad, ángulo y "
-     "Ajustar uniformemente. Corte de pareja (o M) arma la mitad complementaria tras un corte "
-     "primario, y [ o ] cambian el preajuste. Shift+rueda ajusta el ancho o el número y "
+     "Ajustar uniformemente. Cortar correspondientes (o M) se desbloquea tras un corte primario "
+     "y arma las espigas en la tabla pareja, y [ o ] cambian el preajuste. Shift+rueda ajusta el "
+     "ancho o el número y "
      "Ctrl+rueda la profundidad sin salir del lienzo. Elegir la herramienta Ensamble trae la "
      "tarjeta de vuelta si estaba cerrada.", nullptr},
     {"U opens the Router bit card. Choose Round-over, Chamfer or Rabbeting, set the size, depth "
@@ -1173,10 +1175,12 @@ const Entry kSpanish[] = {
     {"Half", "Mitad", nullptr},
     {"Minimize joints", "Minimizar uniones", nullptr},
     {"Pick a joint, then click a board face. [ and ] cycle presets; while hovering, ← and → "
-     "turn the joint, Shift+wheel sizes it and Ctrl+wheel deepens it.",
+     "turn the joint, Shift+wheel sizes it and Ctrl+wheel deepens it. After the first pattern "
+     "cut, Cut matching unlocks; click it or press M to cut the pins on the mating board.",
      "Elige una unión y luego haz clic en una cara del tablero. [ y ] cambian de tipo; con el "
      "cursor sobre la cara, ← y → giran la unión, Mayús+rueda cambia la anchura y Ctrl+rueda la "
-     "profundidad.",
+     "profundidad. Tras el primer patrón, Cortar correspondientes se desbloquea; haz clic o "
+     "pulsa M para cortar las espigas en la tabla pareja.",
      nullptr},
     {"Cut a %1 with the Joint tool.",
      "Corta un %1 con la herramienta Unión.", nullptr},
@@ -1254,6 +1258,7 @@ const Entry kSpanish[] = {
      "Muestra las medidas de tablas para la herramienta Tabla.", nullptr},
     {"Board stock", "Medidas de tabla", nullptr},
     {"Minimize board stock", "Minimizar medidas de tabla", nullptr},
+    {"Stock", "Medidas", nullptr},
     {"Length", "Longitud", nullptr},
     {"How long the board is. The value is remembered for the next board.",
      "Cuánto mide la tabla. El valor se recuerda para la siguiente tabla.", nullptr},
@@ -1265,6 +1270,7 @@ const Entry kSpanish[] = {
     {"Place a %1 board.", "Coloca una tabla %1.", nullptr},
     {"Router bit", "Fresa de fresadora", nullptr},
     {"Minimize router bit", "Minimizar fresa", nullptr},
+    {"Bit", "Fresa", nullptr},
     {"Round-over", "Redondeo", nullptr},
     {"Chamfer", "Chaflán", nullptr},
     {"Rabbeting", "Rebaje", nullptr},
@@ -1321,6 +1327,11 @@ const Entry kSpanish[] = {
     {"One joint", "Una unión", nullptr},
     {"Dovetails", "Colas de milano", nullptr},
     {"Box joint", "Unión de caja", nullptr},
+    {"Joint type", "Tipo de unión", nullptr},
+    {"Preset", "Preajuste", nullptr},
+    {"Pattern", "Patrón", nullptr},
+    {"pins", "espigas", nullptr},
+    {"fingers", "dedos", nullptr},
     {"Count", "Cantidad", nullptr},
     {"Tail width", "Anchura de cola", nullptr},
     {"Pin width", "Anchura de espiga", nullptr},
@@ -1337,15 +1348,30 @@ const Entry kSpanish[] = {
     {"Gap between tails or fingers. Ignored while Fit evenly is checked.",
      "Anchura de cada hueco. Se ignora mientras Repartir por igual está marcado.", nullptr},
     {"Mate cut", "Corte complementario", nullptr},
-    {"Cut the matching half on the mating board (M).",
-     "Corta la mitad correspondiente en la tabla pareja (M).", nullptr},
+    {"Cut matching %1 (M)", "Cortar %1 correspondientes (M)", nullptr},
+    {"Locked: cut the first pattern. This button then unlocks to cut the matching %1.",
+     "Bloqueado: corta primero el patrón. Este botón se desbloquea después para cortar %1 "
+     "correspondientes.",
+     nullptr},
+    {"On: click the mating board to cut the matching %1. Click again or press M to cut another "
+     "pattern.",
+     "Activado: haz clic en la tabla pareja para cortar %1 correspondientes. Haz clic otra vez o "
+     "pulsa M para cortar otro patrón.",
+     nullptr},
+    {"Ready: click this or press M, then click the mating board to cut the matching %1.",
+     "Listo: haz clic aquí o pulsa M y luego haz clic en la tabla pareja para cortar %1 "
+     "correspondientes.",
+     nullptr},
+    {"Mate cut is on: click the mating board to cut %1",
+     "Corte complementario activado: haz clic en la tabla pareja para cortar %1", nullptr},
     {"Joint: click a board end to cut a %1 pattern - the Joints card sets sockets "
      "and spacing",
      "Unión: haz clic en el extremo del tablero para cortar un patrón %1 - la tarjeta Uniones "
      "ajusta huecos y separación",
      nullptr},
-    {"Joint: click the mating board end to cut the complementary %1 pattern",
-     "Unión: haz clic en el extremo de la tabla pareja para cortar el patrón %1 complementario",
+    {"Joint: mate cut - click the mating board end to cut the matching half of the %1 pattern",
+     "Unión: corte complementario - haz clic en el extremo de la tabla pareja para cortar la mitad "
+     "correspondiente del patrón %1",
      nullptr},
     {"Joint: refused - the mating face must match the first board's width and height",
      "Unión: rechazada - la cara pareja debe coincidir en anchura y altura con el primer tablero",

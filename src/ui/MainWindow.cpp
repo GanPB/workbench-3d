@@ -2550,8 +2550,9 @@ void MainWindow::syncJointsPanel()
     jointsPanel_->setPattern(viewport_->jointPatternCount(), viewport_->jointTailWidth(),
                              viewport_->jointPinWidth(), viewport_->jointAngleDegrees(),
                              viewport_->jointDepth(), viewport_->jointFitEvenly());
-    jointsPanel_->setMateMode(viewport_->jointMateMode());
+    // Availability first: setMateAvailable unchecks a box it would disable.
     jointsPanel_->setMateAvailable(viewport_->jointMateAvailable());
+    jointsPanel_->setMateMode(viewport_->jointMateMode());
 }
 
 void MainWindow::setJointsVisible(bool visible)

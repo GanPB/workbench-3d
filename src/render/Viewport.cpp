@@ -998,6 +998,30 @@ void Viewport::paintGL()
                          hint);
     }
 
+    // While a mate cut is armed, the canvas names the mode and the piece being
+    // drawn, so the state is clear even when the Joints card is closed.
+    if (tool_ == ToolKind::Joint && jointTool_.mateMode()) {
+        QPainter painter(this);
+        painter.setRenderHint(QPainter::Antialiasing, true);
+        QFont font = painter.font();
+        font.setBold(true);
+        font.setPixelSize(12);
+        painter.setFont(font);
+        const bool boxJoint = jointTool_.family() == wb::JointFamily::BoxJoint;
+        const QString text = tr("Mate cut is on: click the mating board to cut %1")
+                                 .arg(boxJoint ? tr("fingers") : tr("pins"));
+        const QFontMetrics metrics(painter.font());
+        const double textWidth = metrics.horizontalAdvance(text);
+        const double top = editComponent_ >= 0 ? 70.0 : 14.0;
+        const QRectF box((width() - textWidth) * 0.5 - 14.0, top, textWidth + 28.0,
+                         metrics.height() + 12.0);
+        painter.setPen(QPen(QColor(32, 120, 92), 1.2));
+        painter.setBrush(QColor(20, 48, 40, 230));
+        painter.drawRoundedRect(box, 9.0, 9.0);
+        painter.setPen(QColor(154, 236, 201));
+        painter.drawText(box, Qt::AlignCenter, text);
+    }
+
     // Keep the active rectangle dimensions above the model and annotations so
     // they read as cursor feedback rather than as another piece of geometry.
     if (tool_ == ToolKind::Rectangle && rectangleTool_.hasCorner()) {
@@ -2701,6 +2725,11 @@ void Viewport::updateOverlay()
                               ? glm::vec3(0.90f, 0.16f, 0.16f)
                               : (isCreateTool ? glm::vec3(0.88f, 0.44f, 0.08f)
                                               : glm::vec3(kInk[0], kInk[1], kInk[2]));
+        // A mate cut draws the complementary pins on the mating board, so its
+        // preview switches from the model ink to an emerald accent that matches
+        // the card's button and banner.
+        if (tool_ == ToolKind::Joint && jointTool_.mateMode())
+            color = glm::vec3(0.10f, 0.60f, 0.44f);
         if (tool_ == ToolKind::Line && preview.size() >= 2) {
             // A line that follows a world axis takes that axis's colour, whether
             // it got there by inference or by the Shift lock.
@@ -2738,7 +2767,8 @@ void Viewport::updateOverlay()
             // The joint's walls and floor sit inside the board, so they are drawn
             // dashed: a solid line there read as geometry that was already cut.
             const std::vector<wb::Vec3>& depthPreview = jointTool_.depthPreviewLines();
-            const glm::vec3 depthColor(0.88f, 0.62f, 0.34f);
+            const glm::vec3 depthColor = jointTool_.mateMode() ? glm::vec3(0.24f, 0.76f, 0.58f)
+                                                              : glm::vec3(0.88f, 0.62f, 0.34f);
             for (std::size_t i = 0; i + 1 < depthPreview.size(); i += 2)
                 appendDashedLine(depthPreview[i], depthPreview[i + 1], depthColor);
         }

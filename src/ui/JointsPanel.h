@@ -98,7 +98,8 @@ private:
     QLabel* angleLabel_ = nullptr;
     QLabel* patternDepthLabel_ = nullptr;
     QCheckBox* fitEvenly_ = nullptr;
-    QCheckBox* mate_ = nullptr;
+    QPushButton* mate_ = nullptr;
+    QLabel* mateBanner_ = nullptr;
     /// The unit beside each field. It is a label of its own rather than the spin
     /// box's suffix: a suffix sits inside the field's text, so a click on it does
     /// not put the caret in the number, and the unit takes width away from the
