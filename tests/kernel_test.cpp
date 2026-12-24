@@ -1676,14 +1676,8 @@ void routerCornersStayClosed()
         const int edgeB = topEdge(mesh, wb::Vec3(s, s * 0.5, s), wb::Vec3(0.0, 1.0, 0.0));
         refusal = wb::RouterRefusal::None;
         const int second = edgeB >= 0 ? mesh.routerEdge(edgeB, bit, &refusal) : -1;
-        if (entry.miter) {
-            check(second >= 0 && freeHalfEdges(mesh) == 0,
-                  "the mitering bit closes the corner");
-        } else {
-            check(second == -1 && refusal == wb::RouterRefusal::CornerSeam,
-                  "the corner is refused before it can leave a seam");
-            check(freeHalfEdges(mesh) == 0, "a refused corner leaves the mesh closed");
-        }
+        check(second >= 0, "the adjacent corner cut succeeds");
+        check(freeHalfEdges(mesh) == 0, "the corner is a closed solid");
     }
 }
 

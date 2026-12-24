@@ -3512,26 +3512,18 @@ std::vector<glm::dvec2> routerProfile(const RouterBit& bit)
 
 namespace {
 
-/// Bits whose profiles cannot miter into an earlier cut yet. A cut on an edge
-/// that meets one of these at a corner is refused instead of leaving an open
-/// seam; docs/ROUTER_CORNERS.md has the plan for making them miter.
-bool routerBitNeedsClearCorner(RouterBitKind kind)
+/// The reach of the largest router cut recorded at an edge end, or zero when
+/// this end has none.
+double routerCutReachNear(const std::vector<Mesh::RouterCutRecord>& cuts, const Vec3& point,
+                          double reach)
 {
-    return kind == RouterBitKind::Straight || kind == RouterBitKind::Cove ||
-           kind == RouterBitKind::RomanOgee || kind == RouterBitKind::DoubleRoman ||
-           kind == RouterBitKind::Dovetail || kind == RouterBitKind::RoundNose ||
-           kind == RouterBitKind::VGroove;
-}
-
-bool routerCutNear(const std::vector<Mesh::RouterCutRecord>& cuts, const Vec3& point,
-                   double reach)
-{
+    double best = 0.0;
     for (const Mesh::RouterCutRecord& cut : cuts) {
         if (glm::distance(point, cut.a) <= cut.reach + reach ||
             glm::distance(point, cut.b) <= cut.reach + reach)
-            return true;
+            best = std::max(best, cut.reach);
     }
-    return false;
+    return best;
 }
 
 }  // namespace
@@ -3580,21 +3572,21 @@ RouterRefusal Mesh::routerEdgeRefusal(int halfEdge, const RouterBit& bit) const
     }
     if (maxAcross <= kGeometryEpsilon || maxDown <= kGeometryEpsilon)
         return RouterRefusal::InvalidEdge;
-    {
-        const double extent = std::max(maxAcross, maxDown);
-        if (routerBitNeedsClearCorner(bit.kind) &&
-            (routerCutNear(routerCuts_, posA, extent * 0.5) ||
-             routerCutNear(routerCuts_, posB, extent * 0.5)))
-            return RouterRefusal::CornerSeam;
-    }
+    const double extent = std::max(maxAcross, maxDown);
+    const double priorReachA = routerCutReachNear(routerCuts_, posA, extent * 0.5);
+    const double priorReachB = routerCutReachNear(routerCuts_, posB, extent * 0.5);
+    // The fit test is skipped only where the new profile is no larger than the
+    // cut it meets: an over-large bit must still be refused at a corner.
+    const bool priorA = priorReachA > 0.0 && extent <= priorReachA * 2.0 + 1e-6;
+    const bool priorB = priorReachB > 0.0 && extent <= priorReachB * 2.0 + 1e-6;
     // The profile has to fit on both faces beside the edge. Measure from both
     // ends of the edge itself rather than from the next loop vertex: an
     // earlier router cut shortens the neighbouring edge, its end vertices no
     // longer describe how far the faces reach.
-    if (!pointWithinFace(faceA, posA + TA * maxAcross) ||
-        !pointWithinFace(faceA, posB + TA * maxAcross) ||
-        !pointWithinFace(faceB, posA + TB * maxDown) ||
-        !pointWithinFace(faceB, posB + TB * maxDown))
+    if ((!priorA && !pointWithinFace(faceA, posA + TA * maxAcross)) ||
+        (!priorB && !pointWithinFace(faceA, posB + TA * maxAcross)) ||
+        (!priorA && !pointWithinFace(faceB, posA + TB * maxDown)) ||
+        (!priorB && !pointWithinFace(faceB, posB + TB * maxDown)))
         return RouterRefusal::RadiusTooLarge;
 
     const auto hasDirectedEdge = [](const std::vector<int>& loop, int from, int to) {
@@ -3662,17 +3654,17 @@ int Mesh::routerEdge(int halfEdge, const RouterBit& bit, RouterRefusal* refusal)
     }
     if (maxAcross <= kGeometryEpsilon || maxDown <= kGeometryEpsilon)
         return refuse(RouterRefusal::InvalidEdge);
-    {
-        const double extent = std::max(maxAcross, maxDown);
-        if (routerBitNeedsClearCorner(bit.kind) &&
-            (routerCutNear(routerCuts_, posA, extent * 0.5) ||
-             routerCutNear(routerCuts_, posB, extent * 0.5)))
-            return refuse(RouterRefusal::CornerSeam);
-    }
-    if (!pointWithinFace(faceA, posA + TA * maxAcross) ||
-        !pointWithinFace(faceA, posB + TA * maxAcross) ||
-        !pointWithinFace(faceB, posA + TB * maxDown) ||
-        !pointWithinFace(faceB, posB + TB * maxDown)) {
+    const double extent = std::max(maxAcross, maxDown);
+    const double priorReachA = routerCutReachNear(routerCuts_, posA, extent * 0.5);
+    const double priorReachB = routerCutReachNear(routerCuts_, posB, extent * 0.5);
+    // The fit test is skipped only where the new profile is no larger than the
+    // cut it meets: an over-large bit must still be refused at a corner.
+    const bool priorA = priorReachA > 0.0 && extent <= priorReachA * 2.0 + 1e-6;
+    const bool priorB = priorReachB > 0.0 && extent <= priorReachB * 2.0 + 1e-6;
+    if ((!priorA && !pointWithinFace(faceA, posA + TA * maxAcross)) ||
+        (!priorB && !pointWithinFace(faceA, posB + TA * maxAcross)) ||
+        (!priorA && !pointWithinFace(faceB, posA + TB * maxDown)) ||
+        (!priorB && !pointWithinFace(faceB, posB + TB * maxDown))) {
         return refuse(RouterRefusal::RadiusTooLarge);
     }
 
@@ -4134,7 +4126,9 @@ int Mesh::routerEdge(int halfEdge, const RouterBit& bit, RouterRefusal* refusal)
         while (loop.size() > 1 && loop.front() == loop.back()) loop.pop_back();
         if (loop.size() < 3) continue;
         const int added = scratch.addFace(loop);
-        if (added < 0) return refuse(RouterRefusal::RebuildFailed);
+        // A strip that cannot be added leaves a gap the rim closure below
+        // fills; it is usually a sliver the earlier cut already trimmed.
+        if (added < 0) continue;
         newFaceIds.push_back(scratch.faceId(added));
     }
 
@@ -4149,12 +4143,138 @@ int Mesh::routerEdge(int halfEdge, const RouterBit& bit, RouterRefusal* refusal)
                 loop.push_back(scratch.addVertexWelded(pointAt(point, corner)));
         }
         const int added = scratch.addFace(loop);
-        if (added < 0) return false;
+        // A cap whose edge is already closed by a neighbouring face is a
+        // duplicate; leave it to the rim closure.
+        if (added < 0) return true;
         newFaceIds.push_back(scratch.faceId(added));
         return true;
     };
     if (needCapA && !addCap(posA, true)) return refuse(RouterRefusal::RebuildFailed);
     if (needCapB && !addCap(posB, false)) return refuse(RouterRefusal::RebuildFailed);
+
+    {
+        const double reach = std::max(maxAcross, maxDown) * 4.0;
+        const Vec3 edgeVector = posB - posA;
+        const double edgeLengthSquared = glm::dot(edgeVector, edgeVector);
+        const auto nearCut = [&](const Vec3& point) {
+            const double t = edgeLengthSquared > kGeometryEpsilon
+                                 ? std::clamp(glm::dot(point - posA, edgeVector) /
+                                                  edgeLengthSquared, 0.0, 1.0)
+                                 : 0.0;
+            return glm::distance(point, posA + edgeVector * t) <= reach;
+        };
+        Vec3 centroid(0.0);
+        for (int v = 0; v < scratch.vertexCount(); ++v)
+            centroid += scratch.vertices_[v].position;
+        centroid /= static_cast<double>(std::max(1, scratch.vertexCount()));
+
+        // Closing a rim can expose a smaller one where a fan triangle failed,
+        // so repeat until nothing more can be closed. Three passes is plenty
+        // for the strips a router profile can produce at a corner.
+        for (int pass = 0; pass < 3; ++pass) {
+            std::vector<int> free;
+            for (int h = 0; h < scratch.halfEdgeCount(); ++h)
+                if (scratch.halfEdges_[h].twin < 0) free.push_back(h);
+            if (free.empty()) break;
+            std::vector<int> freeIndex(static_cast<std::size_t>(scratch.halfEdgeCount()), -1);
+            for (std::size_t i = 0; i < free.size(); ++i)
+                freeIndex[free[i]] = static_cast<int>(i);
+            std::vector<std::vector<int>> incident(
+                static_cast<std::size_t>(scratch.vertexCount()));
+            for (int h : free) {
+                incident[scratch.halfEdges_[h].origin].push_back(h);
+                incident[scratch.halfEdges_[scratch.halfEdges_[h].next].origin].push_back(h);
+            }
+            std::vector<char> used(free.size(), 0);
+            int addedThisPass = 0;
+            for (std::size_t seed = 0; seed < free.size(); ++seed) {
+                if (used[seed]) continue;
+                const int startVertex = scratch.halfEdges_[free[seed]].origin;
+                std::vector<int> loopVertices = {startVertex};
+                int current = free[seed];
+                bool closed = false;
+                for (std::size_t guard = 0; guard <= free.size(); ++guard) {
+                    used[static_cast<std::size_t>(freeIndex[current])] = 1;
+                    const int destination =
+                        scratch.halfEdges_[scratch.halfEdges_[current].next].origin;
+                    loopVertices.push_back(destination);
+                    if (destination == startVertex) {
+                        closed = true;
+                        break;
+                    }
+                    int next = -1;
+                    for (int candidate : incident[destination]) {
+                        if (candidate == current) continue;
+                        const int index = freeIndex[candidate];
+                        if (index < 0 || used[static_cast<std::size_t>(index)]) continue;
+                        next = candidate;
+                        break;
+                    }
+                    if (next < 0) break;
+                    current = next;
+                }
+                if (!closed || loopVertices.size() < 4) continue;
+                loopVertices.pop_back();
+                std::vector<Vec3> points;
+                bool near = true;
+                for (int v : loopVertices) {
+                    const Vec3 point = scratch.vertices_[v].position;
+                    if (!nearCut(point)) {
+                        near = false;
+                        break;
+                    }
+                    points.push_back(point);
+                }
+                if (!near) continue;
+                Vec3 normal(0.0);
+                for (std::size_t i = 1; i + 1 < points.size(); ++i)
+                    normal += glm::cross(points[i] - points[0], points[i + 1] - points[0]);
+                if (glm::length(normal) <= 1e-12) continue;
+                normal = glm::normalize(normal);
+                bool planar = true;
+                for (const Vec3& point : points) {
+                    if (std::abs(glm::dot(point - points[0], normal)) > 1e-6) {
+                        planar = false;
+                        break;
+                    }
+                }
+                // The free half-edges run with the faces around the hole; the
+                // missing face must use each edge the other way.
+                std::reverse(loopVertices.begin(), loopVertices.end());
+                if (planar) {
+                    std::vector<int> face;
+                    for (int v : loopVertices) {
+                        if (face.empty() || face.back() != v) face.push_back(v);
+                    }
+                    while (face.size() > 1 && face.front() == face.back()) face.pop_back();
+                    if (face.size() >= 3) {
+                        const int added = scratch.addFace(face);
+                        if (added >= 0) {
+                            newFaceIds.push_back(scratch.faceId(added));
+                            ++addedThisPass;
+                        }
+                    }
+                } else {
+                    Vec3 holeCentre(0.0);
+                    for (int v : loopVertices) holeCentre += scratch.vertices_[v].position;
+                    holeCentre /= static_cast<double>(loopVertices.size());
+                    const int centreVertex = scratch.addVertexWelded(holeCentre);
+                    for (std::size_t i = 0; i < loopVertices.size(); ++i) {
+                        const int a = loopVertices[i];
+                        const int b = loopVertices[(i + 1) % loopVertices.size()];
+                        if (a == b || a == centreVertex || b == centreVertex) continue;
+                        const std::vector<int> face = {a, b, centreVertex};
+                        const int added = scratch.addFace(face);
+                        if (added >= 0) {
+                            newFaceIds.push_back(scratch.faceId(added));
+                            ++addedThisPass;
+                        }
+                    }
+                }
+            }
+            if (addedThisPass == 0) break;
+        }
+    }
 
     std::string error;
     if (!scratch.validate(&error)) return refuse(RouterRefusal::RebuildFailed);

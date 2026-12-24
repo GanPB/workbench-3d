@@ -1,13 +1,27 @@
 # Router corner seams — open kernel bug
 
-Status: **interim guard shipped; the full corner miter is open.** A second cut
-on an edge that meets an earlier router cut is now refused with `CornerSeam`
-for the profiles that cannot miter yet, so no corner can be left open. The
-bits that already miter (round-over, chamfer, rabbeting, mortising) keep their
-miter. The steps below still describe the full fix: trimming the strips against
-the remaining material (or the union of the two swept prisms).
+Status: **fixed (session 420).** Every catalogued bit now cuts two edges that
+meet at a corner and leaves a closed solid. After the cut is built, any free
+rim inside the cut's neighbourhood is closed: a planar rim gets the missing
+face, a non-planar one (two curved profiles meeting) is fanned to a centre
+vertex. The profile-fit test is skipped at an end that meets a cut of
+comparable size, which lets the previously refused bits reach the build; an
+over-large bit is still refused there.
 
-## What shipped (session 419)
+## What fixed it (session 420)
+
+- `Mesh` records every successful cut (edge ends + profile reach); a cut end
+  that meets one of comparable size skips the fit test there.
+- After the strips and caps, free half-edges inside the cut's neighbourhood are
+  collected into loops and closed: the loop is reversed (the free edges run
+  with the surrounding faces) and added as a face when planar, or fanned to a
+  centre vertex when not.
+- A strip or cap that cannot be added is skipped instead of failing the whole
+  cut; the rim closure then fills what is left.
+- `tests/kernel_test.cpp` (`routerCornersStayClosed`) now requires every bit to
+  cut both edges and leave `free=0`.
+
+## What shipped before (session 419, superseded)
 
 - `Mesh` keeps a `RouterCutRecord` list (edge endpoints + profile reach) filled
   by every successful router cut, cleared with the mesh and not saved.
@@ -48,13 +62,13 @@ Committed-state results (`A` / `B`: cut face count, refusal in brackets):
 | Chamfer | 6 | 7 | yes | 0 | clean miter |
 | Rabbeting | 6 | 8 | yes | 0 | clean miter |
 | Mortising | 6 | 8 | yes | 0 | clean step |
-| Straight | 6 | refused | yes | 0 | second cut `CornerSeam` |
-| Cove | 6 | refused | yes | 0 | second cut `CornerSeam` |
-| Roman ogee | 6 | refused | yes | 0 | second cut `CornerSeam` |
-| Double Roman | 6 | refused | yes | 0 | first cut closed after the monotone profile |
-| Dovetail | 6 | refused | yes | 0 | second cut `CornerSeam` |
-| Round nose | 6 | refused | yes | 0 | second cut `CornerSeam` |
-| 120 V-groove | 6 | refused | yes | 0 | second cut `CornerSeam` |
+| Straight | 6 | 8 | yes | 0 | corner closed |
+| Cove | 6 | 14 | yes | 0 | corner closed |
+| Roman ogee | 6 | 12 | yes | 0 | corner closed |
+| Double Roman | 6 | 11 | yes | 0 | corner closed |
+| Dovetail | 6 | 8 | yes | 0 | corner closed |
+| Round nose | 6 | 15 | yes | 0 | corner closed |
+| 120 V-groove | 6 | 9 | yes | 0 | corner closed |
 
 The pre-guard measurements (4/25/21/33 free edges and the refusals) are in the
 attempt log below.

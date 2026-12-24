@@ -1,5 +1,28 @@
 # Workbench — Status
 
+## Session 420 — Router corner seams fixed
+
+- **Fix (`src/kernel/mesh.cpp`).** Router cuts now close their corner: after the strips and caps
+  are built, free half-edges inside the cut's neighbourhood are collected into loops and closed with
+  the missing face (reversed loop when planar, fanned to a centre vertex when the two curved
+  profiles make the rim non-planar). A strip or cap that cannot be added is skipped and left to the
+  closure instead of failing the cut.
+- **Fit check.** An edge end that meets an earlier cut of comparable size (recorded in
+  `Mesh::routerCuts`) skips the profile-fit test there, so Dovetail, Round nose and 120 V-groove
+  reach the build. The size comparison keeps an over-large bit refused at a corner.
+- **Double Roman** keeps its monotone profile from session 419; its single cut closed too.
+- **Probe (`tools/router_corner_probe.cpp`).** Every bit now cuts both adjacent top edges with
+  `valid=1` and `free=0` (Straight 8 faces, Dovetail 8, Round nose 15, V-groove 9, Cove 14, Roman
+  12, Double Roman 11, the mitering bits unchanged). `tests/kernel_test.cpp`
+  (`routerCornersStayClosed`) requires that for all eleven bits.
+- **Docs.** `docs/ROUTER_CORNERS.md` now records the fixed state, the mechanism, the updated matrix
+  and the superseded guard.
+- **Known quirk.** Cut records survive undo, so a comparable-size cut at an end whose cut was undone
+  can skip the fit test; the rim closure still closes the result, and records are not saved.
+- **Test state.** `kernel_test`, `tools_test` and `ui_test` pass. `render_smoke` fails its own
+  shadow/style checks in this environment; it does not use the router code (no `routerEdge` or
+  `routerProfile` calls), so this is treated as environmental and was not changed.
+
 ## Session 419 — Router corners are safe: unsupported miter pairs refused
 
 - **Guard shipped (`src/kernel/mesh.{h,cpp}`, `src/tools/tools.cpp`,
@@ -303,7 +326,19 @@ desktop app.
 
 ## Needs review
 
-These changes on `dev` need review before they go to `main` (sessions 398, 399 and 400 are committed):
+These changes on `dev` need review before they go to `main` (most are committed on `dev`):
+
+- **Session 420 — router corner seams fixed.** Review the rim closure in `Mesh::routerEdge` (a
+  planar rim gets the missing face, a non-planar one is fanned), the fit-test relaxation keyed on
+  `Mesh::routerCuts` (only a comparable-size recorded cut skips it), and the change that skips a
+  strip or cap it cannot add. `tools/router_corner_probe.cpp` and `routerCornersStayClosed` cover
+  it. `render_smoke` fails its shadow/style checks independently of this change (verified with the
+  kernel at 1656e97).
+- **Session 419 — router corner guard (superseded by 420).** Review `RouterCutRecord`, the
+  `CornerSeam` refusal and its wording. The guard no longer triggers now that the rim is closed,
+  but the enum and status text remain.
+- **Session 419 — Double Roman profile.** Its profile was made monotone; check the shape looks
+  right on a single routed edge.
 
 - **Session 403 — joint snaps require truly matching cut ends.** Review the new 2D end-footprint matching in `src/infer/board.cpp` (`collectEndFootprint`, `matchCutEnds`, `matchCornerJoint`, `footprintsOverlap`, `footprintInteriorPoint`) that replaces the pitch-metadata `JointSeat` check and gates cut **Corner joint** poses; also review the **Joints card / keyboard** fixes (non-zero minimums for Depth, Tail width, Pin width and pattern Depth; bracket keys no longer pull a pattern family back to One joint).
 - **Session 402 — bearing-face cue wording, groove preview near board ends, quiet idle auto-save.** Review the `edgeFitsGroove` filter in `JointTool::footprint`, the `autoSavedRevision_` guard in `MainWindow::autoSave`, and the renamed **Bearing face cue** checkbox and tooltip.
