@@ -28,7 +28,7 @@ namespace {
 
 struct GuideCard {
     const char* name;
-    /// The bundled demo, or null for a window card, which has no gesture.
+    /// The bundled animated demo.
     const char* gif;
     const char* defaultKey;
     const char* description;
