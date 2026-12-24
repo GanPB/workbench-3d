@@ -7267,6 +7267,7 @@ const char* jointPresetName(JointPreset preset)
         case JointPreset::HalfLap: return "Half lap";
         case JointPreset::Dovetail: return "Dovetail";
         case JointPreset::Mortise: return "Mortise";
+        case JointPreset::Tenon: return "Tenon";
     }
     return "";
 }
@@ -7279,6 +7280,7 @@ double jointDefaultWidth(JointPreset preset)
         case JointPreset::Dado: return 0.012;
         case JointPreset::HalfLap: return 0.0;
         case JointPreset::Dovetail: return 0.012;
+        case JointPreset::Tenon: return 0.012;
     }
     return 0.012;
 }
@@ -7292,6 +7294,7 @@ double jointDefaultDepth(JointPreset preset)
         case JointPreset::HalfLap: return 0.025;
         case JointPreset::Dovetail: return 0.025;
         case JointPreset::Mortise: return 0.025;
+        case JointPreset::Tenon: return 0.025;
     }
     return 0.012;
 }
@@ -8171,7 +8174,9 @@ bool JointTool::cut(const Vec3& point)
         return false;
     }
 
-    const int floor = document_.cutJoint(face_, loop, depth_, &refusal_);
+    const int floor = preset_ == JointPreset::Tenon
+                          ? document_.cutTenon(face_, loop, depth_, &refusal_)
+                          : document_.cutJoint(face_, loop, depth_, &refusal_);
     if (floor < 0) {
         updatePreview();
         return false;
@@ -8512,7 +8517,8 @@ std::vector<Vec3> JointTool::footprint(int face, const Vec3& point,
     // the face, so the board's thickness must not cap it. A dado is capped by
     // the edge's span: an unclamped width made `maxAlong - width` smaller than
     // `minAlong`, which is an inverted range and aborts std::clamp.
-    if (preset_ == JointPreset::Dado || preset_ == JointPreset::Mortise) {
+    if (preset_ == JointPreset::Dado || preset_ == JointPreset::Mortise ||
+        preset_ == JointPreset::Tenon) {
         width = std::min(width, spanAlong);
     } else if (preset_ != JointPreset::Dovetail) {
         // These joints start at the edge and run inward, so their width is
@@ -8628,6 +8634,24 @@ std::vector<Vec3> JointTool::footprint(int face, const Vec3& point,
                                 std::max(0.0, reach - width));
                 b1 = std::min(reach, b0 + width);
                 if (b1 - b0 <= kGeometryEpsilon) return {};
+                break;
+            }
+            case JointPreset::Tenon: {
+                // A centered tongue matching the mortise footprint: four cutter
+                // widths along the reference edge and one cutter width across
+                // it, left standing when the face is cut back by the depth.
+                const double halfLength = 2.0 * width;
+                const double midAlong = (minAlong + maxAlong) * 0.5;
+                const double midInward = (minInward + maxInward) * 0.5;
+                a0 = midAlong - halfLength;
+                a1 = midAlong + halfLength;
+                b0 = midInward - width * 0.5;
+                b1 = midInward + width * 0.5;
+                if (a0 <= minAlong + kGeometryEpsilon || a1 >= maxAlong - kGeometryEpsilon ||
+                    b0 <= minInward + kGeometryEpsilon || b1 >= maxInward - kGeometryEpsilon)
+                    return {};
+                const double reach = spanReach(a0, a1);
+                if (!std::isfinite(reach) || reach <= kGeometryEpsilon) return {};
                 break;
             }
             case JointPreset::Dovetail:
@@ -9661,6 +9685,13 @@ Prompt JointTool::prompt(Unit unit) const
         case JointPreset::Dovetail:
             result.text = "Joint: click a board end face to cut a dovetail socket - [ ] changes "
                           "the preset";
+            break;
+        case JointPreset::Mortise:
+            result.text = "Joint: click a board face to cut a mortise - [ ] changes the preset";
+            break;
+        case JointPreset::Tenon:
+            result.text =
+                "Joint: click a board end face to cut a centered tenon - [ ] changes the preset";
             break;
     }
     if (centered_) result.suffix = " - centred on the face";

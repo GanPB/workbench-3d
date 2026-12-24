@@ -188,6 +188,10 @@ public:
     struct RouterCutRecord {
         int aVertex = -1;
         int bVertex = -1;
+        /// Positions at cut time, used when the cut removed one of the original
+        /// edge endpoint vertices (a corner rounded away by the cut itself).
+        Vec3 aPosition{0.0};
+        Vec3 bPosition{0.0};
         double reach = 0.0;
         /// The cut's reference and bearing face ids and its 2D profile, kept so
         /// a later corner cut can clip its strips against this cut's swept void.

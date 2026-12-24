@@ -2551,6 +2551,109 @@ int Document::cutJoint(int face, const std::vector<Vec3>& footprint, double dept
     return floor;
 }
 
+int Document::cutTenon(int face, const std::vector<Vec3>& footprint, double depth,
+                       PushPullRefusal* refusal)
+{
+    if (refusal) *refusal = PushPullRefusal::None;
+    if (face < 0 || face >= mesh_.faceCount()) {
+        if (refusal) *refusal = PushPullRefusal::InvalidFace;
+        return -1;
+    }
+    if (!(depth > kGeometryEpsilon)) {
+        if (refusal) *refusal = PushPullRefusal::NoDistance;
+        return -1;
+    }
+    if (footprint.size() < 3) {
+        if (refusal) *refusal = PushPullRefusal::RebuildFailed;
+        return -1;
+    }
+    const Vec3 faceNormal = mesh_.faceNormal(face);
+    const std::vector<int> faceLoop = mesh_.faceLoop(face);
+    if (faceLoop.empty()) {
+        if (refusal) *refusal = PushPullRefusal::InvalidFace;
+        return -1;
+    }
+    const Vec3 faceOrigin = mesh_.vertices()[faceLoop.front()].position;
+    for (const Vec3& point : footprint) {
+        if (std::abs(glm::dot(point - faceOrigin, faceNormal)) > 1e-6 ||
+            !mesh_.pointWithinFace(face, point)) {
+            if (refusal) *refusal = PushPullRefusal::RebuildFailed;
+            return -1;
+        }
+    }
+
+    ScopedEdit edit(*this, EditMesh | EditLooseEdges | EditGroups | EditComponents | EditSelection);
+    const SelectionIds selected = selectionIds();
+    const int cutGroup = groupIdForFace(face);
+    bool plainBoxGroup = false;
+    if (cutGroup >= 0) {
+        for (const Group& group : groups_) {
+            if (group.id != cutGroup) continue;
+            std::set<int> groupVertices;
+            bool allFaces = group.faceIds.size() == 6;
+            for (int faceId : group.faceIds) {
+                const int member = mesh_.faceIndexById(faceId);
+                if (member < 0) {
+                    allFaces = false;
+                    break;
+                }
+                for (int vertex : mesh_.faceLoop(member)) groupVertices.insert(vertex);
+            }
+            plainBoxGroup = allFaces && groupVertices.size() == 8;
+            break;
+        }
+    }
+    std::set<int> knownFaceIds;
+    if (cutGroup >= 0) {
+        for (int f = 0; f < mesh_.faceCount(); ++f) knownFaceIds.insert(mesh_.faceId(f));
+    }
+
+    // Shorten the whole face by the tenon length first, then push the centred
+    // footprint back out on the recessed face. The result is a raised tongue
+    // over the remaining ring of shoulder.
+    PushPullRefusal stepRefusal = PushPullRefusal::None;
+    const int shoulder = mesh_.extrudeFace(face, -depth, false, &stepRefusal);
+    if (shoulder < 0) {
+        if (refusal) *refusal = stepRefusal;
+        edit.abort();
+        return -1;
+    }
+    std::vector<Vec3> base = footprint;
+    for (Vec3& point : base) point -= faceNormal * depth;
+    if (base.size() >= 3) {
+        const Vec3 winding =
+            glm::cross(base[1] - base[0], base[base.size() - 1] - base[0]);
+        if (glm::dot(winding, faceNormal) < 0.0) std::reverse(base.begin(), base.end());
+    }
+    const int inner = mesh_.splitFaceByInnerLoop(shoulder, base);
+    if (inner < 0) {
+        if (refusal) *refusal = PushPullRefusal::RebuildFailed;
+        edit.abort();
+        return -1;
+    }
+    stepRefusal = PushPullRefusal::None;
+    const int tenon = mesh_.extrudeFace(inner, depth, false, &stepRefusal);
+    if (tenon < 0) {
+        if (refusal) *refusal = stepRefusal;
+        edit.abort();
+        return -1;
+    }
+
+    consumeLooseEdgesUnderFaces();
+    adoptNewFacesIntoGroup(groups_, mesh_, cutGroup, knownFaceIds);
+    if (plainBoxGroup) {
+        for (Group& group : groups_) {
+            if (group.id != cutGroup) continue;
+            group.isBoard = true;
+            break;
+        }
+    }
+    reconcileEntities(selected);
+    edit.commit();
+    touch();
+    return tenon;
+}
+
 std::vector<int> Document::cutJoints(int face, const std::vector<std::vector<Vec3>>& footprints,
                                      double depth, PushPullRefusal* refusal, bool through,
                                      const std::vector<int>& isolateVertices,

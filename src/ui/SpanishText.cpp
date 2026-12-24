@@ -310,6 +310,7 @@ const Entry kSpanish[] = {
     {"Double Roman", "Romano doble", nullptr},
     {"Mortising", "Mortaja", nullptr},
     {"Mortise", "Mortaja", nullptr},
+    {"Tenon", "Espiga", nullptr},
     {"Diameter", "Diámetro", nullptr},
     {"Hover a straight convex edge to see the router base and its bit, then click to cut. Tab "
      "swaps the reference face, [ and ] change bit; type a depth in the measurements box.",
@@ -327,12 +328,12 @@ const Entry kSpanish[] = {
     {"Router: round-over", "Fresa: redondeo", nullptr},
     {"Router: chamfer", "Fresa: chaflán", nullptr},
     {"Router: rabbeting", "Fresa: rebaje", nullptr},
-    {"J opens the Joints card beside the canvas. It lists the five single presets and the "
+    {"J opens the Joints card beside the canvas. It lists the seven single presets and the "
      "Dovetails and Box joint families with the socket count, widths, depth, flare angle and Fit "
      "evenly. Mate cut (or M) arms the complementary half after a primary cut, and [ or ] cycle "
      "the presets. Shift+wheel sets the width or the count and Ctrl+wheel the depth without "
      "leaving the canvas. Choosing the Joint tool brings the card back if it was closed.",
-     "J abre la tarjeta de ensambles junto al lienzo. Lista los cinco preajustes simples y las "
+     "J abre la tarjeta de ensambles junto al lienzo. Lista los siete preajustes simples y las "
      "familias de cola de milano y caja con el número de muescas, anchos, profundidad, ángulo y "
      "Ajustar uniformemente. Corte de pareja (o M) arma la mitad complementaria tras un corte "
      "primario, y [ o ] cambian el preajuste. Shift+rueda ajusta el ancho o el número y "
@@ -1153,6 +1154,13 @@ const Entry kSpanish[] = {
     {"Joint: click a board end face to cut a dovetail socket - [ ] changes the preset",
      "Unión: haz clic en el extremo del tablero para cortar una caja de cola de milano - [ ] "
      "cambia el tipo",
+     nullptr},
+    {"Joint: click a board face to cut a mortise - [ ] changes the preset",
+     "Unión: haz clic en una cara del tablero para cortar una mortaja - [ ] cambia el tipo",
+     nullptr},
+    {"Joint: click a board end face to cut a centered tenon - [ ] changes the preset",
+     "Unión: haz clic en el extremo del tablero para cortar una espiga centrada - [ ] cambia "
+     "el tipo",
      nullptr},
     {"Joints", "Uniones", nullptr},
     {"Rabbet", "Rebaje", nullptr},

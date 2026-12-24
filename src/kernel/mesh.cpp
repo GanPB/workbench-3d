@@ -875,6 +875,11 @@ bool Mesh::rebuildFromLoops(const std::vector<std::vector<int>>& loops,
     for (std::size_t i = 0; i < rebuilt.faces_.size(); ++i) {
         rebuilt.faces_[i].id = faceIds[i];
         rebuilt.nextFaceId_ = std::max(rebuilt.nextFaceId_, faceIds[i] + 1);
+        // A face that kept its identity keeps its colour and finish too.
+        const auto color = faceColors_.find(faceIds[i]);
+        if (color != faceColors_.end()) rebuilt.faceColors_[faceIds[i]] = color->second;
+        const auto finish = faceFinishes_.find(faceIds[i]);
+        if (finish != faceFinishes_.end()) rebuilt.faceFinishes_[faceIds[i]] = finish->second;
     }
 
     // An edge that still runs between the same two vertices is the same edge; it
@@ -3801,18 +3806,23 @@ int Mesh::routerEdge(int halfEdge, const RouterBit& bit, RouterRefusal* refusal)
     using CutPrism = std::vector<CutHalfspace>;
     const bool useVoidClip = bit.kind == RouterBitKind::RoundNose ||
                              bit.kind == RouterBitKind::Cove ||
-                             bit.kind == RouterBitKind::VGroove;
+                             bit.kind == RouterBitKind::VGroove ||
+                             bit.kind == RouterBitKind::RomanOgee ||
+                             bit.kind == RouterBitKind::DoubleRoman;
     std::vector<CutPrism> cutPrisms;
     for (const RouterCutRecord& cut : routerCuts_) {
         if (!useVoidClip) break;
         bool near = false;
         const int ends[2] = {cut.aVertex, cut.bVertex};
-        for (int id : ends) {
-            const int index = vertexIndexById(id);
-            if (index < 0) continue;
-            const Vec3 p = vertices_[static_cast<std::size_t>(index)].position;
-            if (glm::distance(p, posA) <= cut.reach + extent ||
-                glm::distance(p, posB) <= cut.reach + extent)
+        for (int end = 0; end < 2; ++end) {
+            const int index = vertexIndexById(ends[end]);
+            const Vec3 p = index >= 0 ? vertices_[static_cast<std::size_t>(index)].position
+                                      : (end == 0 ? cut.aPosition : cut.bPosition);
+            // The earlier cut may have trimmed the new edge back by exactly its
+            // reach at the shared corner, so include a small tolerance or the
+            // corner prism is missed and the strips are left unclipped.
+            const double limit = cut.reach + extent + kWeldTolerance * 4.0;
+            if (glm::distance(p, posA) <= limit || glm::distance(p, posB) <= limit)
                 near = true;
         }
         if (!near || cut.profile.size() < 2) continue;
@@ -3820,9 +3830,12 @@ int Mesh::routerEdge(int halfEdge, const RouterBit& bit, RouterRefusal* refusal)
         const int ib = vertexIndexById(cut.bVertex);
         const int refFace = faceIndexById(cut.referenceFaceId);
         const int bearFace = faceIndexById(cut.bearingFaceId);
-        if (ia < 0 || ib < 0 || refFace < 0 || bearFace < 0) continue;
-        const Vec3 oldA = vertices_[static_cast<std::size_t>(ia)].position;
-        const Vec3 oldB = vertices_[static_cast<std::size_t>(ib)].position;
+        if (refFace < 0 || bearFace < 0) continue;
+        const Vec3 oldA = ia >= 0 ? vertices_[static_cast<std::size_t>(ia)].position
+                                  : cut.aPosition;
+        const Vec3 oldB = ib >= 0 ? vertices_[static_cast<std::size_t>(ib)].position
+                                  : cut.bPosition;
+        if (glm::length(oldB - oldA) <= kGeometryEpsilon) continue;
         const Vec3 oldE = glm::normalize(oldB - oldA);
         const Vec3 oldTA =
             glm::normalize(glm::cross(faces_[static_cast<std::size_t>(refFace)].normal, oldE));
@@ -3852,6 +3865,17 @@ int Mesh::routerEdge(int halfEdge, const RouterBit& bit, RouterRefusal* refusal)
     }
 
     Mesh scratch = *this;
+
+    // Remember the faces as they were before the cut: trimming and prism
+    // clipping split the touched faces into coplanar pieces. The pieces are
+    // merged again at the end so the cut surfaces do not show those internal
+    // edges at a corner.
+    std::map<int, std::vector<Vec3>> originalFaceOutline;
+    for (int f = 0; f < scratch.faceCount(); ++f) {
+        std::vector<Vec3> outline;
+        for (int v : scratch.faceLoop(f)) outline.push_back(scratch.vertices_[v].position);
+        originalFaceOutline.emplace(scratch.faceId(f), std::move(outline));
+    }
 
     // Free edges the mesh already had before this cut, by vertex id pair. The
     // rim closure must not cap an opening or open border that was already there.
@@ -4409,6 +4433,31 @@ int Mesh::routerEdge(int halfEdge, const RouterBit& bit, RouterRefusal* refusal)
         }
     }
 
+    // Merge only the faces this cut created or changed, so pre-existing
+    // coplanar edges elsewhere in the model keep their drawn lines.
+    {
+        std::vector<int> affected;
+        for (int f = 0; f < scratch.faceCount(); ++f) {
+            const int id = scratch.faceId(f);
+            const auto found = originalFaceOutline.find(id);
+            bool changed = found == originalFaceOutline.end();
+            if (!changed) {
+                std::vector<Vec3> outline;
+                for (int v : scratch.faceLoop(f))
+                    outline.push_back(scratch.vertices_[v].position);
+                changed = outline.size() != found->second.size();
+                for (std::size_t i = 0; !changed && i < outline.size(); ++i) {
+                    const Vec3& point = outline[i];
+                    const Vec3& before = found->second[i];
+                    changed = point.x != before.x || point.y != before.y ||
+                              point.z != before.z;
+                }
+            }
+            if (changed) affected.push_back(f);
+        }
+        if (!affected.empty()) scratch.mergeCoplanarFaces(affected);
+    }
+
     // Any free half-edge left must be one the mesh already had. A new one means
     // the cut left a hole; refuse instead of saving an open solid.
     for (int h = 0; h < scratch.halfEdgeCount(); ++h) {
@@ -4424,6 +4473,8 @@ int Mesh::routerEdge(int halfEdge, const RouterBit& bit, RouterRefusal* refusal)
     RouterCutRecord record;
     record.aVertex = idA;
     record.bVertex = idB;
+    record.aPosition = posA;
+    record.bPosition = posB;
     record.reach = std::max(maxAcross, maxDown);
     record.referenceFaceId = referenceFaceId;
     record.bearingFaceId = bearingFaceId;

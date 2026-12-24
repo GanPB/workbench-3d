@@ -810,10 +810,10 @@ private:
 
 /// The standard joints the Joint tool can cut. Groove is stopped inside the
 /// face; the others are open along an edge, which is the kernel's open cut.
-enum class JointPreset { Groove, Rabbet, Dado, HalfLap, Dovetail, Mortise };
+enum class JointPreset { Groove, Rabbet, Dado, HalfLap, Dovetail, Mortise, Tenon };
 
 /// How many presets there are, for the tables indexed by `JointPreset`.
-inline constexpr int kJointPresetCount = 6;
+inline constexpr int kJointPresetCount = 7;
 
 /// One gap between the joint's footprint and the face's edge, from the point on
 /// the footprint's side to the point on the face's edge. The distance is drawn

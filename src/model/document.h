@@ -318,6 +318,14 @@ public:
     int cutJoint(int face, const std::vector<Vec3>& footprint, double depth,
                  PushPullRefusal* refusal = nullptr);
 
+    /// Cuts a tenon on `face`: the board face is pushed in by `depth` around
+    /// the centred `footprint`, and that footprint is pushed back out by the
+    /// same distance, leaving a raised tongue. The footprint must be in the
+    /// face's plane and strictly inside it. Returns the tenon's end face, or -1
+    /// with `refusal` explaining why. One undo step.
+    int cutTenon(int face, const std::vector<Vec3>& footprint, double depth,
+                 PushPullRefusal* refusal = nullptr);
+
     /// Cuts several sockets on `face` as one command and one undo step. All
     /// footprints are in the face's plane; if any one cannot be cut the whole
     /// edit is abandoned, so a pattern is never half cut. Returns the floor

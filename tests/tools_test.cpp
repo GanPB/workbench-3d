@@ -10001,7 +10001,15 @@ void jointPresetsCutBoards()
         check(joint.preset() == wb::JointPreset::Mortise,
               "the dovetail is followed by the mortise");
         joint.cyclePreset(1);
+        check(joint.preset() == wb::JointPreset::Tenon,
+              "the mortise is followed by the tenon");
+        check(near(joint.width(), 0.012) && near(joint.depth(), 0.025),
+              "the tenon preset is 12 mm wide, 25 mm long");
+        joint.cyclePreset(1);
         check(joint.preset() == wb::JointPreset::Groove, "the presets wrap at the end");
+        joint.cyclePreset(-1);
+        check(joint.preset() == wb::JointPreset::Tenon,
+              "the presets step back over the tenon");
         joint.cyclePreset(-1);
         check(joint.preset() == wb::JointPreset::Mortise,
               "the presets step back over the mortise");
@@ -12125,6 +12133,33 @@ void mortiseJointCutsAPocket()
     check(removed > 1e-6 && removed <= 4.0 * 0.012 * 0.012 * 0.025 + 1e-9,
           "the mortise removes a pocket within four cutter widths by one, got " +
               std::to_string(removed));
+}
+
+/// Tenon: the face is cut back by the tenon length around a centered tongue.
+void tenonJointLeavesACenteredTongue()
+{
+    Camera camera = testCamera();
+    wb::Document document;
+    check(document.addFace({{0.0, 0.0, 0.0}, {0.2, 0.0, 0.0}, {0.2, 0.1, 0.0}, {0.0, 0.1, 0.0}}),
+          "the tenon board is drawn");
+    check(document.extrudeFace(0, 0.05) >= 0, "the tenon board is 50 mm thick");
+    const double before = volume(document);
+
+    wb::JointTool tool(document);
+    tool.setPreset(wb::JointPreset::Tenon);
+    check(near(tool.width(), 0.012) && near(tool.depth(), 0.025),
+          "the tenon preset is 12 mm wide and 25 mm long");
+    const wb::Vec3 point(0.1, 0.05, 0.05);
+    tool.hover(queryAt(camera, document, point));
+    check(!tool.previewLines().empty(), "the tenon previews on the face");
+    check(tool.click(queryAt(camera, document, point)), "the tenon cuts");
+    checkValid(document, "after the tenon");
+    const double expected = (0.2 * 0.1 - 4.0 * 0.012 * 0.012) * 0.025;
+    check(near(before - volume(document), expected, 1e-9),
+          "the tenon leaves a 48 by 12 mm tongue 25 mm long, got " +
+              std::to_string(before - volume(document)));
+    check(document.undo(), "the tenon is one undo step");
+    check(near(volume(document), before, 1e-9), "undo restores the tenon board");
 }
 
 void routerToolCutsEdgeProfiles()
@@ -15224,6 +15259,7 @@ int main()
     rectangleFillsARecessOpening();
     jointCutsOpenThroughTheEdge();
     jointPresetsCutBoards();
+    tenonJointLeavesACenteredTongue();
     dadoOnANarrowPost();
     jointPreviewShowsItsPlacement();
     jointTurnsItsReferenceEdge();

@@ -1,5 +1,62 @@
 # Workbench — Status
 
+## Session 427 — Tenon preset for the Mortise
+
+- **Feature (`src/tools/tools.{h,cpp}`, `src/model/document.{h,cpp}`,
+  `src/ui/JointsPanel.cpp`, `src/ui/SpanishText.cpp`).** Added a seventh single
+  joint preset, **Tenon**, next to **Mortise**. It leaves a centered tongue on
+  the clicked face with the mortise footprint: four Width units long and one
+  Width thick, where Width matches the mortise's cutter width. Depth sets the
+  tongue length; the face is cut back by that much around the tongue. The cut
+  pushes the face in by Depth, splits it around the tongue footprint, then
+  pushes the tongue back out, all inside one undo step.
+  `Document::cutTenon` is the new command path. The Tenon prompt and Spanish
+  entries are added.
+- **Tests.** `tools_test` covers the preset cycle and a new
+  `tenonJointLeavesACenteredTongue` check: the removed volume matches a 48 x
+  12 mm tongue 25 mm long, the mesh stays valid, and one undo restores the
+  board. `tools_test`, `ui_test`, `language_test` pass; `kernel_test` and
+  `router_corner_probe` still pass from session 426.
+- **Next session idea (from the user).** After the user draws the tails, unlock
+  Mate cut automatically and let it stay on for the matching pins, so the user
+  does not have to check and uncheck Mate cut by hand. Not implemented yet.
+
+## Session 426 — Router corner seam cleanup
+
+- **Fix (`src/kernel/mesh.cpp`).** Router cuts left the trimmed and prism-clipped
+  surfaces split into many adjacent coplanar faces. Their shared edges drew as
+  a crosshatch of extra lines in the corner. `routerEdge` now remembers the
+  faces before the cut and merges coplanar faces only among those it created or
+  changed, so pre-existing coplanar edges elsewhere are untouched. The corner
+  now shows only the profile edges and the miter seam.
+- **Tests.** `routerCornersStayClosed` checks that no coplanar seam remains
+  after a two-edge corner cut for every bit. `kernel_test`, `tools_test` and
+  `router_corner_probe` pass (`valid=1`, `free=0` for all eleven bits).
+- **Verified.** Offscreen edge rendering of the two-edge Double Roman, Cove and
+  Roman ogee corners shows the crosshatch gone; face merging did not change
+  volumes or closure.
+
+## Session 425 — Double Roman two-edge corner fix
+
+- **Fix (`src/kernel/mesh.{h,cpp}`).** Router cut records now keep the edge
+  endpoint positions as a fallback when the cut itself removes those corner
+  vertices. The near-cut test uses those fallback positions and a weld
+  tolerance, so a cut at a corner trimmed back exactly by the earlier cut's
+  reach still finds the old void prism. Roman ogee and Double Roman now use
+  the same prism-void clipping as Round nose, Cove and 120 V-groove. This
+  removes the old closure fan and leaves the two curved strips trimmed to each
+  other at the corner.
+- **Tests.** `kernel_test` adds a Double Roman adjacent-corner check: the
+  remaining solid volume equals the box minus both swept profiles plus their
+  overlap. `kernel_test`, `tools_test`, `ui_test` and `language_test` pass;
+  `router_corner_probe` reports every bit `valid=1`, `free=0` with both cuts
+  succeeding.
+- **Verified.** Ray-cast occupancy at 72^3 samples shows no mismatch at a
+  two-edge corner for Double Roman, Cove and Roman ogee. A twelve-edge probe
+  (20 mm size, 15 mm depth) cuts 8/12 for Cove, Roman ogee and Double Roman
+  (the last four refuse with RebuildFailed) and 12/12 for Mortising; the
+  earlier 20 mm Mortising probe refused two edges.
+
 ## Session 424 — Router profile review and Joint options review
 
 - **Router profiles (`src/kernel/mesh.cpp`, `src/tools/tools.cpp`,

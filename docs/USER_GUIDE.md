@@ -809,7 +809,7 @@ joint its direction and its open side, the point under the cursor sets where alo
 and the footprint is previewed before anything changes. Click to cut; the whole thing is one undo
 step.
 
-Six presets cycle with **[** and **]**:
+Seven presets cycle with **[** and **]**:
 
 | Preset | Shape | Default |
 |---|---|---|
@@ -819,11 +819,17 @@ Six presets cycle with **[** and **]**:
 | Half lap | takes half of the face from the edge, then cuts into the end | half the face wide, 25 mm deep |
 | Dovetail | a flared socket across the end face, narrow at the mouth | 12 mm mouth (16 mm inside), 25 mm deep |
 | Mortise | a stopped rectangular pocket where the pointer is | 12 mm cutter, 4 widths long, 25 mm deep |
+| Tenon | a centered tongue left on the face, matching the mortise footprint | 12 mm cutter, 4 widths long, 25 mm long |
 
 The **Joints** card in the right rail lists the same presets with their width and depth in the
 project's units. The unit stands beside each field rather than inside it, so the whole field takes a
 click straight into the number. Choosing a preset there arms the Joint tool, so the presets can be
-found without knowing the bracket keys. The single dovetail preset is a stopped socket with a floor: a socket that runs right through
+found without knowing the bracket keys. The **Tenon** preset matches the **Mortise**: set the same Width to get a tongue four widths
+long and one width thick, centered on the end face. Its **Depth** is the tongue length: the
+face is cut back by that much around the tongue. A tenon must leave a shoulder all around, so
+it is refused when the tongue would touch a face edge.
+
+The single dovetail preset is a stopped socket with a floor: a socket that runs right through
 the board is refused there.
 
 The card also switches from one joint to a repeated **Dovetails** or **Box joint** family. Choose the
@@ -864,8 +870,8 @@ of that broad face to choose which end of the board takes the corner. The mate a
 the boards are already seated against each other in the corner: only the board under the pointer
 is cut, and the primary board is left alone. Set the primary dovetail depth to the mating board's thickness so the two halves meet; the through mate ignores the depth. A
 **Box joint** corner mate stays a stopped cut, so set its depth to the mating board's thickness.
-Switching back to **One joint** restores the six single presets and the dimensions each one was
-last left at.
+Switching back to **One joint** restores the seven single presets and the dimensions each one
+was last left at.
 
 The joint takes its direction from the face edge nearest the cursor, which on a square face can
 flip between two axes as you move around. While hovering, **←** and **→** turn the reference edge by
@@ -1017,10 +1023,11 @@ a shallow round-over leaves a land at the cut depth, a full-depth round-over rea
 face, a chamfer clips at its leg, and a rabbet cuts a straight rectangular step. Click the edge to
 cut; the profiled strips and end caps are one undoable command and ordinary geometry afterwards.
 Adjacent edges can be routed in turn: each new cut trims the earlier strips and meets them
-at the shared corner. On a box this works around every edge for round-over, chamfer, rabbeting,
-straight, dovetail, round nose, 120 V-groove and Roman ogee; the full twelve-edge sequence can
-refuse a corner for Cove, Double Roman and Mortising when an earlier cut opening makes the next
-subtraction fail. In that case the cut is refused without changing the model.
+at the shared corner, including the curved bits at a single two-edge corner. On a box this works
+around every edge for round-over, chamfer, rabbeting, straight, dovetail, round nose, 120
+V-groove and Roman ogee; the full twelve-edge sequence can refuse a corner for Cove, Roman ogee,
+Double Roman and Mortising when an earlier cut opening makes the next subtraction fail. In that
+case the cut is refused without changing the model.
 
 A bit or depth that does not fit the two faces, or an open, concave, coplanar, curved or too-short
 edge, is refused with the reason in the status line and leaves the model unchanged.

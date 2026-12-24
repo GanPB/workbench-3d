@@ -1,14 +1,21 @@
 # Router corner seams
 
-Status: **fixed for the two-edge probe (session 420/424), with known
-multi-edge limits.** Session 424 rewrote the curved profiles to match their
+Status: **fixed for the two-edge corner (sessions 420-426), with known
+multi-edge limits.** Session 426 merges the coplanar face fragments the prism
+clipping leaves, removing the crosshatch of internal lines in the corner; the
+merge is limited to the faces the cut created or changed. Session 424 rewrote the curved profiles to match their
 names and added prism-void clipping for Round nose, Cove and 120 V-groove.
-Two-edge cuts close for every bit (probe: valid=1, free=0). Remaining limits:
-Cove is 8 cells and Roman ogee/Double Roman 57/28 cells off a ray-cast
-occupancy check at a two-edge corner; over all twelve box edges Cove and
-Double Roman refuse 4 edges and Mortising 2 (RebuildFailed when subtracting
-the next prism from a face already carrying a cut opening), and curved bits
-leave many more faces than straight bits. After the cut is built, any free
+Session 425 made that clipping work when the earlier cut removes the shared
+corner vertex: cut records keep endpoint positions as a fallback, the near
+check uses them plus weld tolerance, and Roman ogee and Double Roman use the
+same void clipping. Two-edge cuts close for every bit (probe: valid=1,
+free=0), and ray-cast occupancy at 72^3 samples finds no corner mismatch for
+Cove, Roman ogee or Double Roman. Remaining limits: over all twelve box edges
+Cove, Roman ogee and Double Roman refuse the last 4 edges (RebuildFailed when
+subtracting the next prism from a face already carrying a cut opening), and
+curved bits leave many more faces than straight bits (647/325/443 faces after
+eight cuts in the session 425 20 mm size, 15 mm depth probe). A 15 mm Mortising
+probe cut 12/12; the session 424 20 mm probe refused 2 edges. After the cut is built, any free
 rim inside the cut's neighbourhood is closed: a planar rim gets the missing
 face, a non-planar one (two curved profiles meeting) is fanned to a centre
 vertex. The profile-fit test is skipped at an end that meets a cut of

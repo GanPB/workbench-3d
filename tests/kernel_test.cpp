@@ -1679,6 +1679,45 @@ void routerCornersStayClosed()
         check(volumeOf(wb::triangulate(mesh)) < s * s * s &&
                   volumeOf(wb::triangulate(mesh)) > 0.0,
               "the corner cut removes material and keeps the box solid");
+        check(mesh.mergeCoplanarFaces() == 0,
+              "the corner cut leaves no hidden coplanar seam");
+    }
+
+    // Double Roman at two adjacent edges removes exactly the union of the two
+    // swept profiles: no fan filling the miter gap and no unclipped strip left
+    // in the matching corner.
+    {
+        wb::Mesh corner = wb::makeBox(s);
+        const int edgeA = topEdge(corner, wb::Vec3(s * 0.5, 0.0, s), wb::Vec3(1.0, 0.0, 0.0));
+        const wb::RouterBit doubleRoman{wb::RouterBitKind::DoubleRoman, 0.02, 0.02, 45.0, false};
+        check(edgeA >= 0 && corner.routerEdge(edgeA, doubleRoman) >= 0,
+              "the Double Roman corner first edge cuts");
+        const int edgeB = topEdge(corner, wb::Vec3(s, s * 0.5, s), wb::Vec3(0.0, 1.0, 0.0));
+        check(edgeB >= 0 && corner.routerEdge(edgeB, doubleRoman) >= 0,
+              "the Double Roman corner second edge cuts");
+        std::vector<glm::dvec2> profile = wb::routerProfile(doubleRoman);
+        std::sort(profile.begin(), profile.end(), [](const glm::dvec2& a, const glm::dvec2& b) {
+            return a.x < b.x;
+        });
+        double area = 0.0;
+        double overlap = 0.0;
+        for (std::size_t i = 0; i + 1 < profile.size(); ++i) {
+            const glm::dvec2 p = profile[i];
+            const glm::dvec2 q = profile[i + 1];
+            const double width = q.x - p.x;
+            if (width <= 0.0) continue;
+            const double slope = (q.y - p.y) / width;
+            const double intercept = p.y - slope * p.x;
+            area += 0.5 * (p.y + q.y) * width;
+            const auto integral = [&](double x) {
+                return 2.0 * slope * x * x * x / 3.0 + intercept * x * x;
+            };
+            overlap += integral(q.x) - integral(p.x);
+        }
+        const double expected = s * s * s - 2.0 * s * area + overlap;
+        const double actual = volumeOf(wb::triangulate(corner));
+        check(std::abs(actual - expected) < 1e-10,
+              "the Double Roman corner removes only the union of both profiles");
     }
 
     // The cut records belong to their vertices: clearing the mesh drops them,
