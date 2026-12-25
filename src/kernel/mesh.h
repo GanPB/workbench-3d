@@ -217,9 +217,12 @@ public:
                 const std::vector<std::vector<int>>& holes = {});
 
     /// Welds the polygon's corners (and each hole's corners) to existing
-    /// vertices, then adds the face.
+    /// vertices, then adds the face. With `allowNonManifold`, an edge that
+    /// already has two faces takes the extra half-edge instead of refusing:
+    /// a drawn flap closing a loop along a solid's edge.
     int addFaceWelded(const std::vector<Vec3>& polygon,
-                      const std::vector<std::vector<Vec3>>& holes = {});
+                      const std::vector<std::vector<Vec3>>& holes = {},
+                      bool allowNonManifold = false);
 
     /// Merges adjacent coplanar faces, removing the edges between them: the
     /// heal step after an edit. Returns the number of merges performed.
@@ -270,6 +273,9 @@ public:
 
     /// True when more than two faces meet along this half-edge's edge.
     bool isNonManifoldEdge(int halfEdge) const;
+
+    /// True when any edge of the mesh carries more than two faces.
+    bool hasNonManifoldEdges() const;
 
     /// Closes the `hole`-th opening of `face` (0-based, as in `faceLoops`
     /// without its outer loop) by turning that boundary into a face. The opening

@@ -1329,11 +1329,10 @@ void circleAndPolygon()
     check(document.empty(), "nothing is left");
 }
 
-/// A drawn circle, polygon or arc is born soft: the edges between its own
-/// segments are the curve, so they are flagged as part of the edit that creates
-/// it. The edges that close it against the face it was drawn on stay hard, which
-/// is what keeps an arc's chord a real corner.
-void curvesAreBornSoft()
+/// A drawn circle, polygon or arc keeps hard edges so its outline is drawn on
+/// the face it sits on. Softening them at creation hid the circle completely
+/// against the coplanar face, so a hole could not be placed.
+void curvesStayVisibleWhenDrawn()
 {
     {
         wb::Document document;
@@ -1346,35 +1345,34 @@ void curvesAreBornSoft()
         check(circle.applyRadius(1.0), "the circle is committed");
 
         check(document.mesh().faceCount() == 1, "the circle is one face");
-        check(document.mesh().smoothEdgeCount() == 24,
-              "all 24 circle segments are soft, got " +
-                  std::to_string(document.mesh().smoothEdgeCount()) +
-                  " of 24 drawn edges");
-        checkValid(document, "after a circle that is born soft");
+        check(document.mesh().smoothEdgeCount() == 0,
+              "a flat circle keeps its hard outline, got " +
+                  std::to_string(document.mesh().smoothEdgeCount()) + " soft edges");
+        const wb::RenderMesh drawn = wb::triangulate(document.mesh());
+        check(drawn.linePositions.size() / 6 == 24,
+              "the circle outline is drawn as 24 segments, got " +
+                  std::to_string(drawn.linePositions.size() / 6));
+        checkValid(document, "after a circle with a visible outline");
 
         wb::CircleTool polygon(document, 6, "Polygon");
         polygon.activate();
         check(!polygon.click(queryAt(camera, document, wb::Vec3(5.0, 0.0, 0.0))),
-              "the first polygon click only sets the centre");
+              "the first polygon click sets the centre");
         check(polygon.applyRadius(1.0), "the polygon is committed");
-        check(document.mesh().smoothEdgeCount() == 30,
-              "the hexagon adds six soft edges, got " +
-                  std::to_string(document.mesh().smoothEdgeCount()));
+        check(document.mesh().smoothEdgeCount() == 0,
+              "a flat polygon keeps its six hard sides, got " +
+                  std::to_string(document.mesh().smoothEdgeCount()) + " soft edges");
 
-        // The seam is part of the shape's own step: one undo takes it away.
-        check(document.undo(), "the polygon is undone");
-        check(document.mesh().smoothEdgeCount() == 24,
-              "undo leaves the circle's seams, got " +
-                  std::to_string(document.mesh().smoothEdgeCount()));
-        check(document.undo(), "the circle is undone");
-        check(document.empty() && document.mesh().smoothEdgeCount() == 0,
-              "nothing is left, and no edge stays soft");
+        check(document.undo(), "the polygon is one undo step");
+        check(document.mesh().faceCount() == 1, "the circle is the only face again");
+        check(document.undo(), "the circle can be undone too");
+        check(document.empty(), "nothing is left");
     }
 
     {
-        // A circle drawn inside a face splits it into a ring around the disk. The
-        // circle's edges are shared with that ring and are the curve; the ring's
-        // own border is the face it was drawn on and stays hard.
+        // A circle drawn inside a face splits it into a ring around the disk.
+        // The circle's outline has to stay visible between the two coplanar
+        // faces, not be softened away.
         wb::Document document;
         Camera camera = testCamera();
         check(document.addFace({wb::Vec3(0.0, 0.0, 0.0), wb::Vec3(6.0, 0.0, 0.0),
@@ -1387,30 +1385,19 @@ void curvesAreBornSoft()
               "the first click sets the centre inside the face");
         check(circle.applyRadius(1.0), "the circle is committed on the face");
         check(document.mesh().faceCount() == 2, "the disk and the ring around it");
-        check(document.mesh().smoothEdgeCount() == 12,
-              "the circle's own twelve edges are soft, got " +
+        check(document.mesh().smoothEdgeCount() == 0,
+              "the circle on the face has no soft edges, got " +
                   std::to_string(document.mesh().smoothEdgeCount()));
-
-        int border = -1;
-        for (int h = 0; h < document.mesh().halfEdgeCount(); ++h) {
-            const wb::HalfEdge& edge = document.mesh().halfEdges()[static_cast<std::size_t>(h)];
-            if (edge.next < 0) continue;
-            const wb::Vec3 a = document.mesh().vertices()[static_cast<std::size_t>(edge.origin)].position;
-            const wb::Vec3 b = document.mesh()
-                                   .vertices()[static_cast<std::size_t>(
-                                       document.mesh().halfEdges()[static_cast<std::size_t>(edge.next)]
-                                           .origin)]
-                                   .position;
-            if (near(a.x, 0.0) && near(a.y, 0.0) && near(b.x, 6.0) && near(b.y, 0.0)) border = h;
-        }
-        check(border >= 0 && !document.mesh().isEdgeSmooth(border),
-              "the face the circle was drawn on keeps its hard border");
-        checkValid(document, "after a circle drawn on a face");
+        const wb::RenderMesh drawn = wb::triangulate(document.mesh());
+        check(drawn.linePositions.size() / 6 == 16,
+              "the circle and the face border are all drawn, got " +
+                  std::to_string(drawn.linePositions.size() / 6) + " segments");
+        checkValid(document, "after a visible circle drawn on a face");
     }
 
     {
-        // An arc drawn across a face is cut into it, so its segments are mesh
-        // edges. Its chord is the rectangle's own border edge and stays hard.
+        // An arc drawn across a face cuts it into two faces and its segments
+        // stay drawn, so the curve itself is visible.
         wb::Document document;
         Camera camera = testCamera();
         check(document.addFace({wb::Vec3(0.0, 0.0, 0.0), wb::Vec3(4.0, 0.0, 0.0),
@@ -1423,38 +1410,79 @@ void curvesAreBornSoft()
               "the arc start is a point, not an edit");
         check(!arc.click(queryAt(camera, document, wb::Vec3(4.0, 0.0, 0.0))),
               "the arc end is a point, not an edit");
-        // (2, 2) is the apex of the semicircle on the face's 4 m bottom edge, so
-        // the sample count is the quarter of 24 a half circle always gets.
         check(arc.click(queryAt(camera, document, wb::Vec3(2.0, 2.0, 0.0))),
               "the bulge commits the arc");
 
         check(document.mesh().faceCount() == 2, "the arc cut the face in two");
-        // A half circle is sampled into twelve straight segments.
-        check(document.mesh().smoothEdgeCount() == 12,
-              "all twelve arc segments are soft, got " +
-                  std::to_string(document.mesh().smoothEdgeCount()));
-
-        int chord = -1;
-        for (int h = 0; h < document.mesh().halfEdgeCount(); ++h) {
-            const wb::HalfEdge& edge = document.mesh().halfEdges()[static_cast<std::size_t>(h)];
-            if (edge.next < 0) continue;
-            const wb::Vec3 a = document.mesh().vertices()[static_cast<std::size_t>(edge.origin)].position;
-            const wb::Vec3 b = document.mesh()
-                                   .vertices()[static_cast<std::size_t>(
-                                       document.mesh().halfEdges()[static_cast<std::size_t>(edge.next)]
-                                           .origin)]
-                                   .position;
-            if (near(a.x, 0.0) && near(a.y, 0.0) && near(b.x, 4.0) && near(b.y, 0.0)) chord = h;
-        }
-        check(chord >= 0, "the face's bottom edge is still there");
-        check(chord >= 0 && !document.mesh().isEdgeSmooth(chord),
-              "the chord the arc closes on stays hard");
-        checkValid(document, "after an arc that is born soft");
+        check(document.mesh().smoothEdgeCount() == 0,
+              "the arc segments stay hard, got " +
+                  std::to_string(document.mesh().smoothEdgeCount()) + " soft edges");
+        checkValid(document, "after a visible arc drawn on a face");
 
         check(document.undo(), "the arc is one undo step");
-        check(document.mesh().smoothEdgeCount() == 0 && document.mesh().faceCount() == 1,
-              "undo takes the arc and its seams away");
+        check(document.mesh().faceCount() == 1, "the face is whole again");
     }
+}
+
+/// Lines drawn between faces of a solid close faces with the solid's own
+/// edges, instead of staying as bare lines. After such a loop, drawing a circle
+/// on a face still works.
+void linesBetweenFacesCloseTheLoop()
+{
+    wb::Document document;
+    check(document.addFace({{0.0, 0.0, 0.0}, {0.04, 0.0, 0.0}, {0.04, 0.04, 0.0}, {0.0, 0.04, 0.0}}),
+          "40x40 base is built");
+    check(document.extrudeFace(0, 0.1) >= 0, "100 mm pillar is extruded");
+    check(document.addEdge({0.0, 0.0, 0.06}, {0.04, 0.0, 0.06}),
+          "front face is split 40 mm down from the top");
+    int upper = -1;
+    for (int face = 0; face < document.mesh().faceCount(); ++face) {
+        if (document.mesh().faceNormal(face).y < -0.99 &&
+            document.mesh().faceCenter(face).z > 0.07) {
+            upper = face;
+            break;
+        }
+    }
+    check(upper >= 0, "the upper 40x40 side face is found");
+    if (upper < 0) return;
+    check(document.extrudeFace(upper, 0.04, false) >= 0, "the L shape is built");
+    check(document.mesh().faceCount() == 8, "the L shape has eight faces");
+
+    // Two lines join the extrusion's end face to the first 40x40 face.
+    const wb::Vec3 e00(0.0, -0.04, 0.06);
+    const wb::Vec3 e10(0.04, -0.04, 0.06);
+    const wb::Vec3 b00(0.0, 0.0, 0.0);
+    const wb::Vec3 b10(0.04, 0.0, 0.0);
+    check(document.addEdge(b00, e00), "the first connecting line is drawn");
+    check(document.addEdge(b10, e10), "the second connecting line is drawn");
+    check(document.looseEdges().empty(),
+          "the connecting lines became edges of the faces they closed, got " +
+              std::to_string(document.looseEdges().size()) + " loose");
+    check(document.mesh().faceCount() > 8,
+          "the lines closed faces with the solid's edges, got " +
+              std::to_string(document.mesh().faceCount()) + " faces");
+    checkValid(document, "after closing loops with connecting lines");
+
+    // A line drawn across the first 40x40 face still splits it, even when its
+    // edge is shared with a flap, so the circle can be placed relative to it.
+    const int beforeSplit = document.mesh().faceCount();
+    check(document.addEdge({0.02, 0.04, 0.0}, {0.02, 0.0, 0.0}),
+          "the line across the base face is drawn");
+    check(document.looseEdges().empty(), "the line across the base became a face edge");
+    check(document.mesh().faceCount() == beforeSplit + 1,
+          "the line across the base splits the face in two, got " +
+              std::to_string(document.mesh().faceCount() - beforeSplit) + " new faces");
+    checkValid(document, "after a line across the base face");
+
+    // The first 40x40 face still takes a circle once the loops are closed.
+    std::vector<wb::Vec3> circle;
+    for (int i = 0; i < 24; ++i) {
+        const double angle = 6.283185307179586 * i / 24.0;
+        circle.push_back(wb::Vec3(0.02 + 0.008 * std::cos(angle),
+                                  0.02 + 0.008 * std::sin(angle), 0.0));
+    }
+    check(document.addFace(circle, false), "a circle draws on the base face after the lines");
+    checkValid(document, "after a circle drawn on the base face");
 }
 
 void undoAndRedo()
@@ -15198,7 +15226,8 @@ int main()
     pushPullTracksThePointerAfterAnOrbit();
     pushPullFollowsSidewaysPointerMotion();
     circleAndPolygon();
-    curvesAreBornSoft();
+    curvesStayVisibleWhenDrawn();
+    linesBetweenFacesCloseTheLoop();
     eraserRemovesGeometry();
     undoAndRedo();
     copyAndPasteGeometry();

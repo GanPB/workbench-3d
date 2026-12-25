@@ -476,18 +476,14 @@ faces offers both commands and applies them to the whole figure. Edges already i
 state are skipped: softening a figure that has one edge softened softens the other edges and leaves
 that one alone, and a selection with nothing to change is not an undo step.
 
-This is what makes a drawn curve look drawn: a circle is 24 straight segments, and its 24 seams
-being soft lets the cylinder shade as a round surface. **The tools do it for you.** A circle or a
-polygon is created with the edges between its own corners already soft, and so is an arc that cuts
-into a face; the edges that close the curve against the face it was drawn on stay hard, so a
-half-circle arc keeps its chord as a real corner. It is part of the same undo step as the shape, so
-undoing the circle takes its seams with it.
+A circle, polygon or arc is created with hard edges, so its outline stays visible on the face it
+was drawn on and can be selected like any other edge. If you want a curve to shade as a round
+surface, select its edges and use **Soften Edges**; softening the edges of a circle lets the
+resulting cylinder shade smoothly. The edges stay hard until you soften them yourself.
 
-An arc drawn as a loose line — one that has not closed a face yet — has no mesh edges to soften, so
-its segments stay hard until they become part of a face; select them and soften them then if the
-curve needs it. Softening is a display property: the geometry, the volume and the picking are
-unchanged. It survives later edits as long as the edge is still there; an edge that is split into
-two loses it, because the halves are new edges.
+Softening is a display property: the geometry, the volume and the picking are unchanged. It
+survives later edits as long as the edge is still there; an edge that is split into two loses it,
+because the halves are new edges.
 
 ### Fillets on faces with openings
 

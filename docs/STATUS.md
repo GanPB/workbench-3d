@@ -1,5 +1,36 @@
 # Workbench — Status
 
+## Session 436 — Connecting lines close faces, and drawn curves stay visible
+
+- **Lines between faces (`src/model/document.cpp`).** `Document::healLoops` walked only mesh
+  edges, so a loop that mixed drawn loose segments with a solid's edges never closed: lines
+  joining the end of the extruded arm to the first 40x40 face stayed bare lines. The walk now
+  includes loose-segment endpoints and links, excludes the new segment as its own chord, and
+  adds the loop with `Mesh::addFaceWelded`. A loop that closes along an edge already shared by
+  two faces is added as a non-manifold flap (with `allowNonManifold`), as SketchUp does, rather
+  than refused; ground loops keep their up-facing winding.
+- **Curves on faces (`src/tools/tools.cpp`).** `CircleTool` (commit and live resize) and
+  `ArcTool::commit` softened their edges at creation. Flat circles, polygons and arcs on a face
+  were therefore skipped by `triangulate` (smooth edges draw no outline) and looked like nothing
+  had been drawn. Creation now leaves the edges hard; **Soften Edges** does that on request.
+- **Non-manifold tolerance (`src/kernel/mesh.cpp`, `mesh.h`).** Face-splitting paths
+  (`splitFace`, `splitFaceByPath`, `splitFaceByInnerLoop`, `fillOpening`, `splitFaceBesideOpening`)
+  and `splitEdge` rebuild with `hasNonManifoldEdges()` so a line or circle can still be drawn on
+  a face after a flap made an edge non-manifold, and splitting the flap's shared edge still
+  stitches cleanly. `Mesh::toggleDelta` now removes and re-adds tail half-edges without
+  disturbing the slot owned by the original two faces of a non-manifold edge, which keeps
+  undo/redo topology exact.
+- **Tests (`tests/tools_test.cpp`).** Replaced `curvesAreBornSoft` with
+  `curvesStayVisibleWhenDrawn`, covering hard edges and drawn line output for a lone circle, a
+  polygon, a circle on a face and an arc across a face. Added `linesBetweenFacesCloseTheLoop`
+  for the L-shape construction, connecting lines consuming the loose edges, faces closing, a
+  line across the base face splitting it, and a circle drawing on that face afterward.
+- **Docs (`docs/USER_GUIDE.md`).** The softened-edges section now says curves are created hard
+  and visible, and are softened by hand when a smooth shade is wanted.
+- **Verified.** Debug build clean; `kernel_test`, `fuzz_test` and the new `tools_test` checks
+  pass; `ctest` passes 11/12 with only the same 33 pre-existing demo-board `tools_test`
+  failures from the local `projects/box_joint_router_demo.wb` edit. Not viewed in the desktop app.
+
 ## Session 435 — Multi-select recent projects on the start window
 
 - **Selection (`src/ui/StartWindow.{h,cpp}`).** Each recent card now carries a

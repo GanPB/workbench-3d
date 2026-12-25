@@ -4169,7 +4169,7 @@ bool CircleTool::resizeLast(double radius)
 
     const std::vector<Vec3> points = circleLoop(lastPlane_, lastCentre_, radius, lastSegments_);
     if (!document_.undo()) return false;
-    if (!document_.addFace(points, true)) {
+    if (!document_.addFace(points, false)) {
         document_.redo();  // put the circle we replaced back
         return false;
     }
@@ -4211,9 +4211,10 @@ bool CircleTool::commit(double radius)
 {
     if (!hasCentre_ || radius <= kWeldTolerance) return false;
 
-    // The circle's own segments are born soft, so it shades as one curve from the
-    // moment it is drawn rather than after softening 24 edges by hand.
-    const bool changed = document_.addFace(circleLoop(plane_, centre_, radius, segments_), true);
+    // The shape's edges stay hard so the circle or polygon is visible on the
+    // face it is drawn on and can be selected and pushed. Softening the flat
+    // segments hid the outline completely against the coplanar face.
+    const bool changed = document_.addFace(circleLoop(plane_, centre_, radius, segments_), false);
     hasCentre_ = false;
     preview_.clear();
     if (changed) {
@@ -4458,7 +4459,9 @@ bool ArcTool::commit(const Vec3& bulge)
     std::vector<Vec3> points = sampleArc(start_, end_, bulge);
     if (points.size() < 2) return false;
 
-    const bool changed = document_.addPolyline(points, true);
+    // Keep the arc's segments hard: soft segments are not drawn, and an arc
+    // drawn across a face was invisible until it was softened by hand.
+    const bool changed = document_.addPolyline(points, false);
     hasStart_ = false;
     hasEnd_ = false;
     preview_.clear();

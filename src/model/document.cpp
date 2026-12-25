@@ -4705,20 +4705,42 @@ int Document::healLoops(const Vec3& a, const Vec3& b, int ignoreFace)
     // the user draws that edge back, both faces have to return. Each is a flat
     // loop of existing edges closed by the new segment, and the region inside
     // the loop is empty: the face that used to fill it is gone.
-    const auto vertexAt = [this](const Vec3& point) {
-        for (int vertex = 0; vertex < mesh_.vertexCount(); ++vertex) {
-            if (glm::distance(mesh_.vertices()[vertex].position, point) <= kWeldTolerance)
-                return vertex;
-        }
-        return -1;
+    //
+    // Drawn lines take part in the walk too. Two faces joined by lines make a
+    // loop out of the lines and the faces' own edges; without the loose
+    // segments in the graph that loop stayed as bare lines.
+    std::vector<Vec3> nodes;
+    nodes.reserve(static_cast<std::size_t>(mesh_.vertexCount()) + looseEdges_.size() * 2);
+    for (int vertex = 0; vertex < mesh_.vertexCount(); ++vertex)
+        nodes.push_back(mesh_.vertices()[vertex].position);
+    const auto nodeOf = [&nodes](const Vec3& point) {
+        for (std::size_t i = 0; i < nodes.size(); ++i)
+            if (glm::distance(nodes[i], point) <= kWeldTolerance)
+                return static_cast<int>(i);
+        nodes.push_back(point);
+        return static_cast<int>(nodes.size()) - 1;
     };
 
-    const int start = vertexAt(a);
-    const int end = vertexAt(b);
-    if (start < 0 || end < 0 || start == end) return 0;
+    const int start = nodeOf(a);
+    const int end = nodeOf(b);
+    if (start == end) return 0;
+
+    std::vector<std::pair<int, int>> looseLinks;
+    looseLinks.reserve(looseEdges_.size());
+    for (const Segment& segment : looseEdges_)
+        looseLinks.emplace_back(nodeOf(segment.a), nodeOf(segment.b));
 
     const std::vector<HalfEdge>& halfEdges = mesh_.halfEdges();
-    std::vector<std::vector<int>> adjacent(static_cast<std::size_t>(mesh_.vertexCount()));
+    std::vector<std::vector<int>> adjacent(nodes.size());
+    // The edge whose loops are being restored never takes part in the walk: it
+    // is the chord that closes the loop, and stepping straight along it would
+    // find a two-vertex loop that fills nothing.
+    const auto addLink = [&adjacent, start, end](int from, int to) {
+        if (from == to) return;
+        if ((from == start && to == end) || (from == end && to == start)) return;
+        adjacent[static_cast<std::size_t>(from)].push_back(to);
+        adjacent[static_cast<std::size_t>(to)].push_back(from);
+    };
     for (const HalfEdge& edge : halfEdges) {
         if (edge.next < 0) continue;
         // The face being healed beside is not part of the walk: a loop around it
@@ -4726,17 +4748,9 @@ int Document::healLoops(const Vec3& a, const Vec3& b, int ignoreFace)
         if (ignoreFace >= 0 && (edge.face == ignoreFace ||
                                 (edge.twin >= 0 && halfEdges[edge.twin].face == ignoreFace)))
             continue;
-        const int other = halfEdges[edge.next].origin;
-        // The edge whose loops are being restored never takes part in the walk:
-        // it is the chord that closes the loop, and stepping straight along it
-        // would find a two-vertex loop that fills nothing. When the edge is new
-        // this pair is not in the mesh yet and the test never matches.
-        if ((edge.origin == start && other == end) ||
-            (edge.origin == end && other == start))
-            continue;
-        adjacent[edge.origin].push_back(other);
-        adjacent[other].push_back(edge.origin);
+        addLink(edge.origin, halfEdges[edge.next].origin);
     }
+    for (const auto& [from, to] : looseLinks) addLink(from, to);
 
     const Vec3 direction = b - a;
     int created = 0;
@@ -4744,19 +4758,19 @@ int Document::healLoops(const Vec3& a, const Vec3& b, int ignoreFace)
     // segment; a face to restore lives in one of those planes.
     for (int neighbour : adjacent[static_cast<std::size_t>(start)]) {
         if (neighbour == end) continue;
-        const Vec3 cross = glm::cross(direction, mesh_.vertices()[neighbour].position - a);
+        const Vec3 cross = glm::cross(direction, nodes[static_cast<std::size_t>(neighbour)] - a);
         if (glm::length(cross) <= kGeometryEpsilon) continue;
         const Vec3 normal = glm::normalize(cross);
 
         const auto inPlane = [&](int vertex) {
-            return std::abs(glm::dot(mesh_.vertices()[vertex].position - a, normal)) <=
+            return std::abs(glm::dot(nodes[static_cast<std::size_t>(vertex)] - a, normal)) <=
                    kOnEdgeTolerance;
         };
 
         // The shortest walk from the end of the segment back to its start along
         // edges in the plane closes the smallest loop through the new segment,
         // which is the face that was lost.
-        std::vector<int> parent(static_cast<std::size_t>(mesh_.vertexCount()), -1);
+        std::vector<int> parent(nodes.size(), -1);
         std::queue<int> frontier;
         parent[end] = end;
         frontier.push(end);
@@ -4783,7 +4797,7 @@ int Document::healLoops(const Vec3& a, const Vec3& b, int ignoreFace)
         // Only an empty region gets a face. A loop that lies on a face that is
         // still there is a duplicate, not a hole.
         Vec3 centroid(0.0);
-        for (int vertex : loop) centroid += mesh_.vertices()[vertex].position;
+        for (int vertex : loop) centroid += nodes[static_cast<std::size_t>(vertex)];
         centroid /= static_cast<double>(loop.size());
         bool occupied = false;
         for (int face = 0; face < mesh_.faceCount() && !occupied; ++face) {
@@ -4796,13 +4810,42 @@ int Document::healLoops(const Vec3& a, const Vec3& b, int ignoreFace)
         }
         if (occupied) continue;
 
+        std::vector<Vec3> polygon;
+        polygon.reserve(loop.size());
+        for (int vertex : loop) polygon.push_back(nodes[static_cast<std::size_t>(vertex)]);
+
+        // Ground loops point up, the same rule closeLoops uses for loose
+        // cycles. Other planes keep the walk order first.
+        Vec3 loopNormal(0.0);
+        for (std::size_t i = 0; i < polygon.size(); ++i) {
+            const Vec3& current = polygon[i];
+            const Vec3& next = polygon[(i + 1) % polygon.size()];
+            loopNormal.x += (current.y - next.y) * (current.z + next.z);
+            loopNormal.y += (current.z - next.z) * (current.x + next.x);
+            loopNormal.z += (current.x - next.x) * (current.y + next.y);
+        }
+        if (loopNormal.z < -kGeometryEpsilon) std::reverse(polygon.begin(), polygon.end());
+
         // Only one winding is free: the edges around the hole already belong to
         // a face on their other side, and a face may not use a directed edge
         // twice. So try both and keep whichever the mesh accepts.
-        if (mesh_.addFace(loop) < 0) {
-            std::reverse(loop.begin(), loop.end());
-            if (mesh_.addFace(loop) < 0) continue;
+        int face = mesh_.addFaceWelded(polygon);
+        if (face < 0) {
+            std::reverse(polygon.begin(), polygon.end());
+            face = mesh_.addFaceWelded(polygon);
         }
+        // A flap hanging off an edge that is already shared by two faces (the
+        // lines joined two faces of a solid) makes that edge non-manifold, as
+        // it does in SketchUp, rather than refusing and leaving bare lines.
+        if (face < 0) {
+            std::reverse(polygon.begin(), polygon.end());
+            face = mesh_.addFaceWelded(polygon, {}, true);
+            if (face < 0) {
+                std::reverse(polygon.begin(), polygon.end());
+                face = mesh_.addFaceWelded(polygon, {}, true);
+            }
+        }
+        if (face < 0) continue;
         ++created;
     }
 

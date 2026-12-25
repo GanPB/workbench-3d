@@ -449,7 +449,7 @@ int Mesh::addFaceImpl(const std::vector<int>& loop, const std::vector<std::vecto
 }
 
 int Mesh::addFaceWelded(const std::vector<Vec3>& polygon,
-                        const std::vector<std::vector<Vec3>>& holes)
+                        const std::vector<std::vector<Vec3>>& holes, bool allowNonManifold)
 {
     // Welding may append vertices before the face is validated. A refused face
     // must not leave those behind: they would inflate the vertex count, keep a
@@ -480,7 +480,7 @@ int Mesh::addFaceWelded(const std::vector<Vec3>& polygon,
         holeLoops.push_back(std::move(holeLoop));
     }
 
-    const int face = (loop.size() < 3 || !holesUsable) ? -1 : addFace(loop, holeLoops);
+    const int face = (loop.size() < 3 || !holesUsable) ? -1 : addFaceImpl(loop, holeLoops, allowNonManifold);
     if (face < 0 && vertices_.size() != vertexMark) {
         vertices_.resize(vertexMark);
         rebuildSpatialHash();
@@ -1038,7 +1038,7 @@ int Mesh::splitEdge(int halfEdge, const Vec3& position)
     if (lengthSquared < kGeometryEpsilon) return -1;
 
     const double t = std::clamp(glm::dot(position - a, ab) / lengthSquared, 0.0, 1.0);
-    return insertVertexOnEdge(from, to, a + ab * t);
+    return insertVertexOnEdge(from, to, a + ab * t, hasNonManifoldEdges());
 }
 
 bool Mesh::eraseSplitVertex(int vertex)
@@ -1201,7 +1201,7 @@ bool Mesh::splitFace(int face, int vertexA, int vertexB)
     faceIds.reserve(loops.size());
     for (const Face& faceEntry : faces_) faceIds.push_back(faceEntry.id);
     faceIds.push_back(nextFaceId_++);
-    return rebuildFromLoops(loops, faceIds, &holes);
+    return rebuildFromLoops(loops, faceIds, &holes, hasNonManifoldEdges());
 }
 
 bool Mesh::splitFaceByPath(int face, int vertexA, int vertexB,
@@ -1374,7 +1374,7 @@ bool Mesh::splitFaceByPath(int face, int vertexA, int vertexB,
     for (const Face& entry : faces_) faceIds.push_back(entry.id);
     faceIds.push_back(nextFaceId_++);
 
-    if (!rebuildFromLoops(loops, faceIds, &holes)) {
+    if (!rebuildFromLoops(loops, faceIds, &holes, hasNonManifoldEdges())) {
         --nextFaceId_;
         return fail();
     }
@@ -1528,7 +1528,7 @@ int Mesh::splitFaceByInnerLoop(int face, const std::vector<Vec3>& innerLoop)
     holes.push_back({});
     faceIds.push_back(nextFaceId_++);
 
-    if (!rebuildFromLoops(loops, faceIds, &holes)) return -1;
+    if (!rebuildFromLoops(loops, faceIds, &holes, hasNonManifoldEdges())) return -1;
     return innerFace;
 }
 
@@ -1567,9 +1567,9 @@ int Mesh::fillOpening(int face, int hole)
     // The opening cycle winds against its face, which is the direction its
     // neighbours behind the opening already use. The opposite winding is free
     // when nothing stands behind the opening, so try it before refusing.
-    if (!rebuildFromLoops(loops, faceIds, &holes)) {
+    if (!rebuildFromLoops(loops, faceIds, &holes, hasNonManifoldEdges())) {
         loops[static_cast<std::size_t>(cap)] = std::vector<int>(opening.rbegin(), opening.rend());
-        if (!rebuildFromLoops(loops, faceIds, &holes)) return -1;
+        if (!rebuildFromLoops(loops, faceIds, &holes, hasNonManifoldEdges())) return -1;
     }
     return cap;
 }
@@ -1972,7 +1972,7 @@ int Mesh::splitFaceBesideOpening(int face, const std::vector<Vec3>& polygon)
         rebuildSpatialHash();
         return -1;
     }
-    if (!rebuildFromLoops(loops, faceIds, &holes)) {
+    if (!rebuildFromLoops(loops, faceIds, &holes, hasNonManifoldEdges())) {
         vertices_.resize(static_cast<std::size_t>(vertexMark));
         nextFaceId_--;
         rebuildSpatialHash();
@@ -6798,6 +6798,23 @@ int Mesh::halfEdgeByEdgeId(int id) const
 // Validation
 // ---------------------------------------------------------------------------
 
+bool Mesh::hasNonManifoldEdges() const
+{
+    std::unordered_map<long long, int> pairCount;
+    pairCount.reserve(static_cast<std::size_t>(halfEdges_.size()));
+    const long long stride = static_cast<long long>(vertexCount()) + 1;
+    for (const HalfEdge& edge : halfEdges_) {
+        if (edge.next < 0 || edge.next >= halfEdgeCount()) continue;
+        const int a = edge.origin;
+        const int b = halfEdges_[static_cast<std::size_t>(edge.next)].origin;
+        if (a < 0 || b < 0) continue;
+        const long long key = static_cast<long long>(std::min(a, b)) * stride +
+                              static_cast<long long>(std::max(a, b));
+        if (++pairCount[key] > 2) return true;
+    }
+    return false;
+}
+
 int Mesh::edgeFaceCount(int halfEdge) const
 {
     if (halfEdge < 0 || halfEdge >= halfEdgeCount()) return 0;
@@ -7361,8 +7378,13 @@ void Mesh::toggleDelta(Delta& delta)
             const auto key = std::minmax(edge.origin, nextOrigin);
             const auto it = edgeSlots_.find(key);
             if (it != edgeSlots_.end()) {
-                it->second[edge.origin < nextOrigin ? 0 : 1] = -1;
-                if (it->second[0] == -1 && it->second[1] == -1) edgeSlots_.erase(it);
+                // A third face on a non-manifold edge never owned a slot; its
+                // removal must leave the original pair's slot alone.
+                const int direction = edge.origin < nextOrigin ? 0 : 1;
+                if (it->second[direction] == he) {
+                    it->second[direction] = -1;
+                    if (it->second[0] == -1 && it->second[1] == -1) edgeSlots_.erase(it);
+                }
             }
         }
         delta.tailHalfEdges.assign(
@@ -7379,7 +7401,9 @@ void Mesh::toggleDelta(Delta& delta)
             if (edge.origin < 0 || edge.next < 0) continue;
             const int nextOrigin = halfEdges_[edge.next].origin;
             if (nextOrigin < 0) continue;
-            slotFor(edge.origin, nextOrigin)[edge.origin < nextOrigin ? 0 : 1] = he;
+            const int direction = edge.origin < nextOrigin ? 0 : 1;
+            std::array<int, 2>& slot = slotFor(edge.origin, nextOrigin);
+            if (slot[direction] == -1) slot[direction] = he;
         }
     }
     for (auto& [index, alt] : delta.modifiedHalfEdges) std::swap(halfEdges_[index], alt);
