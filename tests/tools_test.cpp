@@ -1817,6 +1817,170 @@ void erasingLinesInsideACircleKeepsTheMeshValid()
     checkValid(document, "after erasing both lines inside the circle");
 }
 
+/// Circles and arcs are stored as polylines. Selecting a member edge of an
+/// unbroken curve takes the whole curve; a curve split by another edge takes
+/// each arc on its own, and a polygon's straight corners stay single edges.
+void curveSelectionTakesWholeCircle()
+{
+    const double deg = 3.141592653589793 / 180.0;
+    const double radius = 2.0;
+    const auto circle = [](const wb::Vec3& centre, double r, int segments = 24) {
+        std::vector<wb::Vec3> points;
+        for (int i = 0; i < segments; ++i) {
+            const double angle = 6.283185307179586 * i / segments;
+            points.push_back(centre + wb::Vec3(r * std::cos(angle), r * std::sin(angle), 0.0));
+        }
+        return points;
+    };
+    // Midpoint of the chord whose segment is centred on `angle`.
+    const auto chordMid = [](const wb::Vec3& centre, double r, double angle, double halfSegment) {
+        return centre + wb::Vec3(r * std::cos(halfSegment) * std::cos(angle),
+                                 r * std::cos(halfSegment) * std::sin(angle), 0.0);
+    };
+    const double halfSegment = 3.141592653589793 / 24.0;
+    const wb::Vec3 firstMid = chordMid({0.0, 0.0, 0.0}, radius, 7.5 * deg, halfSegment);
+    Camera camera = testCamera();
+
+    // A full circle on the ground selects as one edge.
+    wb::Document ground;
+    ground.addFace(circle({0.0, 0.0, 0.0}, radius), false);
+    wb::SelectTool select(ground);
+    select.activate();
+    check(select.click(queryAt(camera, ground, firstMid), false),
+          "clicking a full circle selects it");
+    check(ground.selection().edges.size() == 24,
+          "clicking a full circle selects all 24 of its edges, got " +
+              std::to_string(ground.selection().edges.size()));
+    check(select.click(queryAt(camera, ground, firstMid), true) &&
+              ground.selection().edges.empty(),
+          "an additive click toggles the whole curve off");
+    check(select.click(queryAt(camera, ground, firstMid), false) &&
+              ground.selection().edges.size() == 24,
+          "the circle can be selected again after toggling it off");
+
+    // A box touching one segment takes the whole circle.
+    wb::Document boxed;
+    boxed.addFace(circle({0.0, 0.0, 0.0}, radius), false);
+    wb::SelectTool boxTool(boxed);
+    boxTool.activate();
+    glm::dvec2 projected{0.0};
+    check(camera.project(firstMid, projected), "the circle's edge projects");
+    check(boxTool.boxSelect(queryAtScreen(camera, boxed, projected - glm::dvec2(3.0)),
+                            projected + glm::dvec2(3.0), false),
+          "a box over one segment selects");
+    check(boxed.selection().edges.size() == 24,
+          "a box touching one segment takes the whole circle, got " +
+              std::to_string(boxed.selection().edges.size()));
+
+    // A circle drawn on a face is one curve there too, even though its edges
+    // bound both the disc and the ring of the face around it.
+    wb::Document onFace;
+    onFace.addFace({{0.0, 0.0, 0.0}, {4.0, 0.0, 0.0}, {4.0, 4.0, 0.0}, {0.0, 4.0, 0.0}});
+    onFace.extrudeFace(0, 1.0);
+    const double faceRadius = 1.5;
+    const wb::Vec3 faceCentre(2.0, 2.0, 1.0);
+    onFace.addFace(circle(faceCentre, faceRadius), false);
+    wb::SelectTool faceSelect(onFace);
+    faceSelect.activate();
+    const wb::Vec3 faceMid = chordMid(faceCentre, faceRadius, 7.5 * deg, halfSegment);
+    faceSelect.click(queryAt(camera, onFace, faceMid), false);
+    check(onFace.selection().edges.size() == 24,
+          "a circle drawn on a face selects all 24 edges, got " +
+              std::to_string(onFace.selection().edges.size()));
+
+    // Move, Rotate and Scale pick the whole circle the same way.
+    {
+        wb::Document moved;
+        moved.addFace(circle({0.0, 0.0, 0.0}, radius), false);
+        wb::MoveTool move(moved);
+        move.activate();
+        move.click(queryAt(camera, moved, firstMid));
+        check(move.edges().size() == 24,
+              "Move picks up the whole circle, got " +
+                  std::to_string(move.edges().size()));
+    }
+    {
+        wb::Document turned;
+        turned.addFace(circle({0.0, 0.0, 0.0}, radius), false);
+        wb::RotateTool rotate(turned);
+        rotate.activate();
+        rotate.click(queryAt(camera, turned, firstMid));
+        check(rotate.edges().size() == 24,
+              "Rotate picks up the whole circle, got " +
+                  std::to_string(rotate.edges().size()));
+    }
+    {
+        wb::Document scaled;
+        scaled.addFace(circle({0.0, 0.0, 0.0}, radius), false);
+        wb::ScaleTool scale(scaled);
+        scale.activate();
+        scale.click(queryAt(camera, scaled, firstMid));
+        check(scale.edges().size() == 24,
+              "Scale picks up the whole circle, got " +
+                  std::to_string(scale.edges().size()));
+    }
+
+    // A circle cut in half is two arcs, each selected on its own.
+    wb::Document split;
+    split.addFace(circle({0.0, 0.0, 0.0}, radius), false);
+    check(split.addEdge({-2.4, 0.0, 0.0}, {2.4, 0.0, 0.0}),
+          "a line crosses the circle");
+    wb::SelectTool splitSelect(split);
+    splitSelect.activate();
+    const wb::Vec3 upper = chordMid({0.0, 0.0, 0.0}, radius, 82.5 * deg, halfSegment);
+    const wb::Vec3 lower = chordMid({0.0, 0.0, 0.0}, radius, 262.5 * deg, halfSegment);
+    splitSelect.click(queryAt(camera, split, upper), false);
+    const std::vector<int> upperEdges = split.selection().edges;
+    check(upperEdges.size() == 12,
+          "one half of a split circle selects 12 edges, got " +
+              std::to_string(upperEdges.size()));
+    splitSelect.click(queryAt(camera, split, lower), false);
+    const std::vector<int> lowerEdges = split.selection().edges;
+    check(lowerEdges.size() == 12,
+          "the other half selects its own 12 edges, got " +
+              std::to_string(lowerEdges.size()));
+    bool disjoint = true;
+    for (int edge : upperEdges)
+        if (std::find(lowerEdges.begin(), lowerEdges.end(), edge) != lowerEdges.end())
+            disjoint = false;
+    check(disjoint, "the two halves of a split circle are separate selections");
+
+    // A polygon's corners are too sharp to be a curve.
+    wb::Document hexagon;
+    hexagon.addFace(circle({0.0, 0.0, 0.0}, radius, 6), false);
+    wb::SelectTool hexSelect(hexagon);
+    hexSelect.activate();
+    hexSelect.click(queryAt(camera, hexagon,
+                            chordMid({0.0, 0.0, 0.0}, radius, 30.0 * deg,
+                                     3.141592653589793 / 6.0)),
+                    false);
+    check(hexagon.selection().edges.size() == 1,
+          "a hexagon edge stays one edge, got " +
+              std::to_string(hexagon.selection().edges.size()));
+
+    // A cylinder's cap rim is one curve even though the wall seams are soft.
+    wb::Document cylinder;
+    cylinder.addFace(circle({0.0, 0.0, 0.0}, radius), false);
+    cylinder.extrudeFace(0, 1.0);
+    const wb::Mesh& solid = cylinder.mesh();
+    int rim = -1;
+    for (int h = 0; h < solid.halfEdgeCount() && rim < 0; ++h) {
+        const wb::HalfEdge& edge = solid.halfEdges()[h];
+        if (edge.next < 0 || (edge.twin >= 0 && edge.twin < h)) continue;
+        const wb::Vec3 p = solid.vertices()[edge.origin].position;
+        const wb::Vec3 q = solid.vertices()[solid.halfEdges()[edge.next].origin].position;
+        if (std::abs(p.z - 1.0) < 1e-6 && std::abs(q.z - 1.0) < 1e-6 &&
+            std::abs(std::hypot(p.x, p.y) - radius) < 1e-6 &&
+            std::abs(std::hypot(q.x, q.y) - radius) < 1e-6)
+            rim = h;
+    }
+    check(rim >= 0, "the cylinder has a cap rim edge");
+    check(wb::curveEdgeRun(solid, rim).size() == 24,
+          "the cap rim is one curve past the soft wall seams, got " +
+              std::to_string(wb::curveEdgeRun(solid, rim).size()));
+    check(solid.validate(), "the cylinder stays valid");
+}
+
 /// Extruding a circle softens the upright seams between its wall faces so the
 /// side reads as one round surface; the rim edges on the caps stay hard.
 void extrudedCircleWallsSoften()
@@ -15812,6 +15976,7 @@ int main()
     editsWorkOnAModelWithFlaps();
     lineThroughACircleStaysAndSplitsIt();
     erasingLinesInsideACircleKeepsTheMeshValid();
+    curveSelectionTakesWholeCircle();
     extrudedCircleWallsSoften();
     smoothCircleSurfaceIsOneFace();
     pushPullRefusesCurvedSurface();

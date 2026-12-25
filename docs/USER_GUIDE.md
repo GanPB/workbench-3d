@@ -332,8 +332,10 @@ a point left behind by an abandoned line can be removed on its own instead of ta
 whatever meets along it — with it.
 
 A circle or polygon can be drawn either with two clicks (centre, then a point on the rim) or with a
-press, drag and release from the centre; the release commits the face. The arc likewise takes a
-drag from its start to its end before the bulge click.
+press, drag and release from the centre; the release commits the face. While it waits for the
+second click, the radius is shown at the cursor in the project unit, the same way a rectangle
+shows its sides and a line its length. The arc likewise takes a drag from its start to its end
+before the bulge click.
 
 A rectangle or circle that was just drawn can still be corrected: type new dimensions and the shape
 is resized in place. The same goes for a finished push/pull: type a distance and the extrusion or
@@ -483,7 +485,12 @@ state are skipped: softening a figure that has one edge softened softens the oth
 that one alone, and a selection with nothing to change is not an undo step.
 
 A circle, polygon or arc is created with hard edges, so its outline stays visible on the face it
-was drawn on and can be selected like any other edge. When a circle is extruded into a cylinder or
+was drawn on and can be selected like any other edge. A circle or arc is one curve, not a
+handful of separate edges: clicking or hovering any segment takes the whole unbroken circle, and
+Move, Rotate, Scale and a selection box do the same. A circle split by another edge — a line
+across it, for example — gives one curve per piece, so each half can be selected on its own. A
+polygon's corners are too sharp to count as a curve, so a polygon edge stays one segment, and
+the Eraser, Offset, Fillet and Router still act on the segment under the pointer. When a circle is extruded into a cylinder or
 pushed in to make a round hole, the upright seams between its wall segments are softened
 automatically, so the wall shades as one smooth round surface; the rim around each flat end stays
 hard. A smooth surface like this also behaves as one face: hovering over it highlights the whole

@@ -2527,7 +2527,7 @@ bool SelectTool::click(const InferQuery& query, bool additive)
                                                  ? std::vector<int>{hoveredFace_}
                                                  : std::vector<int>{};
         const std::vector<int> edges = hoveredKind_ == SelectionKind::Edge
-                                           ? std::vector<int>{hoveredEdge_}
+                                           ? curveEdgeRun(document_.mesh(), hoveredEdge_)
                                            : std::vector<int>{};
         const std::vector<int> vertices = hoveredKind_ == SelectionKind::Vertex
                                               ? std::vector<int>{hoveredVertex_}
@@ -2561,6 +2561,24 @@ bool SelectTool::click(const InferQuery& query, bool additive)
                 current.faces.erase(found);
             else if (!allSelected && found == current.faces.end())
                 current.faces.push_back(face);
+        }
+        return true;
+    }
+
+    // An edge of a curve toggles the whole curve on or off, matching what a
+    // plain click selects.
+    if (hoveredKind_ == SelectionKind::Edge) {
+        const std::vector<int> run = curveEdgeRun(document_.mesh(), hoveredEdge_);
+        const bool allSelected = std::all_of(run.begin(), run.end(), [&current](int edge) {
+            return std::find(current.edges.begin(), current.edges.end(), edge) !=
+                   current.edges.end();
+        });
+        for (int edge : run) {
+            const auto found = std::find(current.edges.begin(), current.edges.end(), edge);
+            if (allSelected && found != current.edges.end())
+                current.edges.erase(found);
+            else if (!allSelected && found == current.edges.end())
+                current.edges.push_back(edge);
         }
         return true;
     }
@@ -2724,6 +2742,21 @@ bool SelectTool::boxSelect(const InferQuery& query, const glm::dvec2& other, boo
             const int canonical = (edge.twin >= 0 && edge.twin < h) ? edge.twin : h;
             addEdgeHit(canonical);
         }
+    }
+
+    // Touching any part of a curve catches the whole curve, the same way a
+    // click takes the whole unbroken circle rather than one of its segments.
+    {
+        std::vector<int> curveHits;
+        for (int edge : edgeHits) {
+            for (int part : curveEdgeRun(*query.mesh, edge)) {
+                if (part < 0 || part >= halfEdgeCount || edgeHit[part]) continue;
+                if (!edgeInScope(part)) continue;
+                edgeHit[part] = 1;
+                curveHits.push_back(part);
+            }
+        }
+        edgeHits.insert(edgeHits.end(), curveHits.begin(), curveHits.end());
     }
 
     // Vertices are points too: the box catches the ones whose projected
@@ -3402,7 +3435,7 @@ bool MoveTool::click(const InferQuery& query)
                 const std::vector<int> members =
                     pickedMoveFacesForEdge(document_, hoveredEdge_);
                 if (members.empty())
-                    setSelection({}, {hoveredEdge_}, {});
+                    setSelection({}, curveEdgeRun(document_.mesh(), hoveredEdge_), {});
                 else
                     setSelection(members, {}, {});
             } else if (hoveredKind_ == SelectionKind::Vertex) {
@@ -6139,7 +6172,7 @@ bool RotateTool::click(const InferQuery& query)
                 const std::vector<int> members =
                     pickedMoveFacesForEdge(document_, hoveredEdge_);
                 if (members.empty())
-                    setSelection({}, {hoveredEdge_}, {});
+                    setSelection({}, curveEdgeRun(document_.mesh(), hoveredEdge_), {});
                 else
                     setSelection(members, {}, {});
             } else if (hoveredKind_ == SelectionKind::Vertex) {
@@ -6615,7 +6648,7 @@ bool ScaleTool::click(const InferQuery& query)
                 const std::vector<int> members =
                     pickedMoveFacesForEdge(document_, hoveredEdge_);
                 if (members.empty())
-                    setSelection({}, {hoveredEdge_}, {});
+                    setSelection({}, curveEdgeRun(document_.mesh(), hoveredEdge_), {});
                 else
                     setSelection(members, {}, {});
             } else if (hoveredKind_ == SelectionKind::Vertex) {

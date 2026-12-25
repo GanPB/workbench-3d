@@ -1022,6 +1022,17 @@ void Viewport::paintGL()
         painter.drawText(box, Qt::AlignCenter, text);
     }
 
+    // Keep the circle's live radius at the cursor while it is being drawn, the
+    // same way the rectangle reads out its sides and the line its length. A
+    // typed radius already updates the tool's radius, so the label follows it.
+    if ((tool_ == ToolKind::Circle && circleTool_.hasCentre()) ||
+        (tool_ == ToolKind::Polygon && polygonTool_.hasCentre())) {
+        const wb::CircleTool& shape = tool_ == ToolKind::Circle ? circleTool_ : polygonTool_;
+        drawCursorLabel(cursorPosition_,
+                        QString::fromStdString(wb::formatLength(shape.radius(), unit_)),
+                        QColor::fromRgbF(kInk[0], kInk[1], kInk[2]));
+    }
+
     // Keep the active rectangle dimensions above the model and annotations so
     // they read as cursor feedback rather than as another piece of geometry.
     if (tool_ == ToolKind::Rectangle && rectangleTool_.hasCorner()) {
@@ -2499,6 +2510,12 @@ void Viewport::updateOverlay()
         appendLine(overlay, renderReference_, mesh.vertices()[edge.origin].position,
                    mesh.vertices()[destination].position, color);
     };
+    // A hovered edge of a curve lights up the whole curve, matching what a
+    // click selects.
+    const auto appendEdgeRun = [this, &appendEdge](const wb::Mesh& mesh, int halfEdge,
+                                                   const glm::vec3& color) {
+        for (int edge : wb::curveEdgeRun(mesh, halfEdge)) appendEdge(mesh, edge, color);
+    };
     const auto appendSegment = [this, &overlay](int index, const glm::vec3& color) {
         if (index < 0 || index >= static_cast<int>(document_.looseEdges().size())) return;
         const wb::Segment& segment = document_.looseEdges()[index];
@@ -2577,7 +2594,7 @@ void Viewport::updateOverlay()
                 appendVertex(document_.mesh().vertices()[vertex].position, selectedColor);
         }
         if (!moveTool_.hasBase()) {
-            appendEdge(document_.mesh(), moveTool_.hoveredEdge(), hoveredColor);
+            appendEdgeRun(document_.mesh(), moveTool_.hoveredEdge(), hoveredColor);
             if (moveTool_.hoveredVertex() >= 0 &&
                 moveTool_.hoveredVertex() < document_.mesh().vertexCount())
                 appendVertex(document_.mesh().vertices()[moveTool_.hoveredVertex()].position,
@@ -2590,7 +2607,7 @@ void Viewport::updateOverlay()
                 appendVertex(document_.mesh().vertices()[vertex].position, selectedColor);
         }
         if (!rotateTool_.hasPivot()) {
-            appendEdge(document_.mesh(), rotateTool_.hoveredEdge(), hoveredColor);
+            appendEdgeRun(document_.mesh(), rotateTool_.hoveredEdge(), hoveredColor);
             if (rotateTool_.hoveredVertex() >= 0 &&
                 rotateTool_.hoveredVertex() < document_.mesh().vertexCount())
                 appendVertex(document_.mesh().vertices()[rotateTool_.hoveredVertex()].position,
@@ -2603,14 +2620,14 @@ void Viewport::updateOverlay()
                 appendVertex(document_.mesh().vertices()[vertex].position, selectedColor);
         }
         if (!scaleTool_.hasPivot()) {
-            appendEdge(document_.mesh(), scaleTool_.hoveredEdge(), hoveredColor);
+            appendEdgeRun(document_.mesh(), scaleTool_.hoveredEdge(), hoveredColor);
             if (scaleTool_.hoveredVertex() >= 0 &&
                 scaleTool_.hoveredVertex() < document_.mesh().vertexCount())
                 appendVertex(document_.mesh().vertices()[scaleTool_.hoveredVertex()].position,
                              hoveredColor);
         }
     } else if (tool_ == ToolKind::Select) {
-        appendEdge(document_.mesh(), selection.hoveredEdge(), hoveredColor);
+        appendEdgeRun(document_.mesh(), selection.hoveredEdge(), hoveredColor);
         appendSegment(selection.hoveredSegment(), hoveredColor);
         if (selection.hoveredVertex() >= 0 &&
             selection.hoveredVertex() < document_.mesh().vertexCount())

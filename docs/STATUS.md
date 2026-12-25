@@ -1,5 +1,37 @@
 # Workbench — Status
 
+## Session 443 — Select whole circles and arcs as one curve
+
+- **User request.** Circles and arcs are stored as runs of short edges, so clicking one segment
+  only selected that segment. A full unbroken circle should select as one edge; a circle split
+  into pieces (for example by a line) should let each piece be selected on its own. Check which
+  other tools need the same rule.
+- **Curve recognition.** New free function `curveEdgeRun(const Mesh&, int halfEdge)` in
+  `src/model/document.h/.cpp` walks hard edges that join end to end through vertices carrying
+  exactly those two hard edges, with every turn gentle (up to 0.5 rad, about 28.6°) but not
+  straight and all in the same direction; a run shorter than 6 edges stays a plain edge. Soft
+  edges are skipped, so a cylinder wall's seams do not break the circle around its cap. Another
+  hard edge at a vertex stops the run, so a crossing or ending line gives one run per arc, while
+  a full circle closes back on its first edge. Recognition is geometric at pick time: no stored
+  metadata, and no kernel, undo or file-format changes, so it also works on imported geometry;
+  24-segment circles and arcs qualify and a 6-segment polygon (60° turns) does not.
+- **Tools.** Select hover/click, Shift-toggle and box selection expand an edge hit to its curve
+  run; Move, Rotate and Scale pick the whole curve on click. The viewport hover overlay draws
+  the whole run for Select, Move, Rotate and Scale. Eraser, Offset, Fillet and Router stay
+  segment-level: on a flat circle erasing one segment already removes and heals the ring, and
+  expanding the Eraser on a cylinder rim would cascade-delete the walls.
+- **Circle radius readout.** While a circle (and the shared polygon tool) waits for its second
+  click, `Viewport::paintGL` now draws the live radius at the cursor with `drawCursorLabel`,
+  through `wb::formatLength` in the project unit, matching the rectangle and line readouts.
+  A typed radius already updates `CircleTool::radius()`, so the label follows the typed
+  preview. `docs/USER_GUIDE.md` describes the readout.
+- **Tests.** New `curveSelectionTakesWholeCircle` in `tests/tools_test.cpp`: a ground circle, a
+  circle on a box top and a cylinder cap rim select 24 edges; a Shift-click toggles the whole
+  curve off; a box touching one segment takes the whole circle; Move, Rotate and Scale each pick
+  all 24; a circle split by a line selects 12 + 12 disjoint edges; a hexagon edge stays one
+  edge. `tools_test` passes all checks in a debug build. Desktop app not viewed; the hover
+  highlight look and the circle radius label were not seen on screen.
+
 ## Session 442 — Smooth walls: hide soft seams from hover and Push/Pull
 
 - **User report.** After extruding a circle, hovering can still show the upright seam edges, and

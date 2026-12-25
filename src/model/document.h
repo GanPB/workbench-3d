@@ -60,6 +60,18 @@ struct Selection {
     }
 };
 
+/// The edges of the curve that `halfEdge` belongs to, as half-edge indices.
+///
+/// Circles and arcs are stored as plain runs of short edges. A run counts as
+/// one curve when the hard edges join end to end through vertices that carry
+/// exactly those two hard edges, every join turns the same way, and each turn
+/// is gentle but not straight. Soft edges are ignored, so a cylinder wall's
+/// vertical seams do not cut the circle around its cap. Another edge meeting a
+/// vertex (a crossing line, or a split) stops the run there: a split circle is
+/// one run per arc. A run shorter than a handful of segments is an ordinary
+/// edge chain, and returns `{halfEdge}`.
+std::vector<int> curveEdgeRun(const Mesh& mesh, int halfEdge);
+
 /// A screen-facing text label. `position` is where the text sits; `anchor` is the
 /// point in the model it describes, joined to the text by a leader line when
 /// `hasLeader` is set — which is what a label placed at the end of a drag has.

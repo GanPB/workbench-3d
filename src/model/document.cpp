@@ -623,6 +623,132 @@ bool validInstanceTransform(const InstanceTransform& transform)
 
 }  // namespace
 
+std::vector<int> curveEdgeRun(const Mesh& mesh, int halfEdge)
+{
+    if (halfEdge < 0 || halfEdge >= mesh.halfEdgeCount()) return {};
+    const std::vector<HalfEdge>& edges = mesh.halfEdges();
+    const HalfEdge& picked = edges[static_cast<std::size_t>(halfEdge)];
+    if (picked.origin < 0 || picked.next < 0) return {halfEdge};
+    if (mesh.isEdgeSmooth(halfEdge)) return {halfEdge};
+
+    constexpr double kMaxTurn = 0.5;  // radians: keeps polygon corners out
+    constexpr double kMinTurn = 1e-4; // radians: keeps straight joins out
+    constexpr int kMinCurveEdges = 6;
+
+    const auto canonical = [&edges](int h) {
+        const int twin = edges[static_cast<std::size_t>(h)].twin;
+        return twin >= 0 && twin < h ? twin : h;
+    };
+
+    struct Neighbour {
+        int edge = -1;   // canonical half-edge of the undirected edge
+        int vertex = -1; // its other end
+    };
+    std::vector<std::vector<Neighbour>> atVertex(
+        static_cast<std::size_t>(mesh.vertexCount()));
+    for (int h = 0; h < mesh.halfEdgeCount(); ++h) {
+        const HalfEdge& edge = edges[static_cast<std::size_t>(h)];
+        if (edge.twin >= 0 && edge.twin < h) continue;
+        if (edge.next < 0 || edge.origin < 0) continue;
+        const int far = edges[static_cast<std::size_t>(edge.next)].origin;
+        if (far < 0 || edge.origin >= mesh.vertexCount() || far >= mesh.vertexCount()) continue;
+        if (mesh.isEdgeSmooth(h)) continue;
+        atVertex[static_cast<std::size_t>(edge.origin)].push_back({h, far});
+        atVertex[static_cast<std::size_t>(far)].push_back({h, edge.origin});
+    }
+
+    const int startEdge = canonical(halfEdge);
+    const HalfEdge& start = edges[static_cast<std::size_t>(startEdge)];
+    const int startU = start.origin;
+    const int startV = edges[static_cast<std::size_t>(start.next)].origin;
+    const auto point = [&mesh](int vertex) {
+        return mesh.vertices()[static_cast<std::size_t>(vertex)].position;
+    };
+
+    // Checks the join at `at` and folds its crossing into the walk's reference.
+    // A walk in the opposite direction turns the other way, so the two walks
+    // keep separate references.
+    const auto gentle = [&point](int from, int at, int to, Vec3& reference,
+                                 bool& haveReference) {
+        const Vec3 in = point(at) - point(from);
+        const Vec3 out = point(to) - point(at);
+        const double scale = glm::length(in) * glm::length(out);
+        if (scale <= kGeometryEpsilon) return false;
+        const double cosine = glm::clamp(glm::dot(in, out) / scale, -1.0, 1.0);
+        const double angle = std::acos(cosine);
+        if (angle < kMinTurn || angle > kMaxTurn) return false;
+        const Vec3 crossing = glm::cross(in, out);
+        if (glm::length(crossing) <= kGeometryEpsilon) return false;
+        if (!haveReference) {
+            reference = crossing;
+            haveReference = true;
+        } else if (glm::dot(crossing, reference) <= 0.0) {
+            return false;
+        }
+        return true;
+    };
+
+    const auto otherEdgeAt = [&atVertex](int at, int current, Neighbour* next) {
+        const auto& incident = atVertex[static_cast<std::size_t>(at)];
+        if (incident.size() != 2) return false;
+        for (const Neighbour& candidate : incident) {
+            if (candidate.edge == current) continue;
+            *next = candidate;
+            return true;
+        }
+        return false;
+    };
+
+    std::vector<int> forward{startEdge};
+    bool closed = false;
+    Vec3 forwardReference(0.0);
+    bool haveForwardReference = false;
+    {
+        int from = startU;
+        int at = startV;
+        int current = startEdge;
+        for (int guard = 0; guard <= mesh.halfEdgeCount(); ++guard) {
+            Neighbour next;
+            if (!otherEdgeAt(at, current, &next)) break;
+            if (!gentle(from, at, next.vertex, forwardReference, haveForwardReference)) break;
+            if (next.edge == startEdge) {
+                closed = true;
+                break;
+            }
+            forward.push_back(next.edge);
+            from = at;
+            at = next.vertex;
+            current = next.edge;
+        }
+    }
+
+    std::vector<int> backward;
+    if (!closed) {
+        Vec3 backwardReference(0.0);
+        bool haveBackwardReference = false;
+        int from = startV;
+        int at = startU;
+        int current = startEdge;
+        for (int guard = 0; guard <= mesh.halfEdgeCount(); ++guard) {
+            Neighbour next;
+            if (!otherEdgeAt(at, current, &next)) break;
+            if (!gentle(from, at, next.vertex, backwardReference, haveBackwardReference)) break;
+            if (next.edge == startEdge) break;
+            backward.push_back(next.edge);
+            from = at;
+            at = next.vertex;
+            current = next.edge;
+        }
+    }
+
+    std::vector<int> result;
+    result.reserve(backward.size() + forward.size());
+    result.insert(result.end(), backward.rbegin(), backward.rend());
+    result.insert(result.end(), forward.begin(), forward.end());
+    if (static_cast<int>(result.size()) < kMinCurveEdges) return {halfEdge};
+    return result;
+}
+
 InstanceTransform InstanceTransform::translated(const Vec3& offset)
 {
     InstanceTransform result;
