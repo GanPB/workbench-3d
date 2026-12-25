@@ -1,5 +1,74 @@
 # Workbench — Status
 
+## Session 442 — Smooth walls: hide soft seams from hover and Push/Pull
+
+- **User report.** After extruding a circle, hovering can still show the upright seam edges, and
+  the Push/Pull tool hovers one wall facet, lets it be selected and shows a one-facet attempt
+  before refusing; the user does not want that visual sequence.
+- **Soft seams are not pickable.** `pickEdge` (`src/infer/infer.cpp`) now skips softened edges, so
+  hover, selection, the context menu, the eraser, and the move/rotate/scale/fillet/router edge
+  picks no longer show or take a hidden seam. The inference snap candidates in the same file also
+  skip softened edges: the midpoint, on-edge, intersection, parallel/perpendicular and opposite-edge
+  walks, so drawing tools do not snap to a line that is not drawn. Box selection still takes soft
+  edges, so Harden Edges stays reachable.
+- **Push/Pull treats a smooth wall as one surface.** `PushPullTool::hover` now clears a stale
+  refusal when the pointed face changes (inactive state). `PushPullTool::selectFace` refuses a face
+  whose `smoothSurfaceFaces` holds more than one facet with `PushPullRefusal::CurvedSurface`, so a
+  click on the cylinder wall sets the refusal message at once and never selects a facet, starts a
+  preview, or waits for a drag before refusing. `Viewport::hoverFaces` expands the Push/Pull
+  highlight through `smoothSurfaceFaces`, so hovering any facet stipples the whole wall like
+  Select does.
+- **Tests.** `smoothCircleSurfaceIsOneFace` checks that a facing facet's soft seam is ignored by
+  `pickEdge` and that Select hovers the face instead of the seam. `pushPullRefusesCurvedSurface`
+  now checks that the click refuses with no active face and an empty preview, the message names
+  the curved surface, nothing changes, and the flat cap still hovers and selects normally.
+  `tools_test` passes all checks. Desktop app not viewed; the highlight look was not seen.
+
+## Session 441 — Fix reverse push seams and the delete-inside-circle crash
+
+- **Soft seam direction fix.** In `Mesh::extrudeFace`, the ring branch now calls
+  `softenExtrudedSeams(low, high)` and the isolated-face branch calls
+  `softenExtrudedSeams({lowOriginal}, {highOriginal})`, so a negative push softens the upright
+  wall seams too. `Mesh::extrudeFaceOpen` now calls `scratch.softenExtrudedSeams({loop},
+  {lowered})` before the scratch mesh replaces this one. `build/probe_smooth_dir.cpp`: circle
+  pushed up and down both give `smooth=24`.
+- **User crash report.** Line on a box top, a second line starting at its middle, a circle
+  centred on the middle, then deleting both lines inside the circle aborted the app with a
+  `std::vector<int>::operator[]` assertion. Reproduced with `build/probe_crash2.cpp` on four
+  line layouts; gdb showed `splitSlit` (`src/kernel/mesh.cpp`, `Mesh::eraseEdge`, same face on
+  both sides) called from `Document::deleteEntities`. The two walk loops started at `i + 1` and
+  `j + 1` without `% count`, so a matching slit edge at the last loop index indexed past the
+  vector. Both starts now wrap with `% count`.
+- **Tests.** `extrudedCircleWallsSoften` gained a downward push case; new
+  `erasingLinesInsideACircleKeepsTheMeshValid` in `tests/tools_test.cpp` deletes the three line
+  pieces inside the circle at once and checks the mesh is valid and triangulates. `tools_test`
+  (all checks) and `kernel_test` pass. The desktop app was not opened.
+
+## Session 440 — Pull from dev and verify
+
+- **User request.** Pull and check the last changes.
+- **Pull.** `git pull --rebase origin dev` replayed the one local commit (`Say every guide card
+  has an animated demo in the comment`, a comment-only change in `src/ui/ToolGuideDialog.cpp`)
+  on top of five remote commits: recent-project multi-select, closing faces from connecting lines
+  and keeping curves visible, edits on flap models and smooth circle extrusions, smooth wall
+  hover/selection, and refusing push/pull on curved or smoothed surfaces.
+- **Verification.** Debug configure and build succeed. `ctest` is 11/12: `camera_test`,
+  `kernel_test`, `tools_test`, `io_test`, `language_test`, `units_test`, `perf_test`, `fuzz_test`,
+  `ui_test`, `screenshot_check` and `screenshot_check_2x` pass. `render_smoke` fails one check,
+  "reference at a box centre, 0.05 m" (17 loud pixels against a limit of 16), reproducibly on
+  this machine under Mesa 26.3.3 in both Compatibility and Core profiles. None of the pulled
+  commits touch the grid, `Viewport` grid code or `tests/render_smoke.cpp`; this check is
+  independent of them. The desktop app was not viewed.
+- **Review finding, not fixed.** `Mesh::softenExtrudedSeams` is called with the same loop as base
+  and top when the push goes in the negative direction in two places: the ring branch of
+  `Mesh::extrudeFace` (`softenExtrudedSeams(ringLoops, ringForward ? newLoops : ringLoops)`) and
+  the isolated-face branch of `Mesh::extrudeFace`
+  (`softenExtrudedSeams({loop}, {highOriginal})`). `setEdgeSmoothBetween(a, a)` is a no-op, so a
+  negative push leaves the wall seams hard. Reproduced with `build/probe_smooth_dir.cpp`: a circle
+  pushed up gives `smooth=24`, the same circle pushed down gives `smooth=0`. The fix is to pass the
+  low and high loops in both calls (`low, high` in the ring branch; `{lowOriginal}, {highOriginal}`
+  in the isolated-face branch). `Mesh::extrudeFaceOpen` also never calls `softenExtrudedSeams`.
+
 ## Session 439 — Refuse push/pull on a curved or smoothed surface
 
 - **User request.** After smoothly extruded circle walls became one face for hover/selection, add

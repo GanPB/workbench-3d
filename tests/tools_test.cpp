@@ -1765,6 +1765,58 @@ void lineThroughACircleStaysAndSplitsIt()
     checkValid(document, "after erasing the line through the circle");
 }
 
+/// Erasing the pieces of two lines that lie inside a circle must not crash.
+/// A line from the middle of another line leaves a slit in a face; removing
+/// the pieces inside the circle hit the slit split with an edge at the end of
+/// the loop and read past the loop vector.
+void erasingLinesInsideACircleKeepsTheMeshValid()
+{
+    wb::Document document;
+    document.addFace({{0.0, 0.0, 0.0}, {0.04, 0.0, 0.0}, {0.04, 0.04, 0.0}, {0.0, 0.04, 0.0}});
+    document.extrudeFace(0, 0.04);
+    const wb::Vec3 centre(0.02, 0.02, 0.04);
+    check(document.addEdge({0.0, 0.02, 0.04}, {0.04, 0.02, 0.04}),
+          "the top is split by the first line");
+    check(document.addEdge(centre, {0.02, 0.04, 0.04}),
+          "a second line starts in the middle of the first");
+
+    const double radius = 0.005;
+    std::vector<wb::Vec3> circle;
+    for (int i = 0; i < 24; ++i) {
+        const double angle = 6.283185307179586 * i / 24.0;
+        circle.push_back(centre + wb::Vec3(radius * std::cos(angle), radius * std::sin(angle), 0.0));
+    }
+    check(document.addFace(circle, false), "the circle is drawn centred on the middle");
+    checkValid(document, "after drawing the circle over both lines");
+
+    wb::SelectionIds ids;
+    const wb::Mesh& mesh = document.mesh();
+    for (int h = 0; h < mesh.halfEdgeCount(); ++h) {
+        const wb::HalfEdge& edge = mesh.halfEdges()[static_cast<std::size_t>(h)];
+        if (edge.next < 0 || (edge.twin >= 0 && edge.twin < h)) continue;
+        const wb::Vec3 p = mesh.vertices()[static_cast<std::size_t>(edge.origin)].position;
+        const wb::Vec3 q = mesh
+                               .vertices()[static_cast<std::size_t>(
+                                   mesh.halfEdges()[static_cast<std::size_t>(edge.next)].origin)]
+                               .position;
+        if (std::abs(p.z - 0.04) > 1e-6 || std::abs(q.z - 0.04) > 1e-6) continue;
+        // Only the line pieces: one endpoint strictly inside the circle and
+        // both within reach of it, so the circle's own ring is left out.
+        const double pd = std::hypot(p.x - centre.x, p.y - centre.y);
+        const double qd = std::hypot(q.x - centre.x, q.y - centre.y);
+        if (pd > radius + 1e-6 || qd > radius + 1e-6) continue;
+        if (pd >= radius - 1e-6 && qd >= radius - 1e-6) continue;
+        ids.edges.push_back(mesh.edgeId(h));
+    }
+    check(ids.edges.size() == 3, "three line pieces lie inside the circle, got " +
+                                     std::to_string(ids.edges.size()));
+    check(document.deleteEntities(ids, true), "the pieces inside the circle are deleted");
+    check(document.mesh().validate(), "the mesh stays valid after the delete");
+    const wb::RenderMesh render = wb::triangulate(document.mesh());
+    check(render.triangleCount() > 0, "the model still triangulates after the delete");
+    checkValid(document, "after erasing both lines inside the circle");
+}
+
 /// Extruding a circle softens the upright seams between its wall faces so the
 /// side reads as one round surface; the rim edges on the caps stay hard.
 void extrudedCircleWallsSoften()
@@ -1833,6 +1885,19 @@ void extrudedCircleWallsSoften()
         check(d.mesh().smoothEdgeCount() == 0, "a rectangle extrusion keeps every edge hard");
         checkValid(d, "after extruding a rectangle");
     }
+    {
+        // The same softening in the other direction: a circle pushed down (or
+        // any face pushed backwards) must read as one round wall too.
+        wb::Document d;
+        check(d.addFace(circle({0.0, 0.0, 0.0}, 0.01), false), "a circle draws on the ground");
+        check(d.extrudeFace(0, -0.04) >= 0, "the circle is extruded down into a cylinder");
+        check(d.mesh().smoothEdgeCount() == 24,
+              "the 24 upright cylinder seams are soft when pushed down, got " +
+                  std::to_string(d.mesh().smoothEdgeCount()));
+        check(countSmoothVertical(d, -0.04, 0.0) == 24,
+              "all 24 soft edges are the wall seams when pushed down");
+        checkValid(d, "after extruding a circle downward");
+    }
 }
 
 void smoothCircleSurfaceIsOneFace()
@@ -1886,6 +1951,33 @@ void smoothCircleSurfaceIsOneFace()
           "the whole cylinder wall is selected as one face, got " +
               std::to_string(document.selection().faces.size()));
     checkValid(document, "after selecting the smooth cylinder wall");
+
+    // A softened seam is not visible geometry: it cannot be picked or hovered.
+    int seam = -1;
+    wb::Vec3 seamMid{0.0};
+    for (int h = 0; h < mesh.halfEdgeCount(); ++h) {
+        if (!mesh.isEdgeSmooth(h)) continue;
+        const wb::HalfEdge& edge = mesh.halfEdges()[static_cast<std::size_t>(h)];
+        if (edge.face != facing || edge.next < 0) continue;
+        const wb::Vec3 a = mesh.vertices()[static_cast<std::size_t>(edge.origin)].position;
+        const wb::Vec3 b =
+            mesh.vertices()[static_cast<std::size_t>(mesh.halfEdges()[static_cast<std::size_t>(edge.next)].origin)]
+                .position;
+        seam = h;
+        seamMid = 0.5 * (a + b);
+        break;
+    }
+    check(seam >= 0, "the facing facet has a softened seam");
+    if (seam >= 0) {
+        const wb::InferQuery seamQuery = queryAt(camera, document, seamMid, 3.0);
+        check(wb::pickEdge(mesh, camera, seamQuery.screen, 3.0) < 0,
+              "pickEdge ignores a softened seam");
+        wb::SelectTool seamSelect(document);
+        seamSelect.activate();
+        seamSelect.hover(seamQuery);
+        check(seamSelect.hoveredKind() == wb::SelectionKind::Face,
+              "hovering a softened seam picks the face, not the seam");
+    }
 }
 
 void pushPullRefusesCurvedSurface()
@@ -1941,16 +2033,26 @@ void pushPullRefusesCurvedSurface()
     wb::PushPullTool tool(document);
     tool.activate();
     tool.hover(query);
-    check(tool.hoveredFace() == facing, "push/pull picks the curved wall facet");
-    check(!tool.click(query), "the first click only selects the wall face");
-    check(!tool.applyDistance(0.5), "pushing the curved wall is refused");
+    check(tool.hoveredFace() == facing, "push/pull hovers the curved wall");
+    check(!tool.click(query), "clicking the curved wall does not pick a facet to pull");
+    check(!tool.hasFace(), "no facet of the curved wall is selected for extrusion");
     check(tool.refusal() == wb::PushPullRefusal::CurvedSurface,
-          "the tool keeps the curved-surface refusal");
+          "the tool refuses the curved surface on the click");
+    check(tool.previewLines().empty(), "no pull preview is drawn for the curved surface");
+    check(document.revision() == revision, "the refused click changes nothing");
     const std::string prompt = tool.prompt(wb::Unit::Millimeter).text;
     check(prompt.find("refused") != std::string::npos,
           "the status line says the push was refused: " + prompt);
     check(prompt.find("curved") != std::string::npos && prompt.find("smoothed") != std::string::npos,
           "and names the curved or smoothed surface: " + prompt);
+    tool.cancel();
+
+    // The flat cap across the hard rim is still a face push/pull can take.
+    const wb::InferQuery cap = queryAt(camera, document, mesh.faceCenter(top));
+    tool.hover(cap);
+    check(tool.hoveredFace() == top, "the flat cap still hovers for push/pull");
+    check(!tool.click(cap), "the first click on the flat cap only selects it");
+    check(tool.hasFace(), "the flat cap is selected for extrusion");
     tool.cancel();
     checkValid(document, "after a refused tool push on the curved wall");
 
@@ -15709,6 +15811,7 @@ int main()
     pushPullAndNewBoxWorkWithFlaps();
     editsWorkOnAModelWithFlaps();
     lineThroughACircleStaysAndSplitsIt();
+    erasingLinesInsideACircleKeepsTheMeshValid();
     extrudedCircleWallsSoften();
     smoothCircleSurfaceIsOneFace();
     pushPullRefusesCurvedSurface();

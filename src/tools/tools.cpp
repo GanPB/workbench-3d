@@ -4544,7 +4544,13 @@ void PushPullTool::hover(const InferQuery& query)
     if (!query.camera || !query.mesh) return;
 
     if (activeFace_ < 0) {
-        hoveredFace_ = pickFace(*query.mesh, *query.camera, query.screen, query.cache);
+        const int picked = pickFace(*query.mesh, *query.camera, query.screen, query.cache);
+        if (picked != hoveredFace_) {
+            hoveredFace_ = picked;
+            // The refusal belongs to the face it was given on; moving to
+            // another face clears it for the next click.
+            refusal_ = PushPullRefusal::None;
+        }
         preview_.clear();
         return;
     }
@@ -4714,6 +4720,13 @@ bool PushPullTool::measureToFace(const InferQuery& query, double* distance)
 void PushPullTool::selectFace(const InferQuery& query)
 {
     if (!query.mesh || hoveredFace_ < 0) return;
+
+    // A smoothed surface is one curved face: it cannot be pushed as a whole,
+    // so do not pick one facet out of the curve or start a preview of it.
+    if (query.mesh->smoothSurfaceFaces(hoveredFace_).size() > 1) {
+        refusal_ = PushPullRefusal::CurvedSurface;
+        return;
+    }
 
     activeFace_ = hoveredFace_;
     normal_ = query.mesh->faceNormal(activeFace_);

@@ -1332,7 +1332,10 @@ std::vector<int> Viewport::hoverFaces() const
     else if (tool_ == ToolKind::Scale)
         add(scaleTool_.hoveredFace());
     else if (tool_ == ToolKind::PushPull) {
-        add(pushPullTool_.highlightFace());
+        // A smooth wall is one surface here too: hovering any facet lights the
+        // whole wall instead of a single facet of the curve.
+        for (int face : document_.mesh().smoothSurfaceFaces(pushPullTool_.highlightFace()))
+            add(face);
         add(pushPullTool_.targetFace());
     }
     else if (tool_ == ToolKind::Offset)

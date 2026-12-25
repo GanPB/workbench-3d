@@ -487,13 +487,15 @@ was drawn on and can be selected like any other edge. When a circle is extruded 
 pushed in to make a round hole, the upright seams between its wall segments are softened
 automatically, so the wall shades as one smooth round surface; the rim around each flat end stays
 hard. A smooth surface like this also behaves as one face: hovering over it highlights the whole
-wall, and clicking it selects all of its facets together. Push/Pull refuses such a surface as a
-whole instead of pulling one facet out of the curve; the flat ends across the hard rim still push
-and pull normally. Select other curve edges and use **Soften Edges** to soften them yourself.
+wall, and clicking it selects all of its facets together. Push/Pull hovers the whole wall too and
+refuses it on the click: it does not pick a facet out of the curve or draw a pull preview; the flat
+ends across the hard rim still push and pull normally. Select other curve edges and use **Soften
+Edges** to soften them yourself.
 
 Softening is a display and picking property: the geometry and the volume are unchanged, while a
-surface bounded by softened edges picks as one face. It survives later edits as long as the edge
-is still there; an edge that is split into two loses it, because the halves are new edges.
+softened edge is not hovered, picked or used as a snap target, and a surface bounded by softened
+edges picks as one face. It survives later edits as long as the edge is still there; an edge that
+is split into two loses it, because the halves are new edges.
 
 ### Fillets on faces with openings
 

@@ -219,7 +219,7 @@ bool oppositeBoundaryHit(const Mesh& mesh, const Camera& camera, const InferQuer
         for (std::size_t guard = 0; guard <= mesh.halfEdges().size(); ++guard) {
             if (faceHalfEdge < 0 || faceHalfEdge >= static_cast<int>(mesh.halfEdges().size()))
                 break;
-            faceEdges.push_back(faceHalfEdge);
+            if (!mesh.isEdgeSmooth(faceHalfEdge)) faceEdges.push_back(faceHalfEdge);
             const int next = mesh.halfEdges()[faceHalfEdge].next;
             if (next < 0 || next == faceStart) break;
             faceHalfEdge = next;
@@ -249,7 +249,7 @@ bool oppositeBoundaryHit(const Mesh& mesh, const Camera& camera, const InferQuer
             for (std::size_t guard = 0; guard <= mesh.halfEdges().size(); ++guard) {
                 if (halfEdge < 0 || halfEdge >= static_cast<int>(mesh.halfEdges().size()))
                     break;
-                regionEdges.push_back(halfEdge);
+                if (!mesh.isEdgeSmooth(halfEdge)) regionEdges.push_back(halfEdge);
                 const int next = mesh.halfEdges()[halfEdge].next;
                 if (next < 0 || next == regionStart) break;
                 halfEdge = next;
@@ -676,11 +676,13 @@ SnapHit infer(const InferQuery& query)
         }
 
         // One pass per undirected edge, for both midpoints and on-edge points.
+        // Softened seams are not drawn, so they cannot pull a snap either.
         const std::vector<HalfEdge>& edges = mesh->halfEdges();
         for (int h = 0; h < static_cast<int>(edges.size()); ++h) {
             if (edges[h].twin >= 0 && edges[h].twin < h) continue;
             const int next = edges[h].next;
             if (next < 0) continue;
+            if (mesh->isEdgeSmooth(h)) continue;
 
             const int originIndex = edges[h].origin;
             const int destinationIndex = edges[next].origin;
@@ -1019,6 +1021,7 @@ SnapHit infer(const InferQuery& query)
             if (edges[h].twin >= 0 && edges[h].twin < h) continue;
             const int next = edges[h].next;
             if (next < 0) continue;
+            if (mesh->isEdgeSmooth(h)) continue;
             considerEdge(mesh->vertices()[edges[h].origin].position,
                          mesh->vertices()[edges[next].origin].position);
         }
@@ -1381,6 +1384,8 @@ int pickEdge(const Mesh& mesh, const Camera& camera, const glm::dvec2& screen,
         const HalfEdge& edge = mesh.halfEdges()[h];
         if (edge.twin >= 0 && edge.twin < h) continue;
         if (edge.origin < 0 || edge.next < 0) continue;
+        // A softened edge is not drawn: it must not hover or pick either.
+        if (mesh.isEdgeSmooth(h)) continue;
 
         const int destination = mesh.halfEdges()[edge.next].origin;
         if (destination < 0 ||

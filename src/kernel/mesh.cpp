@@ -2754,12 +2754,12 @@ bool Mesh::eraseEdge(int halfEdge)
             int j = matches[1];
             if (i > j) std::swap(i, j);
             std::vector<int> first;
-            for (int k = i + 1;; k = (k + 1) % count) {
+            for (int k = (i + 1) % count;; k = (k + 1) % count) {
                 first.push_back(cycle[static_cast<std::size_t>(k)]);
                 if (k == j) break;
             }
             std::vector<int> second;
-            for (int k = j + 1;; k = (k + 1) % count) {
+            for (int k = (j + 1) % count;; k = (k + 1) % count) {
                 second.push_back(cycle[static_cast<std::size_t>(k)]);
                 if (k == i) break;
             }
@@ -5093,7 +5093,7 @@ int Mesh::extrudeFace(int face, double distance, bool asNew, PushPullRefusal* re
         const bool allowExistingNonManifold = hasNonManifoldEdges();
         if (!rebuildFromLoops(loops, faceIds, &holes, allowExistingNonManifold))
             return refuse(PushPullRefusal::RebuildFailed);
-        softenExtrudedSeams(ringLoops, ringForward ? newLoops : ringLoops);
+        softenExtrudedSeams(low, high);
         return capIndex;
     }
 
@@ -5241,7 +5241,7 @@ int Mesh::extrudeFace(int face, double distance, bool asNew, PushPullRefusal* re
     const bool allowExistingNonManifold = hasNonManifoldEdges();
     if (!rebuildFromLoops(loops, faceIds, nullptr, allowExistingNonManifold))
         return refuse(PushPullRefusal::RebuildFailed);
-    softenExtrudedSeams({loop}, {highOriginal});
+    softenExtrudedSeams({lowOriginal}, {highOriginal});
     // Dropping the source slot shifts every later face down by one.
     if (highCover >= 0) return lowCover >= 0 && highCover > face ? highCover - 1 : highCover;
     return capIndex;  // the cap at the far end
@@ -6405,6 +6405,7 @@ int Mesh::extrudeFaceOpen(int face, double distance, const std::vector<int>& ope
 
     const int floor = scratch.faceIndexById(pushedId);
     if (floor < 0) return refuse(PushPullRefusal::RebuildFailed);
+    scratch.softenExtrudedSeams({loop}, {lowered});
     promoteDeltaToFullFallback();
     *this = std::move(scratch);
     return floor;
