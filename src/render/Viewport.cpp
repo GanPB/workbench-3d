@@ -1322,8 +1322,9 @@ std::vector<int> Viewport::hoverFaces() const
             faces.push_back(face);
     };
 
-    if (tool_ == ToolKind::Select)
-        add(selectTool_.hoveredFace());
+    if (tool_ == ToolKind::Select) {
+        for (int face : document_.mesh().smoothSurfaceFaces(selectTool_.hoveredFace())) add(face);
+    }
     else if (tool_ == ToolKind::Move)
         add(moveTool_.hoveredFace());
     else if (tool_ == ToolKind::Rotate)

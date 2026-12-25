@@ -2507,6 +2507,8 @@ bool SelectTool::click(const InferQuery& query, bool additive)
         switch (hoveredKind_) {
             case SelectionKind::Face:
                 groupFaces = document_.groupFacesForFace(hoveredFace_);
+                if (groupFaces.empty())
+                    groupFaces = query.mesh->smoothSurfaceFaces(hoveredFace_);
                 break;
             case SelectionKind::Edge:
                 groupFaces = groupFacesForEdge(document_, hoveredEdge_);

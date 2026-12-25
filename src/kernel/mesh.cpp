@@ -649,6 +649,41 @@ bool Mesh::isEdgeSmooth(int halfEdge) const
     return id >= 0 && smoothEdges_.find(id) != smoothEdges_.end();
 }
 
+std::vector<int> Mesh::smoothSurfaceFaces(int face) const
+{
+    if (face < 0 || face >= faceCount()) return {};
+    std::vector<int> result{face};
+    std::vector<char> seen(static_cast<std::size_t>(faceCount()), 0);
+    seen[static_cast<std::size_t>(face)] = 1;
+    for (std::size_t index = 0; index < result.size(); ++index) {
+        const Face& current = faces_[static_cast<std::size_t>(result[index])];
+        const auto walk = [&](int start) {
+            if (start < 0) return;
+            int halfEdge = start;
+            int guard = 0;
+            do {
+                if (isEdgeSmooth(halfEdge)) {
+                    const int twin = halfEdges_[static_cast<std::size_t>(halfEdge)].twin;
+                    if (twin >= 0) {
+                        const int next = halfEdges_[static_cast<std::size_t>(twin)].face;
+                        if (next >= 0 && next < faceCount() &&
+                            !seen[static_cast<std::size_t>(next)]) {
+                            seen[static_cast<std::size_t>(next)] = 1;
+                            result.push_back(next);
+                        }
+                    }
+                }
+                halfEdge = halfEdges_[static_cast<std::size_t>(halfEdge)].next;
+                ++guard;
+            } while (halfEdge >= 0 && halfEdge != start &&
+                     guard <= halfEdgeCount());
+        };
+        walk(current.halfEdge);
+        for (int hole : current.holes) walk(hole);
+    }
+    return result;
+}
+
 bool Mesh::setEdgeSmoothBetween(int vertexA, int vertexB, bool smooth)
 {
     if (vertexA < 0 || vertexB < 0 || vertexA >= vertexCount() || vertexB >= vertexCount() ||

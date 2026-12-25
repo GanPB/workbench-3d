@@ -485,11 +485,13 @@ A circle, polygon or arc is created with hard edges, so its outline stays visibl
 was drawn on and can be selected like any other edge. When a circle is extruded into a cylinder or
 pushed in to make a round hole, the upright seams between its wall segments are softened
 automatically, so the wall shades as one smooth round surface; the rim around each flat end stays
-hard. Select other curve edges and use **Soften Edges** to soften them yourself.
+hard. A smooth surface like this also behaves as one face: hovering over it highlights the whole
+wall, and clicking it selects all of its facets together. Select other curve edges and use
+**Soften Edges** to soften them yourself.
 
-Softening is a display property: the geometry, the volume and the picking are unchanged. It
-survives later edits as long as the edge is still there; an edge that is split into two loses it,
-because the halves are new edges.
+Softening is a display and picking property: the geometry and the volume are unchanged, while a
+surface bounded by softened edges picks as one face. It survives later edits as long as the edge
+is still there; an edge that is split into two loses it, because the halves are new edges.
 
 ### Fillets on faces with openings
 

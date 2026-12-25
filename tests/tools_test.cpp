@@ -1835,6 +1835,59 @@ void extrudedCircleWallsSoften()
     }
 }
 
+void smoothCircleSurfaceIsOneFace()
+{
+    wb::Document document;
+    std::vector<wb::Vec3> circle;
+    for (int i = 0; i < 24; ++i) {
+        const double angle = 6.283185307179586 * i / 24.0;
+        circle.push_back(wb::Vec3(std::cos(angle), std::sin(angle), 0.0));
+    }
+    check(document.addFace(circle, false), "a circle draws on the ground");
+    const int top = document.extrudeFace(0, 2.0);
+    check(top >= 0, "the circle is extruded into a cylinder");
+    const wb::Mesh& mesh = document.mesh();
+
+    int wall = -1;
+    for (int face = 0; face < mesh.faceCount(); ++face) {
+        if (std::abs(mesh.faceNormal(face).z) < 1e-6) {
+            wall = face;
+            break;
+        }
+    }
+    check(wall >= 0, "a cylinder wall facet is found");
+    if (wall < 0) return;
+    check(mesh.smoothSurfaceFaces(wall).size() == 24,
+          "the 24 wall facets form one smooth surface, got " +
+              std::to_string(mesh.smoothSurfaceFaces(wall).size()));
+    check(mesh.smoothSurfaceFaces(top).size() == 1,
+          "the top cap stays its own surface across the hard rim");
+
+    Camera camera = testCamera();
+    const wb::Vec3 centre = mesh.faceCenter(wall);
+    int facing = wall;
+    double best = -2.0;
+    for (int face = 0; face < mesh.faceCount(); ++face) {
+        if (std::abs(mesh.faceNormal(face).z) > 1e-6) continue;
+        const wb::Vec3 toEye = glm::normalize(camera.eye() - mesh.faceCenter(face));
+        const double facingEye = glm::dot(mesh.faceNormal(face), toEye);
+        if (facingEye > best) {
+            best = facingEye;
+            facing = face;
+        }
+    }
+    const wb::InferQuery query = queryAt(camera, document, mesh.faceCenter(facing));
+    wb::SelectTool select(document);
+    select.activate();
+    select.hover(query);
+    check(select.hoveredKind() == wb::SelectionKind::Face, "the wall face is hovered");
+    check(select.click(query, false), "clicking the wall selects the smooth surface");
+    check(document.selection().faces.size() == 24,
+          "the whole cylinder wall is selected as one face, got " +
+              std::to_string(document.selection().faces.size()));
+    checkValid(document, "after selecting the smooth cylinder wall");
+}
+
 void undoAndRedo()
 {
     wb::Document document;
@@ -15584,6 +15637,7 @@ int main()
     editsWorkOnAModelWithFlaps();
     lineThroughACircleStaysAndSplitsIt();
     extrudedCircleWallsSoften();
+    smoothCircleSurfaceIsOneFace();
     eraserRemovesGeometry();
     undoAndRedo();
     copyAndPasteGeometry();

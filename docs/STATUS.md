@@ -1,5 +1,20 @@
 # Workbench — Status
 
+## Session 438 — Smooth surfaces hover and select as one face
+
+- **User report.** After extruding a circle the wall shades smoothly, but hovering over it still
+  highlights one wall facet at a time instead of the whole round/conical surface.
+- **Change.** `Mesh::smoothSurfaceFaces(face)` walks the faces connected through softened edges
+  and returns the whole surface; hard edges (cylinder rim, box corners) stop the walk. The Select
+  tool now uses that surface for both hover highlight and click selection when the face is not in
+  an explicit group. `Viewport::hoverFaces` expands the hovered Select face to the same surface so
+  the stipple covers all 24 wall facets without internal seams. Geometry is still 24 wall faces
+  in the kernel; the grouping is for interaction and display.
+- **Test.** `smoothCircleSurfaceIsOneFace` checks a 24-facet wall is one smooth surface, the top
+  cap stays one face across its hard rim, and clicking the wall selects all 24 facets.
+- **Docs.** `docs/USER_GUIDE.md` tells the reader that a smooth wall highlights and selects as one
+  face. Desktop app not viewed; headless checks only.
+
 ## Session 437 — Push/pull refuses faces on a model with flaps
 
 - **User report.** On a 40x40x200 box, a small circle drawn on a face could not be pushed

@@ -350,6 +350,10 @@ public:
     /// How many edges carry the flag, so a caller can skip the smoothing pass
     /// when no face asks for it.
     std::size_t smoothEdgeCount() const { return smoothEdges_.size(); }
+    /// Every face in the connected surface through `face`, crossing only edges
+    /// that are softened. A curved wall made of many facets is one surface for
+    /// selection and hover; a hard edge, such as a cylinder rim, stops the walk.
+    std::vector<int> smoothSurfaceFaces(int face) const;
 
     /// Inserts a vertex on the edge starting at `halfEdge`, at the point on that
     /// segment closest to `position`. The vertex is inserted into both adjacent
