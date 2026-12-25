@@ -343,6 +343,9 @@ usual.
 
 Shapes are not limited to the ground. A rectangle, circle, polygon, or arc takes its plane from
 where the cursor is when you click: a side wall draws on that wall, a tilted face on its plane.
+A line drawn on a face stays visible when a circle is drawn centred on it: the line splits the
+circle and the ring around it into halves, and the Eraser removes the line pieces to heal the
+circle back together without removing the circle.
 Pointing into an **opening** — the gap left by a deleted face, or the open top of a box — draws in
 the plane of the face that is missing there, whether the cursor is on the rim or in the middle of
 the hole. Click two opposite corners of the opening and the new face fills it and stitches to the
@@ -382,6 +385,8 @@ nothing happened, in red rather than the usual grey, and you can drag back to a 
 
 A face with an opening — the ring left around a shape cut into a solid — pulls up into a collar:
 walls rise on both the outside boundary and around the opening, and the new top keeps the opening.
+When that ring lies in a side of a solid, so a collar's outer wall would lie in the neighbours'
+planes, the push moves the ring instead and stretches those neighbours while keeping the opening.
 
 A pull that ends exactly on another face leaves **one** face there, not two: the face it lands on is
 the end of the new volume. That is what lets a bar be pulled until it meets another part; the two
@@ -477,9 +482,10 @@ state are skipped: softening a figure that has one edge softened softens the oth
 that one alone, and a selection with nothing to change is not an undo step.
 
 A circle, polygon or arc is created with hard edges, so its outline stays visible on the face it
-was drawn on and can be selected like any other edge. If you want a curve to shade as a round
-surface, select its edges and use **Soften Edges**; softening the edges of a circle lets the
-resulting cylinder shade smoothly. The edges stay hard until you soften them yourself.
+was drawn on and can be selected like any other edge. When a circle is extruded into a cylinder or
+pushed in to make a round hole, the upright seams between its wall segments are softened
+automatically, so the wall shades as one smooth round surface; the rim around each flat end stays
+hard. Select other curve edges and use **Soften Edges** to soften them yourself.
 
 Softening is a display property: the geometry, the volume and the picking are unchanged. It
 survives later edits as long as the edge is still there; an edge that is split into two loses it,

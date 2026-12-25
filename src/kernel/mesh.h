@@ -277,6 +277,11 @@ public:
     /// True when any edge of the mesh carries more than two faces.
     bool hasNonManifoldEdges() const;
 
+    /// True when any edge of this face's outer or inner boundary carries more
+    /// than two faces. A push on such a face stays refused; a face away from
+    /// the flaps can still be pushed normally.
+    bool faceTouchesNonManifoldEdge(int face) const;
+
     /// Closes the `hole`-th opening of `face` (0-based, as in `faceLoops`
     /// without its outer loop) by turning that boundary into a face. The opening
     /// stops being one of the face's openings, so the rim has the old face on
@@ -698,6 +703,11 @@ public:
     bool validate(std::string* error = nullptr) const;
 
 private:
+    /// Softens the upright seams between the wall faces built by an extrusion
+    /// when the base boundary turns gently there (a circle or arc). Each pair is
+    /// one base loop and its matching raised loop; the rim stays hard.
+    void softenExtrudedSeams(const std::vector<std::vector<int>>& baseLoops,
+                             const std::vector<std::vector<int>>& topLoops);
     struct CellKey {
         long long x = 0;
         long long y = 0;

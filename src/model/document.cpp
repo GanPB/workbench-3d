@@ -1975,11 +1975,12 @@ bool Document::addFaceInternal(const std::vector<Vec3>& polygon)
     // face instead; that keeps the plane covered exactly once and gives the
     // inner shape real edges to select and push/pull.
     int container = containingFaceForPolygon(mesh_, cleaned);
-    if (container < 0) {
-        // A shape drawn across a seam between coplanar faces spans several of
-        // them. Dissolve the coplanar faces it covers into one region first, so
-        // the shape becomes a single face and the seam inside it is absorbed,
-        // instead of one piece per face stacked along the old edge.
+    if (container < 0 && cleaned.size() <= 4) {
+        // A four-sided shape drawn across a seam between coplanar faces (a
+        // recess mouth or a groove) still covers the area as one region: absorb
+        // the seam inside it instead of leaving one piece per face stacked
+        // along the old edge. Curved shapes keep the seam so a line through a
+        // circle stays visible and splits the circle.
         std::vector<int> spanned;
         for (int face = 0; face < mesh_.faceCount(); ++face) {
             if (faceInteriorOverlapsPolygon(mesh_, face, cleaned)) spanned.push_back(face);

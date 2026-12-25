@@ -1,5 +1,137 @@
 # Workbench — Status
 
+## Session 437 — Push/pull refuses faces on a model with flaps
+
+- **User report.** On a 40x40x200 box, a small circle drawn on a face could not be pushed
+  in to make a hole: the status line said "Push/Pull: refused - the new faces could not be
+  joined to the ones already there". The user later said this happened on the figure made
+  with the connecting lines from Session 436, and that creating a new box by typing three
+  values also gave the same refusal.
+- **Reproduced (`build/probe27.cpp`, `projects/bug_refusal.wb`).** Build the L shape, then
+  add the four connecting lines (17 faces, 16 vertices, 0 loose, 30 half-edges on
+  non-manifold edges). Draw a 24-segment circle on the base face: it draws correctly
+  (18 faces, valid), but `Document::extrudeFace` on the circle disk returns refusal 9
+  (`PushPullRefusal::RebuildFailed`). `Document::addFaceAndExtrude` for a new box away
+  from the geometry also returns refusal 9. The user's saved `projects/bug_refusal.wb`
+  reproduces it: 52 faces, 106 vertices, valid mesh, 24 half-edges on non-manifold edges;
+  pushing face 51 (the circle disk on the second figure) by -0.01 returns refusal 9, and
+  `addFaceAndExtrude` away from both figures returns refusal 9. Face 30 (a circle cap on
+  the first box, whose hole was already made) pushes fine.
+- **Cause.** `Document::healLoops` now adds flaps that make some edges non-manifold, as
+  SketchUp does. Session 436 taught the face-splitting and edge-splitting paths to rebuild
+  with `hasNonManifoldEdges()`, so drawing a circle on that model works. The push/pull
+  paths (`Mesh::extrudeFace` ring branch, its non-stitched branch, `extrudeFaceStep`,
+  `extrudeFaceDetached`, `extrudeFaceOpen`, `extrudeFaceThrough`) still call
+  `rebuildFromLoops` without that allowance. Any push on such a model therefore fails the
+  rebuild and reports `RebuildFailed`, even when the pushed face is nowhere near a
+  non-manifold edge. The existing test `shapeOverASolidEdgeKeepsTheOverhang` expects a
+  push on the patch beside a non-manifold edge to be refused, so the fix must keep that
+  refusal while letting unrelated faces push normally.
+- **Fix.** `Mesh::faceTouchesNonManifoldEdge(face)` reports whether any edge of the
+  face's outer or inner boundary carries more than two faces. The push/pull rebuilds in
+  `Mesh::extrudeFace` (ring and simple branches), `extrudeFaceDetached`, and
+  `extrudeFaceStep` now pass `hasNonManifoldEdges() && !faceTouchesNonManifoldEdge(face)`
+  to `rebuildFromLoops`. A face away from the flaps pushes normally on a model that
+  already has non-manifold edges; a face whose own boundary touches such an edge is still
+  refused, so `shapeOverASolidEdgeKeepsTheOverhang` keeps its refusal. `Mesh` gained the
+  header declaration in `src/kernel/mesh.h`.
+- **Verification.** `build/probe27.cpp`: after the L shape plus four connecting lines,
+  pushing the circle disk in now succeeds (`ref=0`, 42 faces, valid), and
+  `addFaceAndExtrude` for a new box now succeeds (48 faces, valid). On the user's
+  `projects/bug_refusal.wb`, pushing face 51 in now succeeds (`ref=0`, 76 faces, valid)
+  and `addFaceAndExtrude` away succeeds (58 faces, valid); both flap-face push tests in
+  `build/probe29.cpp` still refuse with `ref=9`. New test
+  `pushPullAndNewBoxWorkWithFlaps` in `tests/tools_test.cpp` passes. `kernel_test`,
+  `fuzz_test`, and `tools_test` have no failures outside the pre-existing demo-board
+  checks; `ctest` is 11/12, failing only `tools_test` on those 33 pre-existing
+  demo-board checks from the local `projects/box_joint_router_demo.wb` edit. The desktop
+  app was not inspected; `projects/bug_refusal.wb` is a user file and was not staged.
+
+### Deep tool audit on the flap model (same session)
+
+Ran `build/probe32.cpp` and `build/probe33.cpp`: each tool's Document operation was
+exercised on a clean 40x40x40 box and on the same box beside the L shape with its four
+connecting lines (flap model). All probes checked `mesh.validate()` after the operation.
+
+- **Passed on both models:** line/circle drawing (including circle split and push-in),
+  rectangle with typed height (`addFaceAndExtrude`), move (`moveVertices` and
+  `beginMove/updateMove/endMove`), rotate, positive scale, copy faces, paint, board
+  (`addBoard`), joint cuts (`cutJoint`, `cutTenon`, `cutJoints`), detached push/pull
+  (`asNew`), and loose-edge erase.
+- **Failed only on the flap model (all on clean solids):**
+  - eraser: `eraseFace` returns false; `eraseEdge` on a hard edge and on a coplanar seam
+    returns false; `deleteSelection` and `deleteEntities` on a face return false.
+  - offset: `offsetFace` fails in both directions (`offsetFace` returns -1).
+  - fillet: `filletEdge` returns `FilletRefusal::RebuildFailed` (8).
+  - router: `routerEdge` returns `RouterRefusal::RebuildFailed` (10).
+  - mirror scale: `scaleVertices` with factor -1 returns false; positive scale works.
+  - The failing operations leave the mesh valid and unchanged.
+- **Cause:** these paths still rebuild every face with `rebuildFromLoops` without the
+  existing-non-manifold allowance: `Mesh::removeFace`, all four `Mesh::eraseEdge`
+  returns, `Mesh::offsetFace`, and `Mesh::filletEdge` (and the router's scratch mesh
+  validation/booleans). The eraser, offset, fillet, router and mirror-scale failures are
+  not covered by Session 437's push/pull fix.
+- **Not changed in this audit.** No source changes were made for these findings; the
+  clean-model tool suite and `fuzz_test` still pass. Next session can extend the same
+  allowance (or a safe per-face variant) to eraser, offset, fillet, router and mirror
+  scale, then add these probes as regression tests.
+
+### Tool audit fixes, line/circle, smooth cylinders, and `more_bugs.wb` (same session)
+
+- **Audit fixes.** The existing-non-manifold allowance is now passed by the
+  previously failing rebuild paths: `Mesh::removeFace`, all `Mesh::eraseEdge`
+  returns, `Mesh::mergeCoplanarFaces`, `Mesh::offsetFace`, `Mesh::filletEdge`,
+  `Mesh::collapseThroughWalls`, `Mesh::extrudeFaceOpen`, the mirror branch of
+  `Mesh::scaleVertices`, and the router's own checks. On the flap model the eraser,
+  offset, fillet, router, mirror-scale, deleteSelection/deleteEntities and face
+  erase probes now pass and keep the mesh valid. New tests `editsWorkOnAModelWithFlaps`
+  and the existing push/pull tests cover these paths.
+- **Line through a circle.** `Document::addFaceInternal` now preserves spanned
+  coplanar seams for curved shapes (`cleaned.size() > 4`) instead of merging them,
+  so a line drawn on a face survives when a circle is centred on it: the circle
+  and ring split into four top faces (two half-disks, two ring halves) and the
+  line stays selectable. `Mesh::eraseEdge` now treats a slit edge (same face on
+  both sides) as splitting the loop into the outer boundary plus openings, so
+  erasing the three line pieces heals the top back into the plain ring and disk
+  without losing the circle. Test `lineThroughACircleStaysAndSplitsIt`.
+- **Smooth extruded circles.** `Mesh::softenExtrudedSeams` marks the upright wall
+  seams of an extruded circle (or a pushed circular hole) as soft when the
+  boundary turn is at most 0.6 rad; cap rims stay hard. The circle stays a
+  24-segment polyline in the kernel; only wall seams are softened. Test
+  `extrudedCircleWallsSoften` covers a cylinder and a recessed hole.
+- **Faces beside flaps and rings (`more_bugs.wb`).** The Session 437 restriction
+  `hasNonManifoldEdges() && !faceTouchesNonManifoldEdge(face)` has been lifted:
+  pushing a face whose own boundary carries a non-manifold edge is now allowed,
+  with the existing flaps kept. `extrudeFace` also passes its refusal pointer to
+  the detached Ctrl branch so Ctrl failures report a reason instead of leaving
+  the refusal at `None`. When a stitched ring's collar walls would lie in a
+  neighbour's plane (`SweepsIntoNeighbour`), the push now moves the ring and
+  stretches its neighbours if that is valid; otherwise it stays refused.
+  `shapeOverASolidEdgeKeepsTheOverhang` was updated: pushing its patch and open
+  overhang now works and keeps the model valid, while the overhang's border erase
+  still restores the box.
+  On `projects/more_bugs.wb` (127 faces, valid, 24 half-edges on non-manifold
+  edges), faces 34/35/36/40/41/46 etc. now push normally and with Ctrl. The user
+  marked the reported face with a text label: its anchor `(0.206, 0.240, 0.329)`
+  lies on face 46, the `+Y` end face of the sloped block. That face now pushes
+  outward normally and with Ctrl, and pushes inward normally after the
+  `SweepsIntoNeighbour` fallback moves it and stretches its neighbours; probe
+  `build/probe49.cpp` confirms the inward move is valid. Ctrl inward on face 46
+  is still refused because a separate volume would sit inside the block. Face 6
+  (a side ring with two circular
+  openings) pushes normally in both directions. Still refused on that file: Ctrl
+  on face 6, and outward pushes on sloped faces 49 and 51
+  (`SweepsIntoNeighbour`), plus pushes on individual cylinder wall facets. The
+  file is a user project and was not modified.
+- **Docs.** `docs/USER_GUIDE.md` now describes the preserved line through a
+  circle and its erasure, the automatic soft wall seams on extruded circles, and
+  pushing a side ring that cannot grow a collar.
+- **Verified.** `kernel_test`, `fuzz_test` and `tools_test` have no failures
+  outside the pre-existing 33 demo-board checks from the local
+  `projects/box_joint_router_demo.wb` edit; headless probes `build/probe39.cpp`
+  and `build/probe40.cpp` confirm the `more_bugs.wb` results above. The desktop
+  app was not viewed. Changes are uncommitted on `dev`.
+
 ## Session 436 — Connecting lines close faces, and drawn curves stay visible
 
 - **Lines between faces (`src/model/document.cpp`).** `Document::healLoops` walked only mesh

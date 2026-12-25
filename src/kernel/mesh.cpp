@@ -602,6 +602,36 @@ FaceFinish Mesh::faceFinish(int face) const
     return it == faceFinishes_.end() ? FaceFinish::Plain : it->second;
 }
 
+void Mesh::softenExtrudedSeams(const std::vector<std::vector<int>>& baseLoops,
+                               const std::vector<std::vector<int>>& topLoops)
+{
+    for (std::size_t li = 0; li < baseLoops.size() && li < topLoops.size(); ++li) {
+        const std::vector<int>& base = baseLoops[li];
+        const std::vector<int>& top = topLoops[li];
+        if (base.size() < 3 || base.size() != top.size()) continue;
+        const int count = static_cast<int>(base.size());
+        for (int i = 0; i < count; ++i) {
+            const Vec3& prev = vertices_[static_cast<std::size_t>(base[static_cast<std::size_t>((i + count - 1) % count)])].position;
+            const Vec3& cur = vertices_[static_cast<std::size_t>(base[static_cast<std::size_t>(i)])].position;
+            const Vec3& next = vertices_[static_cast<std::size_t>(base[static_cast<std::size_t>((i + 1) % count)])].position;
+            const Vec3 in = cur - prev;
+            const Vec3 out = next - cur;
+            const double inLen = glm::length(in);
+            const double outLen = glm::length(out);
+            if (inLen <= kGeometryEpsilon || outLen <= kGeometryEpsilon) continue;
+            const double cosine = glm::clamp(glm::dot(in, out) / (inLen * outLen), -1.0, 1.0);
+            // A straight side (a rectangle corner is 90 degrees) stays hard;
+            // the small turns between the segments of a circle or arc soften
+            // so the extruded wall reads as one round surface.
+            if (std::acos(cosine) > 0.6) continue;
+            const int a = base[static_cast<std::size_t>(i)];
+            const int b = top[static_cast<std::size_t>(i)];
+            if (a >= 0 && b >= 0 && a < vertexCount() && b < vertexCount())
+                setEdgeSmoothBetween(a, b, true);
+        }
+    }
+}
+
 void Mesh::setEdgeSmooth(int halfEdge, bool smooth)
 {
     const int id = edgeId(halfEdge);
@@ -814,7 +844,7 @@ int Mesh::mergeCoplanarFaces(const std::vector<int>& only)
     }
 
     // Rebuild into a scratch mesh so a failure cannot leave this one corrupt.
-    if (!rebuildFromLoops(loops, faceIds, &holes)) return 0;
+    if (!rebuildFromLoops(loops, faceIds, &holes, hasNonManifoldEdges())) return 0;
 
     return total - static_cast<int>(groups.size());
 }
@@ -2640,7 +2670,7 @@ bool Mesh::removeFace(int face)
     for (int i = 0; i < faceCount(); ++i) {
         if (i != face) faceIds.push_back(faces_[i].id);
     }
-    return rebuildFromLoops(loops, faceIds);
+    return rebuildFromLoops(loops, faceIds, nullptr, hasNonManifoldEdges());
 }
 
 bool Mesh::eraseEdge(int halfEdge)
@@ -2652,7 +2682,7 @@ bool Mesh::eraseEdge(int halfEdge)
     const int twin = edge.twin;
     const int faceB = twin >= 0 ? halfEdges_[twin].face : -1;
     if (faceA < 0 && faceB < 0) return false;
-    if (faceA == faceB) return false;  // a non-manifold edge has no defined seam
+    const bool allowExistingNonManifold = hasNonManifoldEdges();
 
     std::vector<std::vector<int>> loops = allLoops();
     std::vector<std::vector<std::vector<int>>> holes;
@@ -2667,13 +2697,86 @@ bool Mesh::eraseEdge(int halfEdge)
     faceIds.reserve(faces_.size());
     for (const Face& entry : faces_) faceIds.push_back(entry.id);
 
+    // The same face on both sides is a slit: merging two faces across one of
+    // two shared seams leaves the other seam running from the outer boundary
+    // to an opening. Erasing that seam removes it from the loop and leaves the
+    // outer boundary and the opening as separate loops of one face.
+    if (faceA == faceB) {
+        const int a = edge.origin;
+        const int b = halfEdges_[edge.next].origin;
+        auto splitSlit = [&](const std::vector<int>& cycle,
+                             std::vector<std::vector<int>>& pieces) {
+            const int count = static_cast<int>(cycle.size());
+            std::vector<int> matches;
+            for (int i = 0; i < count; ++i) {
+                const int x = cycle[static_cast<std::size_t>(i)];
+                const int y = cycle[static_cast<std::size_t>((i + 1) % count)];
+                if ((x == a && y == b) || (x == b && y == a))
+                    matches.push_back(i);
+            }
+            if (matches.size() != 2) return false;
+            int i = matches[0];
+            int j = matches[1];
+            if (i > j) std::swap(i, j);
+            std::vector<int> first;
+            for (int k = i + 1;; k = (k + 1) % count) {
+                first.push_back(cycle[static_cast<std::size_t>(k)]);
+                if (k == j) break;
+            }
+            std::vector<int> second;
+            for (int k = j + 1;; k = (k + 1) % count) {
+                second.push_back(cycle[static_cast<std::size_t>(k)]);
+                if (k == i) break;
+            }
+            if (first.size() > 1 && first.front() == first.back()) first.pop_back();
+            if (second.size() > 1 && second.front() == second.back()) second.pop_back();
+            if (first.size() < 3 || second.size() < 3) return false;
+            pieces.push_back(std::move(first));
+            pieces.push_back(std::move(second));
+            return true;
+        };
+        std::vector<std::vector<int>> pieces;
+        bool inOuter = splitSlit(loops[static_cast<std::size_t>(faceA)], pieces);
+        bool inHole = false;
+        if (!inOuter) {
+            std::vector<std::vector<int>>& faceHoles = holes[static_cast<std::size_t>(faceA)];
+            for (std::size_t hi = 0; hi < faceHoles.size(); ++hi) {
+                if (!splitSlit(faceHoles[hi], pieces)) continue;
+                faceHoles.erase(faceHoles.begin() + static_cast<std::ptrdiff_t>(hi));
+                inHole = true;
+                break;
+            }
+        }
+        if (!inOuter && !inHole) return false;
+
+        const auto loopArea = [&](const std::vector<int>& cycle) {
+            Vec3 sum(0.0);
+            const int count = static_cast<int>(cycle.size());
+            for (int i = 0; i < count; ++i) {
+                const Vec3& p = vertices_[static_cast<std::size_t>(cycle[static_cast<std::size_t>(i)])].position;
+                const Vec3& q = vertices_[static_cast<std::size_t>(cycle[static_cast<std::size_t>((i + 1) % count)])].position;
+                sum += glm::cross(p, q);
+            }
+            return 0.5 * glm::length(sum);
+        };
+        if (inOuter) {
+            if (pieces.size() != 2) return false;
+            const std::size_t outerIndex = loopArea(pieces[0]) >= loopArea(pieces[1]) ? 0 : 1;
+            loops[static_cast<std::size_t>(faceA)] = pieces[outerIndex];
+            holes[static_cast<std::size_t>(faceA)].push_back(pieces[1 - outerIndex]);
+        } else {
+            for (std::vector<int>& piece : pieces)
+                holes[static_cast<std::size_t>(faceA)].push_back(std::move(piece));
+        }
+        return rebuildFromLoops(loops, faceIds, &holes, allowExistingNonManifold);
+    }
     // A border edge holds one face on: erasing it removes that face with it.
     if (faceA < 0 || faceB < 0) {
         const int only = faceA < 0 ? faceB : faceA;
         loops.erase(loops.begin() + only);
         holes.erase(holes.begin() + only);
         faceIds.erase(faceIds.begin() + only);
-        return rebuildFromLoops(loops, faceIds, &holes);
+        return rebuildFromLoops(loops, faceIds, &holes, allowExistingNonManifold);
     }
 
     // Two faces meet here. If they lie in the same plane and face the same way
@@ -2780,7 +2883,7 @@ bool Mesh::eraseEdge(int halfEdge)
             loops.erase(loops.begin() + faceB);
             holes.erase(holes.begin() + faceB);
             faceIds.erase(faceIds.begin() + faceB);
-            return rebuildFromLoops(loops, faceIds, &holes);
+            return rebuildFromLoops(loops, faceIds, &holes, allowExistingNonManifold);
         }
 
         // A seam between an opening and an outer boundary is the shape drawn
@@ -2810,7 +2913,7 @@ bool Mesh::eraseEdge(int halfEdge)
             loops.erase(loops.begin() + fillFace);
             holes.erase(holes.begin() + fillFace);
             faceIds.erase(faceIds.begin() + fillFace);
-            return rebuildFromLoops(loops, faceIds, &holes);
+            return rebuildFromLoops(loops, faceIds, &holes, allowExistingNonManifold);
         }
 
         return false;  // an edge shared by two openings has no seam to heal
@@ -2827,7 +2930,7 @@ bool Mesh::eraseEdge(int halfEdge)
     holes.erase(holes.begin() + low);
     faceIds.erase(faceIds.begin() + high);
     faceIds.erase(faceIds.begin() + low);
-    return rebuildFromLoops(loops, faceIds, &holes);
+    return rebuildFromLoops(loops, faceIds, &holes, allowExistingNonManifold);
 }
 
 std::vector<Vec3> Mesh::offsetLoop(const std::vector<Vec3>& loop, double distance)
@@ -3138,7 +3241,7 @@ int Mesh::offsetFace(int face, double distance)
         }
     }
 
-    if (!rebuildFromLoops(loops, faceIds, &rebuildHoles)) {
+    if (!rebuildFromLoops(loops, faceIds, &rebuildHoles, hasNonManifoldEdges())) {
         rollbackVertices();
         return -1;
     }
@@ -3354,7 +3457,8 @@ int Mesh::filletEdge(int halfEdge, double radius, int segments, FilletRefusal* r
         faceIds.push_back(nextFaceId_++);
     }
 
-    if (!rebuildFromLoops(loops, faceIds)) return refuse(FilletRefusal::RebuildFailed);
+    if (!rebuildFromLoops(loops, faceIds, nullptr, hasNonManifoldEdges()))
+        return refuse(FilletRefusal::RebuildFailed);
 
     if (hasFaceColor(faceA)) {
         const Vec3 color = faceColor(faceA);
@@ -4877,7 +4981,20 @@ int Mesh::extrudeFace(int face, double distance, bool asNew, PushPullRefusal* re
         // opening. The detached path used to run here, and it copied the ring
         // first — which left a free rim inside the solid, a second face on the
         // ring's own patch, and a volume that read far too large.
-        if (stitched) return extrudeFaceStep(face, distance, refusal);
+        if (stitched) {
+            const int collar = extrudeFaceStep(face, distance, refusal);
+            if (collar >= 0) return collar;
+            // A ring that sits in a box side cannot grow a collar: the walls on
+            // its outer boundary would lie in the neighbours' planes. Moving
+            // the ring itself stretches those neighbours instead, which is the
+            // ordinary push for a face in a solid, and keeps every opening.
+            if (refusal && *refusal == PushPullRefusal::SweepsIntoNeighbour &&
+                moveFaces({face}, faces_[face].normal * distance)) {
+                *refusal = PushPullRefusal::None;
+                return face;
+            }
+            return collar;
+        }
 
         const Vec3 ringNormal = faces_[face].normal;
         const bool ringForward = distance > 0.0;
@@ -4933,7 +5050,10 @@ int Mesh::extrudeFace(int face, double distance, bool asNew, PushPullRefusal* re
         faceIds.push_back(nextFaceId_++);
 
         const int capIndex = static_cast<int>(loops.size()) - 1;
-        if (!rebuildFromLoops(loops, faceIds, &holes)) return refuse(PushPullRefusal::RebuildFailed);
+        const bool allowExistingNonManifold = hasNonManifoldEdges();
+        if (!rebuildFromLoops(loops, faceIds, &holes, allowExistingNonManifold))
+            return refuse(PushPullRefusal::RebuildFailed);
+        softenExtrudedSeams(ringLoops, ringForward ? newLoops : ringLoops);
         return capIndex;
     }
 
@@ -4962,7 +5082,7 @@ int Mesh::extrudeFace(int face, double distance, bool asNew, PushPullRefusal* re
     if (stitched > 0) {
         // Ctrl asks for a separate volume standing on the face, which leaves the
         // face and everything around it untouched.
-        if (asNew) return extrudeFaceDetached(face, distance);
+        if (asNew) return extrudeFaceDetached(face, distance, refusal);
 
         // A neighbour can follow a push when it only stretches: a wall gets
         // taller but keeps its plane. When one cannot — half of a divided top
@@ -4980,7 +5100,20 @@ int Mesh::extrudeFace(int face, double distance, bool asNew, PushPullRefusal* re
         // be built (a push into the figure, or walls that would land on another
         // face) the edit is refused. Ctrl is the way to ask for new geometry, so
         // nothing appears in the model that the user did not ask for.
-        if (border > 0) return extrudeFaceStep(face, distance, refusal);
+        if (border > 0) {
+            const int step = extrudeFaceStep(face, distance, refusal);
+            if (step >= 0) return step;
+            // A step whose walls would lie in its neighbours' planes is refused;
+            // moving the face and stretching those neighbours can still be the
+            // ordinary push (for example the end of a block cut by lines).
+            if (faceTouchesNonManifoldEdge(face) && refusal &&
+                *refusal == PushPullRefusal::SweepsIntoNeighbour &&
+                moveFaceAlongNormal(face, distance)) {
+                *refusal = PushPullRefusal::None;
+                return face;
+            }
+            return step;
+        }
 
         switch (neighbourEffect(*this, loop, delta)) {
             case NeighbourEffect::Flip: {
@@ -4995,7 +5128,17 @@ int Mesh::extrudeFace(int face, double distance, bool asNew, PushPullRefusal* re
                 if (past >= 0) return past;
                 return refuse(PushPullRefusal::NeighbourWouldFold);
             }
-            case NeighbourEffect::Tilt: return extrudeFaceStep(face, distance, refusal);
+            case NeighbourEffect::Tilt: {
+                const int step = extrudeFaceStep(face, distance, refusal);
+                if (step >= 0) return step;
+                if (faceTouchesNonManifoldEdge(face) && refusal &&
+                    *refusal == PushPullRefusal::SweepsIntoNeighbour &&
+                    moveFaceAlongNormal(face, distance)) {
+                    *refusal = PushPullRefusal::None;
+                    return face;
+                }
+                return step;
+            }
             case NeighbourEffect::None: break;
         }
         return moveFaceAlongNormal(face, distance) ? face : refuse(PushPullRefusal::RebuildFailed);
@@ -5055,7 +5198,10 @@ int Mesh::extrudeFace(int face, double distance, bool asNew, PushPullRefusal* re
     }
 
     const int capIndex = static_cast<int>(loops.size()) - 1;
-    if (!rebuildFromLoops(loops, faceIds)) return refuse(PushPullRefusal::RebuildFailed);
+    const bool allowExistingNonManifold = hasNonManifoldEdges();
+    if (!rebuildFromLoops(loops, faceIds, nullptr, allowExistingNonManifold))
+        return refuse(PushPullRefusal::RebuildFailed);
+    softenExtrudedSeams({loop}, {highOriginal});
     // Dropping the source slot shifts every later face down by one.
     if (highCover >= 0) return lowCover >= 0 && highCover > face ? highCover - 1 : highCover;
     return capIndex;  // the cap at the far end
@@ -5680,7 +5826,7 @@ bool Mesh::collapseThroughWalls(int face, double distance, const std::vector<int
         faceIds.push_back(faces_[other].id);
     }
 
-    return rebuildFromLoops(loops, faceIds, &holes);
+    return rebuildFromLoops(loops, faceIds, &holes, hasNonManifoldEdges());
 }
 
 int Mesh::extrudeFacePast(int face, double distance)
@@ -5852,8 +5998,10 @@ int Mesh::extrudeFaceDetached(int face, double distance, PushPullRefusal* refusa
     }
 
     const int capIndex = static_cast<int>(loops.size()) - 1;
-    if (!rebuildFromLoops(loops, faceIds, &holes))
+    const bool allowExistingNonManifold = hasNonManifoldEdges();
+    if (!rebuildFromLoops(loops, faceIds, &holes, allowExistingNonManifold))
         return refuse(PushPullRefusal::RebuildFailed);
+    softenExtrudedSeams(base, top);
     return cover >= 0 ? cover : capIndex;
 }
 
@@ -5952,6 +6100,7 @@ int Mesh::extrudeFaceStep(int face, double distance, PushPullRefusal* refusal)
     // stand on the boundary the face had, which is why the neighbours keep
     // their own shape instead of being dragged along.
     const int faceId = faces_[face].id;
+    const bool allowExistingNonManifold = hasNonManifoldEdges();
 
     std::vector<std::pair<Vec3, Vec3>> baseSegments;
     const auto commit = [&]() {
@@ -5995,7 +6144,7 @@ int Mesh::extrudeFaceStep(int face, double distance, PushPullRefusal* refusal)
         holes.push_back(
             std::vector<std::vector<int>>(topLoops.begin() + 1, topLoops.end()));
         faceIds.push_back(faceId);
-        return rebuildFromLoops(loops, faceIds, &holes);
+        return rebuildFromLoops(loops, faceIds, &holes, allowExistingNonManifold);
     };
 
     bool built = commit();
@@ -6014,6 +6163,7 @@ int Mesh::extrudeFaceStep(int face, double distance, PushPullRefusal* refusal)
         pruneUnusedVertices();
         return refuse(PushPullRefusal::RebuildFailed);
     }
+    softenExtrudedSeams(stepLoops, topLoops);
 
     // Dissolve coplanar seams where a new step wall extends flush with an
     // existing face (for example, pushing out part of a split side face to
@@ -6208,7 +6358,8 @@ int Mesh::extrudeFaceOpen(int face, double distance, const std::vector<int>& ope
         faceIds.push_back(scratch.nextFaceId_++);
     }
 
-    if (!scratch.rebuildFromLoops(loops, faceIds)) return refuse(PushPullRefusal::RebuildFailed);
+    if (!scratch.rebuildFromLoops(loops, faceIds, nullptr, scratch.hasNonManifoldEdges()))
+        return refuse(PushPullRefusal::RebuildFailed);
     std::string error;
     if (!scratch.validate(&error)) return refuse(PushPullRefusal::RebuildFailed);
 
@@ -6609,7 +6760,7 @@ bool Mesh::scaleVertices(const std::vector<int>& vertices, const Vec3& pivot,
         for (std::vector<int>& hole : holes[face]) std::reverse(hole.begin(), hole.end());
     }
 
-    if (!rebuildFromLoops(loops, faceIds, &holes)) {
+    if (!rebuildFromLoops(loops, faceIds, &holes, hasNonManifoldEdges())) {
         for (std::size_t i = 0; i < moved.size(); ++i)
             vertices_[moved[i]].position = previous[i];
         for (int face = 0; face < faceCount(); ++face)
@@ -6811,6 +6962,24 @@ bool Mesh::hasNonManifoldEdges() const
         const long long key = static_cast<long long>(std::min(a, b)) * stride +
                               static_cast<long long>(std::max(a, b));
         if (++pairCount[key] > 2) return true;
+    }
+    return false;
+}
+
+bool Mesh::faceTouchesNonManifoldEdge(int face) const
+{
+    if (face < 0 || face >= faceCount()) return false;
+    for (const std::vector<int>& loop : faceLoops(face)) {
+        const int count = static_cast<int>(loop.size());
+        for (int i = 0; i < count; ++i) {
+            const int a = loop[static_cast<std::size_t>(i)];
+            const int b = loop[static_cast<std::size_t>((i + 1) % count)];
+            const auto it = edgeSlots_.find(std::minmax(a, b));
+            if (it == edgeSlots_.end()) continue;
+            for (int halfEdge : it->second) {
+                if (halfEdge >= 0 && edgeFaceCount(halfEdge) > 2) return true;
+            }
+        }
     }
     return false;
 }

@@ -1485,6 +1485,356 @@ void linesBetweenFacesCloseTheLoop()
     checkValid(document, "after a circle drawn on the base face");
 }
 
+/// A model made with connecting-line flaps has non-manifold edges. Faces away
+/// from the flaps must still push and pull, and a new box created by typing
+/// width, depth and height must still build.
+void pushPullAndNewBoxWorkWithFlaps()
+{
+    wb::Document document;
+    check(document.addFace({{0.0, 0.0, 0.0}, {0.04, 0.0, 0.0}, {0.04, 0.04, 0.0}, {0.0, 0.04, 0.0}}),
+          "40x40 base is built");
+    check(document.extrudeFace(0, 0.1) >= 0, "100 mm pillar is extruded");
+    check(document.addEdge({0.0, 0.0, 0.06}, {0.04, 0.0, 0.06}),
+          "front face is split 40 mm down from the top");
+    int upper = -1;
+    for (int face = 0; face < document.mesh().faceCount(); ++face) {
+        if (document.mesh().faceNormal(face).y < -0.99 &&
+            document.mesh().faceCenter(face).z > 0.07) {
+            upper = face;
+            break;
+        }
+    }
+    check(upper >= 0, "the upper 40x40 side face is found");
+    if (upper < 0) return;
+    check(document.extrudeFace(upper, 0.04, false) >= 0, "the L shape is built");
+
+    const wb::Vec3 e00(0.0, -0.04, 0.06);
+    const wb::Vec3 e10(0.04, -0.04, 0.06);
+    const wb::Vec3 e11(0.04, -0.04, 0.1);
+    const wb::Vec3 e01(0.0, -0.04, 0.1);
+    const wb::Vec3 b00(0.0, 0.0, 0.0);
+    const wb::Vec3 b10(0.04, 0.0, 0.0);
+    const wb::Vec3 b11(0.04, 0.04, 0.0);
+    const wb::Vec3 b01(0.0, 0.04, 0.0);
+    check(document.addEdge(b00, e00) && document.addEdge(b10, e10) &&
+              document.addEdge(b11, e11) && document.addEdge(b01, e01),
+          "the four connecting lines are drawn");
+    check(document.looseEdges().empty(), "the connecting lines became face edges");
+
+    bool nonManifold = false;
+    for (int halfEdge = 0; halfEdge < document.mesh().halfEdgeCount(); ++halfEdge)
+        if (document.mesh().isNonManifoldEdge(halfEdge)) nonManifold = true;
+    check(nonManifold, "the connecting lines left a non-manifold edge on the model");
+
+    // A circle on the base face pushes in to make a hole.
+    const wb::Vec3 centre(0.02, 0.02, 0.0);
+    std::vector<wb::Vec3> circle;
+    for (int i = 0; i < 24; ++i) {
+        const double angle = 6.283185307179586 * i / 24.0;
+        circle.push_back(centre + wb::Vec3(0.005 * std::cos(angle),
+                                           0.005 * std::sin(angle), 0.0));
+    }
+    check(document.addFace(circle, false), "the circle draws on the base face");
+    int disk = -1;
+    for (int face = 0; face < document.mesh().faceCount(); ++face) {
+        if (!document.mesh().faceHasHoles(face) && document.mesh().faceLoop(face).size() == 24 &&
+            glm::distance(document.mesh().faceCenter(face), centre) < 1e-6) {
+            disk = face;
+            break;
+        }
+    }
+    check(disk >= 0, "the circle disk is its own face");
+    if (disk < 0) return;
+    wb::PushPullRefusal refusal = wb::PushPullRefusal::None;
+    const int holeFloor = document.extrudeFace(disk, -0.01, false, &refusal);
+    check(holeFloor >= 0 && refusal == wb::PushPullRefusal::None,
+          "the circle pushes in to make a hole on the model with flaps");
+    checkValid(document, "after pushing a circle in on a model with flaps");
+
+    // Typing three values for a new box still builds it away from the figures.
+    wb::PushPullRefusal boxRefusal = wb::PushPullRefusal::None;
+    check(document.addFaceAndExtrude({{0.05, 0.0, 0.0}, {0.08, 0.0, 0.0},
+                                      {0.08, 0.03, 0.0}, {0.05, 0.03, 0.0}},
+                                     0.02, &boxRefusal),
+          "a new 3-value box builds on the model with flaps");
+    check(boxRefusal == wb::PushPullRefusal::None, "the new box is not refused");
+    checkValid(document, "after adding a new box beside a model with flaps");
+}
+
+/// Editing tools away from the flaps of the L shape must still build: offset,
+/// fillet, router, eraser, a split-then-erased seam, and a mirror scale.
+void editsWorkOnAModelWithFlaps()
+{
+    const auto makeModel = []() {
+        wb::Document d;
+        d.addFace({{0.0, 0.0, 0.0}, {0.04, 0.0, 0.0}, {0.04, 0.04, 0.0}, {0.0, 0.04, 0.0}});
+        d.extrudeFace(0, 0.1);
+        d.addEdge({0.0, 0.0, 0.06}, {0.04, 0.0, 0.06});
+        int upper = -1;
+        for (int f = 0; f < d.mesh().faceCount(); ++f)
+            if (d.mesh().faceNormal(f).y < -0.99 && d.mesh().faceCenter(f).z > 0.07) upper = f;
+        if (upper >= 0) d.extrudeFace(upper, 0.04, false);
+        d.addEdge({0.0, -0.04, 0.06}, {0.0, 0.0, 0.0});
+        d.addEdge({0.04, -0.04, 0.06}, {0.04, 0.0, 0.0});
+        d.addEdge({0.04, -0.04, 0.1}, {0.04, 0.04, 0.0});
+        d.addEdge({0.0, -0.04, 0.1}, {0.0, 0.04, 0.0});
+        d.addFaceAndExtrude({{0.1, 0.0, 0.0}, {0.14, 0.0, 0.0}, {0.14, 0.04, 0.0},
+                             {0.1, 0.04, 0.0}}, 0.04);
+        return d;
+    };
+    const auto topFace = [](wb::Document& d) {
+        for (int f = 0; f < d.mesh().faceCount(); ++f)
+            if (d.mesh().faceNormal(f).z > 0.99 &&
+                glm::distance(d.mesh().faceCenter(f), wb::Vec3(0.12, 0.02, 0.04)) < 1e-6)
+                return f;
+        return -1;
+    };
+    const auto topFrontEdge = [](wb::Document& d, int face) {
+        const wb::Vec3 a(0.1, 0.0, 0.04), b(0.14, 0.0, 0.04);
+        for (int h = 0; h < d.mesh().halfEdgeCount(); ++h) {
+            const wb::HalfEdge& e = d.mesh().halfEdges()[static_cast<std::size_t>(h)];
+            if (e.face != face || e.next < 0 || e.twin < 0) continue;
+            const wb::Vec3 p = d.mesh().vertices()[static_cast<std::size_t>(e.origin)].position;
+            const wb::Vec3 q = d.mesh()
+                                   .vertices()[static_cast<std::size_t>(
+                                       d.mesh().halfEdges()[static_cast<std::size_t>(e.next)].origin)]
+                                   .position;
+            if ((glm::distance(p, a) < 1e-6 && glm::distance(q, b) < 1e-6) ||
+                (glm::distance(p, b) < 1e-6 && glm::distance(q, a) < 1e-6))
+                return h;
+        }
+        return -1;
+    };
+    {
+        wb::Document d = makeModel();
+        const int top = topFace(d);
+        check(top >= 0 && d.offsetFace(top, -0.005) >= 0,
+              "offset works on the box beside the flaps");
+        checkValid(d, "after offsetting on a model with flaps");
+    }
+    {
+        wb::Document d = makeModel();
+        const int top = topFace(d);
+        const int edge = topFrontEdge(d, top);
+        wb::FilletRefusal refusal = wb::FilletRefusal::None;
+        check(edge >= 0 && d.filletEdge(edge, 0.005, 4, &refusal) >= 0 &&
+                  refusal == wb::FilletRefusal::None,
+              "fillet works on the box beside the flaps");
+        checkValid(d, "after filleting on a model with flaps");
+    }
+    {
+        wb::Document d = makeModel();
+        const int top = topFace(d);
+        const int edge = topFrontEdge(d, top);
+        wb::RouterBit bit;
+        bit.kind = wb::RouterBitKind::RoundOver;
+        bit.size = 0.005;
+        bit.depth = 0.005;
+        wb::RouterRefusal refusal = wb::RouterRefusal::None;
+        check(edge >= 0 && d.routerEdge(edge, bit, &refusal) >= 0 &&
+                  refusal == wb::RouterRefusal::None,
+              "router works on the box beside the flaps");
+        checkValid(d, "after routing on a model with flaps");
+    }
+    {
+        wb::Document d = makeModel();
+        const int top = topFace(d);
+        check(top >= 0 && d.eraseFace(top), "erasing a face works on a model with flaps");
+        checkValid(d, "after erasing a face on a model with flaps");
+    }
+    {
+        wb::Document d = makeModel();
+        d.selection().faces = {topFace(d)};
+        check(d.deleteSelection(), "deleting the selected face works on a model with flaps");
+        checkValid(d, "after deleting a selected face on a model with flaps");
+    }
+    {
+        wb::Document d = makeModel();
+        const int top = topFace(d);
+        const int edge = topFrontEdge(d, top);
+        check(edge >= 0 && d.eraseEdge(edge), "erasing a hard edge works on a model with flaps");
+        checkValid(d, "after erasing an edge on a model with flaps");
+    }
+    {
+        wb::Document d = makeModel();
+        check(d.addEdge({0.12, 0.0, 0.04}, {0.12, 0.04, 0.04}),
+              "the added box top is split by a line");
+        int seam = -1;
+        for (int h = 0; h < d.mesh().halfEdgeCount(); ++h) {
+            const wb::HalfEdge& e = d.mesh().halfEdges()[static_cast<std::size_t>(h)];
+            if (e.next < 0 || e.twin < 0 || e.twin < h) continue;
+            const wb::Vec3 p = d.mesh().vertices()[static_cast<std::size_t>(e.origin)].position;
+            const wb::Vec3 q = d.mesh()
+                                   .vertices()[static_cast<std::size_t>(
+                                       d.mesh().halfEdges()[static_cast<std::size_t>(e.next)].origin)]
+                                   .position;
+            if (std::abs(p.x - 0.12) < 1e-6 && std::abs(q.x - 0.12) < 1e-6 &&
+                std::abs(p.z - 0.04) < 1e-6 && std::abs(q.z - 0.04) < 1e-6) {
+                seam = h;
+                break;
+            }
+        }
+        check(seam >= 0 && d.eraseEdge(seam),
+              "erasing the coplanar seam works on a model with flaps");
+        checkValid(d, "after erasing a coplanar seam on a model with flaps");
+    }
+    {
+        wb::Document d = makeModel();
+        std::vector<int> vertices;
+        for (int v = 0; v < d.mesh().vertexCount(); ++v) {
+            const wb::Vec3 p = d.mesh().vertices()[static_cast<std::size_t>(v)].position;
+            if (p.x >= 0.1 - 1e-6 && p.x <= 0.14 + 1e-6 && p.y >= -1e-6 && p.y <= 0.04 + 1e-6 &&
+                p.z >= -1e-6 && p.z <= 0.04 + 1e-6)
+                vertices.push_back(v);
+        }
+        check(d.scaleVertices(vertices, wb::Vec3(0.12, 0.02, 0.02), -1.0),
+              "mirror scale works on the box beside the flaps");
+        checkValid(d, "after mirror scaling on a model with flaps");
+    }
+}
+
+/// A line drawn across a face stays when a circle is centred on it: the line
+/// splits both the circle and the ring around it, and erasing its three pieces
+/// restores the plain circle and ring.
+void lineThroughACircleStaysAndSplitsIt()
+{
+    wb::Document document;
+    check(document.addFace({{0.0, 0.0, 0.0}, {0.04, 0.0, 0.0}, {0.04, 0.04, 0.0}, {0.0, 0.04, 0.0}}),
+          "40x40 base is built");
+    check(document.extrudeFace(0, 0.04) >= 0, "40x40x40 box is built");
+    check(document.addEdge({0.02, 0.04, 0.04}, {0.02, 0.0, 0.04}), "the top is split by a line");
+
+    const wb::Vec3 centre(0.02, 0.02, 0.04);
+    std::vector<wb::Vec3> circle;
+    for (int i = 0; i < 24; ++i) {
+        const double angle = 6.283185307179586 * i / 24.0;
+        circle.push_back(centre + wb::Vec3(0.005 * std::cos(angle), 0.005 * std::sin(angle), 0.0));
+    }
+    check(document.addFace(circle, false), "the circle is drawn centred on the line");
+    int topFaces = 0;
+    int halfDisks = 0;
+    int ringHalves = 0;
+    for (int f = 0; f < document.mesh().faceCount(); ++f) {
+        if (document.mesh().faceNormal(f).z < 0.99 ||
+            std::abs(document.mesh().faceCenter(f).z - 0.04) > 1e-6)
+            continue;
+        ++topFaces;
+        const std::size_t sides = document.mesh().faceLoop(f).size();
+        if (sides == 13) ++halfDisks;
+        if (sides == 17) ++ringHalves;
+    }
+    check(topFaces == 4 && halfDisks == 2 && ringHalves == 2,
+          "the line splits the circle and ring into four pieces, got " +
+              std::to_string(topFaces) + " top faces");
+    check(document.mesh().faceCount() == 9, "the top went from two faces to four");
+    checkValid(document, "after drawing a circle centred on a line");
+
+    int erased = 0;
+    for (int pass = 0; pass < 6; ++pass) {
+        int lineEdge = -1;
+        for (int h = 0; h < document.mesh().halfEdgeCount(); ++h) {
+            const wb::HalfEdge& e = document.mesh().halfEdges()[static_cast<std::size_t>(h)];
+            if (e.next < 0 || e.twin < 0 || e.twin < h) continue;
+            const wb::Vec3 p = document.mesh().vertices()[static_cast<std::size_t>(e.origin)].position;
+            const wb::Vec3 q = document.mesh()
+                                   .vertices()[static_cast<std::size_t>(
+                                       document.mesh().halfEdges()[static_cast<std::size_t>(e.next)].origin)]
+                                   .position;
+            if (std::abs(p.x - 0.02) < 1e-6 && std::abs(q.x - 0.02) < 1e-6 &&
+                std::abs(p.z - 0.04) < 1e-6 && std::abs(q.z - 0.04) < 1e-6) {
+                lineEdge = h;
+                break;
+            }
+        }
+        if (lineEdge < 0) break;
+        check(document.eraseEdge(lineEdge), "each line piece can be erased");
+        ++erased;
+    }
+    check(erased == 3, "all three line pieces were erased, got " + std::to_string(erased));
+    check(document.mesh().faceCount() == 7, "the top is the plain ring and disk again");
+    bool ring = false;
+    bool disk = false;
+    for (int f = 0; f < document.mesh().faceCount(); ++f) {
+        if (document.mesh().faceNormal(f).z < 0.99 ||
+            std::abs(document.mesh().faceCenter(f).z - 0.04) > 1e-6)
+            continue;
+        if (document.mesh().faceHasHoles(f)) ring = true;
+        if (!document.mesh().faceHasHoles(f) && document.mesh().faceLoop(f).size() == 24) disk = true;
+    }
+    check(ring && disk, "the circle and its ring are whole again");
+    checkValid(document, "after erasing the line through the circle");
+}
+
+/// Extruding a circle softens the upright seams between its wall faces so the
+/// side reads as one round surface; the rim edges on the caps stay hard.
+void extrudedCircleWallsSoften()
+{
+    const auto circle = [](wb::Vec3 centre, double radius) {
+        std::vector<wb::Vec3> points;
+        for (int i = 0; i < 24; ++i) {
+            const double angle = 6.283185307179586 * i / 24.0;
+            points.push_back(centre + wb::Vec3(radius * std::cos(angle), radius * std::sin(angle), 0.0));
+        }
+        return points;
+    };
+    const auto countSmoothVertical = [](const wb::Document& d, double z0, double z1) {
+        int smooth = 0;
+        const wb::Mesh& mesh = d.mesh();
+        for (int h = 0; h < mesh.halfEdgeCount(); ++h) {
+            const wb::HalfEdge& e = mesh.halfEdges()[static_cast<std::size_t>(h)];
+            if (e.next < 0 || (e.twin >= 0 && e.twin < h)) continue;
+            const wb::Vec3 p = mesh.vertices()[static_cast<std::size_t>(e.origin)].position;
+            const wb::Vec3 q = mesh
+                                   .vertices()[static_cast<std::size_t>(
+                                       mesh.halfEdges()[static_cast<std::size_t>(e.next)].origin)]
+                                   .position;
+            const bool onRim = std::abs(p.z - z0) < 1e-6 && std::abs(q.z - z0) < 1e-6;
+            const bool onTop = std::abs(p.z - z1) < 1e-6 && std::abs(q.z - z1) < 1e-6;
+            if (onRim || onTop) continue;  // cap rims stay hard
+            if (std::abs(p.x - q.x) < 1e-6 && std::abs(p.y - q.y) < 1e-6 &&
+                std::abs(std::abs(q.z - p.z) - (z1 - z0)) < 1e-6 && mesh.isEdgeSmooth(h))
+                ++smooth;
+        }
+        return smooth;
+    };
+
+    {
+        wb::Document d;
+        check(d.addFace(circle({0.0, 0.0, 0.0}, 0.01), false), "a circle draws on the ground");
+        check(d.extrudeFace(0, 0.04) >= 0, "the circle is extruded into a cylinder");
+        check(d.mesh().smoothEdgeCount() == 24,
+              "the 24 upright cylinder seams are soft, got " +
+                  std::to_string(d.mesh().smoothEdgeCount()));
+        check(countSmoothVertical(d, 0.0, 0.04) == 24, "all 24 soft edges are the wall seams");
+        checkValid(d, "after extruding a circle from the ground");
+    }
+    {
+        wb::Document d;
+        d.addFace({{0.0, 0.0, 0.0}, {0.04, 0.0, 0.0}, {0.04, 0.04, 0.0}, {0.0, 0.04, 0.0}});
+        d.extrudeFace(0, 0.04);
+        const wb::Vec3 centre(0.02, 0.02, 0.04);
+        check(d.addFace(circle(centre, 0.005), false), "a circle draws on the box top");
+        int disk = -1;
+        for (int f = 0; f < d.mesh().faceCount(); ++f)
+            if (!d.mesh().faceHasHoles(f) && d.mesh().faceLoop(f).size() == 24 &&
+                glm::distance(d.mesh().faceCenter(f), centre) < 1e-6)
+                disk = f;
+        check(disk >= 0 && d.extrudeFace(disk, -0.01) >= 0, "the circle pushes in into a hole");
+        check(d.mesh().smoothEdgeCount() == 24,
+              "the 24 wall seams of the hole are soft, got " +
+                  std::to_string(d.mesh().smoothEdgeCount()));
+        check(countSmoothVertical(d, 0.03, 0.04) == 24, "all 24 soft edges are the hole seams");
+        checkValid(d, "after pushing a circle in");
+    }
+    {
+        wb::Document d;
+        d.addFace({{0.0, 0.0, 0.0}, {0.04, 0.0, 0.0}, {0.04, 0.04, 0.0}, {0.0, 0.04, 0.0}});
+        d.extrudeFace(0, 0.04);
+        check(d.mesh().smoothEdgeCount() == 0, "a rectangle extrusion keeps every edge hard");
+        checkValid(d, "after extruding a rectangle");
+    }
+}
+
 void undoAndRedo()
 {
     wb::Document document;
@@ -3854,22 +4204,24 @@ void shapeOverASolidEdgeKeepsTheOverhang()
     const int flapAgain = faceWithCentre({1.0, 2.25, 2.0});
     check(patchAgain >= 0, "the patch face is found before pushing");
     check(flapAgain >= 0, "the overhang face is found before pushing");
-    if (patchAgain >= 0) {
-        check(document.extrudeFace(patchAgain, 0.5) < 0,
-              "pushing the patch beside a non-manifold edge is refused");
-        check(document.mesh().faceCount() == 8 && freeHalfEdges() == 4 &&
-                  near(area(document), 24.5, 1e-6),
-              "the refused patch push changes nothing");
-        checkValid(document, "after a refused push on the patch");
-    }
-    if (flapAgain >= 0) {
-        check(document.extrudeFace(flapAgain, 0.5) < 0,
-              "pushing the open overhang is refused");
-        check(document.mesh().faceCount() == 8 && freeHalfEdges() == 4 &&
-                  near(area(document), 24.5, 1e-6),
-              "the refused overhang push changes nothing");
-        checkValid(document, "after a refused push on the overhang");
-    }
+    // A face beside a non-manifold edge can be pushed: the existing flap keeps
+    // its place and the new walls stand on the pushed face's boundary.
+    auto pushBesideFlap = [&](int face, int expectedFaces, const std::string& what) {
+        wb::Document pushed = document;
+        const int top = pushed.extrudeFace(face, 0.5);
+        check(top >= 0, "pushing " + what + " beside a non-manifold edge works");
+        check(pushed.mesh().faceCount() == expectedFaces,
+              "pushing " + what + " adds its walls and cap, got " +
+                  std::to_string(pushed.mesh().faceCount()) + " faces");
+        int free = 0;
+        for (const wb::HalfEdge& edge : pushed.mesh().halfEdges())
+            if (edge.twin < 0) ++free;
+        check(free == 4, "pushing " + what + " keeps the overhang's open edges, got " +
+                             std::to_string(free));
+        checkValid(pushed, "after pushing " + what + " beside a non-manifold edge");
+    };
+    if (patchAgain >= 0) pushBesideFlap(patchAgain, 11, "the patch");
+    if (flapAgain >= 0) pushBesideFlap(flapAgain, 12, "the open overhang");
 
     int borderEdge = -1;
     for (int h = 0; h < document.mesh().halfEdgeCount(); ++h) {
@@ -15228,6 +15580,10 @@ int main()
     circleAndPolygon();
     curvesStayVisibleWhenDrawn();
     linesBetweenFacesCloseTheLoop();
+    pushPullAndNewBoxWorkWithFlaps();
+    editsWorkOnAModelWithFlaps();
+    lineThroughACircleStaysAndSplitsIt();
+    extrudedCircleWallsSoften();
     eraserRemovesGeometry();
     undoAndRedo();
     copyAndPasteGeometry();
