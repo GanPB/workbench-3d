@@ -1,5 +1,35 @@
 # Workbench — Status
 
+## Session 435 — Multi-select recent projects on the start window
+
+- **Selection (`src/ui/StartWindow.{h,cpp}`).** Each recent card now carries a
+  check box in the top-left corner of its preview, shown on hover like the
+  delete control and kept visible on a checked card. Checking one or more cards
+  opens the bulk options in the right-hand column below **Open project…** with
+  a balanced gap: checked count, **Select all** / **Clear selection**, **Remove
+  from List** and **Delete Files…**. Clicking a check box toggles that card;
+  while any card is checked, clicking a card body also toggles its check and
+  double-clicking does not open the project. The list keeps its ordinary
+  single-selection mode, and a checked card is drawn with its normal surface, a
+  filled accent tick box and a light veil over the thumbnail only — no blue
+  fill over the card or picture. Both bulk actions ask once for confirmation,
+  act only on the checked cards, then clear the checks and rebuild the list.
+  Escape clears the checks without closing the start window. Single-card delete
+  actions share the same confirmation and file/list logic.
+- **Text and docs (`src/ui/SpanishText.cpp`, `docs/USER_GUIDE.md`).** Added
+  Spanish entries for the count, labels, confirmations and failure warning, and
+  documented the check boxes and bulk options in the start window section.
+- **Tests (`tests/ui_test.cpp`).** Extended the start-window check to cover the
+  thumbnail check box appearing on hover and its accent tick pixels, the light
+  thumbnail veil (not blue or heavily darkened), click toggling from both the
+  check box and card body, several checked cards, double-click staying put,
+  bulk options opening below Open project, Select all / Clear selection, Escape
+  clearing the checks, and cancelling and confirming both bulk Remove from List
+  (files stay on disk) and Delete Files (files removed), including the list and
+  card refresh.
+- **Verified.** Debug build clean; `language_test` passed; `ui_test` all checks
+  passed. Not viewed in the desktop app.
+
 ## Session 434 — A click at the move's base point accepts the move
 
 - **Move (`src/tools/tools.cpp`).** When the selection is already following

@@ -3,12 +3,15 @@
 #include <QDialog>
 #include <QImage>
 #include <QString>
+#include <QStringList>
 
 class QEvent;
+class QKeyEvent;
 class QLabel;
 class QPoint;
 class QListWidget;
 class QListWidgetItem;
+class QPushButton;
 class QStackedWidget;
 class QWidget;
 
@@ -33,6 +36,7 @@ public:
 protected:
     bool eventFilter(QObject* watched, QEvent* event) override;
     bool event(QEvent* event) override;
+    void keyPressEvent(QKeyEvent* event) override;
 
 private:
     /// Draws the mark in the tile at the window's own device pixel ratio. The
@@ -43,12 +47,22 @@ private:
     void populateRecents();
     void openRecent(QListWidgetItem* item);
     void browseForProject();
+    /// Each card's thumbnail carries a check box. While any card is checked,
+    /// the bulk options open below Open project, clicking cards toggles their
+    /// check box, and double-click does not open a project until the last one
+    /// is unchecked.
+    void toggleItemChecked(QListWidgetItem* item);
+    void clearCheckedItems();
+    void syncSelectionMode();
+    int checkedCount() const;
+    void updateSelectionActions();
+    QStringList checkedRecentPaths() const;
     /// The delete control on a hovered card: "Delete File" removes the project
     /// from disk, "Remove from Recent Projects" only drops the entry. Both ask
     /// before changing anything.
     void showRecentActions(QListWidgetItem* item, const QPoint& globalPos);
-    void deleteRecentFile(QListWidgetItem* item);
-    void removeRecentProject(QListWidgetItem* item);
+    void requestRemoveRecent(const QStringList& paths);
+    void requestDeleteRecentFiles(const QStringList& paths);
     /// Chooses how many large cards fit across the recent column and sizes the
     /// grid to match. Runs on every resize of the list's viewport, because the
     /// scroll bar appearing changes the usable width.
@@ -62,6 +76,12 @@ private:
     QStackedWidget* recentStack_ = nullptr;
     QWidget* emptyPage_ = nullptr;
     QLabel* emptyState_ = nullptr;
+    QWidget* selectionOptions_ = nullptr;
+    QLabel* selectionCount_ = nullptr;
+    QPushButton* selectAllButton_ = nullptr;
+    QPushButton* removeSelectedButton_ = nullptr;
+    QPushButton* deleteSelectedButton_ = nullptr;
+    bool selectionMode_ = false;
     int cardColumns_ = 2;
     bool fittingHeight_ = false;
     bool creatingProject_ = false;

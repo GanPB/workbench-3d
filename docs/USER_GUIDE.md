@@ -36,6 +36,13 @@ date it was last changed. Double-click a card to open that project.
 there, and creates the `.wb` file before opening it. The name becomes the file name; a missing
 `.wb` suffix is added and characters a file name cannot contain become dashes.
 - **Open project...** picks an existing `.wb` file.
+- Each recent card has a check box in the top-left corner of its preview, shown when you hover the
+card like the delete control. Check one or more cards to show the bulk options beneath **Open
+project...**: use **Select all** to check every card, then **Remove from List** (keeps the files on
+disk) or **Delete Files...** (removes them from disk). Both ask for confirmation first. A checked
+card keeps its box visible with a tick and a lightly veiled preview, not a blue fill. While any
+card is checked, clicking a card toggles its check; pressing Escape clears the checks.
+Double-clicking a card opens it when nothing is checked.
 - Closing the start window quits Workbench 3D.
 
 A project that has never been saved from this version has no preview yet; Workbench 3D draws one from

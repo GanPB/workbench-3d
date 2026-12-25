@@ -1,3 +1,4 @@
+#include <QAbstractButton>
 #include <QAbstractItemView>
 #include <QAction>
 #include <QApplication>
@@ -21,6 +22,7 @@
 #include <QLineEdit>
 #include <QListWidget>
 #include <QMenu>
+#include <QMessageBox>
 #include <QMovie>
 #include <QPixmap>
 #include <QPushButton>
@@ -33,6 +35,7 @@
 #include <QStatusBar>
 #include <QStyleOptionViewItem>
 #include <QTemporaryDir>
+#include <QTimer>
 #include <QToolBar>
 #include <QToolButton>
 #include <QWidgetAction>
@@ -1670,6 +1673,317 @@ int main(int argc, char** argv)
         }
 
         forgetRecentProject(projectPath);
+        start.close();
+    }
+
+    // Each recent card carries a check box on its thumbnail. Checking one or
+    // more shows the bulk options beneath Open project while leaving the card
+    // surface and thumbnail readable: just the tick and a light veil, never a
+    // blue wash or heavy darkening. Clicking a check box (or any card while
+    // one is checked) toggles it. Remove from List or Delete Files acts on
+    // every checked card after one confirmation. Escape clears the checks
+    // without opening or closing anything, and cancelling keeps them.
+    {
+        const auto writeScratchProject = [&](const QString& name) {
+            const QString projectFile = scratch.filePath(name);
+            QFile file(projectFile);
+            check(file.open(QIODevice::WriteOnly), "a multi-select scratch project can be written");
+            file.write("workbench 1\n");
+            file.close();
+            QImage picture(kPreviewWidth, kPreviewHeight, QImage::Format_RGB32);
+            picture.fill(QColor(200, 210, 220));
+            storeProjectPreview(projectFile, picture);
+            noteRecentProject(projectFile);
+            return projectFile;
+        };
+        const QString removeA = writeScratchProject(QStringLiteral("multi remove a.wb"));
+        const QString removeB = writeScratchProject(QStringLiteral("multi remove b.wb"));
+        const QString deleteA = writeScratchProject(QStringLiteral("multi delete a.wb"));
+        const QString deleteB = writeScratchProject(QStringLiteral("multi delete b.wb"));
+
+        StartWindow start;
+        start.resize(980, 620);
+        start.show();
+        QCoreApplication::processEvents();
+
+        auto* recents = start.findChild<QListWidget*>(QStringLiteral("recentProjects"));
+        auto* openButton = start.findChild<QPushButton*>(QStringLiteral("openProject"));
+        auto* selectionOptions =
+            start.findChild<QWidget*>(QStringLiteral("recentSelectionOptions"));
+        auto* selectionCount = start.findChild<QLabel*>(QStringLiteral("recentSelectionCount"));
+        auto* selectAll = start.findChild<QPushButton*>(QStringLiteral("selectAllRecents"));
+        auto* removeSelected = start.findChild<QPushButton*>(QStringLiteral("removeSelected"));
+        auto* deleteSelected = start.findChild<QPushButton*>(QStringLiteral("deleteSelected"));
+        check(recents && openButton && selectionOptions && selectionCount && selectAll &&
+                  removeSelected && deleteSelected,
+              "the start window offers card check boxes and bulk options");
+        const auto cardFor = [&](const QString& projectPath) -> QListWidgetItem* {
+            for (int row = 0; recents && row < recents->count(); ++row)
+                if (recents->item(row)->data(Qt::UserRole).toString() == projectPath)
+                    return recents->item(row);
+            return nullptr;
+        };
+        QListWidgetItem* cardRemoveA = cardFor(removeA);
+        QListWidgetItem* cardRemoveB = cardFor(removeB);
+        QListWidgetItem* cardDeleteA = cardFor(deleteA);
+        QListWidgetItem* cardDeleteB = cardFor(deleteB);
+        check(cardRemoveA && cardRemoveB && cardDeleteA && cardDeleteB,
+              "every multi-select scratch project has a card");
+
+        if (recents && openButton && selectionOptions && selectionCount && selectAll &&
+            removeSelected && deleteSelected && cardRemoveA && cardRemoveB &&
+            cardDeleteA && cardDeleteB) {
+            check(!selectionOptions->isVisible(),
+                  "the bulk options stay hidden until a card is checked");
+            check(recents->selectionMode() == QAbstractItemView::SingleSelection,
+                  "cards stay single-select while their own check boxes track choices");
+            for (QListWidgetItem* card : {cardRemoveA, cardRemoveB, cardDeleteA, cardDeleteB})
+                check(card->checkState() == Qt::Unchecked, "recent cards start unchecked");
+            check(selectionCount->text() == QStringLiteral("No projects selected") &&
+                      !removeSelected->isEnabled() && !deleteSelected->isEnabled(),
+                  "the hidden bulk bar reports no checked projects");
+
+            // Painting a card shows its check box top left on the thumbnail.
+            recents->scrollToItem(cardRemoveB);
+            QCoreApplication::processEvents();
+            const QRect cardRect = recents->visualItemRect(cardRemoveB);
+            const QColor accent = uiColors().accent;
+            const auto paintCard = [&](QListWidgetItem* card, const QColor& fill,
+                                       bool hovered = false) {
+                QImage shot(cardRect.size() + QSize(4, 4),
+                            QImage::Format_ARGB32_Premultiplied);
+                shot.fill(fill);
+                QPainter painter(&shot);
+                QStyleOptionViewItem option;
+                option.rect = QRect(QPoint(2, 2), cardRect.size());
+                option.font = recents->font();
+                option.state = QStyle::State_Enabled;
+                if (hovered) option.state |= QStyle::State_MouseOver;
+                recents->itemDelegate()->paint(
+                    &painter, option, recents->model()->index(recents->row(card), 0));
+                painter.end();
+                return shot.convertToFormat(QImage::Format_RGB32);
+            };
+            const auto countAccent = [&](const QImage& pixels, const QRect& box) {
+                int accentPixels = 0;
+                for (int y = box.top(); y <= box.bottom(); ++y) {
+                    for (int x = box.left(); x <= box.right(); ++x) {
+                        const QColor c = pixels.pixelColor(x, y);
+                        if (std::abs(c.red() - accent.red()) < 40 &&
+                            std::abs(c.green() - accent.green()) < 40 &&
+                            std::abs(c.blue() - accent.blue()) < 40)
+                            ++accentPixels;
+                    }
+                }
+                return accentPixels;
+            };
+            const QRect checkBoxArea(2 + 15, 2 + 15, 22, 22);
+            const QImage uncheckedShot = paintCard(cardRemoveB, Qt::white);
+            const QImage hoveredShot = paintCard(cardRemoveB, Qt::white, true);
+            // The check box stays hidden on an untouched card and appears on
+            // hover like the delete control: its center turns from the picture
+            // colour into the light box fill.
+            const int checkCenter = 2 + 25;
+            check(uncheckedShot.pixelColor(checkCenter, checkCenter) !=
+                      hoveredShot.pixelColor(checkCenter, checkCenter),
+                  "hovering a card shows its thumbnail check box");
+
+            // Clicking the thumbnail check box selects that card. The point
+            // sits inside the 20 px box at the preview's top-left corner; the
+            // body is anywhere else inside the card.
+            const auto clickCard = [&](QListWidgetItem* card, bool onCheckBox) {
+                recents->scrollToItem(card);
+                QCoreApplication::processEvents();
+                const QRect rect = recents->visualItemRect(card);
+                const QPoint at = rect.topLeft() +
+                                  (onCheckBox ? QPoint(25, 25)
+                                              : rect.center() - rect.topLeft());
+                QMouseEvent press(QEvent::MouseButtonPress, at, at, Qt::LeftButton,
+                                  Qt::LeftButton, Qt::NoModifier);
+                QCoreApplication::sendEvent(recents->viewport(), &press);
+                QMouseEvent release(QEvent::MouseButtonRelease, at, at, Qt::LeftButton,
+                                    Qt::NoButton, Qt::NoModifier);
+                QCoreApplication::sendEvent(recents->viewport(), &release);
+                QCoreApplication::processEvents();
+            };
+            const auto clickCheck = [&](QListWidgetItem* card) { clickCard(card, true); };
+            const auto clickBody = [&](QListWidgetItem* card) { clickCard(card, false); };
+            const auto checkedInList = [&] {
+                int count = 0;
+                for (int row = 0; row < recents->count(); ++row)
+                    if (recents->item(row)->checkState() == Qt::Checked) ++count;
+                return count;
+            };
+            clickCheck(cardRemoveA);
+            check(cardRemoveA->checkState() == Qt::Checked,
+                  "clicking a thumbnail check box checks the card");
+            check(cardRemoveB->checkState() == Qt::Unchecked &&
+                      cardDeleteA->checkState() == Qt::Unchecked,
+                  "checking one card leaves the others unchecked");
+            check(selectionOptions->isVisible() &&
+                      selectionOptions->geometry().top() > openButton->geometry().bottom() + 6,
+                  "checking one card opens the bulk options below Open project");
+            check(removeSelected->isEnabled() && deleteSelected->isEnabled(),
+                  "checking a card enables the bulk actions");
+            check(selectionCount->text() == QStringLiteral("1 selected"),
+                  "the count reports one project");
+
+            // The checked card draws a filled accent tick in the box and only
+            // lightly veils its thumbnail, never dyeing it blue or darkening
+            // the card and picture completely.
+            const QImage checkedShot = paintCard(cardRemoveA, Qt::white);
+            check(countAccent(checkedShot, checkBoxArea) >
+                      countAccent(uncheckedShot, checkBoxArea) + 100,
+                  "a checked card shows an accent tick on its thumbnail");
+            const int previewX = 2 + 8 + 60;
+            const int previewY = 2 + 8 + 60;
+            const QColor before = uncheckedShot.pixelColor(previewX, previewY);
+            const QColor after = checkedShot.pixelColor(previewX, previewY);
+            check(std::abs(after.red() - before.red()) < 90 &&
+                      std::abs(after.green() - before.green()) < 90 &&
+                      std::abs(after.blue() - before.blue()) < 90 &&
+                      after.blue() - after.red() < 60,
+                  "a checked thumbnail is only slightly veiled, not blue or heavily darkened");
+
+            clickCheck(cardRemoveA);
+            check(cardRemoveA->checkState() == Qt::Unchecked && !selectionOptions->isVisible(),
+                  "unchecking the last card hides the bulk options");
+
+            // Clicking the box on another card again starts selection; while
+            // any card is checked, clicking a card body toggles its check.
+            clickCheck(cardRemoveA);
+            clickBody(cardRemoveB);
+            check(cardRemoveA->checkState() == Qt::Checked &&
+                      cardRemoveB->checkState() == Qt::Checked,
+                  "several cards can be checked at once");
+            check(selectionCount->text() == QStringLiteral("2 selected"),
+                  "the count reports both projects");
+            clickBody(cardRemoveB);
+            check(cardRemoveB->checkState() == Qt::Unchecked, "clicking a checked card unchecks it");
+
+            // A double-click while selecting must not open the project.
+            recents->scrollToItem(cardRemoveA);
+            QCoreApplication::processEvents();
+            const QPoint doubleAt = recents->visualItemRect(cardRemoveA).center();
+            QMouseEvent doubleClickEvent(QEvent::MouseButtonDblClick, doubleAt, doubleAt,
+                                         Qt::LeftButton, Qt::LeftButton, Qt::NoModifier);
+            QCoreApplication::sendEvent(recents->viewport(), &doubleClickEvent);
+            QCoreApplication::processEvents();
+            check(start.result() != QDialog::Accepted && start.isVisible(),
+                  "double-clicking while selecting does not open the project");
+
+            // Select all checks everything; the same button clears the checks.
+            selectAll->click();
+            check(checkedInList() == recents->count() &&
+                      selectAll->text() == QStringLiteral("Clear selection"),
+                  "Select all checks every card");
+            selectAll->click();
+            check(checkedInList() == 0 && selectAll->text() == QStringLiteral("Select all") &&
+                      !removeSelected->isEnabled(),
+                  "Clear selection unchecks every card");
+
+            // Escape clears the checks without closing the start window.
+            clickCheck(cardRemoveA);
+            QKeyEvent escape(QEvent::KeyPress, Qt::Key_Escape, Qt::NoModifier);
+            QCoreApplication::sendEvent(&start, &escape);
+            QCoreApplication::processEvents();
+            check(recents->selectionMode() == QAbstractItemView::SingleSelection &&
+                      !selectionOptions->isVisible() && checkedInList() == 0 &&
+                      start.isVisible(),
+                  "Escape clears the checks and keeps the window open");
+
+            // Answer the next confirmation box with `answer`. A watchdog drops
+            // the timer if no box ever opens, so a broken action cannot leak it.
+            const auto answerNext = [](QMessageBox::StandardButton answer) {
+                auto* timer = new QTimer(qApp);
+                timer->setInterval(5);
+                QObject::connect(timer, &QTimer::timeout, timer,
+                                 [timer, answer, tries = 0]() mutable {
+                                     auto* box = qobject_cast<QMessageBox*>(
+                                         QApplication::activeModalWidget());
+                                     if (!box) {
+                                         if (++tries > 400) {
+                                             timer->stop();
+                                             timer->deleteLater();
+                                         }
+                                         return;
+                                     }
+                                     timer->stop();
+                                     timer->deleteLater();
+                                     if (QAbstractButton* button = box->button(answer))
+                                         button->click();
+                                     else
+                                         box->reject();
+                                 });
+                timer->start();
+            };
+
+            // Remove from List: cancelling changes nothing; confirming drops
+            // the checked entries from the list and leaves their files on disk.
+            clickCheck(cardRemoveA);
+            clickCheck(cardRemoveB);
+            answerNext(QMessageBox::Cancel);
+            removeSelected->click();
+            QCoreApplication::processEvents();
+            check(QFileInfo::exists(removeA) && QFileInfo::exists(removeB) &&
+                      recentProjects().contains(removeA) &&
+                      recentProjects().contains(removeB) &&
+                      selectionOptions->isVisible() &&
+                      cardRemoveA->checkState() == Qt::Checked &&
+                      cardRemoveB->checkState() == Qt::Checked,
+                  "cancelling Remove from List keeps the checks and files");
+
+            answerNext(QMessageBox::Yes);
+            removeSelected->click();
+            QCoreApplication::processEvents();
+            check(QFileInfo::exists(removeA) && QFileInfo::exists(removeB),
+                  "Remove from List keeps the project files on disk");
+            check(!recentProjects().contains(removeA) &&
+                      !recentProjects().contains(removeB),
+                  "Remove from List drops the checked entries");
+            check(cardFor(removeA) == nullptr && cardFor(removeB) == nullptr,
+                  "the removed cards leave the start window");
+            check(recents->selectionMode() == QAbstractItemView::SingleSelection &&
+                      !selectionOptions->isVisible() && checkedInList() == 0,
+                  "a bulk action clears the checks");
+
+            // Delete Files: cancelling keeps the files and checks; confirming
+            // deletes each file and drops both cards. Removing the two earlier
+            // cards rebuilt the list, so fetch the remaining cards again.
+            cardDeleteA = cardFor(deleteA);
+            cardDeleteB = cardFor(deleteB);
+            check(cardDeleteA && cardDeleteB,
+                  "the remaining recent cards stay after a removal");
+            clickCheck(cardDeleteA);
+            clickCheck(cardDeleteB);
+            answerNext(QMessageBox::Cancel);
+            deleteSelected->click();
+            QCoreApplication::processEvents();
+            check(QFileInfo::exists(deleteA) && QFileInfo::exists(deleteB) &&
+                      recentProjects().contains(deleteA) &&
+                      recentProjects().contains(deleteB) &&
+                      selectionOptions->isVisible() &&
+                      cardDeleteA->checkState() == Qt::Checked &&
+                      cardDeleteB->checkState() == Qt::Checked,
+                  "cancelling Delete Files keeps the checks and files");
+
+            answerNext(QMessageBox::Yes);
+            deleteSelected->click();
+            QCoreApplication::processEvents();
+            check(!QFileInfo::exists(deleteA) && !QFileInfo::exists(deleteB),
+                  "Delete Files removes every checked project from disk");
+            check(!recentProjects().contains(deleteA) &&
+                      !recentProjects().contains(deleteB),
+                  "Delete Files drops the deleted entries from the recent list");
+            check(cardFor(deleteA) == nullptr && cardFor(deleteB) == nullptr,
+                  "the deleted cards leave the start window");
+            check(recents->selectionMode() == QAbstractItemView::SingleSelection &&
+                      !selectionOptions->isVisible() && checkedInList() == 0,
+                  "deleting files clears the checks");
+        }
+
+        for (const QString& recentPath : {removeA, removeB, deleteA, deleteB})
+            forgetRecentProject(recentPath);
         start.close();
     }
 

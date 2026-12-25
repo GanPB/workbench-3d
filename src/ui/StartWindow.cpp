@@ -16,6 +16,7 @@
 #include <QHBoxLayout>
 #include <QScreen>
 #include <QImage>
+#include <QKeyEvent>
 #include <QLabel>
 #include <QLineEdit>
 #include <QListView>
@@ -90,10 +91,21 @@ QRectF previewRectForCard(const QRectF& card)
                   previewHeightForWidth(static_cast<int>(card.width())));
 }
 
-/// The delete control in a card's preview, top right. Kept here so the delegate
-/// that paints it and the window that hit-tests it cannot disagree about where
-/// it is.
-QRectF deleteButtonRect(const QRect& itemRect)
+/// The check box on a card's preview, top left. Kept here so the delegate that
+/// paints it and the window that hit-tests it cannot disagree about where it
+/// is.
+QRectF cardCheckRect(const QRect& itemRect)
+{
+    const QRectF preview = previewRectForCard(cardRectForItem(itemRect));
+    constexpr double size = 20.0;
+    constexpr double inset = 7.0;
+    return QRectF(preview.left() + inset, preview.top() + inset, size, size);
+}
+
+/// The delete control in a card's preview, top right. Kept here so the
+/// delegate that paints it and the window that hit-tests it cannot disagree
+/// about where it is.
+QRectF cardBadgeRect(const QRect& itemRect)
 {
     const QRectF preview = previewRectForCard(cardRectForItem(itemRect));
     constexpr double size = 24.0;
@@ -170,6 +182,13 @@ public:
         cellWidth_ = width;
     }
 
+    /// While any card is checked, the hover delete bin steps aside so the bulk
+    /// options are the way to act on the picked projects.
+    void setSelectionMode(bool on)
+    {
+        selectionMode_ = on;
+    }
+
     QSize sizeHint(const QStyleOptionViewItem&, const QModelIndex&) const override
     {
         return QSize(cellWidth_,
@@ -188,11 +207,14 @@ public:
 
         const bool selected = option.state & QStyle::State_Selected;
         const bool hovered = option.state & QStyle::State_MouseOver;
+        const bool checked = index.data(Qt::CheckStateRole).toInt() == Qt::Checked;
         // The same roles the rest of the interface uses, so a card is a card in
-        // either theme rather than a white rectangle on a dark window.
+        // either theme rather than a white rectangle on a dark window. A checked
+        // card keeps its ordinary surface rather than taking the blue selected
+        // fill; the tick box and the softened thumbnail say it was picked.
         const UiColors& colors = uiColors();
-        painter->fillPath(rounded, selected ? colors.control
-                                            : hovered ? colors.panel : colors.surface);
+        painter->fillPath(rounded, selected && !checked ? colors.control
+                                                        : hovered ? colors.panel : colors.surface);
 
         // --- Preview ------------------------------------------------------
         const QRectF preview = previewRectForCard(card);
@@ -212,23 +234,52 @@ public:
         } else {
             paintCubePlaceholder(*painter, preview);
         }
+        if (checked) {
+            // A slight veil over the picture only: enough to read it as chosen
+            // without darkening the whole card or dyeing the thumbnail blue.
+            QColor veil = colors.surface;
+            veil.setAlpha(80);
+            painter->fillRect(preview, veil);
+        }
         painter->restore();
 
         painter->setPen(QPen(colors.border, 1.0));
         painter->setBrush(Qt::NoBrush);
         painter->drawPath(previewShape);
 
-        // --- Delete control -----------------------------------------------
-        // Only on a hovered card, so an untouched window stays quiet. Drawn
-        // over the picture, where it cannot be mistaken for the card's surface.
-        if (hovered) {
-            const QRectF button = deleteButtonRect(option.rect);
+        // --- Check box -----------------------------------------------------
+        // Like the delete control, it stays out of the way until the card is
+        // hovered; a checked card keeps it visible so the choice still reads
+        // when the pointer moves away.
+        const QRectF check = cardCheckRect(option.rect);
+        if (hovered || checked) {
+            QColor checkFill = checked ? colors.accent : colors.surface;
+            if (!checked) checkFill.setAlpha(230);
+            painter->setPen(QPen(checked ? colors.accent : colors.border, checked ? 1.0 : 1.4));
+            painter->setBrush(checkFill);
+            painter->drawRoundedRect(check, 4.0, 4.0);
+            if (checked) {
+                painter->setPen(
+                    QPen(colors.accentText, 2.0, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+                const QPointF centre = check.center();
+                painter->drawLine(QPointF(centre.x() - 4.2, centre.y() + 0.1),
+                                  QPointF(centre.x() - 1.1, centre.y() + 3.2));
+                painter->drawLine(QPointF(centre.x() - 1.1, centre.y() + 3.2),
+                                  QPointF(centre.x() + 4.4, centre.y() - 3.3));
+            }
+        }
+
+        // --- Delete control ------------------------------------------------
+        // Only on a hovered card with nothing checked, so an untouched window
+        // stays quiet and the bulk options take over once a project is picked.
+        if (hovered && !selectionMode_) {
+            const QRectF badge = cardBadgeRect(option.rect);
             QColor fill = colors.surface;
             fill.setAlpha(235);
             painter->setPen(QPen(colors.border, 1.0));
             painter->setBrush(fill);
-            painter->drawRoundedRect(button, 6.0, 6.0);
-            paintTrashGlyph(*painter, button, colors.ink);
+            painter->drawRoundedRect(badge, 6.0, 6.0);
+            paintTrashGlyph(*painter, badge, colors.ink);
         }
 
         // --- Name and folder ----------------------------------------------
@@ -254,13 +305,15 @@ public:
                               index.data(Qt::UserRole + 1).toString(), Qt::ElideRight,
                               static_cast<int>(detailRect.width())));
 
-        painter->setPen(QPen(selected ? colors.accent : colors.border, 1.0));
+        painter->setPen(QPen(selected && !checked ? colors.accent : colors.border, 1.0));
+        painter->setBrush(Qt::NoBrush);
         painter->drawPath(rounded);
         painter->restore();
     }
 
 private:
     int cellWidth_ = kCardMinWidth + kCardGap;
+    bool selectionMode_ = false;
 };
 
 /// The second line of a card: the folder and the last-saved date, shortened so
@@ -441,6 +494,14 @@ StartWindow::StartWindow(QWidget* parent)
         "QPushButton#newProject:hover { background: @accentHover; }"
         "QPushButton#newProject:pressed { background: @accentPressed; }"
         "QPushButton#openProject { padding: 9px 16px; }"
+        "QPushButton#selectAllRecents { background: transparent;"
+        "  border: none; color: @accent; padding: 2px 4px; font-weight: 600; }"
+        "QPushButton#selectAllRecents:hover { background: @hover; }"
+        "QWidget#recentSelectionOptions { background: @surface; border: 1px solid @border;"
+        "  border-radius: 9px; }"
+        "QLabel#recentSelectionCount { color: @muted; font-size: 12px; }"
+        "QPushButton#removeSelected, QPushButton#deleteSelected { padding: 6px 10px; }"
+        "QPushButton#deleteSelected { color: @warning; }"
         "QLabel#startHint { color: @hint; font-size: 12px; }"
         "QLabel#startVersion { color: @faint; font-size: 11px; }")));
 
@@ -543,6 +604,39 @@ StartWindow::StartWindow(QWidget* parent)
     actionLayout->addWidget(sectionLabel(tr("START A PROJECT"), actionColumn));
     actionLayout->addWidget(newButton);
     actionLayout->addWidget(openButton);
+    // A quiet gap keeps the bulk options from crowding Open project; the
+    // layout's own spacing sits on both sides of it.
+    actionLayout->addSpacing(10);
+
+    // Bulk options open below Open project once any thumbnail is checked, in
+    // the same right-hand column so the cards stay untouched until then.
+    selectionOptions_ = new QWidget(actionColumn);
+    selectionOptions_->setObjectName(QStringLiteral("recentSelectionOptions"));
+    selectionOptions_->setAttribute(Qt::WA_StyledBackground, true);
+    auto* selectionLayout = new QVBoxLayout(selectionOptions_);
+    selectionLayout->setContentsMargins(10, 8, 10, 8);
+    selectionLayout->setSpacing(7);
+
+    auto* countRow = new QHBoxLayout();
+    countRow->setSpacing(8);
+    selectionCount_ = new QLabel(selectionOptions_);
+    selectionCount_->setObjectName(QStringLiteral("recentSelectionCount"));
+    selectAllButton_ = new QPushButton(tr("Select all"), selectionOptions_);
+    selectAllButton_->setObjectName(QStringLiteral("selectAllRecents"));
+    selectAllButton_->setCursor(Qt::PointingHandCursor);
+    countRow->addWidget(selectionCount_, 1);
+    countRow->addWidget(selectAllButton_);
+
+    removeSelectedButton_ = new QPushButton(tr("Remove from List"), selectionOptions_);
+    removeSelectedButton_->setObjectName(QStringLiteral("removeSelected"));
+    deleteSelectedButton_ = new QPushButton(tr("Delete Files…"), selectionOptions_);
+    deleteSelectedButton_->setObjectName(QStringLiteral("deleteSelected"));
+
+    selectionLayout->addLayout(countRow);
+    selectionLayout->addWidget(removeSelectedButton_);
+    selectionLayout->addWidget(deleteSelectedButton_);
+    selectionOptions_->hide();
+    actionLayout->addWidget(selectionOptions_);
     actionLayout->addStretch(1);
     actionLayout->addWidget(hint);
     actionLayout->addWidget(version);
@@ -569,6 +663,21 @@ StartWindow::StartWindow(QWidget* parent)
     connect(openButton, &QPushButton::clicked, this, &StartWindow::browseForProject);
     connect(recentList_, &QListWidget::itemDoubleClicked, this, &StartWindow::openRecent);
     connect(recentList_, &QListWidget::itemActivated, this, &StartWindow::openRecent);
+    connect(selectAllButton_, &QPushButton::clicked, this, [this] {
+        if (checkedCount() == recentList_->count()) {
+            clearCheckedItems();
+        } else {
+            for (int row = 0; row < recentList_->count(); ++row)
+                recentList_->item(row)->setCheckState(Qt::Checked);
+            recentList_->clearSelection();
+            syncSelectionMode();
+            recentList_->viewport()->update();
+        }
+    });
+    connect(removeSelectedButton_, &QPushButton::clicked, this,
+            [this] { requestRemoveRecent(checkedRecentPaths()); });
+    connect(deleteSelectedButton_, &QPushButton::clicked, this,
+            [this] { requestDeleteRecentFiles(checkedRecentPaths()); });
 
     recentList_->viewport()->installEventFilter(this);
     updateCardGrid();
@@ -588,10 +697,23 @@ bool StartWindow::eventFilter(QObject* watched, QEvent* event)
             auto* mouse = static_cast<QMouseEvent*>(event);
             if (mouse->button() == Qt::LeftButton) {
                 QListWidgetItem* item = recentList_->itemAt(mouse->pos());
-                if (item && deleteButtonRect(recentList_->visualItemRect(item))
-                                .contains(mouse->pos())) {
-                    showRecentActions(item, mouse->globalPosition().toPoint());
-                    return true;
+                if (item) {
+                    const QRect itemRect = recentList_->visualItemRect(item);
+                    if (cardCheckRect(itemRect).contains(mouse->pos())) {
+                        toggleItemChecked(item);
+                        return true;
+                    }
+                    if (selectionMode_) {
+                        // Once a card is checked, a click anywhere on a card
+                        // toggles its tick like a phone's selection mode
+                        // rather than selecting or opening it.
+                        toggleItemChecked(item);
+                        return true;
+                    }
+                    if (cardBadgeRect(itemRect).contains(mouse->pos())) {
+                        showRecentActions(item, mouse->globalPosition().toPoint());
+                        return true;
+                    }
                 }
             }
         }
@@ -639,7 +761,10 @@ void StartWindow::fitHeightToCards(int columns)
         recentList_->count() > 0) {
         const int rows = std::min(
             3, (recentList_->count() + columns - 1) / std::max(1, columns));
-        desired = kChromeHeight + rows * recentList_->gridSize().height();
+        const int options = selectionMode_ && selectionOptions_
+                                ? selectionOptions_->sizeHint().height() + 9
+                                : 0;
+        desired = kChromeHeight + options + rows * recentList_->gridSize().height();
     }
     desired = std::clamp(desired, kMinWindowHeight, kMaxWindowHeight);
     // Cards may want more rows than the screen can show; the window itself must
@@ -679,6 +804,88 @@ bool StartWindow::event(QEvent* event)
     return handled;
 }
 
+void StartWindow::keyPressEvent(QKeyEvent* event)
+{
+    if (selectionMode_ && event->key() == Qt::Key_Escape) {
+        clearCheckedItems();
+        return;
+    }
+    QDialog::keyPressEvent(event);
+}
+
+void StartWindow::toggleItemChecked(QListWidgetItem* item)
+{
+    if (!item) return;
+
+    const bool checked = item->checkState() == Qt::Checked;
+    item->setCheckState(checked ? Qt::Unchecked : Qt::Checked);
+    // The check box carries the choice, not the list's own selection fill.
+    recentList_->clearSelection();
+    syncSelectionMode();
+    recentList_->viewport()->update();
+}
+
+void StartWindow::clearCheckedItems()
+{
+    for (int row = 0; row < recentList_->count(); ++row)
+        recentList_->item(row)->setCheckState(Qt::Unchecked);
+    recentList_->clearSelection();
+    syncSelectionMode();
+    recentList_->viewport()->update();
+}
+
+void StartWindow::syncSelectionMode()
+{
+    const bool active = recentList_->count() > 0 && checkedCount() > 0;
+    if (selectionMode_ != active) {
+        selectionMode_ = active;
+        if (auto* delegate = static_cast<ProjectCardDelegate*>(recentList_->itemDelegate()))
+            delegate->setSelectionMode(active);
+        recentList_->viewport()->update();
+        fitHeightToCards(cardColumns_);
+    }
+    if (selectionOptions_) selectionOptions_->setVisible(active);
+    updateSelectionActions();
+}
+
+int StartWindow::checkedCount() const
+{
+    int count = 0;
+    for (int row = 0; row < recentList_->count(); ++row) {
+        if (recentList_->item(row)->checkState() == Qt::Checked) ++count;
+    }
+    return count;
+}
+
+void StartWindow::updateSelectionActions()
+{
+    if (!selectionCount_ || !selectAllButton_ || !removeSelectedButton_ ||
+        !deleteSelectedButton_)
+        return;
+
+    const int count = recentList_->count();
+    const int checked = checkedCount();
+    selectionCount_->setText(checked == 0
+                                 ? tr("No projects selected")
+                                 : tr("%n selected", nullptr, checked));
+    selectAllButton_->setText(checked == count && count > 0 ? tr("Clear selection")
+                                                             : tr("Select all"));
+    selectAllButton_->setEnabled(count > 0);
+    removeSelectedButton_->setEnabled(checked > 0);
+    deleteSelectedButton_->setEnabled(checked > 0);
+}
+
+QStringList StartWindow::checkedRecentPaths() const
+{
+    QStringList paths;
+    for (int row = 0; row < recentList_->count(); ++row) {
+        const QListWidgetItem* item = recentList_->item(row);
+        if (item && item->checkState() == Qt::Checked)
+            paths.append(item->data(Qt::UserRole).toString());
+    }
+    return paths;
+}
+
 void StartWindow::populateRecents()
 {
     recentList_->clear();
@@ -690,18 +897,23 @@ void StartWindow::populateRecents()
         item->setData(Qt::DecorationRole, projectPreview(path));
         item->setData(Qt::UserRole, path);
         item->setData(Qt::UserRole + 1, cardDetail(info));
+        item->setCheckState(Qt::Unchecked);
         item->setToolTip(path);
         recentList_->addItem(item);
     }
 
+    selectionMode_ = false;
+    if (auto* delegate = static_cast<ProjectCardDelegate*>(recentList_->itemDelegate()))
+        delegate->setSelectionMode(false);
     recentStack_->setCurrentWidget(paths.isEmpty() ? emptyPage_ : recentList_);
     updateCardGrid();
+    syncSelectionMode();
     fitHeightToCards(cardColumns_);
 }
 
 void StartWindow::openRecent(QListWidgetItem* item)
 {
-    if (!item) return;
+    if (!item || selectionMode_) return;
 
     const QString path = item->data(Qt::UserRole).toString();
     if (path.isEmpty() || !QFileInfo::exists(path)) return;
@@ -719,48 +931,77 @@ void StartWindow::showRecentActions(QListWidgetItem* item, const QPoint& globalP
     QAction* removeProject = menu.addAction(tr("Remove from Recent Projects"));
     QAction* chosen = menu.exec(globalPos);
 
+    const QString path = item->data(Qt::UserRole).toString();
     if (chosen == deleteFile)
-        deleteRecentFile(item);
+        requestDeleteRecentFiles({path});
     else if (chosen == removeProject)
-        removeRecentProject(item);
+        requestRemoveRecent({path});
 }
 
-void StartWindow::deleteRecentFile(QListWidgetItem* item)
+void StartWindow::requestRemoveRecent(const QStringList& paths)
 {
-    if (!item) return;
+    if (paths.isEmpty()) return;
 
-    const QString path = item->data(Qt::UserRole).toString();
-    const QString name = QFileInfo(path).fileName();
-    const QMessageBox::StandardButton answer = QMessageBox::question(
-        this, tr("Delete File"),
-        tr("Delete “%1” from disk?\n\nThis cannot be undone.").arg(name),
-        QMessageBox::Yes | QMessageBox::Cancel, QMessageBox::Cancel);
-    if (answer != QMessageBox::Yes) return;
-
-    if (!QFile::remove(path)) {
-        QMessageBox::warning(this, tr("Delete File"),
-                             tr("Could not delete “%1”.").arg(name));
-        return;
+    QMessageBox::StandardButton answer = QMessageBox::Cancel;
+    if (paths.size() == 1) {
+        answer = QMessageBox::question(
+            this, tr("Remove from Recent Projects"),
+            tr("Remove “%1” from the recent projects?\n\nThe file stays on disk.")
+                .arg(QFileInfo(paths.first()).fileName()),
+            QMessageBox::Yes | QMessageBox::Cancel, QMessageBox::Cancel);
+    } else {
+        answer = QMessageBox::question(
+            this, tr("Remove from Recent Projects"),
+            tr("Remove %n project(s) from the recent projects?\n\nThe files stay on disk.",
+               nullptr, static_cast<int>(paths.size())),
+            QMessageBox::Yes | QMessageBox::Cancel, QMessageBox::Cancel);
     }
+    if (answer != QMessageBox::Yes) return;
 
-    forgetRecentProject(path);
+    for (const QString& path : paths) forgetRecentProject(path);
     populateRecents();
 }
 
-void StartWindow::removeRecentProject(QListWidgetItem* item)
+void StartWindow::requestDeleteRecentFiles(const QStringList& paths)
 {
-    if (!item) return;
+    if (paths.isEmpty()) return;
 
-    const QString path = item->data(Qt::UserRole).toString();
-    const QString name = QFileInfo(path).fileName();
-    const QMessageBox::StandardButton answer = QMessageBox::question(
-        this, tr("Remove from Recent Projects"),
-        tr("Remove “%1” from the recent projects?\n\nThe file stays on disk.").arg(name),
-        QMessageBox::Yes | QMessageBox::Cancel, QMessageBox::Cancel);
+    const bool single = paths.size() == 1;
+    QMessageBox::StandardButton answer = QMessageBox::Cancel;
+    if (single) {
+        answer = QMessageBox::question(
+            this, tr("Delete File"),
+            tr("Delete “%1” from disk?\n\nThis cannot be undone.")
+                .arg(QFileInfo(paths.first()).fileName()),
+            QMessageBox::Yes | QMessageBox::Cancel, QMessageBox::Cancel);
+    } else {
+        answer = QMessageBox::question(
+            this, tr("Delete Files"),
+            tr("Delete %n project file(s) from disk?\n\nThis cannot be undone.", nullptr,
+               static_cast<int>(paths.size())),
+            QMessageBox::Yes | QMessageBox::Cancel, QMessageBox::Cancel);
+    }
     if (answer != QMessageBox::Yes) return;
 
-    forgetRecentProject(path);
+    QStringList failed;
+    for (const QString& path : paths) {
+        if (QFile::remove(path) || !QFileInfo::exists(path))
+            forgetRecentProject(path);
+        else
+            failed.append(path);
+    }
     populateRecents();
+
+    if (failed.size() == 1) {
+        QMessageBox::warning(this, tr("Delete File"),
+                             tr("Could not delete “%1”.")
+                                 .arg(QFileInfo(failed.first()).fileName()));
+    } else if (!failed.isEmpty()) {
+        QStringList names;
+        for (const QString& path : failed) names.append(QFileInfo(path).fileName());
+        QMessageBox::warning(this, tr("Delete Files"),
+                             tr("Could not delete: %1").arg(names.join(QStringLiteral(", "))));
+    }
 }
 
 void StartWindow::browseForProject()
