@@ -1086,6 +1086,9 @@ const Entry kSpanish[] = {
     {"Push/Pull: refused - a face with an opening cannot be stepped yet",
      "Empujar/Tirar: rechazado - una cara con un hueco todavía no se puede escalonar",
      nullptr},
+    {"Push/Pull: refused - a curved or smoothed surface cannot be pushed or pulled",
+     "Empujar/Tirar: rechazado - una superficie curva o suavizada no se puede empujar ni tirar",
+     nullptr},
     {"Push/Pull: refused - the new faces could not be joined to the ones already "
      "there",
      "Empujar/Tirar: rechazado - las caras nuevas no se pudieron unir a las que ya hay",

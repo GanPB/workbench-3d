@@ -5178,6 +5178,8 @@ static const char* pushPullRefusalText(PushPullRefusal refusal)
                    "floor";
         case PushPullRefusal::FaceHasOpening:
             return "Push/Pull: refused - a face with an opening cannot be stepped yet";
+        case PushPullRefusal::CurvedSurface:
+            return "Push/Pull: refused - a curved or smoothed surface cannot be pushed or pulled";
         case PushPullRefusal::RebuildFailed:
             return "Push/Pull: refused - the new faces could not be joined to the ones already "
                    "there";
@@ -7385,6 +7387,8 @@ const char* jointRefusalText(PushPullRefusal refusal)
             return "Joint: refused - the cut would pass through the board and leave no floor";
         case PushPullRefusal::FaceHasOpening:
             return "Joint: refused - a face with an opening cannot carry this joint";
+        case PushPullRefusal::CurvedSurface:
+            break;
         case PushPullRefusal::RebuildFailed:
             return "Joint: refused - the new faces could not be joined to the board";
         case PushPullRefusal::SweepsIntoNeighbour:

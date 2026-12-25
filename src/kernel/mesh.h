@@ -137,6 +137,9 @@ enum class PushPullRefusal {
     RecessNeedsFloor,
     /// A ring face, or a face whose step cannot be closed.
     FaceHasOpening,
+    /// One facet of a curved or smoothed surface: joined to its neighbours by
+    /// softened edges, so it cannot be pushed or pulled on its own.
+    CurvedSurface,
     RebuildFailed
 };
 

@@ -4981,6 +4981,11 @@ int Mesh::extrudeFace(int face, double distance, bool asNew, PushPullRefusal* re
 
     if (face < 0 || face >= faceCount()) return refuse(PushPullRefusal::InvalidFace);
     if (std::abs(distance) <= kGeometryEpsilon) return refuse(PushPullRefusal::NoDistance);
+    // A smoothed surface is one curved face to the user, not a set of separate
+    // facets: pushing one facet alone would pull it out of the curve. The
+    // flat caps stay separate across the hard rim and can still be pushed.
+    if (smoothEdgeCount() > 0 && smoothSurfaceFaces(face).size() > 1)
+        return refuse(PushPullRefusal::CurvedSurface);
 
     // A push may land on another part, but it may not drive through it. The
     // swept walls were the hole in the rules: a bar's end pushed into a block

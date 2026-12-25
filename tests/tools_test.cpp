@@ -1888,6 +1888,79 @@ void smoothCircleSurfaceIsOneFace()
     checkValid(document, "after selecting the smooth cylinder wall");
 }
 
+void pushPullRefusesCurvedSurface()
+{
+    wb::Document document;
+    std::vector<wb::Vec3> circle;
+    for (int i = 0; i < 24; ++i) {
+        const double angle = 6.283185307179586 * i / 24.0;
+        circle.push_back(wb::Vec3(std::cos(angle), std::sin(angle), 0.0));
+    }
+    check(document.addFace(circle, false), "a circle draws on the ground");
+    const int top = document.extrudeFace(0, 2.0);
+    check(top >= 0, "the circle is extruded into a cylinder");
+    const wb::Mesh& mesh = document.mesh();
+
+    int wall = -1;
+    for (int face = 0; face < mesh.faceCount(); ++face) {
+        if (std::abs(mesh.faceNormal(face).z) < 1e-6) {
+            wall = face;
+            break;
+        }
+    }
+    check(wall >= 0, "a cylinder wall facet is found");
+    if (wall < 0) return;
+
+    const std::uint64_t revision = document.revision();
+    wb::PushPullRefusal refusal = wb::PushPullRefusal::None;
+    check(document.extrudeFace(wall, 0.5, false, &refusal) < 0,
+          "a smoothed wall facet cannot be pushed on its own");
+    check(refusal == wb::PushPullRefusal::CurvedSurface,
+          "the kernel reports a curved surface");
+    check(document.revision() == revision, "the refused push changes nothing");
+    checkValid(document, "after refusing a push on the curved wall");
+
+    refusal = wb::PushPullRefusal::None;
+    check(document.extrudeFace(wall, 0.5, true, &refusal) < 0 &&
+              refusal == wb::PushPullRefusal::CurvedSurface,
+          "Ctrl does not build a new volume on a curved surface either");
+
+    Camera camera = testCamera();
+    int facing = wall;
+    double best = -2.0;
+    for (int face = 0; face < mesh.faceCount(); ++face) {
+        if (std::abs(mesh.faceNormal(face).z) > 1e-6) continue;
+        const wb::Vec3 toEye = glm::normalize(camera.eye() - mesh.faceCenter(face));
+        const double facingEye = glm::dot(mesh.faceNormal(face), toEye);
+        if (facingEye > best) {
+            best = facingEye;
+            facing = face;
+        }
+    }
+    const wb::InferQuery query = queryAt(camera, document, mesh.faceCenter(facing));
+    wb::PushPullTool tool(document);
+    tool.activate();
+    tool.hover(query);
+    check(tool.hoveredFace() == facing, "push/pull picks the curved wall facet");
+    check(!tool.click(query), "the first click only selects the wall face");
+    check(!tool.applyDistance(0.5), "pushing the curved wall is refused");
+    check(tool.refusal() == wb::PushPullRefusal::CurvedSurface,
+          "the tool keeps the curved-surface refusal");
+    const std::string prompt = tool.prompt(wb::Unit::Millimeter).text;
+    check(prompt.find("refused") != std::string::npos,
+          "the status line says the push was refused: " + prompt);
+    check(prompt.find("curved") != std::string::npos && prompt.find("smoothed") != std::string::npos,
+          "and names the curved or smoothed surface: " + prompt);
+    tool.cancel();
+    checkValid(document, "after a refused tool push on the curved wall");
+
+    refusal = wb::PushPullRefusal::None;
+    check(document.extrudeFace(top, 1.0, false, &refusal) >= 0 &&
+              refusal == wb::PushPullRefusal::None,
+          "the flat cap across the hard rim still pushes");
+    checkValid(document, "after pushing the cylinder cap");
+}
+
 void undoAndRedo()
 {
     wb::Document document;
@@ -15638,6 +15711,7 @@ int main()
     lineThroughACircleStaysAndSplitsIt();
     extrudedCircleWallsSoften();
     smoothCircleSurfaceIsOneFace();
+    pushPullRefusesCurvedSurface();
     eraserRemovesGeometry();
     undoAndRedo();
     copyAndPasteGeometry();

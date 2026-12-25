@@ -426,8 +426,9 @@ be collapsed onto its own opposite wall this way: the degenerate side faces are 
 guard stops a push from turning a solid inside out: pushing a box top past its bottom is refused and
 the box is unchanged. A refused push/pull says why in the status line: the faces beside it would
 fold over, a wall would land in the plane of a face beside it, the far face would land on one that
-is already there, the push would pass through another part, the new faces could not be joined to the
-ones already there, or a recess would pass through the solid and leave no floor.
+is already there, the push would pass through another part, the face is part of a curved or smoothed
+surface, the new faces could not be joined to the ones already there, or a recess would pass through
+the solid and leave no floor.
 
 A push is stopped at a **separate solid** standing in its way: the walls and cap would end up inside
 the other body, with faces buried in each other and the volume counted twice. Ending flush against
@@ -486,8 +487,9 @@ was drawn on and can be selected like any other edge. When a circle is extruded 
 pushed in to make a round hole, the upright seams between its wall segments are softened
 automatically, so the wall shades as one smooth round surface; the rim around each flat end stays
 hard. A smooth surface like this also behaves as one face: hovering over it highlights the whole
-wall, and clicking it selects all of its facets together. Select other curve edges and use
-**Soften Edges** to soften them yourself.
+wall, and clicking it selects all of its facets together. Push/Pull refuses such a surface as a
+whole instead of pulling one facet out of the curve; the flat ends across the hard rim still push
+and pull normally. Select other curve edges and use **Soften Edges** to soften them yourself.
 
 Softening is a display and picking property: the geometry and the volume are unchanged, while a
 surface bounded by softened edges picks as one face. It survives later edits as long as the edge

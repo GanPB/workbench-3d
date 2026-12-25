@@ -1,5 +1,20 @@
 # Workbench — Status
 
+## Session 439 — Refuse push/pull on a curved or smoothed surface
+
+- **User request.** After smoothly extruded circle walls became one face for hover/selection, add
+  a refusal message when trying to push/pull a curved or smoothed surface like that cylinder wall.
+- **Change.** Added `PushPullRefusal::CurvedSurface` in `src/kernel/mesh.h`. `Mesh::extrudeFace`
+  refuses a face whose `smoothSurfaceFaces(face)` has more than one facet, so a smoothed wall
+  cannot be pulled one facet out of the curve; hard edges such as the cylinder rim still separate
+  the flat cap, which pushes normally. `pushPullRefusalText` returns "Push/Pull: refused - a curved
+  or smoothed surface cannot be pushed or pulled" and the Spanish table has the matching entry.
+  `jointRefusalText` falls back to its generic joint refusal for the new enum value.
+- **Test.** `pushPullRefusesCurvedSurface` in `tests/tools_test.cpp` checks the kernel refusal
+  (normal and Ctrl), unchanged revision/mesh, the tool prompt wording, and that the cylinder cap
+  still pushes. `docs/USER_GUIDE.md` lists the new refusal reason.
+- **Verification.** Build succeeds; `tools_test` has no failures outside the pre-existing
+  oak-finish demo-board checks, and `kernel_test` and `language_test` pass.
 ## Session 438 — Smooth surfaces hover and select as one face
 
 - **User report.** After extruding a circle the wall shades smoothly, but hovering over it still
