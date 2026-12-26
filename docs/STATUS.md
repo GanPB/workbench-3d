@@ -1,5 +1,26 @@
 # Workbench — Status
 
+## Session 461 — Label leader lines while editing and ruler guides on flat faces
+
+- **Text label editing.** `Viewport::paintGL` previously skipped the entire label
+  iteration when `index == editingText_`, hiding the leader line and anchor dot
+  while the inline `QLineEdit` was open. It now draws the leader line and anchor
+  (or point) dot and only skips the label box, text, and selection ring.
+  `Viewport::beginTextEditor` also calls `update()` so the viewport repaints
+  immediately.
+- **Ruler guides on flat faces.** `MeshRenderer::draw` now uses
+  `glPolygonOffset(2.0f, 4.0f)` on faces and `glDepthFunc(GL_LEQUAL)` for the
+  edge/guide pass instead of `GL_LESS` with `(1.0f, 1.0f)`, preventing coplanar
+  guide lines from failing the depth test on flat faces. `Viewport::rebuildModel`
+  also splits each solid guide into `[start, guide.a]`, `[guide.a, guide.b]`,
+  and `[guide.b, end]` so the measured span keeps local endpoint precision.
+- **Checks.** Debug build clean. `camera_test`, `kernel_test`, `io_test`,
+  `language_test`, `units_test`, `perf_test`, `fuzz_test`, `ui_test`,
+  `screenshot_check`, and `screenshot_check_2x` pass. `tools_test` has only the
+  13 pre-existing missing woodworking-demo failures. `render_smoke` failed to
+  create an offscreen GL context in this headless environment (no display /
+  `xvfb-run`). Desktop UI not viewed.
+
 ## Session 460 — Ruler guides, label editing, text moving and joint presets
 
 - **Ruler guides.** Guide endpoints are now snappable points, and the infinite

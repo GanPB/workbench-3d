@@ -1008,10 +1008,10 @@ void MeshRenderer::draw(QOpenGLFunctions_3_3_Core* gl, const glm::mat4& viewProj
         }
         gl->glDisable(GL_CULL_FACE);
 
-        // Push faces away from the eye so the edge lines drawn next win the
-        // depth test by a comfortable margin at any scale.
+        // Push faces away from the eye so the edge lines and coplanar guides
+        // drawn next win the depth test by a comfortable margin at any scale.
         gl->glEnable(GL_POLYGON_OFFSET_FILL);
-        gl->glPolygonOffset(1.0f, 1.0f);
+        gl->glPolygonOffset(2.0f, 4.0f);
 
         // The plane is stored in world space; the buffers are reference-relative,
         // so the offset is shifted to match them.
@@ -1090,10 +1090,12 @@ void MeshRenderer::draw(QOpenGLFunctions_3_3_Core* gl, const glm::mat4& viewProj
         // In x-ray the depth buffer is empty (the faces above did not write it),
         // so the far side of the model draws too; in the solid view it is tested
         // normally and the hidden lines stay hidden.
-        if (xray_)
+        if (xray_) {
             gl->glDisable(GL_DEPTH_TEST);
-        else
+        } else {
             gl->glEnable(GL_DEPTH_TEST);
+            gl->glDepthFunc(GL_LEQUAL);
+        }
         gl->glDepthMask(GL_FALSE);
         gl->glLineWidth(1.0f);
 

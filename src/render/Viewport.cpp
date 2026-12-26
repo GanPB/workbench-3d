@@ -865,7 +865,6 @@ void Viewport::paintGL()
 
         const std::vector<int>& selectedTexts = document_.selection().texts;
         for (int index = 0; index < static_cast<int>(document_.texts().size()); ++index) {
-            if (index == editingText_) continue;
             const wb::TextLabel& textLabel = document_.texts()[index];
             glm::dvec2 projected;
             if (!camera_.project(textLabel.position, projected)) continue;
@@ -915,6 +914,8 @@ void Viewport::paintGL()
                 painter.setBrush(Qt::NoBrush);
                 painter.drawEllipse(point, 2.5, 2.5);
             }
+
+            if (index == editingText_) continue;
 
             painter.setPen(QPen(eraseMarked ? QColor(220, 38, 38) : QColor(60, 68, 82),
                                 eraseMarked ? 1.6 : 1.0));
@@ -1145,8 +1146,10 @@ void Viewport::rebuildModel()
             if (length <= wb::kGeometryEpsilon) continue;
 
             const wb::Vec3 unit = direction / length;
-            const wb::Vec3 points[2] = {guide.a - unit * guideReach, guide.b + unit * guideReach};
-            for (const wb::Vec3& point : points) {
+            const wb::Vec3 start = guide.a - unit * guideReach;
+            const wb::Vec3 end = guide.b + unit * guideReach;
+            const wb::Vec3 segments[6] = {start, guide.a, guide.a, guide.b, guide.b, end};
+            for (const wb::Vec3& point : segments) {
                 render.linePositions.push_back(point.x);
                 render.linePositions.push_back(point.y);
                 render.linePositions.push_back(point.z);
@@ -3615,6 +3618,7 @@ void Viewport::beginTextEditor(int index)
     textEditor_->raise();
     textEditor_->setFocus(Qt::OtherFocusReason);
     emit textEntryChanged(true);
+    update();
 }
 
 void Viewport::commitTextEditor()
