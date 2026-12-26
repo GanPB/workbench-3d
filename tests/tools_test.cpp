@@ -14340,9 +14340,8 @@ void jointPatternsCutAndMate()
         joint.setMateMode(true);
         check(joint.mateMode(), "the L-corner mate is armed");
         const wb::Vec3 matePoint(0.09, 0.003, 0.05);
-        const wb::InferQuery mateQuery =
-            queryAt(sideCamera(wb::Vec3(0.09, 0.05, 0.05), std::numbers::pi), document,
-                    matePoint, 6.0);
+        const Camera mateCamera = sideCamera(wb::Vec3(0.09, 0.05, 0.05), std::numbers::pi);
+        const wb::InferQuery mateQuery = queryAt(mateCamera, document, matePoint, 6.0);
         joint.hover(mateQuery);
         check(joint.patternPolygons().size() == 4,
               "the seated board previews the complementary gaps on its touching side");
@@ -16355,6 +16354,53 @@ void movingUngroupedBoardsAndFittingCutPieces()
         check(near(mateLowUndone.x, mateLowBefore.x, 1e-9) &&
                   near(mateHighUndone.y, mateHighBefore.y, 1e-9),
               label + ": undo puts the turned cut board back");
+
+        // Making each cut board a component must not stop board snapping: the
+        // pieces are still boards after Make Component.
+        const int componentTarget =
+            document.createComponent(wb::closedSolidFacesAt(document.mesh(), targetFace),
+                                     "Target component");
+        const int componentMate =
+            document.createComponent(wb::closedSolidFacesAt(document.mesh(), mateFace),
+                                     "Mate component");
+        check(componentTarget > 0 && componentMate > 0,
+              label + ": both cut boards become components");
+        check(document.groups().empty() && document.components().size() == 2,
+              label + ": the cut boards now belong to components, not groups");
+        const std::vector<int> componentTargetFaces =
+            wb::closedSolidFacesAt(document.mesh(), targetFace);
+        const std::vector<int> componentMateFaces =
+            wb::closedSolidFacesAt(document.mesh(), mateFace);
+        check(wb::boardShapeForSelection(document, componentTargetFaces).valid &&
+                  wb::boardShapeForSelection(document, componentMateFaces).valid,
+              label + ": component cut boards are recognised as boards");
+        int componentClickFace = -1;
+        for (int face : componentMateFaces)
+            if (document.mesh().faceNormal(face).x > 0.99) {
+                componentClickFace = face;
+                break;
+            }
+        check(componentClickFace >= 0,
+              label + ": the turned component board has a visible +X face");
+        const wb::Vec3 componentClickPoint =
+            document.mesh().faceCenter(componentClickFace);
+        wb::MoveTool componentMove(document);
+        componentMove.activate();
+        check(!componentMove.click(queryAt(moveCamera, document, componentClickPoint, 6.0)),
+              label + ": clicking the turned component sets its base");
+        check(componentMove.faces().size() == componentMateFaces.size(),
+              label + ": Move picks the whole component cut board, got " +
+                  std::to_string(componentMove.faces().size()));
+        componentMove.hover(queryAt(moveCamera, document, componentClickPoint + rawDelta, 6.0));
+        check(componentMove.boardSnap().valid &&
+                  componentMove.boardSnap().kind == wb::BoardSnapKind::EndToEnd,
+              label + ": component cut edges still offer an end-to-end snap, got kind " +
+                  std::to_string(static_cast<int>(componentMove.boardSnap().kind)) +
+                  " valid " + std::to_string(componentMove.boardSnap().valid));
+        check(componentMove.click(queryAt(moveCamera, document, componentClickPoint + rawDelta,
+                                          6.0)),
+              label + ": the snapped component move commits");
+        checkValid(document, label + ": after fitting component cut boards");
     };
 
     // The target is square in plan while the mating piece is a short offcut;
@@ -16362,6 +16408,68 @@ void movingUngroupedBoardsAndFittingCutPieces()
     // distinguish itself from the longer width side.
     runCutPair(0.1, "cut pair");
     runCutPair(0.0811, "short cut pair");
+}
+
+/// Boards created with Add Board carry the board tag; making each a component
+/// has to keep that tag and the board snapping working.
+void groupedBoardsMadeComponentsStillSnap()
+{
+    wb::Document document;
+    const int target = document.addBoard(wb::Vec3(0.0, 0.0, 0.0), 1.0, 0.05, 0.10, "Target");
+    const int moving = document.addBoard(wb::Vec3(0.3, 0.55, 0.0), 0.6, 0.05, 0.10, "Moving");
+    check(target > 0 && moving > 0, "the two boards are added");
+    const auto groupFaces = [&](int groupId) {
+        std::vector<int> faces;
+        for (const wb::Group& group : document.groups()) {
+            if (group.id != groupId) continue;
+            for (int id : group.faceIds) {
+                const int face = document.mesh().faceIndexById(id);
+                if (face >= 0) faces.push_back(face);
+            }
+        }
+        return faces;
+    };
+    const std::vector<int> targetFaces = groupFaces(target);
+    const std::vector<int> movingFaces = groupFaces(moving);
+    check(!targetFaces.empty() && !movingFaces.empty(), "the board groups hold their faces");
+    const int componentTarget = document.createComponent(targetFaces, "Target component");
+    const int componentMoving = document.createComponent(movingFaces, "Moving component");
+    check(componentTarget > 0 && componentMoving > 0,
+          "both boards become components");
+    check(document.groups().empty() && document.components().size() == 2,
+          "the boards are components now, with no groups left");
+    const wb::BoardShape shape = wb::boardShapeForSelection(document, movingFaces);
+    check(shape.valid, "the component board is recognised as a board");
+
+    Camera camera = testCamera();
+    const wb::Vec3 basePoint(0.3, 0.55, 0.05);
+    const wb::Vec3 targetEnd(1.0, 0.05, 0.025);
+    wb::MoveTool move(document);
+    move.activate();
+    move.setSelection(movingFaces);
+    move.hover(queryAt(camera, document, basePoint));
+    check(!move.click(queryAt(camera, document, basePoint)),
+          "the component board base is set");
+    move.hover(queryAt(camera, document, targetEnd));
+    check(move.boardSnap().valid && move.boardSnap().kind == wb::BoardSnapKind::EndToEnd,
+          "component boards still offer the end-to-end snap, got kind " +
+              std::to_string(static_cast<int>(move.boardSnap().kind)) + " valid " +
+              std::to_string(move.boardSnap().valid));
+    check(move.click(queryAt(camera, document, targetEnd)),
+          "the component board snap commits");
+    wb::Vec3 low(1e9);
+    wb::Vec3 high(-1e9);
+    for (int face : movingFaces)
+        for (int vertex : document.mesh().faceLoop(face)) {
+            const wb::Vec3& point = document.mesh().vertices()[vertex].position;
+            low = glm::min(low, point);
+            high = glm::max(high, point);
+        }
+    check(near(low.x, 1.0, 1e-6) && near(high.x, 1.6, 1e-6) && near(low.y, 0.0, 1e-6) &&
+              near(high.y, 0.1, 1e-6) && near(low.z, 0.0, 1e-6) && near(high.z, 0.05, 1e-6),
+          "the component board lands exactly end to end");
+    checkValid(document, "after a component board snap move");
+    check(document.undo(), "the component board snap move undoes");
 }
 
 /// Two equal drawn boxes stack with one drag: ungrouped closed cubes are picked
@@ -16683,6 +16791,7 @@ int main()
     singleDovetailIsBoundedOnALargeFace();
     boardSnappingAssemblesBoards();
     movingUngroupedBoardsAndFittingCutPieces();
+    groupedBoardsMadeComponentsStillSnap();
     stackingBoxesIsStraightforward();
     aCameraMoveDoesNotChangeALiveDrag();
     drawnLinesTransformWithTheSelection();

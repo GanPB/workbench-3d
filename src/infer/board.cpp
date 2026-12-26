@@ -1102,6 +1102,32 @@ BoardShape boardShapeForSelection(const Document& document, const std::vector<in
     const Mesh& mesh = document.mesh();
     const int groupId = document.groupIdForFace(faces.front());
     if (groupId < 0) {
+        // A component is a collection by another name: its faces form one
+        // board too, so a board made into a component keeps snapping.
+        const int componentId = document.componentIdForFace(faces.front());
+        if (componentId >= 0) {
+            const Component* selectedComponent = nullptr;
+            for (const Component& component : document.components()) {
+                if (component.id == componentId) {
+                    selectedComponent = &component;
+                    break;
+                }
+            }
+            if (!selectedComponent) return BoardShape{};
+            if (selectedComponent->faceIds.size() != faces.size()) return BoardShape{};
+            std::set<int> selectedIds;
+            for (int face : faces) {
+                if (face < 0 || face >= mesh.faceCount()) return BoardShape{};
+                if (document.componentIdForFace(face) != componentId) return BoardShape{};
+                selectedIds.insert(mesh.faceId(face));
+            }
+            if (selectedIds.size() != selectedComponent->faceIds.size()) return BoardShape{};
+            for (int id : selectedComponent->faceIds) {
+                if (selectedIds.find(id) == selectedIds.end()) return BoardShape{};
+            }
+            if (!facesFormClosedSolid(mesh, faces)) return BoardShape{};
+            return boardShapeFromFaces(mesh, faces, -1, selectedComponent->jointPitch, false, true);
+        }
         if (!facesFormClosedSolid(mesh, faces)) return BoardShape{};
         return boardShapeForClosedSolid(document, faces);
     }
@@ -1127,8 +1153,103 @@ BoardShape boardShapeForSelection(const Document& document, const std::vector<in
     return boardShapeForMesh(mesh, *selectedGroup, groupId);
 }
 
+BoardSnapPrep prepareBoardSnap(const Document& document, const BoardShape& moving)
+{
+    BoardSnapPrep prepared;
+    if (!moving.valid) return prepared;
+    const Mesh& targetMesh = document.mesh();
+    for (const Group& group : document.groups()) {
+        if (group.id == moving.groupId) continue;
+        BoardShape shape = boardShapeForMesh(targetMesh, group, group.id);
+        if (shape.valid)
+            prepared.targets.push_back({std::move(shape), group.id, {}, {}, false});
+    }
+    // Component boards are targets too: making a board a component does not
+    // stop it being a board.
+    std::set<int> movingFaceIds;
+    for (int faceId : moving.faceIds) movingFaceIds.insert(faceId);
+    for (const Component& component : document.components()) {
+        if (component.faceIds.empty()) continue;
+        bool isMoving = false;
+        std::vector<int> faces;
+        faces.reserve(component.faceIds.size());
+        for (int faceId : component.faceIds) {
+            if (movingFaceIds.find(faceId) != movingFaceIds.end()) {
+                isMoving = true;
+                break;
+            }
+            const int face = targetMesh.faceIndexById(faceId);
+            if (face >= 0 && face < targetMesh.faceCount()) faces.push_back(face);
+        }
+        if (isMoving || faces.empty()) continue;
+        BoardShape shape = boardShapeFromFaces(targetMesh, faces, -1, component.jointPitch,
+                                               false, true);
+        if (shape.valid)
+            prepared.targets.push_back({std::move(shape), -1, {}, {}, false});
+    }
+    // Ungrouped closed solids are targets too: a drawn or cut board does not
+    // have to be grouped to offer a snap to the other piece.
+    for (const FaceComponent& component : faceComponents(targetMesh)) {
+        if (!component.closed) continue;
+        bool isMoving = false;
+        bool isGrouped = false;
+        for (int face : component.faces) {
+            if (movingFaceIds.find(targetMesh.faceId(face)) != movingFaceIds.end()) {
+                isMoving = true;
+                break;
+            }
+            if (document.groupIdForFace(face) >= 0 ||
+                document.componentIdForFace(face) >= 0) {
+                isGrouped = true;
+            }
+        }
+        if (isMoving || isGrouped) continue;
+        BoardShape shape =
+            boardShapeFromFaces(targetMesh, component.faces, -1, 0.0, false, true);
+        if (shape.valid)
+            prepared.targets.push_back({std::move(shape), -1, {}, {}, false});
+    }
+    prepared.movingVariants = boardAxisVariants(targetMesh, moving);
+    constexpr double kParallel = 0.999;
+    for (BoardSnapPrep::Target& target : prepared.targets) {
+        target.variants = boardAxisVariants(targetMesh, target.shape);
+        for (std::size_t targetIndex = 0; targetIndex < target.variants.size(); ++targetIndex) {
+            const BoardShape& targetAxis = target.variants[targetIndex].shape;
+            for (std::size_t movingIndex = 0; movingIndex < prepared.movingVariants.size();
+                 ++movingIndex) {
+                const BoardShape& movingAxis = prepared.movingVariants[movingIndex].shape;
+                const bool sharedWidth =
+                    std::abs(glm::dot(movingAxis.axis[1], targetAxis.axis[1])) > kParallel;
+                const bool swappedLengths =
+                    std::abs(glm::dot(movingAxis.axis[0], targetAxis.axis[2])) > kParallel &&
+                    std::abs(glm::dot(movingAxis.axis[2], targetAxis.axis[0])) > kParallel;
+                if (!sharedWidth || !swappedLengths) continue;
+                constexpr double kCubeTolerance = 1e-6;
+                if (std::abs(movingAxis.half[0] - movingAxis.half[2]) <= kCubeTolerance ||
+                    std::abs(targetAxis.half[0] - targetAxis.half[2]) <= kCubeTolerance)
+                    continue;
+                target.cornerMatched = true;
+                for (const int endSign : {-1, 1}) {
+                    for (const int sideSign : {-1, 1}) {
+                        double lateral = 0.0;
+                        const CornerJointFit fit = matchCornerJoint(
+                            targetMesh, targetAxis, endSign, movingAxis, sideSign, &lateral);
+                        if (fit == CornerJointFit::Mismatch) continue;
+                        target.cornerMatches.push_back({static_cast<int>(targetIndex),
+                                                        static_cast<int>(movingIndex), endSign,
+                                                        sideSign,
+                                                        fit == CornerJointFit::Fitted, lateral});
+                    }
+                }
+            }
+        }
+    }
+    return prepared;
+}
+
 BoardSnapCandidate findBoardSnap(const Document& document, const BoardShape& moving,
-                                 const Vec3& rawTarget, const Vec3& rawDelta, const Camera& camera,
+                                 const BoardSnapPrep& prepared, const Vec3& rawTarget,
+                                 const Vec3& rawDelta, const Camera& camera,
                                  const glm::dvec2& screen)
 {
     BoardSnapCandidate best;
@@ -1145,40 +1266,6 @@ BoardSnapCandidate findBoardSnap(const Document& document, const BoardShape& mov
     int bestBoardPriority = -1;
     double bestCursorDistance = std::numeric_limits<double>::infinity();
     int bestCursorPriority = -1;
-
-    struct TargetBoard {
-        BoardShape shape;
-        int groupId = -1;
-    };
-    std::vector<TargetBoard> targets;
-    for (const Group& group : document.groups()) {
-        if (group.id == moving.groupId) continue;
-        BoardShape shape = boardShapeForMesh(document.mesh(), group, group.id);
-        if (shape.valid) targets.push_back({std::move(shape), group.id});
-    }
-    // Ungrouped closed solids are targets too: a drawn or cut board does not
-    // have to be grouped to offer a snap to the other piece.
-    std::set<int> movingFaceIds;
-    for (int faceId : moving.faceIds) movingFaceIds.insert(faceId);
-    for (const FaceComponent& component : faceComponents(document.mesh())) {
-        if (!component.closed) continue;
-        bool isMoving = false;
-        bool isGrouped = false;
-        for (int face : component.faces) {
-            if (movingFaceIds.find(document.mesh().faceId(face)) != movingFaceIds.end()) {
-                isMoving = true;
-                break;
-            }
-            if (document.groupIdForFace(face) >= 0 ||
-                document.componentIdForFace(face) >= 0) {
-                isGrouped = true;
-            }
-        }
-        if (isMoving || isGrouped) continue;
-        BoardShape shape =
-            boardShapeFromFaces(document.mesh(), component.faces, -1, 0.0, false, true);
-        if (shape.valid) targets.push_back({std::move(shape), -1});
-    }
 
     // During a live drag the mesh is already at the previous cursor position
     // while `moving` still describes the board where the drag began. Find the
@@ -1297,13 +1384,11 @@ BoardSnapCandidate findBoardSnap(const Document& document, const BoardShape& mov
         }
     };
 
-    const std::vector<BoardAxisVariant> movingVariants =
-        boardAxisVariants(document.mesh(), moving);
-    for (const TargetBoard& targetBoard : targets) {
+    const std::vector<BoardAxisVariant>& movingVariants = prepared.movingVariants;
+    for (const BoardSnapPrep::Target& targetBoard : prepared.targets) {
         const BoardShape& target = targetBoard.shape;
         const int targetGroup = targetBoard.groupId;
-        const std::vector<BoardAxisVariant> targetVariants =
-            boardAxisVariants(document.mesh(), target);
+        const std::vector<BoardAxisVariant>& targetVariants = targetBoard.variants;
 
         // Corner seating: a board turned upright around the shared width axis
         // lands at the target's end with each end face flush against the other
@@ -1311,81 +1396,39 @@ BoardSnapCandidate findBoardSnap(const Document& document, const BoardShape& mov
         // corner needs before the cut ends can interlock; the ordinary
         // translation snaps do not apply when the length and thickness axes have
         // swapped over. Either long axis may be read as the board's length.
-        bool cornerMatched = false;
-        for (const BoardAxisVariant& targetVariant : targetVariants) {
-            for (const BoardAxisVariant& movingVariant : movingVariants) {
-                const BoardShape& targetAxis = targetVariant.shape;
-                const BoardShape& movingAxis = movingVariant.shape;
-                const bool sharedWidth =
-                    std::abs(glm::dot(movingAxis.axis[1], targetAxis.axis[1])) > kParallel;
-                const bool swappedLengths =
-                    std::abs(glm::dot(movingAxis.axis[0], targetAxis.axis[2])) > kParallel &&
-                    std::abs(glm::dot(movingAxis.axis[2], targetAxis.axis[0])) > kParallel;
-                if (!sharedWidth || !swappedLengths) continue;
-                // A cube has no distinct length and thickness, so turning it
-                // upright is the same box pose as leaving it flat. Corner
-                // seating would then fire at every corner like an ordinary
-                // snap and hijack exact corner moves.
-                constexpr double kCubeTolerance = 1e-6;
-                if (std::abs(movingAxis.half[0] - movingAxis.half[2]) <= kCubeTolerance ||
-                    std::abs(targetAxis.half[0] - targetAxis.half[2]) <= kCubeTolerance)
-                    continue;
-                cornerMatched = true;
-                // Both ends and both sides of the target are offered; the
-                // cursor's nearest corner edge picks the corner when the board
-                // is not already close, and a board dragged near its fitted pose
-                // wins on its own position. The anchor follows the cursor along
-                // that edge so a tall upright board snaps anywhere down the
-                // corner.
-                for (const int cornerEndSign : {-1, 1}) {
-                    for (const int cornerSideSign : {-1, 1}) {
-                        // Only offer the corner pose for plain boards, or for
-                        // cut boards whose patterns truly complement each
-                        // other inside the target's end cross-section.
-                        double lateral = 0.0;
-                        BoardShape liveMoving = movingAxis;
-                        liveMoving.center += movingShift;
-                        const CornerJointFit fit = matchCornerJoint(
-                            document.mesh(), targetAxis, cornerEndSign, liveMoving,
-                            cornerSideSign, &lateral);
-                        if (fit == CornerJointFit::Mismatch) continue;
-                        Vec3 newCenter = target.center;
-                        newCenter += targetAxis.axis[0] *
-                                     (static_cast<double>(cornerEndSign) *
-                                      (targetAxis.half[0] - movingAxis.half[2]));
-                        newCenter += targetAxis.axis[2] *
-                                     (static_cast<double>(cornerSideSign) *
-                                      (targetAxis.half[2] - movingAxis.half[0]));
-                        newCenter += targetAxis.axis[1] * lateral;
-                        const Vec3 corner =
-                            target.center +
-                            targetAxis.axis[0] *
-                                (static_cast<double>(cornerEndSign) * targetAxis.half[0]) +
-                            targetAxis.axis[2] *
-                                (static_cast<double>(cornerSideSign) * targetAxis.half[2]);
-                        const Vec3 edgeStart =
-                            corner - targetAxis.axis[1] * targetAxis.half[1];
-                        const Vec3 edgeEnd =
-                            corner + targetAxis.axis[1] * targetAxis.half[1];
-                        const Vec3 anchor =
-                            nearestPointOnEdge(camera, edgeStart, edgeEnd, screen);
-                        // A fitted cut pair also triggers from over the target's
-                        // cut end face, like the other face-directed snaps. The
-                        // corner edge sits on the face boundary, so on a narrow
-                        // end face pointing at the face middle could otherwise
-                        // be too far from it to offer the snap.
-                        Vec3 endCursor;
-                        const bool endOnFace = fit == CornerJointFit::Fitted &&
-                                               cursorOnFace(targetAxis, 0,
-                                                            cornerEndSign, &endCursor);
-                        consider(targetGroup, BoardSnapKind::Corner, anchor,
-                                 newCenter - moving.center, moving.center, 6, true,
-                                 endOnFace ? &endCursor : nullptr);
-                    }
-                }
-            }
+        // The valid poses are precomputed with the targets: they depend on the
+        // two cut footprints, not on where the cursor is.
+        for (const BoardCornerMatch& match : targetBoard.cornerMatches) {
+            const BoardShape& targetAxis = targetVariants[match.targetVariant].shape;
+            const BoardShape& movingAxis = movingVariants[match.movingVariant].shape;
+            const int cornerEndSign = match.endSign;
+            const int cornerSideSign = match.sideSign;
+            Vec3 newCenter = target.center;
+            newCenter += targetAxis.axis[0] *
+                         (static_cast<double>(cornerEndSign) *
+                          (targetAxis.half[0] - movingAxis.half[2]));
+            newCenter += targetAxis.axis[2] *
+                         (static_cast<double>(cornerSideSign) *
+                          (targetAxis.half[2] - movingAxis.half[0]));
+            newCenter += targetAxis.axis[1] * match.lateral;
+            const Vec3 corner =
+                target.center +
+                targetAxis.axis[0] * (static_cast<double>(cornerEndSign) * targetAxis.half[0]) +
+                targetAxis.axis[2] * (static_cast<double>(cornerSideSign) * targetAxis.half[2]);
+            const Vec3 edgeStart = corner - targetAxis.axis[1] * targetAxis.half[1];
+            const Vec3 edgeEnd = corner + targetAxis.axis[1] * targetAxis.half[1];
+            const Vec3 anchor = nearestPointOnEdge(camera, edgeStart, edgeEnd, screen);
+            // A fitted cut pair also triggers from over the target's cut end
+            // face, like the other face-directed snaps. The corner edge sits on
+            // the face boundary, so on a narrow end face pointing at the face
+            // middle could otherwise be too far from it to offer the snap.
+            Vec3 endCursor;
+            const bool endOnFace =
+                match.fitted && cursorOnFace(targetAxis, 0, cornerEndSign, &endCursor);
+            consider(targetGroup, BoardSnapKind::Corner, anchor, newCenter - moving.center,
+                     moving.center, 6, true, endOnFace ? &endCursor : nullptr);
         }
-        if (cornerMatched) continue;
+        if (targetBoard.cornerMatched) continue;
 
         // Pick the best pair of end axes. Normally that is the sorted length
         // axis of both boards, but a short piece whose width outruns its length
@@ -1543,6 +1586,14 @@ BoardSnapCandidate findBoardSnap(const Document& document, const BoardShape& mov
     }
     if (best.valid) return best;
     return bestBoard;
+}
+
+BoardSnapCandidate findBoardSnap(const Document& document, const BoardShape& moving,
+                                 const Vec3& rawTarget, const Vec3& rawDelta, const Camera& camera,
+                                 const glm::dvec2& screen)
+{
+    return findBoardSnap(document, moving, prepareBoardSnap(document, moving), rawTarget,
+                         rawDelta, camera, screen);
 }
 
 }  // namespace wb

@@ -69,6 +69,9 @@ int dominantAxis(const Vec3& normal)
     return 2;
 }
 
+bool faceInteriorOverlapsPolygon(const Mesh& mesh, int face,
+                                 const std::vector<Vec3>& polygon);
+
 /// Even-odd ray cast in the plane of the polygon.
 bool insidePolygon(const std::vector<glm::dvec2>& polygon, const glm::dvec2& point)
 {
@@ -374,63 +377,16 @@ int overlappingFaceForPolygon(const Mesh& mesh, const std::vector<Vec3>& polygon
         }
         if (!coplanar) continue;
 
-        const int axis = dominantAxis(normal);
+                const int axis = dominantAxis(normal);
         if (!boundsOverlap(ringBounds(mesh, start, axis), polygonBounds(polygon, axis)))
             continue;
-
+        // Only a face sharing interior area is split. A face that merely touches
+        // the shape along an edge or a corner, or already covers exactly the
+        // region, would be rebuilt without changing anything; returning it here
+        // made the caller re-split it until its pass budget ran out.
         const std::vector<std::vector<int>> faceLoops = mesh.faceLoops(face);
         if (faceLoops.empty() || faceLoops.front().size() < 3) continue;
-
-        std::vector<glm::dvec2> inner;
-        inner.reserve(polygon.size());
-        for (const Vec3& point : polygon) inner.push_back(dropAxis(point, axis));
-
-        std::vector<std::vector<glm::dvec2>> flatLoops;
-        flatLoops.reserve(faceLoops.size());
-        for (const std::vector<int>& loop : faceLoops) {
-            std::vector<glm::dvec2> flat;
-            flat.reserve(loop.size());
-            for (int vertex : loop) flat.push_back(dropAxis(mesh.vertices()[vertex].position, axis));
-            flatLoops.push_back(std::move(flat));
-        }
-
-        const auto inFace = [&](const glm::dvec2& point) {
-            if (!insidePolygon(flatLoops.front(), point)) return false;
-            for (std::size_t hi = 1; hi < flatLoops.size(); ++hi)
-                if (insidePolygon(flatLoops[hi], point)) return false;
-            return true;
-        };
-
-        bool overlaps = false;
-        for (const glm::dvec2& point : inner) {
-            if (inFace(point)) {
-                overlaps = true;
-                break;
-            }
-        }
-        if (!overlaps) {
-            for (const glm::dvec2& point : flatLoops.front()) {
-                if (insidePolygon(inner, point)) {
-                    overlaps = true;
-                    break;
-                }
-            }
-        }
-        if (!overlaps) {
-            for (std::size_t i = 0; i < inner.size() && !overlaps; ++i) {
-                for (const std::vector<glm::dvec2>& loop : flatLoops) {
-                    for (std::size_t j = 0; j < loop.size(); ++j) {
-                        if (segmentsTouch2(inner[i], inner[(i + 1) % inner.size()], loop[j],
-                                           loop[(j + 1) % loop.size()])) {
-                            overlaps = true;
-                            break;
-                        }
-                    }
-                    if (overlaps) break;
-                }
-            }
-        }
-        if (overlaps) return face;
+        if (faceInteriorOverlapsPolygon(mesh, face, polygon)) return face;
     }
     return -1;
 }
@@ -479,12 +435,24 @@ bool faceInteriorOverlapsPolygon(const Mesh& mesh, int face, const std::vector<V
     };
     for (const glm::dvec2& point : inner)
         if (strictlyInsideFace(point)) return true;
+    // A shape whose corners all sit on the face boundary (a strip cut clean
+    // across the face) still shares interior area through its edges. Check
+    // their midpoints too, or the overlap test would read it as mere touching.
+    for (std::size_t i = 0; i < inner.size(); ++i) {
+        const glm::dvec2 middle = 0.5 * (inner[i] + inner[(i + 1) % inner.size()]);
+        if (strictlyInsideFace(middle)) return true;
+    }
 
     const auto strictlyInPolygon = [&](const glm::dvec2& point) {
         return insidePolygon(inner, point) && !pointOnPolygonBoundary(inner, point, 1e-9);
     };
-    for (const glm::dvec2& point : flatLoops.front())
+    const std::vector<glm::dvec2>& boundary = flatLoops.front();
+    for (const glm::dvec2& point : boundary)
         if (strictlyInPolygon(point)) return true;
+    for (std::size_t i = 0; i < boundary.size(); ++i) {
+        const glm::dvec2 middle = 0.5 * (boundary[i] + boundary[(i + 1) % boundary.size()]);
+        if (strictlyInPolygon(middle)) return true;
+    }
 
     for (std::size_t i = 0; i < inner.size(); ++i) {
         const glm::dvec2& a = inner[i];
@@ -1424,6 +1392,19 @@ int Document::createComponent(const std::vector<int>& faces, const std::string& 
     const auto claimed = [&ids](int id) {
         return std::find(ids.begin(), ids.end(), id) != ids.end();
     };
+    // A component made from a whole board group keeps the board tag and the
+    // joint pitch, so board snapping still seats its cut ends.
+    bool boardTag = false;
+    double jointPitch = 0.0;
+    Vec3 grain(0.0);
+    for (const Group& existing : groups_) {
+        if (existing.faceIds.size() != ids.size()) continue;
+        if (!std::all_of(existing.faceIds.begin(), existing.faceIds.end(), claimed)) continue;
+        boardTag = existing.isBoard;
+        jointPitch = existing.jointPitch;
+        grain = existing.grain;
+        break;
+    }
     for (Group& existing : groups_) {
         existing.faceIds.erase(
             std::remove_if(existing.faceIds.begin(), existing.faceIds.end(), claimed),
@@ -1444,6 +1425,9 @@ int Document::createComponent(const std::vector<int>& faces, const std::string& 
     const std::string wanted =
         name.empty() ? "Component " + std::to_string(component.id) : name;
     component.name = uniqueCollectionName(wanted, -1, -1);
+    component.isBoard = boardTag;
+    component.jointPitch = jointPitch;
+    component.grain = grain;
     component.faceIds = std::move(ids);
     components_.push_back(std::move(component));
     edit.commit();

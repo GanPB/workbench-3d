@@ -313,6 +313,105 @@ int main()
               "undo restores the removed placement");
     }
 
+    // A pair of boards cut with matching dovetails, then dragged into a snap.
+    // The overlap loop used to re-split the unchanged footprint face on every
+    // pass, and board snapping re-read every target and re-matched every corner
+    // pose on every drag step. Both costs show as lag on the real gesture, so
+    // keep a loose trend guard on the click and the drag.
+    {
+        wb::Document document;
+        const auto addBoard = [&document](const std::vector<wb::Vec3>& base, double height) {
+            const int before = document.mesh().faceCount();
+            if (!document.addFaceAndExtrude(base, height)) return false;
+            std::vector<int> faces;
+            for (int face = before; face < document.mesh().faceCount(); ++face) faces.push_back(face);
+            document.createGroup(faces, "Board");
+            return true;
+        };
+        check(addBoard({{0.0, 0.0, 0.0}, {0.1, 0.0, 0.0}, {0.1, 0.01, 0.0}, {0.0, 0.01, 0.0}},
+                       0.1),
+              "the dovetail pair's first board is built");
+        check(addBoard({{0.5, 0.5, 0.0}, {0.51, 0.5, 0.0}, {0.51, 0.6, 0.0}, {0.5, 0.6, 0.0}},
+                       0.1),
+              "the dovetail pair's second board is built");
+
+        const auto viewAt = [](const wb::Vec3& target, double yaw, double height) {
+            Camera view;
+            view.setViewport(1000, 800);
+            CameraView data;
+            data.target = target;
+            data.distance = 1.0;
+            data.yaw = yaw;
+            data.pitch = 0.0;
+            data.orthoHeight = height;
+            data.orthographic = true;
+            view.setView(data);
+            return view;
+        };
+        const auto makeQuery = [](const Camera& camera, const wb::Document& doc,
+                                  const wb::Vec3& world) {
+            wb::InferQuery query;
+            query.mesh = &doc.mesh();
+            query.segments = &doc.looseEdges();
+            query.guides = &doc.guides();
+            query.points = &doc.points();
+            query.camera = &camera;
+            query.tolerancePixels = 6.0;
+            camera.project(world, query.screen);
+            return query;
+        };
+
+        const Camera front = viewAt(wb::Vec3(0.1, 0.005, 0.05), 0.0, 0.2);
+        const Camera back = viewAt(wb::Vec3(0.5, 0.55, 0.05), 3.14159265358979323846, 0.2);
+        wb::JointTool joint(document);
+        joint.setFamily(wb::JointFamily::ThroughDovetail);
+        check(joint.previewPattern(4, 0.008, 0.005, 10.0, 0.010, true),
+              "the dovetail pattern is configured");
+        const wb::Vec3 primaryPoint(0.1, 0.001, 0.05);
+        const auto primaryStart = Clock::now();
+        const bool primaryCut = joint.click(makeQuery(front, document, primaryPoint));
+        const double primaryMs = milliseconds(primaryStart, Clock::now());
+        check(primaryCut, "the primary dovetails are cut");
+        checkTime("primary dovetail cut", primaryMs, 150.0);
+
+        const wb::Vec3 matePoint(0.5, 0.501, 0.05);
+        joint.setMateMode(true);
+        const auto mateStart = Clock::now();
+        const bool mateCut = joint.click(makeQuery(back, document, matePoint));
+        const double mateMs = milliseconds(mateStart, Clock::now());
+        check(mateCut, "the matching dovetails are cut");
+        checkTime("mating dovetail cut", mateMs, 250.0);
+
+        int baseFace = -1;
+        for (int face = 0; face < document.mesh().faceCount(); ++face) {
+            if (document.mesh().faceNormal(face).x > 0.99 &&
+                document.mesh().faceCenter(face).x > 0.505) {
+                baseFace = face;
+                break;
+            }
+        }
+        check(baseFace >= 0, "the cut board has a face to grab");
+        if (baseFace >= 0) {
+            const std::vector<int> movingFaces = wb::closedSolidFacesAt(document.mesh(), baseFace);
+            check(!movingFaces.empty(), "the cut board is one closed solid");
+            const Camera moveCamera = viewAt(wb::Vec3(0.3, 0.25, 0.05), -0.8, 0.4);
+            const wb::Vec3 basePoint = document.mesh().faceCenter(baseFace);
+            const wb::Vec3 dragPoint(0.1, 0.005, 0.05);
+            wb::MoveTool move(document);
+            move.activate();
+            move.setSelection(movingFaces);
+            move.hover(makeQuery(moveCamera, document, basePoint));
+            move.click(makeQuery(moveCamera, document, basePoint));
+            const auto dragStart = Clock::now();
+            for (int step = 0; step < 20; ++step)
+                move.hover(makeQuery(moveCamera, document, dragPoint));
+            const double dragMs = milliseconds(dragStart, Clock::now());
+            check(move.boardSnap().valid, "the cut board still offers a snap while dragged");
+            checkTime("20 drag steps over cut boards", dragMs, 60.0);
+            document.cancelMove();
+        }
+    }
+
     if (g_failures == 0) {
         std::printf("perf_test: PASS\n");
         return 0;

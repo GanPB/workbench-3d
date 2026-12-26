@@ -1,5 +1,41 @@
 # Workbench — Status
 
+## Session 448 — Dovetail cut lag and component board snapping
+
+- **User report.** Two boards (10×100×100 and 100×10×100) with dovetails on the first and a
+  mate cut on the second caused significant lag while drawing the joints, cutting the mate,
+  selecting the pieces and moving the pieces. Snapping worked after the cuts, but after moving
+  the pieces and making each one a component, snapping stopped working.
+- **Root cause of the joint/mate lag.** `Document::addFaceInternal` called
+  `Mesh::splitFaceByPolygon` on coplanar faces that only touched the footprint along an edge, and
+  `overlappingFaceForPolygon` returned faces that already covered exactly the footprint. The
+  overlap loop therefore rebuilt the same unchanged face up to 16 times per footprint. A probe
+  measured 344 ms for the mate click and 156 `splitFaceByPolygon` calls for 9 footprints.
+  `overlappingFaceForPolygon` now only returns faces that share interior area with the shape
+  (`faceInteriorOverlapsPolygon`, also checking edge midpoints for shapes whose corners all sit
+  on a face boundary). In Debug the mate click now measures about 60 ms and the primary click
+  about 12 ms.
+- **Root cause of the snap failure after Make Component.** Board snapping only accepted grouped
+  boards and ungrouped closed solids; component faces were explicitly rejected by
+  `boardShapeForClosedSolid`, `boardShapeForSelection` and the target loop in `findBoardSnap`.
+  `createComponent` also dropped the group's board tag and joint pitch. Component selections and
+  component closed solids are now recognised as boards, `createComponent` copies `isBoard`,
+  `jointPitch` and grain from a whole-board group, and component boards are included as snap
+  targets (skipping the moving component's face ids).
+- **Move lag.** `findBoardSnap` rebuilt every target board shape and re-ran cut-end scoring and
+  corner footprint matching on every drag step. New `prepareBoardSnap` prepares target shapes,
+  axis variants and valid corner matches once at drag start, stored in `MoveTool`; `findBoardSnap`
+  reuses them and the old single-call signature remains as a wrapper. Probe move hover went from
+  3.68 ms to about 0.21 ms per step. The select hover/click probe measured 0.17–0.18 ms, so no
+  separate selection hot spot was found in the model paths.
+- **Checks.** `tools_test` passes all checks when `projects/box_joint_router_demo.wb` is the clean
+  repository copy; with the local modified demo file it still reports the same 33 pre-existing
+  demo-file failures as before this change. New regression checks cover cut dovetail boards
+  made into components and grouped Add Board pieces made into components, both still snapping
+  end-to-end. `perf_test` gains a dovetail pair cut and 20-step drag guard (primary 11.6 ms,
+  mate 54.2 ms, drag 4.0 ms on this machine). `ctest` passes 11 of 12 tests; `tools_test` is the
+  one failure from the local modified demo file. Desktop UI not viewed.
+
 ## Session 447 — Clean up the merged rim selection and its old circle line
 
 - **User report.** After selecting the inner circle edge of a flange and pressing Delete once,

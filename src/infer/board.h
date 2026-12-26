@@ -80,8 +80,9 @@ BoardShape boardShapeForGroup(const Document& document, int groupId);
 /// The same recognition against an arbitrary mesh, for pre-drag snapshots.
 BoardShape boardShapeForMesh(const Mesh& mesh, const Group& group, int groupId);
 
-/// The moving board when `faces` is exactly every face of one grouped board,
-/// or every face of one closed box-like solid that has not been grouped.
+/// The moving board when `faces` is exactly every face of one grouped or
+/// component board, or every face of one closed box-like solid that has not
+/// been grouped. A board made into a component is still a board.
 BoardShape boardShapeForSelection(const Document& document, const std::vector<int>& faces);
 
 /// Recognises the faces of one closed ungrouped solid as a board. The caller
@@ -106,11 +107,47 @@ struct BoardAxisVariant {
     int cutEnds = 0;
 };
 
+/// One valid corner pose between a target and the moving board.
+struct BoardCornerMatch {
+    int targetVariant = 0;
+    int movingVariant = 0;
+    int endSign = 0;
+    int sideSign = 0;
+    bool fitted = false;
+    double lateral = 0.0;
+};
+
+/// Snap targets and their axis variants, prepared once for a drag. Rebuilding
+/// this on every mouse move re-reads every target board's faces, re-scores
+/// its cut ends and re-matches every corner footprint, which reads as lag
+/// while a cut board travels.
+struct BoardSnapPrep {
+    struct Target {
+        BoardShape shape;
+        int groupId = -1;
+        std::vector<BoardAxisVariant> variants;
+        std::vector<BoardCornerMatch> cornerMatches;
+        bool cornerMatched = false;
+    };
+    std::vector<Target> targets;
+    std::vector<BoardAxisVariant> movingVariants;
+};
+
+/// Collects the snap targets for `moving` and prepares their axis variants.
+/// Call once at the start of a drag; the target boards do not move during it.
+BoardSnapPrep prepareBoardSnap(const Document& document, const BoardShape& moving);
+
 /// Finds the best board-to-board snap for `moving` against every other board
-/// in `document`. `rawTarget` is the free cursor target, `rawDelta` the free
-/// translation from the drag's base point, and `screen` the cursor position
-/// used to choose whose board feature is near enough. Pure: it reads the
-/// document and changes nothing.
+/// in `document`, reusing prepared targets. `rawTarget` is the free cursor
+/// target, `rawDelta` the free translation from the drag's base point, and
+/// `screen` the cursor position used to choose whose board feature is near
+/// enough. Pure: it reads the document and changes nothing.
+BoardSnapCandidate findBoardSnap(const Document& document, const BoardShape& moving,
+                                 const BoardSnapPrep& prepared, const Vec3& rawTarget,
+                                 const Vec3& rawDelta, const Camera& camera,
+                                 const glm::dvec2& screen);
+
+/// Convenience overload that prepares targets for a single call.
 BoardSnapCandidate findBoardSnap(const Document& document, const BoardShape& moving,
                                  const Vec3& rawTarget, const Vec3& rawDelta, const Camera& camera,
                                  const glm::dvec2& screen);

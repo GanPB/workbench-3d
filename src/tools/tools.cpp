@@ -3072,6 +3072,7 @@ void MoveTool::setSelection(const std::vector<int>& faces, const std::vector<int
 void MoveTool::updateMovingBoard()
 {
     movingBoard_ = BoardShape{};
+    boardSnapPrep_ = BoardSnapPrep{};
     movingBoardGroup_ = -1;
     if (faces_.empty()) return;
     // An area selection catches a board's faces along with its border edges and
@@ -3117,6 +3118,7 @@ void MoveTool::updateMovingBoard()
         }
     }
     movingBoardGroup_ = movingBoard_.groupId;
+    boardSnapPrep_ = prepareBoardSnap(document_, movingBoard_);
 }
 
 bool MoveTool::hitIsMovingGeometry(const SnapHit& snap) const
@@ -3235,8 +3237,9 @@ void MoveTool::hover(const InferQuery& query)
         query.lockedAxis < 0) {
         const Vec3 rawTarget = hit.point;
         const Vec3 rawDelta = rawTarget - base_;
-        BoardSnapCandidate candidate = findBoardSnap(document_, movingBoard_, rawTarget, rawDelta,
-                                                     *query.camera, query.screen);
+        BoardSnapCandidate candidate = findBoardSnap(document_, movingBoard_, boardSnapPrep_,
+                                                     rawTarget, rawDelta, *query.camera,
+                                                     query.screen);
         if (candidate.valid) {
             const double floorZ = std::min(selectionLowestZ_, 0.0);
             if (allowBelowGround_ || selectionLowestZ_ + candidate.translation.z >= floorZ - 1e-9) {

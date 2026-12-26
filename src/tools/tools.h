@@ -641,6 +641,7 @@ private:
     double selectionLowestZ_ = 0.0;
     bool boardSnapping_ = true;
     BoardShape movingBoard_;
+    BoardSnapPrep boardSnapPrep_;
     int movingBoardGroup_ = -1;
     BoardSnapCandidate boardSnap_;
     std::vector<Vec3> boardSnapPreview_;
