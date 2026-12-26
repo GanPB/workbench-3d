@@ -288,6 +288,9 @@ int main(int argc, char** argv)
             check(chosen(joints) == 1, "the Joints card shows its preset while the tool runs");
             backToSelect->trigger();
             check(chosen(joints) == 0, "choosing another tool leaves no preset chosen");
+            auto* widthField = joints->findChild<QDoubleSpinBox*>(QStringLiteral("jointWidth"));
+            check(widthField != nullptr && widthField->isVisibleTo(joints),
+                  "leaving Joint for Select keeps its fields on the card");
         }
 
         auto* finish = window.findChild<FinishPanel*>();
@@ -1261,6 +1264,8 @@ int main(int argc, char** argv)
                         check(!single->isChecked() && !dovetails->isChecked() &&
                                   !boxJoint->isChecked(),
                               "leaving the Joint tool clears the card's family choice");
+                        check(widthField != nullptr && widthField->isVisibleTo(joints),
+                              "the Joints card keeps its fields when Select runs");
                     }
                 }
             }
@@ -1320,10 +1325,17 @@ int main(int argc, char** argv)
               "the card enables Mate cut unchecked after a primary pattern cut");
         check(modeBanner != nullptr && modeBanner->isHidden(),
               "the mate banner stays hidden until Mate cut is armed");
-        canvas->setJointMateMode(true);
-        check(canvas->jointMateMode(), "Mate cut is armed");
-        check(mateBox != nullptr && mateBox->isChecked(),
-              "arming Mate cut checks the card's button");
+        // The card stays open while Rectangle draws the mating piece. Arming
+        // Mate cut from the card must bring the Joint tool back so the next
+        // click cuts instead of drawing another rectangle.
+        canvas->setTool(ToolKind::Rectangle);
+        check(canvas->tool() == ToolKind::Rectangle,
+              "another tool runs while Mate cut waits");
+        mateBox->click();
+        check(canvas->tool() == ToolKind::Joint,
+              "clicking Mate cut on the card switches to the Joint tool");
+        check(canvas->jointMateMode() && mateBox->isChecked(),
+              "arming Mate cut from the card checks the button and mate mode");
         check(modeBanner != nullptr && !modeBanner->isHidden() &&
                   modeBanner->text().contains(QStringLiteral("fingers")),
               "arming Mate cut shows the banner naming the fingers on a box joint");
@@ -1341,6 +1353,17 @@ int main(int argc, char** argv)
         check(doc.undo(), "the test board is removed");
         canvas->setTool(ToolKind::Select);
         canvas->refreshView();
+        // Leave the shell as the next block expects it: Paint owns the swatches
+        // with Plain active, and its card is minimized again.
+        QAction* paintAction = nullptr;
+        for (QToolButton* button : window.findChildren<QToolButton*>()) {
+            QAction* action = button->defaultAction();
+            if (action && action->text().contains(QStringLiteral("Paint")))
+                paintAction = action;
+        }
+        if (paintAction) paintAction->trigger();
+        if (auto* finish = window.findChild<QWidget*>(QStringLiteral("finishPanel")))
+            finish->hide();
     }
 
     // The materials card under the side panels: closed until asked for, grouped
@@ -1490,6 +1513,62 @@ int main(int argc, char** argv)
                     check(faceAxes.size() > 0 && faceAxes[0].z > 0.99,
                           "the cleared face falls back to the group's direction");
                 }
+            }
+
+            // With nothing selected, a swatch arms Paint. A click on a
+            // component then fills all its faces as one undo step.
+            {
+                Viewport* canvas = window.viewport();
+                wb::Document& componentModel = canvas->document();
+                canvas->selectFaces({});
+                const int beforeFaces = componentModel.mesh().faceCount();
+                check(componentModel.addFaceAndExtrude(
+                          {{100.0, 50.0, 0.0}, {100.2, 50.0, 0.0},
+                           {100.2, 50.1, 0.0}, {100.0, 50.1, 0.0}},
+                          0.02),
+                      "a board is drawn for painting a component");
+                std::vector<int> boardFaces;
+                for (int face = beforeFaces; face < componentModel.mesh().faceCount(); ++face)
+                    boardFaces.push_back(face);
+                const int boardComponent =
+                    componentModel.createComponent(boardFaces, "Painted board");
+                check(boardComponent > 0 &&
+                          componentModel.componentFaces(boardComponent).size() ==
+                              boardFaces.size(),
+                      "the board becomes one component");
+                Camera& camera = canvas->camera();
+                camera.setViewport(800, 600);
+                camera.setTarget(wb::Vec3(100.1, 50.05, 0.02));
+                camera.setDistance(0.6);
+                canvas->refreshView();
+                oak->click();
+                check(canvas->tool() == ToolKind::Paint && componentModel.selection().empty(),
+                      "picking Oak with nothing selected arms Paint");
+                glm::dvec2 topAt{0.0};
+                camera.project(wb::Vec3(100.1, 50.05, 0.02), topAt);
+                const QPointF top(topAt.x, topAt.y);
+                QMouseEvent move(QEvent::MouseMove, top, top, Qt::NoButton, Qt::NoButton,
+                                 Qt::NoModifier);
+                QCoreApplication::sendEvent(canvas, &move);
+                QMouseEvent press(QEvent::MouseButtonPress, top, top, Qt::LeftButton,
+                                  Qt::LeftButton, Qt::NoModifier);
+                QCoreApplication::sendEvent(canvas, &press);
+                QMouseEvent release(QEvent::MouseButtonRelease, top, top, Qt::LeftButton,
+                                    Qt::NoButton, Qt::NoModifier);
+                QCoreApplication::sendEvent(canvas, &release);
+                bool everyFaceOak = true;
+                for (int face : componentModel.componentFaces(boardComponent))
+                    if (componentModel.mesh().faceFinish(face) != wb::FaceFinish::Oak)
+                        everyFaceOak = false;
+                check(everyFaceOak,
+                      "clicking a component with Paint fills its whole definition");
+                check(canvas->undo(), "the component paint is one undo step");
+                bool everyFacePlain = true;
+                for (int face : componentModel.componentFaces(boardComponent))
+                    if (componentModel.mesh().faceFinish(face) != wb::FaceFinish::Plain ||
+                        componentModel.mesh().hasFaceColor(face))
+                        everyFacePlain = false;
+                check(everyFacePlain, "undo clears the painted component");
             }
         }
     }
@@ -2411,8 +2490,11 @@ int main(int argc, char** argv)
               "Meta+wheel deepens the joint like Ctrl");
         const double widthBeforeAxisSwap = canvas->jointWidth();
         wheel(QPoint(40, 0), Qt::ShiftModifier);
-        check(std::abs(canvas->jointWidth() - (widthBeforeAxisSwap + 0.001 / 3.0)) < 1e-9,
-              "a Shift wheel on the x axis widens the joint");
+        check(std::abs(canvas->jointWidth() - widthBeforeAxisSwap) < 1e-12,
+              "a partial Shift wheel on the x axis waits for a whole millimetre");
+        wheel(QPoint(80, 0), Qt::ShiftModifier);
+        check(std::abs(canvas->jointWidth() - (widthBeforeAxisSwap + 0.001)) < 1e-9,
+              "the rest of the Shift wheel on the x axis widens one millimetre");
 
         // A half lap starts at Half (zero width): a scroll up gives a real
         // width, and scrolling below 1 mm returns to Half rather than pinning
@@ -2479,8 +2561,97 @@ int main(int argc, char** argv)
               "Alt + Meta (Mac Control) + trackpad swipe deepens a hovered joint");
         check(std::abs(canvas->jointWidth() - (widthBeforeAlt + 0.001)) < 1e-9,
               "Alt + Meta + trackpad swipe leaves the width alone");
+
+        // Partial swipe events accumulate to whole millimetres. A hidden
+        // fraction under the rounded card value made a gesture-cut depth miss
+        // the exact board thickness the corner snap checks.
+        const double widthBeforePartial = canvas->jointWidth();
+        const double depthBeforePartial = canvas->jointDepth();
+        swipeWith(QPoint(0, 25), Qt::AltModifier);
+        check(std::abs(canvas->jointWidth() - widthBeforePartial) < 1e-12,
+              "a partial Alt swipe does not hide a fraction of a millimetre");
+        swipeWith(QPoint(0, 15), Qt::AltModifier);
+        check(std::abs(canvas->jointWidth() - (widthBeforePartial + 0.001)) < 1e-9,
+              "the rest of the Alt swipe finishes one whole millimetre");
+        swipeWith(QPoint(0, 60), Qt::AltModifier | Qt::ControlModifier);
+        check(std::abs(canvas->jointDepth() - (depthBeforePartial + 0.001)) < 1e-9,
+              "a one-and-a-half notch swipe deepens only a whole millimetre");
+        swipeWith(QPoint(0, 20), Qt::AltModifier | Qt::ControlModifier);
+        check(std::abs(canvas->jointDepth() - (depthBeforePartial + 0.002)) < 1e-9,
+              "the leftover swipe finishes the second millimetre");
+        const double widthBeforeMode = canvas->jointWidth();
+        const double depthBeforeMode = canvas->jointDepth();
+        swipeWith(QPoint(0, 20), Qt::AltModifier);
+        swipeWith(QPoint(0, 20), Qt::AltModifier | Qt::ControlModifier);
+        check(std::abs(canvas->jointWidth() - widthBeforeMode) < 1e-12 &&
+                  std::abs(canvas->jointDepth() - depthBeforeMode) < 1e-12,
+              "a partial width swipe is not spent on the depth");
+        swipeWith(QPoint(0, 20), Qt::AltModifier | Qt::ControlModifier);
+        check(std::abs(canvas->jointDepth() - (depthBeforeMode + 0.001)) < 1e-9 &&
+                  std::abs(canvas->jointWidth() - widthBeforeMode) < 1e-12,
+              "the depth swipe finishes its own whole millimetre");
         canvas->setPointerDevice(Viewport::PointerDevice::Mouse);
 
+        canvas->setTool(ToolKind::Select);
+    }
+
+    // Ctrl+Z while a Move click is holding a piece cancels the uncommitted drag
+    // and undoes the last history step together. The drag snapshot and the
+    // history step must not touch the mesh at the same time.
+    {
+        Viewport* canvas = window.viewport();
+        Camera& camera = canvas->camera();
+        camera.reset();
+        camera.setOrthographic(false);
+        camera.setTarget(glm::dvec3(71.0, 1.0, 1.0));
+        camera.setDistance(8.0);
+        camera.setViewport(canvas->width(), canvas->height());
+
+        wb::Document& doc = canvas->document();
+        while (!doc.texts().empty()) check(doc.eraseText(0), "labels are cleared first");
+        const int facesBefore = doc.mesh().faceCount();
+        check(doc.addFace({wb::Vec3(70.0, 0.0, 0.0), wb::Vec3(72.0, 0.0, 0.0),
+                          wb::Vec3(72.0, 2.0, 0.0), wb::Vec3(70.0, 2.0, 0.0)}),
+              "the undo-drag test board is drawn");
+        const int baseFace = doc.mesh().faceCount() - 1;
+        check(doc.extrudeFace(baseFace, 2.0) >= 0, "the undo-drag test board is built");
+        std::vector<int> solidFaces;
+        for (int face = 0; face < doc.mesh().faceCount(); ++face) {
+            const wb::Vec3 c = doc.mesh().faceCenter(face);
+            if (c.x >= 69.9 && c.x <= 72.1 && c.y >= -0.1 && c.y <= 2.1 &&
+                c.z >= -0.1 && c.z <= 2.1)
+                solidFaces.push_back(face);
+        }
+        check(solidFaces.size() == 6, "the undo-drag board has six faces");
+        canvas->setTool(ToolKind::Select);
+        canvas->selectFaces(solidFaces);
+        canvas->setTool(ToolKind::Move);
+
+        glm::dvec2 baseScreen{0.0};
+        check(camera.project(wb::Vec3(71.0, 1.0, 2.0), baseScreen),
+              "the undo-drag board's top face projects");
+        const QPointF baseAt(baseScreen.x, baseScreen.y);
+        clickAt(baseAt);
+        check(doc.moveInProgress(), "the Move tool holds the clicked board");
+        const auto solidHighX = [&]() {
+            double high = -1e9;
+            for (int face : solidFaces)
+                for (int vertex : doc.mesh().faceLoop(face))
+                    high = std::max(high, doc.mesh().vertices()[vertex].position.x);
+            return high;
+        };
+        const double highBeforeDrag = solidHighX();
+        const QPointF dragAt(baseAt.x() + 80.0, baseAt.y());
+        QMouseEvent move(QEvent::MouseMove, dragAt, dragAt, Qt::NoButton, Qt::NoButton,
+                         Qt::NoModifier);
+        QCoreApplication::sendEvent(canvas, &move);
+        check(solidHighX() > highBeforeDrag + 1e-4,
+              "the held board follows the pointer before the undo");
+
+        check(canvas->undo(), "undo while holding a Move piece cancels the drag and undoes");
+        check(!doc.moveInProgress(), "undo releases the held Move drag");
+        check(doc.mesh().faceCount() == facesBefore + 1,
+              "undo after cancelling the drag removes the last history step");
         canvas->setTool(ToolKind::Select);
     }
 

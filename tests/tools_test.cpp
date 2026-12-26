@@ -15565,6 +15565,62 @@ void boardSnappingAssemblesBoards()
                                          "for the 4-dovetail mate pair");
                 checkValid(matePair, "after snapping the complementary 4-dovetail pair");
                 check(matePair.undo(), "the complementary 4-dovetail move is one undo step");
+
+                // Moving the stopped-socket first board onto the through-cut
+                // second board must offer the fitted corner snap too.
+                int pairFirstStart = -1;
+                for (int face = 0; face < matePair.mesh().faceCount(); ++face)
+                    if (matePair.mesh().faceCenter(face).x < 0.2) {
+                        pairFirstStart = face;
+                        break;
+                    }
+                check(pairFirstStart >= 0, "the cut first piece is found");
+                const std::vector<int> pairFirstFaces =
+                    wb::closedSolidFacesAt(matePair.mesh(), pairFirstStart);
+                int pairFirstBase = -1;
+                for (int face : pairFirstFaces) {
+                    const wb::Vec3 normal = matePair.mesh().faceNormal(face);
+                    const wb::Vec3 centre = matePair.mesh().faceCenter(face);
+                    if (normal.y < -0.99 && std::abs(centre.y) < 1e-6) {
+                        pairFirstBase = face;
+                        break;
+                    }
+                }
+                check(pairFirstBase >= 0, "the cut first piece has a visible broad face");
+                wb::MoveTool firstMove(matePair);
+                firstMove.activate();
+                firstMove.setSelection(pairFirstFaces);
+                const wb::Vec3 firstBasePoint = matePair.mesh().faceCenter(pairFirstBase);
+                firstMove.hover(queryAt(pairMoveCamera, matePair, firstBasePoint, 6.0));
+                check(!firstMove.click(queryAt(pairMoveCamera, matePair, firstBasePoint, 6.0)),
+                      "the cut first piece base is set");
+                const wb::Vec3 reverseTarget(0.51, mateLow ? 0.5 : 0.6, 0.05);
+                firstMove.hover(queryAt(pairMoveCamera, matePair, reverseTarget, 6.0));
+                check(firstMove.boardSnap().valid &&
+                          firstMove.boardSnap().kind == wb::BoardSnapKind::Corner,
+                      "the complementary 4-dovetail pair offers the corner snap when the "
+                      "socket board moves");
+                check(firstMove.click(queryAt(pairMoveCamera, matePair, reverseTarget, 6.0)),
+                      "the complementary 4-dovetail reverse move commits");
+                wb::Vec3 firstLow(1e9);
+                wb::Vec3 firstHigh(-1e9);
+                for (int face : wb::closedSolidFacesAt(matePair.mesh(), pairFirstStart))
+                    for (int vertex : matePair.mesh().faceLoop(face)) {
+                        const wb::Vec3& point = matePair.mesh().vertices()[vertex].position;
+                        for (int axis = 0; axis < 3; ++axis) {
+                            firstLow[axis] = std::min(firstLow[axis], point[axis]);
+                            firstHigh[axis] = std::max(firstHigh[axis], point[axis]);
+                        }
+                    }
+                const double firstLowY = mateLow ? 0.5 : 0.59;
+                const double firstHighY = mateLow ? 0.51 : 0.6;
+                check(near(firstLow.x, 0.41, 1e-6) && near(firstHigh.x, 0.51, 1e-6) &&
+                          near(firstLow.y, firstLowY, 1e-6) &&
+                          near(firstHigh.y, firstHighY, 1e-6) &&
+                          near(firstLow.z, 0.0, 1e-6) && near(firstHigh.z, 0.1, 1e-6),
+                      "the reverse 4-dovetail move lands fitted in the corner");
+                checkValid(matePair, "after snapping the reverse 4-dovetail pair");
+                check(matePair.undo(), "the reverse 4-dovetail move is one undo step");
             }
         }
     }
@@ -16578,12 +16634,160 @@ void stackingBoxesIsStraightforward()
           "undo lifts the upper box back off the lower one");
 }
 
+/// Paint fills a whole component definition on a click outside component edit,
+/// including a linked placement; inside the edit it fills only the clicked face.
+void paintToolFillsWholeComponent()
+{
+    wb::Document document;
+    Camera camera = testCamera();
+    check(document.addFaceAndExtrude(
+              {{-0.5, -0.5, 0.0}, {0.5, -0.5, 0.0}, {0.5, 0.5, 0.0}, {-0.5, 0.5, 0.0}},
+              1.0),
+          "a box is drawn for painting a component");
+    std::vector<int> boxFaces;
+    for (int face = 0; face < document.mesh().faceCount(); ++face)
+        boxFaces.push_back(face);
+    const int component = document.createComponent(boxFaces, "Painted box");
+    check(component > 0 && document.componentFaces(component).size() == boxFaces.size(),
+          "the box becomes one component");
+
+    const auto paintedEveryFace = [&document, component](wb::Material material) {
+        for (int face : document.componentFaces(component)) {
+            const wb::Mesh& mesh = document.mesh();
+            if (material.kind == wb::Material::Kind::Finish) {
+                if (mesh.faceFinish(face) != material.finish || mesh.hasFaceColor(face))
+                    return false;
+            } else if (material.kind == wb::Material::Kind::Color) {
+                if (!mesh.hasFaceColor(face) || mesh.faceColor(face) != material.color ||
+                    mesh.faceFinish(face) != wb::FaceFinish::Plain)
+                    return false;
+            } else if (mesh.hasFaceColor(face) ||
+                       mesh.faceFinish(face) != wb::FaceFinish::Plain) {
+                return false;
+            }
+        }
+        return true;
+    };
+
+    const wb::Vec3 topCentre(0.0, 0.0, 1.0);
+    wb::PaintTool paint(document);
+    paint.activate();
+    paint.setMaterial(wb::Material::finishOf(wb::FaceFinish::Oak));
+    check(paint.click(queryAt(camera, document, topCentre)),
+          "a Paint click on the component fills it");
+    check(paintedEveryFace(wb::Material::finishOf(wb::FaceFinish::Oak)),
+          "every face of the component takes the finish");
+    check(document.undo(), "the component paint is one undo step");
+    check(paintedEveryFace(wb::Material::none()),
+          "undo clears every painted face of the component");
+
+    const int copy = document.addComponentInstance(component, wb::Vec3(2.0, 0.0, 0.0));
+    check(copy > 0, "a linked placement is added for painting");
+    paint.setMaterial(wb::Material::finishOf(wb::FaceFinish::Brick));
+    check(paint.click(queryAt(camera, document, topCentre + wb::Vec3(2.0, 0.0, 0.0))),
+          "a Paint click on a linked placement fills its component");
+    check(paintedEveryFace(wb::Material::finishOf(wb::FaceFinish::Brick)),
+          "the linked placement paints the shared definition");
+    check(document.undo() && paintedEveryFace(wb::Material::none()),
+          "undo clears the placement paint too");
+
+    // Inside a component edit, the click stays on the face under the cursor.
+    const wb::InferQuery topQuery = queryAt(camera, document, topCentre);
+    const int topFace = wb::pickFace(document.mesh(), camera, topQuery.screen);
+    check(topFace >= 0 && document.componentIdForFace(topFace) == component,
+          "the top face of the component is picked for editing");
+    document.setActiveComponent(component);
+    const wb::Vec3 red(0.8, 0.2, 0.2);
+    paint.setMaterial(wb::Material::colorOf(red));
+    check(paint.click(topQuery), "a Paint click inside the component edit fills one face");
+    bool onlyTop = true;
+    for (int face : document.componentFaces(component)) {
+        const bool painted = document.mesh().hasFaceColor(face) &&
+                             document.mesh().faceColor(face) == red;
+        if ((face == topFace) != painted) onlyTop = false;
+    }
+    check(onlyTop, "the component edit leaves the other faces plain");
+    check(document.undo() && paintedEveryFace(wb::Material::none()),
+          "undo clears the single face painted in the edit");
+    document.setActiveComponent(-1);
+
+    paint.setMaterial(wb::Material::finishOf(wb::FaceFinish::Oak));
+    check(paint.click(topQuery), "Oak fills the component again");
+    paint.setMaterial(wb::Material::none());
+    check(paint.click(topQuery), "Plain clears the whole component");
+    check(paintedEveryFace(wb::Material::none()),
+          "Plain leaves every face of the component bare");
+}
+
+/// A mate cut must still find a mating board that was drawn after the primary
+/// dovetail pattern was cut.
+void dovetailMateAfterNewBoard()
+{
+    wb::Document document;
+    check(document.addFaceAndExtrude(
+              {{0.0, 0.0, 0.0}, {0.1, 0.0, 0.0}, {0.1, 0.01, 0.0}, {0.0, 0.01, 0.0}},
+              0.1),
+          "the primary board is built before the pattern cut");
+    const auto sideCamera = [](const wb::Vec3& target, double yaw) {
+        Camera viewCamera;
+        viewCamera.setViewport(1000, 800);
+        CameraView view;
+        view.target = target;
+        view.distance = 1.0;
+        view.yaw = yaw;
+        view.pitch = 0.0;
+        view.orthoHeight = 0.2;
+        view.orthographic = true;
+        check(viewCamera.setView(view), "the mate-after-add camera is set");
+        return viewCamera;
+    };
+    wb::JointTool joint(document);
+    joint.setFamily(wb::JointFamily::ThroughDovetail);
+    check(joint.previewPattern(4, 0.008, 0.005, 10.0, 0.010, true),
+          "the 4-dovetail settings are taken before adding the mate board");
+    const wb::Vec3 primaryPoint(0.1, 0.001, 0.05);
+    const wb::InferQuery primaryQuery =
+        queryAt(sideCamera(wb::Vec3(0.1, 0.005, 0.05), 0.0), document, primaryPoint, 6.0);
+    joint.hover(primaryQuery);
+    check(joint.click(primaryQuery), "the primary dovetails are cut before adding the mate board");
+    const double afterPrimary = volume(document);
+
+    check(document.addFaceAndExtrude(
+              {{0.5, 0.5, 0.0}, {0.51, 0.5, 0.0}, {0.51, 0.6, 0.0}, {0.5, 0.6, 0.0}},
+              0.1),
+          "a second board is drawn after the primary cut");
+    const double beforeMate = volume(document);
+    const wb::Vec3 matePoint(0.5, 0.501, 0.05);
+    const wb::InferQuery mateQuery =
+        queryAt(sideCamera(wb::Vec3(0.5, 0.55, 0.05), std::numbers::pi), document, matePoint, 6.0);
+    joint.setMateMode(true);
+    check(joint.mateMode(), "mate mode arms for the new board");
+    joint.hover(mateQuery);
+    check(joint.patternPolygons().size() == 5,
+          "mate mode previews the complement on the board added after the cut, got " +
+              std::to_string(joint.patternPolygons().size()));
+    check(joint.patternFace() >= 0 &&
+              document.mesh().faceCenter(joint.patternFace()).x > 0.4,
+          "the mate preview targets the board added after the cut, x " +
+              std::to_string(joint.patternFace() >= 0
+                                 ? document.mesh().faceCenter(joint.patternFace()).x
+                                 : -99.0));
+    check(joint.click(mateQuery), "the board added after the cut takes the mate cut");
+    checkValid(document, "after cutting a mate board added after the primary");
+    const double afterMate = volume(document);
+    check(afterMate < beforeMate,
+          "the mate cut on the newly added board removes material (before " +
+              std::to_string(beforeMate) + ", after " + std::to_string(afterMate) + ")");
+    check(afterPrimary < beforeMate, "the primary cut left material removed before the mate");
+}
+
 int main()
 {
     mortiseJointCutsAPocket();
     routerToolCutsEdgeProfiles();
     woodworkingDemoWalkthrough();
     jointPatternsCutAndMate();
+    dovetailMateAfterNewBoard();
     reopenedJointRepairsDetachedBoardAndFindsMate();
     repeatedJointBoxAssembly();
     boardToolPlacesQuickStock();
@@ -16762,6 +16966,7 @@ int main()
     selectionSurvivesUndo();
     coplanarOverlapAndSpanningLine();
     arcAndEditableLabels();
+    paintToolFillsWholeComponent();
     filletToolRoundsAnEdge();
     shapesDrawOnFaces();
     faceInferenceIsDepthOrdered();

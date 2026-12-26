@@ -72,6 +72,11 @@ struct Selection {
 /// edge chain, and returns `{halfEdge}`.
 std::vector<int> curveEdgeRun(const Mesh& mesh, int halfEdge);
 
+/// The curve edges reached from `seeds` that are not already in `seeds`. It
+/// builds the curve lookup once for the whole list, so box selection on a
+/// many-edged cut board does not rebuild it for every edge.
+std::vector<int> curveEdgeRunParts(const Mesh& mesh, const std::vector<int>& seeds);
+
 /// A screen-facing text label. `position` is where the text sits; `anchor` is the
 /// point in the model it describes, joined to the text by a leader line when
 /// `hasLeader` is set — which is what a label placed at the end of a drag has.

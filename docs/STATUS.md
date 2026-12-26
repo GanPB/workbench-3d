@@ -1,5 +1,116 @@
 # Workbench — Status
 
+## Session 454 — Box selection lag on a cut board
+
+- **User report.** With the Select tool, dragging a selection box over a board with dovetails cut
+  into it caused lag as soon as the box covered the board. A plain board did not lag.
+- **Cause.** `SelectTool::boxSelect` expanded every box-selected edge to its whole polyline curve
+  by calling `curveEdgeRun` once per edge. Each call rebuilt the mesh's edge-representative and
+  per-vertex adjacency maps. A plain board has few selected edges; a dovetailed board selects many
+  edges, so the maps were rebuilt many times per drag step. A new `perf_test` guard measured
+  38.9 ms per box-select step on the cut board in Debug.
+- **Fix.** New `curveEdgeRunParts(mesh, seeds)` in `src/model/document.{h,cpp}` builds the curve
+  graph once and returns only the curve parts not already selected. `boxSelect` uses it once for
+  all selected edges. Curve selection behaviour is unchanged; the existing box-select circle test
+  still passes.
+- **Check.** The new `perf_test` guard now measures 0.8 ms per box-select step on the cut board
+  (ceiling 20 ms), and `perf_test` passes. `tools_test` (with the clean repository copy of
+  `projects/box_joint_router_demo.wb`) and `ui_test` pass; desktop UI not viewed.
+
+## Session 453 — Corner snap works when either cut board moves
+
+- **User report.** After cutting dovetails on a 10×100×100 board and matching cuts on a
+  100×10×100 board, moving the second board onto the first snapped, but moving the first board
+  onto the second did not snap.
+- **Cause.** `prepareBoardSnap` only solved a corner fit with the target as the board carrying
+  stopped end sockets and the moving board as the broad-face through-cut board. When the socket
+  board was moved onto the mate board, the role check returned only a plain corner pose and did
+  not offer the fitted interlock. The corner pose and corner-target signs assumed those same
+  fixed roles.
+- **Fix.** Each compatible target/moving axis pair now also solves the role-swapped fit with the
+  shapes exchanged, stores it in `BoardCornerMatch` as `reversed`, and reverses the translation
+  for the pose. A fitted role-swapped match replaces the plain pose for that pair. Both boards
+  now snap fitted whichever one is dragged.
+- **Check.** Extended the four-dovetail pair loop in `tools_test` to move the stopped-socket
+  board onto the through-cut board after the existing move, checking the corner candidate,
+  committed bounds, valid mesh and one-step undo for every direction/end/fit-evenly combination.
+  `tools_test` passes; desktop UI not viewed.
+
+## Session 452 — Mate cut card button returns to the Joint tool
+
+- **User report.** After cutting four dovetails on a 100×10×100 board, the user created a
+  10×100×100 piece with Rectangle and clicked **Cut matching pins**. It did not work for the
+  new piece.
+- **Cause.** Drawing the second board left the Rectangle tool active, while the Joints card
+  stayed open from the earlier cut. The card's Mate button armed `JointTool::mateMode_` but did
+  not switch the active tool, so clicking the new board still used Rectangle instead of cutting
+  the mate.
+- **Fix.** `MainWindow` now calls `activateTool(ToolKind::Joint)` after arming mate mode from
+  the card's Mate button. The Joints card still works when Joint is already active, and
+  unchecking it does not change the current tool.
+- **Check.** Added `ui_test` coverage: arm a primary pattern cut, switch to Rectangle, click the
+  card's Mate button, and check the Joint tool becomes active with mate mode and banner on.
+  Added `tools_test` coverage for four dovetails cut before a second board is drawn, then the
+  mate cut on that new board, checking the target face and removed volume. `tools_test` and
+  `ui_test` pass; desktop UI not viewed.
+
+## Session 451 — Paint fills a whole component, and Joints card keeps its fields
+
+- **User report.** With nothing selected, choosing a material and clicking a component
+  painted only the clicked face instead of the whole component. Leaving the Joint tool for
+  Select hid the Joints card's fields, leaving half the card empty.
+- **Paint fix.** Outside an open component edit, `PaintTool::click` now finds the component
+  that owns the clicked face (or linked placement) and applies the material to every face of
+  its definition in one undo step. Linked placements follow because they share the
+  definition. Inside a component edit the click still paints one face. Plain also clears a
+  whole component when clicked with Paint.
+- **Joints card fix.** `JointsPanel::clearFamily` still unchecks the family buttons when the
+  tool is idle, but it keeps the fields for the last family visible, so leaving Joint for
+  Select no longer blanks the lower half of the card.
+- **Check.** Added `tools_test` coverage for base component, linked placement, edit-mode face
+  paint, Plain clear, and one-step undo. Added a `ui_test` case that clears the selection,
+  picks Oak, clicks a component in the viewport and checks every face and undo; also checks
+  the Joints fields stay visible after selecting Select. `tools_test` and `ui_test` pass;
+  desktop UI not viewed.
+
+## Session 450 — Undo during a held Move piece, and whole-millimetre mouse steps
+
+- **User report.** With dovetails cut into a board, the Move tool was clicked on the piece so it
+  followed the cursor. Pressing Ctrl+Z crashed the program.
+- **Cause.** The first Move click starts an uncommitted drag snapshot (`beginMove`). Undo applied
+  the previous history step to the mesh first, then the tool reset cancelled the still-active
+  drag against the changed mesh. The stale vertex indices triggered an assertion.
+- **Fix.** `Viewport::undo()` and `redo()` now cancel an active Move drag before touching history,
+  and rebuild the view even when there is no history step left. `Document::undo()` and `redo()`
+  also cancel an active move as a guard for other callers.
+- **Mouse wheel follow-up.** The whole-1 mm sizing rule from Session 449 now also covers a mouse
+  that sends fine or pixel-only wheel deltas: partial notches collect until a full millimetre.
+  Ordinary 120-unit wheel notches stay one millimetre each.
+- **Check.** Added a `ui_test` case that clicks a board with Move, drags it, and calls undo; it
+  aborted with the stale-index assertion before the fix and passes after. Updated the x-axis
+  wheel check to expect one whole millimetre after the accumulated angle. `ui_test` passes;
+  desktop UI not viewed.
+
+## Session 449 — Touchpad joint sizing keeps whole millimetres
+
+- **User report.** With the two 10×100×100 boards, changing the dovetail depth from 12 mm to
+  10 mm with Ctrl+Alt+swipe left a matching cut whose snap did not work. Typing 10 mm and pressing
+  Enter worked.
+- **Cause.** A touchpad swipe arrives as many partial pixel events. `Viewport::wheelEvent`
+  applied each fractional notch directly, so stopping near 10 mm left a depth such as 10.125 mm.
+  The Joints card shows whole millimetres and rounded that to 10, and the corner snap then refused
+  the cut because the socket depth did not match the board thickness. Typing sent the exact
+  10 mm value.
+- **Fix.** Joint sizing keeps the leftover swipe distance in `jointSizeRemainder_` and applies
+  only whole 1 mm steps, matching the card and the wheel. Partial swipes accumulate until a full
+  step is reached, and camera swipes still work. A multi-step swipe on a repeated pattern also
+  changes its socket count by the whole number of steps. A separate note keeps a partial width
+  step from spilling into the depth or another dimension.
+- **Check.** Extended the touchpad wheel checks in `ui_test`: a 25 px swipe makes no hidden
+  fraction, the following 15 px finishes one whole millimetre, a 60 px depth swipe applies one
+  millimetre and its 20 px leftover finishes the second. `ui_test` passes; `tools_test` already
+  covers the exact 10 mm corner snap for the same board pair. Desktop UI not viewed.
+
 ## Session 448 — Dovetail cut lag and component board snapping
 
 - **User report.** Two boards (10×100×100 and 100×10×100) with dovetails on the first and a

@@ -2200,7 +2200,24 @@ void Viewport::selectInstances(const std::vector<int>& instances)
 
 bool Viewport::undo()
 {
-    if (!document_.undo()) return false;
+    // A Move click that holds a piece is an uncommitted drag, not a history
+    // step. Abandon it before undo so the drag snapshot and the history step
+    // are never applied to the mesh at the same time.
+    const bool hadMoveDrag = moveTool_.hasBase() || document_.moveInProgress();
+    if (hadMoveDrag) resetToolActions();
+    if (!document_.undo()) {
+        if (hadMoveDrag) {
+            highlightedFaces_.clear();
+            hoveredFaces_.clear();
+            dangerFaces_.clear();
+            hoveredInstances_.clear();
+            rebuildModel();
+            updateOverlay();
+            emitToolStatus();
+            update();
+        }
+        return false;
+    }
 
     resetToolActions();
     // A remembered primary pattern cannot be trusted after history moves: the
@@ -2286,7 +2303,20 @@ bool Viewport::pasteClipboard()
 
 bool Viewport::redo()
 {
-    if (!document_.redo()) return false;
+    const bool hadMoveDrag = moveTool_.hasBase() || document_.moveInProgress();
+    if (hadMoveDrag) resetToolActions();
+    if (!document_.redo()) {
+        if (hadMoveDrag) {
+            highlightedFaces_.clear();
+            hoveredFaces_.clear();
+            dangerFaces_.clear();
+            rebuildModel();
+            updateOverlay();
+            emitToolStatus();
+            update();
+        }
+        return false;
+    }
 
     resetToolActions();
     jointTool_.forgetPrimaryCut();
@@ -5002,40 +5032,78 @@ void Viewport::wheelEvent(QWheelEvent* event)
         tool_ == ToolKind::Joint && jointTool_.hasFace() &&
         (touchpadSwipe ? modifiers.testFlag(Qt::AltModifier)
                        : modifiers.testFlag(Qt::ShiftModifier) || ctrlDown);
+    if (!jointSizing) {
+        jointSizeRemainder_ = 0.0;
+        jointSizeMode_ = 0;
+    }
     if (jointSizing) {
+        const bool sizingWidth =
+            touchpadSwipe ? !ctrlDown : modifiers.testFlag(Qt::ShiftModifier);
+        const int sizingMode =
+            !sizingWidth ? 1
+            : jointTool_.patternMode() ? (jointTool_.fitEvenly() ? 2 : 3)
+                                       : 4;
+        if (sizingMode != jointSizeMode_) {
+            jointSizeRemainder_ = 0.0;
+            jointSizeMode_ = sizingMode;
+        }
+        if (event->phase() == Qt::ScrollBegin) jointSizeRemainder_ = 0.0;
         double notches = 0.0;
+        double deltaNotches = 0.0;
         if (touchpadSwipe) {
             QPointF swipe = event->pixelDelta();
             if (swipe.isNull())
                 swipe = fineAngle ? QPointF(angle)
                                   : QPointF(angle) * (kSwipePixelsPerNotch / 120.0);
+            if (swipe.isNull()) {
+                if (event->phase() == Qt::ScrollEnd) jointSizeRemainder_ = 0.0;
+                event->accept();
+                return;
+            }
             // With Shift held, Qt on macOS may move the scroll to the x axis.
-            notches = (swipe.y() != 0.0 ? swipe.y() : swipe.x()) / kSwipePixelsPerNotch;
+            deltaNotches =
+                (swipe.y() != 0.0 ? swipe.y() : swipe.x()) / kSwipePixelsPerNotch;
         } else {
-            notches = static_cast<double>(angle.y()) / 120.0;
-            if (notches == 0.0) notches = static_cast<double>(angle.x()) / 120.0;
-            if (notches == 0.0) {
+            if (angle.y() != 0)
+                deltaNotches = static_cast<double>(angle.y()) / 120.0;
+            else if (angle.x() != 0)
+                deltaNotches = static_cast<double>(angle.x()) / 120.0;
+            else {
                 const QPointF pixels = event->pixelDelta();
-                notches = (pixels.y() != 0.0 ? pixels.y() : pixels.x()) /
-                          kSwipePixelsPerNotch;
+                deltaNotches =
+                    (pixels.y() != 0.0 ? pixels.y() : pixels.x()) / kSwipePixelsPerNotch;
+            }
+            if (deltaNotches == 0.0) {
+                event->ignore();
+                return;
             }
         }
-        if (notches == 0.0) {
-            event->ignore();
+        // Partial touchpad swipes and fine wheel angles arrive as a stream.
+        // Keep the leftover so sizing moves in whole millimetres, the precision
+        // the Joints card shows: a hidden fraction under the rounded card value
+        // fails a corner-joint snap that checks the board's exact thickness.
+        jointSizeRemainder_ += deltaNotches;
+        const double steps = std::trunc(jointSizeRemainder_);
+        jointSizeRemainder_ -= steps;
+        if (event->phase() == Qt::ScrollEnd) jointSizeRemainder_ = 0.0;
+        if (steps == 0.0) {
+            event->accept();
             return;
         }
+        notches = steps;
         constexpr double kMillimetre = 0.001;
         const double change = notches * kMillimetre;
-        const bool sizingWidth =
-            touchpadSwipe ? !ctrlDown : modifiers.testFlag(Qt::ShiftModifier);
         if (sizingWidth) {
             if (jointTool_.patternMode()) {
                 // A repeated pattern's size is its socket count while it fits
                 // evenly, or its finger and gap widths when they are set by
                 // hand; the single-cut width is not used there.
                 if (jointTool_.fitEvenly()) {
-                    const int step = notches > 0.0 ? 1 : -1;
-                    const int count = std::clamp(jointTool_.patternCount() + step, 1, 40);
+                    const int direction = notches > 0.0 ? 1 : -1;
+                    const int amount =
+                        std::max(1, static_cast<int>(std::lround(std::abs(notches))));
+                    const int count =
+                        std::clamp(jointTool_.patternCount() + direction * amount, 1, 40);
                     setJointPatternSettings(count, jointTool_.tailWidth(),
                                             jointTool_.pinWidth(),
                                             jointTool_.angleDegrees(), jointTool_.depth(),

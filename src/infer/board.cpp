@@ -1229,17 +1229,48 @@ BoardSnapPrep prepareBoardSnap(const Document& document, const BoardShape& movin
                     std::abs(targetAxis.half[0] - targetAxis.half[2]) <= kCubeTolerance)
                     continue;
                 target.cornerMatched = true;
+                std::vector<BoardCornerMatch> forwardFits;
+                std::vector<BoardCornerMatch> forwardPlains;
+                std::vector<BoardCornerMatch> reversedFits;
                 for (const int endSign : {-1, 1}) {
                     for (const int sideSign : {-1, 1}) {
                         double lateral = 0.0;
                         const CornerJointFit fit = matchCornerJoint(
                             targetMesh, targetAxis, endSign, movingAxis, sideSign, &lateral);
-                        if (fit == CornerJointFit::Mismatch) continue;
-                        target.cornerMatches.push_back({static_cast<int>(targetIndex),
-                                                        static_cast<int>(movingIndex), endSign,
-                                                        sideSign,
-                                                        fit == CornerJointFit::Fitted, lateral});
+                        if (fit == CornerJointFit::Fitted) {
+                            forwardFits.push_back({static_cast<int>(targetIndex),
+                                                   static_cast<int>(movingIndex), endSign,
+                                                   sideSign, true, false, lateral});
+                        } else if (fit == CornerJointFit::Plain) {
+                            forwardPlains.push_back({static_cast<int>(targetIndex),
+                                                     static_cast<int>(movingIndex), endSign,
+                                                     sideSign, false, false, lateral});
+                        }
+                        // The moving board may be the one with stopped end
+                        // sockets while the target has the through cut on its
+                        // broad face. Solve that role swap with the shapes
+                        // exchanged; the pose below reverses the translation.
+                        double reversedLateral = 0.0;
+                        const CornerJointFit reversedFit = matchCornerJoint(
+                            targetMesh, movingAxis, endSign, targetAxis, sideSign,
+                            &reversedLateral);
+                        if (reversedFit == CornerJointFit::Fitted) {
+                            reversedFits.push_back({static_cast<int>(targetIndex),
+                                                    static_cast<int>(movingIndex), endSign,
+                                                    sideSign, true, true, reversedLateral});
+                        }
                     }
+                }
+                // A fitted role-swapped match replaces the plain corner pose
+                // that the ordinary direction reports for the same pair.
+                if (!forwardFits.empty() || !reversedFits.empty()) {
+                    target.cornerMatches.insert(target.cornerMatches.end(),
+                                                forwardFits.begin(), forwardFits.end());
+                    target.cornerMatches.insert(target.cornerMatches.end(),
+                                                reversedFits.begin(), reversedFits.end());
+                } else {
+                    target.cornerMatches.insert(target.cornerMatches.end(),
+                                                forwardPlains.begin(), forwardPlains.end());
                 }
             }
         }
@@ -1401,16 +1432,29 @@ BoardSnapCandidate findBoardSnap(const Document& document, const BoardShape& mov
         for (const BoardCornerMatch& match : targetBoard.cornerMatches) {
             const BoardShape& targetAxis = targetVariants[match.targetVariant].shape;
             const BoardShape& movingAxis = movingVariants[match.movingVariant].shape;
-            const int cornerEndSign = match.endSign;
-            const int cornerSideSign = match.sideSign;
+            const int cornerEndSign = match.reversed ? match.sideSign : match.endSign;
+            const int cornerSideSign = match.reversed ? match.endSign : match.sideSign;
             Vec3 newCenter = target.center;
-            newCenter += targetAxis.axis[0] *
-                         (static_cast<double>(cornerEndSign) *
-                          (targetAxis.half[0] - movingAxis.half[2]));
-            newCenter += targetAxis.axis[2] *
-                         (static_cast<double>(cornerSideSign) *
-                          (targetAxis.half[2] - movingAxis.half[0]));
-            newCenter += targetAxis.axis[1] * match.lateral;
+            if (!match.reversed) {
+                newCenter += targetAxis.axis[0] *
+                             (static_cast<double>(cornerEndSign) *
+                              (targetAxis.half[0] - movingAxis.half[2]));
+                newCenter += targetAxis.axis[2] *
+                             (static_cast<double>(cornerSideSign) *
+                              (targetAxis.half[2] - movingAxis.half[0]));
+                newCenter += targetAxis.axis[1] * match.lateral;
+            } else {
+                // Solved as target = moving socket board and moving = target
+                // through-cut board, so shift the moving board to the mirror
+                // position around the target with the delta negated.
+                newCenter -= targetAxis.axis[2] *
+                             (static_cast<double>(match.endSign) *
+                              (movingAxis.half[0] - targetAxis.half[2]));
+                newCenter -= targetAxis.axis[0] *
+                             (static_cast<double>(match.sideSign) *
+                              (movingAxis.half[2] - targetAxis.half[0]));
+                newCenter -= targetAxis.axis[1] * match.lateral;
+            }
             const Vec3 corner =
                 target.center +
                 targetAxis.axis[0] * (static_cast<double>(cornerEndSign) * targetAxis.half[0]) +

@@ -36,8 +36,8 @@ public:
     /// Unchecks every preset, for a tool that is not the Joint tool: the card
     /// shows what the running tool will do, and nothing when it is idle.
     void clearPreset();
-    /// Unchecks the family buttons and hides their fields, so a card whose tool
-    /// is idle shows no choice as active.
+    /// Unchecks the family buttons while keeping the last family's fields on
+    /// the card, so leaving the Joint tool does not leave half of it empty.
     void clearFamily();
     /// Shows dimensions in metres, converting to the project unit.
     void setDimensions(double width, double depth);

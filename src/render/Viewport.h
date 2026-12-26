@@ -537,6 +537,12 @@ private:
     int editComponent_ = -1;
     PointerDevice pointerDevice_ = PointerDevice::Mouse;
     SwipeAction swipeAction_ = SwipeAction::Orbit;
+    /// Fractional joint-sizing steps, in wheel or swipe notches, not yet spent
+    /// on a whole 1 mm step.
+    double jointSizeRemainder_ = 0.0;
+    /// Which joint dimension the partial steps belong to (0 none, 1 depth,
+    /// 2 pattern count, 3 pattern finger and gap, 4 single-cut width).
+    int jointSizeMode_ = 0;
     bool lengthRounding_ = false;
     bool referenceLines_ = false;
     int axisLock_ = -1;

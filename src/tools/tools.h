@@ -1622,8 +1622,10 @@ private:
 
 /// Paint: the fill tool. Click a face to give it the palette's active material;
 /// a colour clears any finish and a finish clears any colour, so the face shows
-/// exactly the swatch that was chosen. The material is set by the shell from the
-/// materials panel, not by the tool, so the tool stays Qt-free.
+/// exactly the swatch that was chosen. Outside a component edit, a click on a
+/// component fills every face of its definition; inside the edit it fills only
+/// the face clicked. The material is set by the shell from the materials panel,
+/// not by the tool, so the tool stays Qt-free.
 class PaintTool {
 public:
     explicit PaintTool(Document& document) : document_(document) {}
@@ -1635,7 +1637,8 @@ public:
     const Material& material() const { return material_; }
 
     void hover(const InferQuery& query);
-    /// Fills the face under the cursor. Returns true when the model changed.
+    /// Fills the face or component under the cursor. Returns true when the
+    /// model changed.
     bool click(const InferQuery& query);
 
     /// The face the tool would fill: the one under the cursor.

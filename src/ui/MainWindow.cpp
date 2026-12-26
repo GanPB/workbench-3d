@@ -2372,8 +2372,13 @@ void MainWindow::createSidePanels()
                 viewport_->setJointPatternSettings(count, tailWidth, pinWidth, angleDegrees,
                                                    depth, fitEvenly);
             });
-    connect(jointsPanel_, &JointsPanel::mateModeChanged, this,
-            [this](bool on) { viewport_->setJointMateMode(on); });
+    connect(jointsPanel_, &JointsPanel::mateModeChanged, this, [this](bool on) {
+        viewport_->setJointMateMode(on);
+        // The card can stay open while another tool is running (for example
+        // Rectangle while drawing the mating board). Arming Mate cut from the
+        // card must switch to Joint so the next click actually cuts.
+        if (on) activateTool(ToolKind::Joint);
+    });
     connect(viewport_, &Viewport::jointSettingsChanged, this, [this] { syncJointsPanel(); });
     syncJointsPanel();
 

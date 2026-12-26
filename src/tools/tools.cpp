@@ -2747,16 +2747,13 @@ bool SelectTool::boxSelect(const InferQuery& query, const glm::dvec2& other, boo
     // Touching any part of a curve catches the whole curve, the same way a
     // click takes the whole unbroken circle rather than one of its segments.
     {
-        std::vector<int> curveHits;
-        for (int edge : edgeHits) {
-            for (int part : curveEdgeRun(*query.mesh, edge)) {
-                if (part < 0 || part >= halfEdgeCount || edgeHit[part]) continue;
-                if (!edgeInScope(part)) continue;
-                edgeHit[part] = 1;
-                curveHits.push_back(part);
-            }
+        const std::vector<int> parts = curveEdgeRunParts(*query.mesh, edgeHits);
+        for (int part : parts) {
+            if (part < 0 || part >= halfEdgeCount || edgeHit[part]) continue;
+            if (!edgeInScope(part)) continue;
+            edgeHit[part] = 1;
+            edgeHits.push_back(part);
         }
-        edgeHits.insert(edgeHits.end(), curveHits.begin(), curveHits.end());
     }
 
     // Vertices are points too: the box catches the ones whose projected
@@ -4096,15 +4093,35 @@ void PaintTool::hover(const InferQuery& query) { findFace(query); }
 bool PaintTool::click(const InferQuery& query)
 {
     findFace(query);
-    // Plain is not a coat of paint: the panel clears a face itself, and a click
-    // of the bucket with nothing chosen must not spend an undo step on nothing.
-    if (hoveredFace_ < 0 || material_.kind == Material::Kind::None) return false;
+    if (!query.mesh || !query.camera) return false;
+    // A linked placement is painted whole through its component definition,
+    // the same as a click on the definition's own base faces. Inside an open
+    // component the click stays on the single face being edited.
+    if (document_.activeComponent() < 0) {
+        const InstancePick instance =
+            pickComponentInstance(document_, *query.mesh, *query.camera, query.screen,
+                                  hoveredFace_);
+        if (instance.instanceId >= 0) {
+            const ComponentInstance* linked = document_.componentInstance(instance.instanceId);
+            if (linked) {
+                return document_.applyMaterial(document_.componentFaces(linked->componentId),
+                                               material_);
+            }
+        }
+    }
+    if (hoveredFace_ < 0) return false;
+    if (document_.activeComponent() < 0) {
+        const int component = document_.componentIdForFace(hoveredFace_);
+        if (component >= 0) {
+            return document_.applyMaterial(document_.componentFaces(component), material_);
+        }
+    }
     return document_.applyMaterial({hoveredFace_}, material_);
 }
 
 Prompt PaintTool::prompt() const
 {
-    return {"Paint: click a face to fill it with the chosen colour or texture"};
+    return {"Paint: click a face or a component to fill it with the chosen colour or texture"};
 }
 
 // ---------------------------------------------------------------------------

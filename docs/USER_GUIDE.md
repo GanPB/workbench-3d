@@ -317,7 +317,7 @@ Measurements box while the listed tool is active:
 | Board | **[** **]** cycle the stock sizes · type a length |
 | Router | **[** **]** cycle the bits · **Tab** swaps the reference face · type a depth |
 | Text | type the label and press **Enter** · **Esc** closes the box |
-| Paint | click a swatch in Materials, then click faces to fill them |
+| Paint | click a swatch in Materials, then click faces or a component to fill them |
 
 Drawing tools use a small crosshair cursor with an open centre: the arms stop short of the hotspot
 so the snap or anchor marker under the cursor stays visible while you aim. The Eraser and Push/Pull
@@ -912,7 +912,8 @@ or too wide for the face is refused with the reason in the status line and leave
 After the first pattern is cut, the grayed-out **Cut matching pins** button (or **M**) unlocks.
 Click it to arm the mate cut: the button turns solid accent, a green banner names the mode, and the
 preview on the mating board changes from amber to green while you cut the matching pins
-(fingers for a box joint). Leave it unchecked to cut another primary pattern. Switching the family
+(fingers for a box joint). Clicking the card's Mate button also switches from another active tool
+back to the Joint tool, so the next click on the new board cuts instead of drawing. Leave it unchecked to cut another primary pattern. Switching the family
 away from the one that was cut leaves the button disabled until that family has its own primary cut,
 and undoing the primary cut forgets it so the button waits for a fresh cut. Reopening a saved
 project recovers a primary pattern already cut in its geometry, selecting that family and leaving
@@ -1057,7 +1058,9 @@ lets the move go below the ground, and Alt still leaves a copy behind.
   moving board's thickness and the two cut patterns truly complement each other in the corner
   cube. Point near the target's corner edge, or over its cut end face to seat a fitted cut pair.
   Boards with equal length and width (a square end) use the same corner snap, which triggers
-  anywhere along the target's corner edge.
+  anywhere along the target's corner edge. Either board of a matched cut pair can be dragged
+  onto the other: the socket board and the broad-face mate board both find the fitted corner
+  pose.
 
 Each snapped move is still one undo step and only the selected board moves; dragging away from
 other boards stays completely free. Ungrouped non-board solids, grouped non-board solids and open
@@ -1384,7 +1387,9 @@ fill choices in four categories. **Colors** is a flat palette; **Wood** has four
 **Patterns** adds **Checker**, **Stripes** and **Herringbone**.
 Click a swatch to fill the whole selection in one undo step. That click also switches to the
 **Paint** tool (B), so the next face clicked is filled with the same material — a colour or texture
-can be painted face by face without choosing it again.
+can be painted face by face without choosing it again. A click on a component fills every face of
+that component in one undo step, and all linked placements follow. While editing inside a
+component, a click fills only the face under the cursor.
 
 A colour and a texture are alternatives: filling a face with one clears the other, so the material
 shown as checked is exactly what the face is drawn with. **Plain** clears both and returns the face

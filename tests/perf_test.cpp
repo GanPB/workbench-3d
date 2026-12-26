@@ -395,6 +395,31 @@ int main()
             const std::vector<int> movingFaces = wb::closedSolidFacesAt(document.mesh(), baseFace);
             check(!movingFaces.empty(), "the cut board is one closed solid");
             const Camera moveCamera = viewAt(wb::Vec3(0.3, 0.25, 0.05), -0.8, 0.4);
+            {
+                const wb::Vec3 boxBase = document.mesh().faceCenter(baseFace);
+                wb::InferQuery boxQuery = makeQuery(moveCamera, document, boxBase);
+                glm::dvec2 low(1e9);
+                glm::dvec2 high(-1e9);
+                for (int face : movingFaces)
+                    for (int vertex : document.mesh().faceLoop(face)) {
+                        glm::dvec2 point;
+                        if (!moveCamera.project(document.mesh().vertices()[vertex].position,
+                                                point))
+                            continue;
+                        low = glm::min(low, point);
+                        high = glm::max(high, point);
+                    }
+                boxQuery.screen = low;
+                wb::SelectTool boxSelect(document);
+                const auto boxStart = Clock::now();
+                for (int step = 0; step < 10; ++step)
+                    boxSelect.boxSelect(boxQuery, high, false);
+                const double boxMs = milliseconds(boxStart, Clock::now()) / 10.0;
+                check(!document.selection().faces.empty(),
+                      "the box drag selects the whole cut board");
+                checkTime("one box-select step on cut board", boxMs, 20.0);
+                document.selection().clear();
+            }
             const wb::Vec3 basePoint = document.mesh().faceCenter(baseFace);
             const wb::Vec3 dragPoint(0.1, 0.005, 0.05);
             wb::MoveTool move(document);

@@ -538,8 +538,11 @@ void JointsPanel::clearPreset()
 void JointsPanel::clearFamily()
 {
     for (QToolButton* button : familyButtons_) button->setChecked(false);
-    if (singleFields_) singleFields_->setVisible(false);
-    if (patternFields_) patternFields_->setVisible(false);
+    // Keep the fields for the family last in use. Leaving Joint for Select or
+    // another tool used to hide both field groups and leave half the card blank.
+    const bool single = family_ == wb::JointFamily::Single;
+    if (singleFields_) singleFields_->setVisible(single);
+    if (patternFields_) patternFields_->setVisible(!single);
 }
 
 void JointsPanel::setDimensions(double width, double depth)

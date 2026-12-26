@@ -114,6 +114,11 @@ struct BoardCornerMatch {
     int endSign = 0;
     int sideSign = 0;
     bool fitted = false;
+    /// True when the moving board carries the stopped end sockets and the
+    /// target board carries the through cut on its broad face. The pose is the
+    /// mirror of the ordinary corner seat, so the fit is solved with the two
+    /// shapes exchanged and the translation reversed.
+    bool reversed = false;
     double lateral = 0.0;
 };
 
