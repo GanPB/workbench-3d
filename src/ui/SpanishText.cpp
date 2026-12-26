@@ -291,12 +291,10 @@ const Entry kSpanish[] = {
     {"&Help", "A&yuda", nullptr},
     {"Tool &Guide…", "&Guía de herramientas…", nullptr},
     {"Tool Guide", "Guía de herramientas", nullptr},
-    {"Open a section, then pick an icon to see its gesture and how to use it. The Tools "
-     "section lists every tool and camera mode; the others describe the windows the tools "
-     "open. Shortcuts come from Settings → Preferences → Key bindings.",
-     "Abre una sección y elige un icono para ver su gesto y cómo usarlo. La sección "
-     "Herramientas lista todas las herramientas y modos de cámara; las demás describen las "
-     "ventanas que abren. Los atajos vienen de Ajustes → Preferencias → Atajos.", nullptr},
+    {"Pick a tool or window to see its gesture and settings. Shortcuts follow Settings → "
+     "Preferences → Key bindings.",
+     "Elige una herramienta o una ventana para ver su gesto y sus ajustes. Los atajos vienen "
+     "de Ajustes → Preferencias → Atajos.", nullptr},
     {"Search the guide…", "Buscar en la guía…", nullptr},
     {"Search the guide", "Buscar en la guía", nullptr},
     {"Nothing matches your search.", "Nada coincide con tu búsqueda.", nullptr},

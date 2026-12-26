@@ -9,6 +9,7 @@
 #include <QComboBox>
 #include <QContextMenuEvent>
 #include <QCoreApplication>
+#include <QDialogButtonBox>
 #include <QDoubleSpinBox>
 #include <QSpinBox>
 #include <QFile>
@@ -30,6 +31,8 @@
 #include <QMouseEvent>
 #include <QPainter>
 #include <QPalette>
+#include <QScrollArea>
+#include <QScrollBar>
 #include <QSettings>
 #include <QStackedWidget>
 #include <QStatusBar>
@@ -820,6 +823,63 @@ int main(int argc, char** argv)
     // Auto-save can be switched off, and an off switch must not leave an interval
     // to choose on the page: the row goes with it.
     PreferencesDialog preferences(PreferencesDialog::Settings{}, &window);
+    {
+        // The Camera page sits in a scroll area: it keeps the height its contents
+        // need, and a dialog made shorter scrolls the page instead of pressing
+        // the Speed fields and Direction switches into each other.
+        auto* cameraScroll =
+            preferences.findChild<QScrollArea*>(QStringLiteral("preferencePageScroll"));
+        check(cameraScroll != nullptr && cameraScroll->widgetResizable(),
+              "the Camera page scrolls instead of squeezing its settings");
+    }
+    {
+        // Shown at the smallest size the dialog allows, the page keeps its
+        // height and its groups stay one under the other without overlapping.
+        PreferencesDialog smallest(PreferencesDialog::Settings{}, nullptr);
+        auto* pages = smallest.findChild<QStackedWidget*>(QStringLiteral("preferencePageStack"));
+        auto* pageList = smallest.findChild<QListWidget*>(QStringLiteral("preferencePages"));
+        auto* cameraScroll =
+            smallest.findChild<QScrollArea*>(QStringLiteral("preferencePageScroll"));
+        auto* cameraContent =
+            smallest.findChild<QWidget*>(QStringLiteral("cameraPageContent"));
+        auto* orbit = smallest.findChild<QDoubleSpinBox*>(QStringLiteral("orbitSpeed"));
+        auto* pan = smallest.findChild<QDoubleSpinBox*>(QStringLiteral("panSpeed"));
+        auto* zoom = smallest.findChild<QDoubleSpinBox*>(QStringLiteral("zoomSpeed"));
+        auto* invertOrbit = smallest.findChild<QCheckBox*>(QStringLiteral("invertOrbit"));
+        auto* invertPan = smallest.findChild<QCheckBox*>(QStringLiteral("invertPan"));
+        auto* invertZoom = smallest.findChild<QCheckBox*>(QStringLiteral("invertZoom"));
+        auto* pointer = smallest.findChild<QComboBox*>(QStringLiteral("pointerDevice"));
+        auto* rounding = smallest.findChild<QCheckBox*>(QStringLiteral("lengthRounding"));
+        const bool complete = pages && pageList && cameraScroll && cameraContent && orbit && pan &&
+                              zoom && invertOrbit && invertPan && invertZoom && pointer && rounding;
+        check(complete, "the Camera page carries its speed fields and direction switches");
+        if (complete) {
+            pageList->setCurrentRow(pages->indexOf(cameraScroll->parentWidget()));
+            smallest.resize(smallest.minimumSize());
+            smallest.show();
+            QCoreApplication::processEvents();
+            QCoreApplication::processEvents();
+
+            const bool pageKeepsItsHeight =
+                cameraContent->height() >= cameraContent->minimumSizeHint().height();
+            // A row ends above the next one: the three speed fields, the three
+            // switches, and the four groups that hold them.
+            const auto ordered = [](QWidget* above, QWidget* below) {
+                return above->geometry().bottom() < below->y();
+            };
+            QWidget* speedBox = orbit->parentWidget();
+            QWidget* directionBox = invertOrbit->parentWidget();
+            QWidget* pointerBox = pointer->parentWidget();
+            QWidget* drawingBox = rounding->parentWidget();
+            const bool rowsApart =
+                ordered(orbit, pan) && ordered(pan, zoom) && ordered(invertOrbit, invertPan) &&
+                ordered(invertPan, invertZoom) && ordered(speedBox, directionBox) &&
+                ordered(directionBox, pointerBox) && ordered(pointerBox, drawingBox);
+            check(pageKeepsItsHeight && rowsApart,
+                  "at the smallest size, Speed and Direction keep their height and stay apart");
+            smallest.hide();
+        }
+    }
     auto* autoSaveSwitch = preferences.findChild<QCheckBox*>(QStringLiteral("autoSaveEnabled"));
     auto* autoSaveInterval = preferences.findChild<QComboBox*>(QStringLiteral("autoSaveMinutes"));
     check(autoSaveSwitch != nullptr && autoSaveInterval != nullptr,
@@ -3428,6 +3488,7 @@ int main(int argc, char** argv)
                   "the guide has a card for every tool, camera mode and window");
             bool everyCardComplete = true;
             bool everyDemoPlayable = true;
+            bool compactCards = true;
             bool lineShortcutShown = false;
             bool sawSelect = false;
             bool sawTape = false;
@@ -3449,6 +3510,8 @@ int main(int argc, char** argv)
                 if (!media || !media->movie() || !media->movie()->isValid() ||
                     media->movie()->currentFrameNumber() < 0)
                     everyDemoPlayable = false;
+                if (!media || media->width() > 260 || media->height() > 164)
+                    compactCards = false;
                 QLabel* shortcut = card->findChild<QLabel*>(QStringLiteral("guideShortcut"));
                 if (name == QStringLiteral("Line") && shortcut &&
                     shortcut->property("toolShortcut").toString() == QStringLiteral("L"))
@@ -3457,6 +3520,8 @@ int main(int argc, char** argv)
             check(everyCardComplete, "every guide card has a title, a description and a demo");
             check(everyDemoPlayable,
                   "every tool and window card carries a playable animated demo");
+            check(compactCards && guide->minimumWidth() <= 640,
+                  "the guide keeps its cards and window compact");
             check(sawSelect && sawTape && sawPaint && sawWalk,
                   "the guide covers the core tools and camera modes");
             check(lineShortcutShown, "a guide card shows the tool's current shortcut");
@@ -3471,6 +3536,25 @@ int main(int argc, char** argv)
             auto* guideStack = guide->findChild<QStackedWidget*>(QStringLiteral("guideStack"));
             check(guideSearch != nullptr && guideStack != nullptr,
                   "the guide has a search field and a card stack");
+
+            // Shown at the smallest size the guide allows, the chosen card stays
+            // whole and the search field stays clear of the title; the section
+            // list is what gives, by scrolling.
+            if (guideSearch && guideStack && guideStack->currentWidget()) {
+                auto* title = guide->findChild<QLabel*>(QStringLiteral("guideTitle"));
+                const int cardHeight = guideStack->currentWidget()->sizeHint().height();
+                guide->resize(guide->minimumSize());
+                guide->show();
+                QCoreApplication::processEvents();
+                QCoreApplication::processEvents();
+                const bool cardWhole = guideStack->height() >= cardHeight;
+                const bool headerClear = title && title->geometry().right() < guideSearch->x();
+                check(cardWhole, "at the smallest size, the chosen card keeps its whole height");
+                check(headerClear,
+                      "at the smallest size, the search field stays clear of the title");
+                guide->hide();
+                guide->resize(760, 520);
+            }
 
             // The cards are grouped into sections: Tools opens by default and
             // each window section opens when its header is clicked.

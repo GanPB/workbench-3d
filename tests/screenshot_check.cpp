@@ -233,7 +233,7 @@ int main(int argc, char** argv)
         // media; the handing of frames to QMovie is covered by ui_test.
         MainWindow window;
         if (QDialog* guide = window.createToolGuideDialog()) {
-            guide->resize(900, 660);
+            guide->resize(760, 520);
             save(QStringLiteral("tool-guide"), guide->grab());
             delete guide;
         }
@@ -241,7 +241,7 @@ int main(int argc, char** argv)
 
     {
         PreferencesDialog dialog(PreferencesDialog::Settings{}, nullptr);
-        dialog.resize(dialog.sizeHint());
+        dialog.resize(780, 680);
         save(QStringLiteral("preferences"), dialog.grab());
 
         // The Camera page on its own: its three speed fields carry a suffix and a
@@ -256,7 +256,7 @@ int main(int argc, char** argv)
         if (pages && cameraPage) {
             if (auto* list = dialog.findChild<QListWidget*>(QStringLiteral("preferencePages")))
                 list->setCurrentRow(pages->indexOf(cameraPage));
-            dialog.resize(dialog.sizeHint());
+            dialog.resize(780, 680);
             save(QStringLiteral("preferences-camera"), dialog.grab());
         }
     }

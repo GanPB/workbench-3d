@@ -16,6 +16,7 @@
 #include <QLabel>
 #include <QListWidget>
 #include <QPushButton>
+#include <QScrollArea>
 #include <QStyle>
 #include <QSpinBox>
 #include <QStackedWidget>
@@ -65,8 +66,8 @@ PreferencesDialog::PreferencesDialog(const Settings& current, QWidget* parent)
     setWindowTitle(tr("Preferences"));
     setModal(true);
     setObjectName(QStringLiteral("preferencesDialog"));
-    resize(780, 540);
-    setMinimumSize(700, 440);
+    resize(780, 680);
+    setMinimumSize(680, 460);
     defaultShortcuts_ = current.defaultShortcuts;
 
     // --- General -------------------------------------------------------------
@@ -135,8 +136,19 @@ PreferencesDialog::PreferencesDialog(const Settings& current, QWidget* parent)
     generalLayout->addStretch(1);
 
     // --- Camera -------------------------------------------------------------
-    auto* cameraTab = new QWidget(this);
+    auto* cameraPage = new QWidget(this);
+    auto* cameraPageLayout = new QVBoxLayout(cameraPage);
+    cameraPageLayout->setContentsMargins(0, 0, 0, 0);
+    auto* cameraScroll = new QScrollArea(cameraPage);
+    cameraScroll->setObjectName(QStringLiteral("preferencePageScroll"));
+    cameraScroll->setWidgetResizable(true);
+    cameraScroll->setFrameShape(QFrame::NoFrame);
+    cameraScroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    auto* cameraTab = new QWidget(cameraScroll);
+    cameraTab->setObjectName(QStringLiteral("cameraPageContent"));
     auto* cameraLayout = new QVBoxLayout(cameraTab);
+    cameraLayout->setContentsMargins(4, 4, 8, 4);
+    cameraLayout->setSpacing(10);
     auto* cameraBox = new QGroupBox(tr("Speed"), cameraTab);
     auto* cameraForm = new QFormLayout(cameraBox);
     // A Windows-style form leaves each field at its own size hint, which squeezed
@@ -144,7 +156,7 @@ PreferencesDialog::PreferencesDialog(const Settings& current, QWidget* parent)
     // row instead, so the whole number is readable.
     cameraForm->setFieldGrowthPolicy(QFormLayout::AllNonFixedFieldsGrow);
     cameraForm->setLabelAlignment(Qt::AlignLeft | Qt::AlignVCenter);
-    cameraForm->setVerticalSpacing(10);
+    cameraForm->setVerticalSpacing(8);
 
     orbit_ = makeSpeedBox(
         cameraBox, current.orbitDegreesPerPixel, 0.05, 1.50, 0.05, tr(" deg/px"),
@@ -171,6 +183,7 @@ PreferencesDialog::PreferencesDialog(const Settings& current, QWidget* parent)
     // All three start off, so the view behaves as it always has.
     auto* directionBox = new QGroupBox(tr("Direction"), cameraTab);
     auto* directionLayout = new QVBoxLayout(directionBox);
+    directionLayout->setSpacing(8);
     invertOrbit_ = new QCheckBox(tr("Invert orbit (middle-drag)"), directionBox);
     invertOrbit_->setChecked(current.invertOrbit);
     invertOrbit_->setObjectName(QStringLiteral("invertOrbit"));
@@ -274,6 +287,12 @@ PreferencesDialog::PreferencesDialog(const Settings& current, QWidget* parent)
     cameraLayout->addWidget(drawingBox);
     cameraLayout->addWidget(cameraNote);
     cameraLayout->addStretch(1);
+
+    // The scroll area keeps the page at the height its contents need, so a
+    // dialog made shorter, or a larger interface font, scrolls the page rather
+    // than pressing the Speed fields and Direction switches into each other.
+    cameraScroll->setWidget(cameraTab);
+    cameraPageLayout->addWidget(cameraScroll);
 
     // --- Display ------------------------------------------------------------
     auto* displayTab = new QWidget(this);
@@ -423,7 +442,7 @@ PreferencesDialog::PreferencesDialog(const Settings& current, QWidget* parent)
     auto* pages = new QStackedWidget(this);
     pages->setObjectName(QStringLiteral("preferencePageStack"));
     pages->addWidget(generalTab);
-    pages->addWidget(cameraTab);
+    pages->addWidget(cameraPage);
     pages->addWidget(displayTab);
     pages->addWidget(keysTab);
 
@@ -475,7 +494,9 @@ PreferencesDialog::PreferencesDialog(const Settings& current, QWidget* parent)
 
     // This dialog has a local stylesheet for its navigation and page cards.
     // Set its own text and surface colours too, rather than relying on the
-    // platform palette inherited by native controls on Windows.
+    // platform palette inherited by native controls on Windows. The Camera
+    // page's scroll area and its viewport stay transparent, so the page reads
+    // as part of the content card behind it.
     setStyleSheet(themedStyleSheet(QStringLiteral(
         "QDialog#preferencesDialog { background: @window; color: @ink; }"
         "QDialog#preferencesDialog QLabel, QDialog#preferencesDialog QCheckBox,"
@@ -485,6 +506,8 @@ PreferencesDialog::PreferencesDialog(const Settings& current, QWidget* parent)
         " QDialog#preferencesDialog QKeySequenceEdit { color: @ink; }"
         "QDialog#preferencesDialog QComboBox QAbstractItemView {"
         "  background: @surface; color: @ink; }"
+        "QScrollArea#preferencePageScroll { background: transparent; border: none; }"
+        "QScrollArea#preferencePageScroll > QWidget > QWidget { background: transparent; }"
         "QFrame#preferencesNavigation { background: @panel; border: 1px solid @border;"
         " border-radius: 12px; }"
         "QFrame#preferencesContent { background: @surface; border: 1px solid @border;"

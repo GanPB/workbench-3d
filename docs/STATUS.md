@@ -1,5 +1,38 @@
 # Workbench — Status
 
+## Session 455 — Compact Tool Guide and unsquished Camera preferences
+
+- **User report.** The Tool Guide wasted space, and in Preferences → Camera the Speed and Direction
+  settings looked squished.
+- **Cause of the squish.** The dialog's natural height was 634 px offscreen, but it opened at
+  780×540 with a 700×440 minimum. A dialog held below the height its page needs squeezes that
+  page's rows together, so the speed fields and the Direction switches were pressed onto each
+  other. A probe that forces the page into half its viewport collapses Orbit, Pan and Zoom onto
+  three adjacent pixel rows, which is the reported picture.
+- **Tool Guide.** The dialog default shrank from 900×780 to 760×520 with a 620×420 minimum.
+  The title and search share one row, the intro is one short line, section headers and icon
+  buttons are smaller (32 px icons, 12 tool columns, two rows for the tools), the card media is
+  256×160, and the card drop shadow was removed. Section grids left-align instead of stretching
+  across the full width, and the card keeps its own height with the spare room below it. All
+  cards, sections, search, and movie behaviour are unchanged.
+- **Preferences Camera page.** The page sits in a frameless scroll area (`preferencePageScroll`)
+  whose viewport stays transparent, so it reads as part of the content card. The scroll area keeps
+  the page at the height its contents need on its own: no explicit minimum is set on the page,
+  because removing one that an earlier pass had added changed no geometry. A dialog made shorter,
+  or a larger interface font, now scrolls the page. The dialog opens at 780×680, where the page
+  needs no scrolling offscreen, and keeps a 680×460 minimum. Speed fields keep their existing
+  minimum width and height.
+- **Spanish.** The guide's shortened introduction is keyed again in `src/ui/SpanishText.cpp`; a
+  `language_test` check holds the translation to the wording in the code.
+- **Checks.** `ui_test` shows both dialogs at their smallest size: the Camera page keeps its
+  height and Speed, Direction, Pointer and Drawing stay one under the other without overlapping,
+  and the guide's chosen card keeps its whole height with the search field clear of the title.
+  Debug build clean. Full `ctest` passes 11 of 12: `tools_test` alone fails with only the same 33
+  pre-existing failures from the locally modified `projects/box_joint_router_demo.wb` (left
+  untouched), and this work builds neither that binary nor its sources. The offscreen captures
+  at 1x and 2x compare pixel-identical before and after the cleanup. Neither dialog was viewed
+  on the desktop.
+
 ## Session 454 — Box selection lag on a cut board
 
 - **User report.** With the Select tool, dragging a selection box over a board with dovetails cut

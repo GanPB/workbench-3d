@@ -2,7 +2,6 @@
 
 #include <QDialogButtonBox>
 #include <QFrame>
-#include <QGraphicsDropShadowEffect>
 #include <QGridLayout>
 #include <QHBoxLayout>
 #include <QHideEvent>
@@ -342,62 +341,67 @@ ToolGuideDialog::ToolGuideDialog(const QVector<QPair<QString, QString>>& shortcu
     setWindowTitle(tr("Tool Guide"));
     setObjectName(QStringLiteral("toolGuideDialog"));
     setModal(true);
-    resize(900, 780);
-    setMinimumSize(780, 560);
+    resize(760, 520);
+    setMinimumSize(620, 420);
     setStyleSheet(themedStyleSheet(QStringLiteral(
         "#toolGuideDialog { background: @window; }"
-        "QLabel#guideTitle { color: @ink; font-size: 18px; font-weight: 600; }"
+        "QLabel#guideTitle { color: @ink; font-size: 16px; font-weight: 600; }"
         "QLabel#guideIntro { color: @muted; font-size: 11px; }"
         "QLineEdit#guideSearch { background: @surface; color: @ink; border: 1px solid @border;"
-        "  border-radius: 8px; padding: 5px 10px; }"
+        "  border-radius: 6px; padding: 3px 8px; }"
         "QLineEdit#guideSearch:focus { border-color: @accent; }"
         "QScrollArea#guideScroll { background: transparent; border: none; }"
         "QWidget#guideSections { background: transparent; }"
         "QWidget#guideIconGrid { background: transparent; }"
         "QToolButton#guideSectionButton { color: @ink; background: transparent; border: none;"
-        "  border-radius: 7px; font-size: 12px; font-weight: 600; padding: 3px 8px; }"
+        "  border-radius: 5px; font-size: 11px; font-weight: 600; padding: 1px 5px; }"
         "QToolButton#guideSectionButton:hover { background: @hover; }"
         "QToolButton#guideSectionButton:checked { color: @ink; }"
         "QWidget#guideSectionBody { background: transparent; }"
         "QToolButton#guideToolButton { background: transparent; border: 1px solid transparent;"
-        "  border-radius: 8px; padding: 1px 6px; }"
+        "  border-radius: 6px; padding: 0px; }"
         "QToolButton#guideToolButton:hover { background: @hover; }"
         "QToolButton#guideToolButton:checked { background: @selected; border-color: @accent; }"
         "QStackedWidget#guideStack { background: transparent; }"
         "QFrame#guideCard { background: @panel; border: 1px solid @border;"
-        "  border-radius: 10px; }"
-        "QLabel#guideMedia { background: @surface; border: 1px solid @border;"
         "  border-radius: 8px; }"
-        "QLabel#guideCardTitle { color: @ink; font-size: 15px; font-weight: 600; }"
+        "QLabel#guideMedia { background: @surface; border: 1px solid @border;"
+        "  border-radius: 6px; }"
+        "QLabel#guideCardTitle { color: @ink; font-size: 14px; font-weight: 600; }"
         "QLabel#guideShortcut { color: @accent; background: @control;"
-        "  border: 1px solid @border; border-radius: 5px; padding: 1px 7px;"
-        "  font-size: 11px; font-weight: 600; }"
-        "QLabel#guideDescription { color: @muted; font-size: 12px; }"
-        "QLabel#guideEmpty { color: @muted; font-size: 12px; }")));
+        "  border: 1px solid @border; border-radius: 4px; padding: 0px 5px;"
+        "  font-size: 10px; font-weight: 600; }"
+        "QLabel#guideDescription { color: @muted; font-size: 11px; }"
+        "QLabel#guideEmpty { color: @muted; font-size: 11px; }")));
 
     auto* layout = new QVBoxLayout(this);
-    layout->setContentsMargins(18, 14, 18, 12);
-    layout->setSpacing(8);
+    layout->setContentsMargins(14, 10, 14, 10);
+    layout->setSpacing(6);
 
+    auto* headerRow = new QHBoxLayout();
+    headerRow->setContentsMargins(0, 0, 0, 0);
+    headerRow->setSpacing(10);
     auto* title = new QLabel(tr("Tool Guide"), this);
     title->setObjectName(QStringLiteral("guideTitle"));
-    layout->addWidget(title);
-
-    auto* intro = new QLabel(
-        tr("Open a section, then pick an icon to see its gesture and how to use it. The Tools "
-           "section lists every tool and camera mode; the others describe the windows the tools "
-           "open. Shortcuts come from Settings → Preferences → Key bindings."),
-        this);
-    intro->setObjectName(QStringLiteral("guideIntro"));
-    intro->setWordWrap(true);
-    layout->addWidget(intro);
+    headerRow->addWidget(title);
+    headerRow->addStretch(1);
 
     search_ = new QLineEdit(this);
     search_->setObjectName(QStringLiteral("guideSearch"));
     search_->setPlaceholderText(tr("Search the guide…"));
     search_->setClearButtonEnabled(true);
     search_->setAccessibleName(tr("Search the guide"));
-    layout->addWidget(search_);
+    search_->setFixedWidth(230);
+    headerRow->addWidget(search_);
+    layout->addLayout(headerRow);
+
+    auto* intro = new QLabel(
+        tr("Pick a tool or window to see its gesture and settings. Shortcuts follow Settings → "
+           "Preferences → Key bindings."),
+        this);
+    intro->setObjectName(QStringLiteral("guideIntro"));
+    intro->setWordWrap(true);
+    layout->addWidget(intro);
 
     // The sections live in a scroll area so the window sections can be opened
     // without squeezing the card below.
@@ -406,15 +410,18 @@ ToolGuideDialog::ToolGuideDialog(const QVector<QPair<QString, QString>>& shortcu
     scroll->setWidgetResizable(true);
     scroll->setFrameShape(QFrame::NoFrame);
     scroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
-    scroll->setMaximumHeight(320);
+    scroll->setMaximumHeight(220);
     auto* sectionHolder = new QWidget(scroll);
     sectionHolder->setObjectName(QStringLiteral("guideSections"));
     auto* sectionColumn = new QVBoxLayout(sectionHolder);
     sectionColumn->setContentsMargins(0, 0, 0, 0);
-    sectionColumn->setSpacing(3);
+    sectionColumn->setSpacing(1);
     sectionColumn->addStretch(1);
     scroll->setWidget(sectionHolder);
     layout->addWidget(scroll, 0);
+
+    constexpr int kToolColumns = 12;
+    constexpr int kWindowColumns = 2;
 
     // One header per section. The body below it holds that section's icons;
     // collapsing hides the body and turns the header's arrow.
@@ -430,14 +437,16 @@ ToolGuideDialog::ToolGuideDialog(const QVector<QPair<QString, QString>>& shortcu
         header->setArrowType(Qt::RightArrow);
         header->setText(tr(kSections[s].title));
         header->setAccessibleName(tr(kSections[s].title));
+        header->setMinimumHeight(22);
 
         auto* body = new QWidget(sectionHolder);
         body->setObjectName(QStringLiteral("guideSectionBody"));
         body->setProperty("sectionIndex", s);
         auto* grid = new QGridLayout(body);
-        grid->setContentsMargins(10, 0, 0, 2);
-        grid->setHorizontalSpacing(4);
-        grid->setVerticalSpacing(4);
+        grid->setContentsMargins(8, 0, 0, 1);
+        grid->setHorizontalSpacing(2);
+        grid->setVerticalSpacing(2);
+        grid->setColumnStretch(s == 0 ? kToolColumns : kWindowColumns, 1);
 
         sectionColumn->insertWidget(sectionColumn->count() - 1, header);
         sectionColumn->insertWidget(sectionColumn->count() - 1, body);
@@ -455,7 +464,9 @@ ToolGuideDialog::ToolGuideDialog(const QVector<QPair<QString, QString>>& shortcu
 
     stack_ = new QStackedWidget(this);
     stack_->setObjectName(QStringLiteral("guideStack"));
-    layout->addWidget(stack_, 1);
+    stack_->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
+    layout->addWidget(stack_, 0);
+    layout->addStretch(1);
 
     emptyLabel_ = new QLabel(tr("Nothing matches your search."), this);
     emptyLabel_->setObjectName(QStringLiteral("guideEmpty"));
@@ -463,8 +474,6 @@ ToolGuideDialog::ToolGuideDialog(const QVector<QPair<QString, QString>>& shortcu
     emptyLabel_->hide();
     layout->addWidget(emptyLabel_, 1);
 
-    constexpr int kToolColumns = 7;
-    constexpr int kWindowColumns = 2;
     int index = 0;
     for (const GuideCard& card : kCards) {
         const QString name = QString::fromLatin1(card.name);
@@ -491,18 +500,18 @@ ToolGuideDialog::ToolGuideDialog(const QVector<QPair<QString, QString>>& shortcu
         button->setProperty("guideSection", sectionIndex);
         button->setCheckable(true);
         button->setIcon(windowCard ? guideWindowIcon() : guideToolIcon(card));
-        button->setIconSize(QSize(windowCard ? 20 : 21, windowCard ? 20 : 21));
+        button->setIconSize(QSize(18, 18));
         button->setFocusPolicy(Qt::NoFocus);
         button->setCursor(Qt::PointingHandCursor);
         button->setAccessibleName(toolTitle);
         if (windowCard) {
             button->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
-            button->setMinimumHeight(30);
-            button->setMinimumWidth(170);
+            button->setMinimumHeight(26);
+            button->setMinimumWidth(150);
             button->setText(toolTitle);
         } else {
             button->setToolButtonStyle(Qt::ToolButtonIconOnly);
-            button->setFixedSize(38, 38);
+            button->setFixedSize(32, 32);
         }
         button->setToolTip(shortcutText.isEmpty()
                                ? toolTitle
@@ -519,22 +528,19 @@ ToolGuideDialog::ToolGuideDialog(const QVector<QPair<QString, QString>>& shortcu
         frame->setProperty("toolName", name);
         frame->setProperty("guideSection", sectionIndex);
         auto* cardLayout = new QHBoxLayout(frame);
-        cardLayout->setContentsMargins(10, 10, 12, 10);
-        cardLayout->setSpacing(12);
-        auto* cardShadow = new QGraphicsDropShadowEffect(frame);
-        cardShadow->setBlurRadius(18);
-        cardShadow->setOffset(0, 4);
-        cardShadow->setColor(QColor(28, 38, 58, 70));
-        frame->setGraphicsEffect(cardShadow);
+        cardLayout->setContentsMargins(8, 8, 10, 8);
+        cardLayout->setSpacing(10);
 
         auto* media = new QLabel(frame);
         media->setObjectName(QStringLiteral("guideMedia"));
         media->setAlignment(Qt::AlignCenter);
-        media->setFixedSize(320, 200);
+        media->setFixedSize(256, 160);
         if (card.gif == nullptr) {
             // A card with no bundled demo still gets a picture rather than an
             // empty frame.
-            media->setPixmap(guideWindowPreview(toolTitle));
+            media->setPixmap(guideWindowPreview(toolTitle)
+                                 .scaled(QSize(254, 158), Qt::KeepAspectRatio,
+                                         Qt::SmoothTransformation));
             movies_.append(nullptr);
         } else {
             auto* movie = new QMovie(QStringLiteral(":/resources/guide/") +
@@ -542,10 +548,7 @@ ToolGuideDialog::ToolGuideDialog(const QVector<QPair<QString, QString>>& shortcu
                                      QByteArray(), media);
             if (movie->isValid()) {
                 media->setMovie(movie);
-                // The bundled demos are 240 x 150; draw them at 1.5x so the card
-                // gives the GIF more of the window. The label's 1 px border
-                // leaves 358 x 223 inside it.
-                movie->setScaledSize(QSize(318, 198));
+                movie->setScaledSize(QSize(254, 158));
                 movie->jumpToFrame(0);
                 movies_.append(movie);
             } else {
@@ -559,7 +562,7 @@ ToolGuideDialog::ToolGuideDialog(const QVector<QPair<QString, QString>>& shortcu
 
         auto* textColumn = new QVBoxLayout();
         textColumn->setContentsMargins(0, 0, 0, 0);
-        textColumn->setSpacing(7);
+        textColumn->setSpacing(5);
 
         auto* titleRow = new QHBoxLayout();
         titleRow->setContentsMargins(0, 0, 0, 0);
