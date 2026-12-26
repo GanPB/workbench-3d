@@ -4012,7 +4012,26 @@ RouterRefusal Mesh::routerEdgeRefusal(int halfEdge, const RouterBit& bit) const
     const int faceA = halfEdges_[hA].face;
     const int faceB = halfEdges_[hB].face;
     if (faceA < 0 || faceB < 0 || faceA == faceB) return RouterRefusal::InvalidEdge;
-    if (isEdgeSmooth(hA) || isEdgeSmooth(hB)) return RouterRefusal::CurvedEdge;
+    const auto onCurvedSurface = [&](int face) {
+        if (smoothSurfaceFaces(face).size() >= 3) return true;
+        const std::vector<int> loop = faceLoop(face);
+        if (loop.size() < 12) return false;
+        Vec3 centre(0.0);
+        for (int vertex : loop) centre += vertices_[vertex].position;
+        centre /= static_cast<double>(loop.size());
+        const Vec3 normal = faces_[face].normal;
+        const double radius = glm::distance(vertices_[loop.front()].position, centre);
+        if (radius <= kGeometryEpsilon) return false;
+        for (int vertex : loop) {
+            const Vec3& point = vertices_[vertex].position;
+            if (std::abs(glm::dot(point - centre, normal)) > radius * 1e-3) return false;
+            if (std::abs(glm::distance(point, centre) - radius) > radius * 1e-3) return false;
+        }
+        return true;
+    };
+    if (isEdgeSmooth(hA) || isEdgeSmooth(hB) || onCurvedSurface(faceA) ||
+        onCurvedSurface(faceB))
+        return RouterRefusal::CurvedEdge;
 
     const Vec3 normalA = faces_[faceA].normal;
     const Vec3 normalB = faces_[faceB].normal;
@@ -4094,7 +4113,26 @@ int Mesh::routerEdge(int halfEdge, const RouterBit& bit, RouterRefusal* refusal)
     const int faceB = halfEdges_[hB].face;
     if (faceA < 0 || faceB < 0 || faceA == faceB) return refuse(RouterRefusal::InvalidEdge);
 
-    if (isEdgeSmooth(hA) || isEdgeSmooth(hB)) return refuse(RouterRefusal::CurvedEdge);
+    const auto onCurvedSurface = [&](int face) {
+        if (smoothSurfaceFaces(face).size() >= 3) return true;
+        const std::vector<int> loop = faceLoop(face);
+        if (loop.size() < 12) return false;
+        Vec3 centre(0.0);
+        for (int vertex : loop) centre += vertices_[vertex].position;
+        centre /= static_cast<double>(loop.size());
+        const Vec3 normal = faces_[face].normal;
+        const double radius = glm::distance(vertices_[loop.front()].position, centre);
+        if (radius <= kGeometryEpsilon) return false;
+        for (int vertex : loop) {
+            const Vec3& point = vertices_[vertex].position;
+            if (std::abs(glm::dot(point - centre, normal)) > radius * 1e-3) return false;
+            if (std::abs(glm::distance(point, centre) - radius) > radius * 1e-3) return false;
+        }
+        return true;
+    };
+    if (isEdgeSmooth(hA) || isEdgeSmooth(hB) || onCurvedSurface(faceA) ||
+        onCurvedSurface(faceB))
+        return refuse(RouterRefusal::CurvedEdge);
 
     const Vec3 normalA = faces_[faceA].normal;
     const Vec3 normalB = faces_[faceB].normal;
@@ -6846,7 +6884,8 @@ int Mesh::extrudeFaceThrough(int face, PushPullRefusal* refusal)
         for (int pass = 0; pass < 16; ++pass) {
             int target = -1;
             for (int f = 0; f < scratch.faceCount(); ++f) {
-                if (glm::dot(scratch.faces_[f].normal, unitNormal) < 1.0 - 1e-6) continue;
+                if (std::abs(glm::dot(scratch.faces_[f].normal, unitNormal)) < 1.0 - 1e-6)
+                    continue;
                 const int start = scratch.faces_[f].halfEdge;
                 if (start < 0 || start >= scratch.halfEdgeCount()) continue;
                 const Vec3 fOrigin =
@@ -6881,7 +6920,8 @@ int Mesh::extrudeFaceThrough(int face, PushPullRefusal* refusal)
             for (int guard = 0; guard < 64; ++guard) {
                 int cutCell = -1;
                 for (int f = 0; f < scratch.faceCount(); ++f) {
-                    if (glm::dot(scratch.faces_[f].normal, unitNormal) < 1.0 - 1e-6) continue;
+                    if (std::abs(glm::dot(scratch.faces_[f].normal, unitNormal)) < 1.0 - 1e-6)
+                        continue;
                     const int start = scratch.faces_[f].halfEdge;
                     if (start < 0 || start >= scratch.halfEdgeCount()) continue;
                     const Vec3 fOrigin =
@@ -6975,7 +7015,8 @@ int Mesh::extrudeFaceThrough(int face, PushPullRefusal* refusal)
         finalIds.push_back(id);
         if (resultId < 0) resultId = id;
     }
-    if (!scratch.rebuildFromLoops(finalLoops, finalIds, &finalHoles))
+    if (!scratch.rebuildFromLoops(finalLoops, finalIds, &finalHoles,
+                                  scratch.hasNonManifoldEdges()))
         return refuse(PushPullRefusal::RebuildFailed);
     std::string error;
     if (!scratch.validate(&error)) return refuse(PushPullRefusal::RebuildFailed);

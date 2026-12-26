@@ -1,5 +1,29 @@
 # Workbench — Status
 
+## Session 459 — Drill fixes and circle-rim router refusal
+
+- **User report.** Projects `projects/01.wb` to `06.wb` hold labelled bugs. Drill was refused on
+  circular faces that the labels say should drill, and router cuts on circle rims were bugged.
+- **Drill fix.** `Mesh::extrudeFaceThrough` now allows non-manifold edges when it rebuilds the
+  result through `rebuildFromLoops`, and its `subtractFromPlane` accepts an exit face whose normal
+  points either way instead of requiring the same direction. Verified on fresh copies: all
+  labelled drill faces in `01.wb` (`f17`, `f20`, `f21`; also `f13`/`f14`) and `02.wb` (`f37`,
+  `f38`, `f89`) now drill with `refusal=None` and the mesh stays valid.
+- **Router rim refusal.** `routerEdge` and `routerEdgeRefusal` now refuse an edge beside a face
+  on a curved surface (three or more softened neighbours) or beside a circular face (outer loop
+  of 12+ edges with all vertices on one circle). The refusal uses `CurvedEdge` with the text
+  "Router: refused - a curved edge or face cannot be routed"; Spanish table updated. Probe on
+  `06.wb`: all 80 circular-rim edges tested now refuse (previously 8 were accepted).
+- **Checks and tests.** Added to `tools_test::drillAndFillOpening`: drill through a model that
+  has a non-manifold edge elsewhere, and router refusal on a cylinder top rim. Debug build clean;
+  `kernel_test`, `io_test`, `language_test`, `units_test`, `perf_test`, `fuzz_test`, `ui_test`
+  pass. `tools_test` has 13 pre-existing failures because `projects/box_joint_router_demo.wb` is
+  missing from this checkout; all other checks in it pass.
+- **Still open.** Router cuts at polygon corners still leave tiny non-planar fan patches or refuse
+  on Round-over (`05.wb` reproduced: top + vertical hexagonal edges, Chamfer 74 faces/96 verts
+  with tiny corner triangles; Round-over vertical cuts refuse `RebuildFailed`). `01.wb` missing
+  faces were not reproducible from the saved file alone. `03.wb` bugged-corner pieces were not
+  identified to a bit; bit kinds for those pieces and `06.wb` are still unconfirmed by the user.
 ## Session 458 — A line across a circle works in either drawing order
 
 - **User report.** Two line/circle cases looked wrong. Drawing a loose line inside a face and

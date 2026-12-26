@@ -4128,6 +4128,79 @@ void drillAndFillOpening()
             if (document.faceHasFreeOpening(face)) stillOpen = true;
         check(stillOpen, "undo removes the restored face and leaves the opening");
     }
+
+    // Drill still rebuilds a solid that has a non-manifold edge from another
+    // piece touching it; the rebuild must not refuse because the whole mesh
+    // carries a non-manifold edge elsewhere.
+    {
+        wb::Document document;
+        document.addFace({wb::Vec3(0.0, 0.0, 0.0), wb::Vec3(0.04, 0.0, 0.0),
+                          wb::Vec3(0.04, 0.04, 0.0), wb::Vec3(0.0, 0.04, 0.0)});
+        check(document.extrudeFace(0, 0.1) >= 0, "the lower box is built");
+        check(document.addEdge(wb::Vec3(0.0, 0.0, 0.06), wb::Vec3(0.04, 0.0, 0.06)),
+              "the split line is drawn on the front face");
+        int upper = -1;
+        for (int face = 0; face < document.mesh().faceCount(); ++face) {
+            if (document.mesh().faceNormal(face).y < -0.99 &&
+                document.mesh().faceCenter(face).z > 0.07) {
+                upper = face;
+                break;
+            }
+        }
+        check(upper >= 0 && document.extrudeFace(upper, 0.04, false) >= 0,
+              "the overhang is built");
+        check(document.addEdge(wb::Vec3(0.0, -0.04, 0.06), wb::Vec3(0.0, 0.0, 0.0)) &&
+                  document.addEdge(wb::Vec3(0.04, -0.04, 0.06), wb::Vec3(0.04, 0.0, 0.0)) &&
+                  document.addEdge(wb::Vec3(0.04, -0.04, 0.1), wb::Vec3(0.04, 0.04, 0.0)) &&
+                  document.addEdge(wb::Vec3(0.0, -0.04, 0.1), wb::Vec3(0.0, 0.04, 0.0)),
+              "the connecting lines leave non-manifold edges");
+        bool nonManifold = false;
+        for (int h = 0; h < document.mesh().halfEdgeCount(); ++h)
+            if (document.mesh().isNonManifoldEdge(h)) nonManifold = true;
+        check(nonManifold, "the model carries a non-manifold edge");
+        check(document.addFace(circle(wb::Vec3(0.02, 0.02, 0.1), 0.005), false),
+              "the circle is drawn on the lower box top");
+        const int disk = topDisk(document, wb::Vec3(0.02, 0.02, 0.1));
+        check(disk >= 0, "the circular face is found on the lower box top");
+        wb::PushPullRefusal refusal = wb::PushPullRefusal::None;
+        check(document.drillFace(disk, &refusal) >= 0,
+              "Drill cuts through a solid with a non-manifold edge elsewhere");
+        check(refusal == wb::PushPullRefusal::None, "Drill accepts the non-manifold solid");
+        checkValid(document, "after drilling a solid with a non-manifold edge");
+        check(document.undo(), "the non-manifold drill is one undo step");
+        checkValid(document, "after undoing the non-manifold drill");
+    }
+
+    // A router bit must refuse the rim of a circle: the wall beside it is a
+    // curved surface, so the circular rim cannot take a straight profile.
+    {
+        wb::Document document;
+        check(document.addFace(circle(wb::Vec3(0.0, 0.0, 0.0), 0.5), true),
+              "the circle is drawn");
+        check(document.extrudeFace(0, 2.0) >= 0, "the circle is pulled into a cylinder");
+        int rim = -1;
+        for (int h = 0; h < document.mesh().halfEdgeCount(); ++h) {
+            const wb::HalfEdge& edge =
+                document.mesh().halfEdges()[static_cast<std::size_t>(h)];
+            if (edge.face < 0 || edge.next < 0 || edge.twin < 0) continue;
+            const int face = edge.face;
+            if (document.mesh().faceNormal(face).z > 0.99 &&
+                near(document.mesh().faceCenter(face).z, 2.0, 1e-9) &&
+                document.mesh().faceLoop(face).size() == 24 &&
+                !document.mesh().faceHasHoles(face)) {
+                rim = h;
+                break;
+            }
+        }
+        check(rim >= 0, "a top rim edge of the cylinder is found");
+        const wb::RouterBit cove{wb::RouterBitKind::Cove, 0.012, 0.006, 45.0, false};
+        wb::RouterRefusal refusal = wb::RouterRefusal::None;
+        check(document.mesh().routerEdge(rim, cove, &refusal) == -1,
+              "the router refuses the circular rim");
+        check(refusal == wb::RouterRefusal::CurvedEdge,
+              "the circle rim refusal names the curved face");
+        checkValid(document, "after refusing the circle rim router cut");
+    }
 }
 
 /// Push/pull snaps its distance onto the plane of the face under the cursor.

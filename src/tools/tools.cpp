@@ -5646,7 +5646,7 @@ const char* routerRefusalText(RouterRefusal refusal)
         case RouterRefusal::ConcaveEdge:
             return "Router: refused - only a convex edge can be routed";
         case RouterRefusal::CurvedEdge:
-            return "Router: refused - a curved segment cannot be routed";
+            return "Router: refused - a curved edge or face cannot be routed";
         case RouterRefusal::TooShort:
             return "Router: refused - that edge is too short for the bit";
         case RouterRefusal::RadiusTooLarge:
