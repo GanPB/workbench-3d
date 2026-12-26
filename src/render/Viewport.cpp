@@ -865,6 +865,7 @@ void Viewport::paintGL()
 
         const std::vector<int>& selectedTexts = document_.selection().texts;
         for (int index = 0; index < static_cast<int>(document_.texts().size()); ++index) {
+            if (index == editingText_) continue;
             const wb::TextLabel& textLabel = document_.texts()[index];
             glm::dvec2 projected;
             if (!camera_.project(textLabel.position, projected)) continue;
@@ -3566,9 +3567,9 @@ void Viewport::beginTextEditor(int index)
     if (!textEditor_) {
         textEditor_ = new QLineEdit(this);
         textEditor_->setObjectName(QStringLiteral("textEditor"));
-        textEditor_->setStyleSheet(QStringLiteral("QLineEdit { background: #ffffff;"
-                                                  " color: #273449; border: 1px solid #3a60a8;"
-                                                  " border-radius: 6px; padding: 2px 6px; }"));
+        textEditor_->setStyleSheet(QStringLiteral("QLineEdit { background: rgba(255,255,255,220);"
+                                                  " color: #1c222c; border: 1px solid #3a60a8;"
+                                                  " border-radius: 3px; padding: 2px 4px; }"));
         textEditor_->installEventFilter(this);
         connect(textEditor_, &QLineEdit::returnPressed, this, [this] { commitTextEditor(); });
     }
@@ -3595,10 +3596,21 @@ void Viewport::beginTextEditor(int index)
         place = QPointF(projected.x * width() / viewport.x, projected.y * height() / viewport.y);
     }
 
-    const int boxWidth = 190;
-    const int boxHeight = textEditor_->sizeHint().height();
-    textEditor_->setGeometry(QRect(qRound(place.x()) - boxWidth / 2,
-                                   qRound(place.y()) - boxHeight / 2, boxWidth, boxHeight));
+    int boxWidth = 190;
+    int boxHeight = textEditor_->sizeHint().height();
+    QPointF topLeft(qRound(place.x()) - boxWidth / 2, qRound(place.y()) - boxHeight / 2);
+    if (editing) {
+        // Sit over the label's own box instead of opening a second field beside it.
+        const QFontMetrics metrics{font()};
+        const QRect textRect = metrics.boundingRect(QString::fromStdString(document_.texts()[index].text));
+        boxWidth = std::max(60, textRect.width() + 24);
+        boxHeight = std::max(boxHeight, textRect.height() + 8);
+        topLeft = QPointF(qRound(place.x()) + 12 - 4, qRound(place.y()) - 10 - 2);
+        textEditor_->setGeometry(QRect(qRound(topLeft.x()), qRound(topLeft.y()), boxWidth, boxHeight));
+    } else {
+        textEditor_->setGeometry(QRect(qRound(place.x()) - boxWidth / 2,
+                                       qRound(place.y()) - boxHeight / 2, boxWidth, boxHeight));
+    }
     textEditor_->show();
     textEditor_->raise();
     textEditor_->setFocus(Qt::OtherFocusReason);
@@ -3832,6 +3844,24 @@ void Viewport::mousePressEvent(QMouseEvent* event)
         // Ctrl lets a move go under the grid, Alt leaves a copy behind, and
         // Shift suspends the board to board snaps for that drag.
         if (tool_ == ToolKind::Move) {
+            const int labelHit = textLabelAt(event->position());
+            if (labelHit >= 0) {
+                const Ray ray = camera_.rayThrough(query.screen);
+                const wb::Vec3 towardsEye = glm::normalize(camera_.target() - camera_.eye());
+                const wb::Vec3 base = document_.texts()[labelHit].position;
+                const double denominator = glm::dot(ray.dir, towardsEye);
+                if (std::abs(denominator) > 1e-12) {
+                    const double t = glm::dot(base - ray.origin, towardsEye) / denominator;
+                    if (t > 0.0) {
+                        movingText_ = labelHit;
+                        movingTextBase_ = base;
+                        movingTextStart_ = ray.origin + ray.dir * t;
+                        emitToolStatus();
+                        event->accept();
+                        return;
+                    }
+                }
+            }
             moveTool_.setAllowBelowGround(event->modifiers().testFlag(Qt::ControlModifier));
             moveTool_.setCopyModifier(event->modifiers().testFlag(Qt::AltModifier));
             moveTool_.setSuspendBoardSnap(event->modifiers().testFlag(Qt::ShiftModifier));
@@ -4067,6 +4097,29 @@ void Viewport::mouseMoveEvent(QMouseEvent* event)
         return;
     }
 
+    if (movingText_ >= 0 && tool_ == ToolKind::Move &&
+        (event->buttons() & Qt::LeftButton)) {
+        wb::InferQuery query = inferQueryAt(event->position());
+        const Ray ray = camera_.rayThrough(query.screen);
+        const wb::Vec3 towardsEye = glm::normalize(camera_.target() - camera_.eye());
+        const double denominator = glm::dot(ray.dir, towardsEye);
+        if (std::abs(denominator) > 1e-12) {
+            const double t = glm::dot(movingTextBase_ - ray.origin, towardsEye) / denominator;
+            if (t > 0.0) {
+                const wb::Vec3 delta = (ray.origin + ray.dir * t) - movingTextStart_;
+                if (document_.moveText(movingText_, movingTextBase_ + delta)) {
+                    rebuildModel();
+                    updateHighlight();
+                    updateOverlay();
+                    emitToolStatus();
+                    update();
+                }
+            }
+        }
+        event->accept();
+        return;
+    }
+
     if (erasing_ && tool_ == ToolKind::Eraser) {
         if (eraserStrokePath_.empty() ||
             (event->position() - eraserStrokePath_.back()).manhattanLength() >= 2.0) {
@@ -4246,6 +4299,17 @@ void Viewport::mouseReleaseEvent(QMouseEvent* event)
         return;
     }
 
+    if (event->button() == Qt::LeftButton && movingText_ >= 0) {
+        movingText_ = -1;
+        rebuildModel();
+        updateHighlight();
+        updateOverlay();
+        emitToolStatus();
+        update();
+        event->accept();
+        return;
+    }
+
     if (event->button() == Qt::LeftButton && tool_ == ToolKind::Select && selecting_) {
         if (boxSelecting_) {
             applyBoxSelect(event->position());
@@ -4254,6 +4318,8 @@ void Viewport::mouseReleaseEvent(QMouseEvent* event)
             // leader are picked before the face behind them.
             const int label = textLabelAt(event->position());
             const int dimension = label < 0 ? dimensionAt(event->position()) : -1;
+            const int guideLabel =
+                label < 0 && dimension < 0 ? guideLabelAt(event->position()) : -1;
             if (label >= 0) {
                 // Labels belong to the model, not to a component, so picking one
                 // is a click outside the edit like any other. Without this the
@@ -4267,6 +4333,12 @@ void Viewport::mouseReleaseEvent(QMouseEvent* event)
                 // belongs to no component.
                 if (editComponent_ >= 0) endComponentEdit();
                 if (selectTool_.selectDimension(dimension, boxAdditive_))
+                    emit selectionChanged();
+                updateHighlight();
+                emitToolStatus();
+            } else if (guideLabel >= 0) {
+                if (editComponent_ >= 0) endComponentEdit();
+                if (selectTool_.selectGuide(guideLabel, boxAdditive_))
                     emit selectionChanged();
                 updateHighlight();
                 emitToolStatus();
@@ -4299,6 +4371,34 @@ void Viewport::mouseReleaseEvent(QMouseEvent* event)
         return;
     }
     QOpenGLWidget::mouseReleaseEvent(event);
+}
+
+int Viewport::guideLabelAt(const QPointF& position) const
+{
+    if (document_.guides().empty()) return -1;
+    const glm::dvec2 viewport = camera_.viewportSize();
+    if (viewport.x <= 0.0 || viewport.y <= 0.0) return -1;
+    const double scaleX = width() / viewport.x;
+    const double scaleY = height() / viewport.y;
+    const QFontMetrics metrics{font()};
+    for (int index = 0; index < static_cast<int>(document_.guides().size()); ++index) {
+        const wb::Segment& guide = document_.guides()[index];
+        if (guide.dotted) continue;
+        glm::dvec2 first;
+        glm::dvec2 second;
+        if (!camera_.project(guide.a, first) || !camera_.project(guide.b, second)) continue;
+        const QPointF a(first.x * scaleX, first.y * scaleY);
+        const QPointF b(second.x * scaleX, second.y * scaleY);
+        if (std::hypot(b.x() - a.x(), b.y() - a.y()) < 14.0) continue;
+        const QPointF midpoint = (a + b) * 0.5;
+        const QString label =
+            QString::fromStdString(wb::formatLength(glm::distance(guide.a, guide.b), unit_));
+        const QRectF box = metrics.boundingRect(label).adjusted(-8.0, -5.0, 8.0, 5.0);
+        const QRectF around(midpoint.x() + box.x(), midpoint.y() + box.y(), box.width(),
+                            box.height());
+        if (around.contains(position)) return index;
+    }
+    return -1;
 }
 
 int Viewport::dimensionAt(const QPointF& position) const

@@ -1,5 +1,24 @@
 # Workbench — Status
 
+## Session 460 — Ruler guides, label editing, text moving and joint presets
+
+- **Ruler guides.** Guide endpoints are now snappable points, and the infinite
+  guide line remains snappable along its whole span. Box selection now catches
+  guides and dimensions whose line or midpoint lies in the box. Clicking the
+  measurement text of a guide selects that guide.
+- **Text labels.** Editing an existing label opens the editor over the label's
+  own box instead of drawing a second label underneath. The Move tool now drags
+  a label's text position directly (live preview; each move step is recorded).
+- **Joints card.** Preset buttons now use one full-width column in a wider card
+  so preset names are not clipped.
+- **Checks.** Debug build clean; `kernel_test`, `language_test`, `io_test`,
+  `units_test`, `perf_test`, `fuzz_test` pass. `tools_test` has only the known 13
+  missing woodworking-demo failures. `ui_test` fails one Tool Guide card-height
+  check at the smallest window size in this environment. Desktop UI not viewed.
+- **Still open.** `01.wb` missing diagonal faces were not fixed; the 4-line
+  workflow needs automatic closing side edges. The exact sentence above the
+  guide lane in `STATUS` is kept short for the next session.
+
 ## Session 459 — Drill fixes and circle-rim router refusal
 
 - **User report.** Projects `projects/01.wb` to `06.wb` hold labelled bugs. Drill was refused on

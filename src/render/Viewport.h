@@ -437,6 +437,7 @@ private:
     /// Index of the dimension whose drawn line, extension lines or value is
     /// under `position`, or -1.
     int dimensionAt(const QPointF& position) const;
+    int guideLabelAt(const QPointF& position) const;
     /// A grab point on a selected dimension: its line or one of its ends.
     struct DimensionGrip {
         int index = -1;
@@ -565,6 +566,9 @@ private:
     // Selection box drag in widget coordinates.
     bool selecting_ = false;
     bool boxSelecting_ = false;
+    int movingText_ = -1;
+    wb::Vec3 movingTextBase_{0.0};
+    wb::Vec3 movingTextStart_{0.0};
     bool boxAdditive_ = false;
     QPointF boxStart_;
     QPointF boxCurrent_;

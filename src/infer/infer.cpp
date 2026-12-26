@@ -878,6 +878,20 @@ SnapHit infer(const InferQuery& query)
             const double lengthSquared = glm::dot(along, along);
             if (lengthSquared <= kGeometryEpsilon) continue;
 
+            // The two measured ends are real snap points of their own, so a
+            // drawing can start or end exactly where the ruler began and ended.
+            for (const Vec3& end : {guide.a, guide.b}) {
+                glm::dvec2 endScreen;
+                if (!camera.project(end, endScreen)) continue;
+                const double endDistance = glm::distance(endScreen, query.screen);
+                if (endDistance > tolerance) continue;
+                SnapHit endHit;
+                endHit.kind = SnapKind::OnGuide;
+                endHit.point = end;
+                endHit.segment = index;
+                consider(endHit, kRankEndpoint, endDistance, tolerance);
+            }
+
             // Closest point between the cursor ray and the guide, solved in 3D:
             // screen-space interpolation would put the point slightly off the
             // line wherever perspective makes the spacing uneven. The guide is

@@ -119,7 +119,7 @@ void JointsPanel::restyle() { applyStyle(); }
 JointsPanel::JointsPanel(QWidget* parent)
     : QWidget(parent)
 {
-    setMinimumWidth(235);
+    setMinimumWidth(280);
     setMaximumWidth(420);
     setObjectName(QStringLiteral("jointsPanel"));
     setAttribute(Qt::WA_StyledBackground, true);
@@ -206,7 +206,9 @@ JointsPanel::JointsPanel(QWidget* parent)
                                .arg(tr(wb::jointPresetName(preset)).toLower()));
         choices_->addButton(button);
         buttons_.push_back(button);
-        presets->addWidget(button, i / 2, i % 2);
+        button->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
+        button->setMinimumHeight(26);
+        presets->addWidget(button, i, 0);
         connect(button, &QPushButton::clicked, this, [this, preset] {
             preset_ = preset;
             emit presetChosen(preset);

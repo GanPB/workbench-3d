@@ -431,6 +431,7 @@ public:
     /// The same for a measured dimension: it is picked where it is drawn, which
     /// only the viewport can decide.
     bool selectDimension(int index, bool additive);
+    bool selectGuide(int index, bool additive);
     int hoveredFace() const { return hoveredFace_; }
     int hoveredEdge() const { return hoveredEdge_; }
     int hoveredVertex() const { return hoveredVertex_; }

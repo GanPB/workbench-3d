@@ -2468,6 +2468,33 @@ bool SelectTool::selectDimension(int index, bool additive)
     return true;
 }
 
+bool SelectTool::selectGuide(int index, bool additive)
+{
+    Selection& current = document_.selection();
+    if (index < 0 || index >= static_cast<int>(document_.guides().size())) {
+        if (current.guides.empty()) return false;
+        current.guides.clear();
+        return true;
+    }
+    if (!additive) {
+        const bool unchanged = current.faces.empty() && current.edges.empty() &&
+                               current.vertices.empty() && current.points.empty() &&
+                               current.segments.empty() && current.texts.empty() &&
+                               current.dimensions.empty() && current.instances.empty() &&
+                               current.guides.size() == 1 && current.guides.front() == index;
+        if (unchanged) return false;
+        current.clear();
+        current.guides = {index};
+        return true;
+    }
+    const auto found = std::find(current.guides.begin(), current.guides.end(), index);
+    if (found != current.guides.end())
+        current.guides.erase(found);
+    else
+        current.guides.push_back(index);
+    return true;
+}
+
 bool SelectTool::click(const InferQuery& query, bool additive)
 {
     hover(query);
@@ -2801,6 +2828,55 @@ bool SelectTool::boxSelect(const InferQuery& query, const glm::dvec2& other, boo
         }
     }
 
+    // Reference guides and measured dimensions are drawn lines too, so a box
+    // that touches the line or its measurement text takes it along with the
+    // geometry.
+    std::vector<int> guideHits;
+    if (!scoped() && query.guides) {
+        for (std::size_t i = 0; i < query.guides->size(); ++i) {
+            const Segment& guide = (*query.guides)[i];
+            glm::dvec2 a{0.0};
+            glm::dvec2 b{0.0};
+            const bool whole =
+                query.camera->project(guide.a, a) && query.camera->project(guide.b, b);
+            if (whole) {
+                if (!segmentMeetsBox(a, b, low, high)) continue;
+            } else {
+                glm::dvec2 centre;
+                if (!query.camera->project(0.5 * (guide.a + guide.b), centre)) continue;
+                if (centre.x < low.x || centre.x > high.x || centre.y < low.y ||
+                    centre.y > high.y)
+                    continue;
+            }
+            guideHits.push_back(static_cast<int>(i));
+        }
+    }
+    std::vector<int> dimensionHits;
+    if (!scoped()) {
+        for (std::size_t i = 0; i < document_.dimensions().size(); ++i) {
+            const Dimension& dimension = document_.dimensions()[i];
+            const Vec3 liftedA = dimension.a + dimension.offset;
+            const Vec3 liftedB = dimension.b + dimension.offset;
+            glm::dvec2 a{0.0};
+            glm::dvec2 b{0.0};
+            const bool whole =
+                query.camera->project(liftedA, a) && query.camera->project(liftedB, b);
+            bool hit = false;
+            if (whole) {
+                hit = segmentMeetsBox(a, b, low, high);
+                const glm::dvec2 mid = (a + b) * 0.5;
+                hit = hit || (mid.x >= low.x && mid.x <= high.x && mid.y >= low.y &&
+                              mid.y <= high.y);
+            } else {
+                glm::dvec2 centre;
+                if (query.camera->project(0.5 * (liftedA + liftedB), centre))
+                    hit = centre.x >= low.x && centre.x <= high.x && centre.y >= low.y &&
+                          centre.y <= high.y;
+            }
+            if (hit) dimensionHits.push_back(static_cast<int>(i));
+        }
+    }
+
     // A linked placement is caught when any of its projected corners lies in
     // the box; its whole placement becomes the selection target. Nested
     // component trees render under their owning placement, so the same
@@ -2889,7 +2965,20 @@ bool SelectTool::boxSelect(const InferQuery& query, const glm::dvec2& other, boo
                 mergedInstances.end())
                 mergedInstances.push_back(instance);
         }
-        if (sameSelection(merged, mergedEdges, mergedVertices, mergedPoints, mergedSegments,
+        std::vector<int> mergedGuides = current.guides;
+        for (int guide : guideHits) {
+            if (std::find(mergedGuides.begin(), mergedGuides.end(), guide) ==
+                mergedGuides.end())
+                mergedGuides.push_back(guide);
+        }
+        std::vector<int> mergedDimensions = current.dimensions;
+        for (int dimension : dimensionHits) {
+            if (std::find(mergedDimensions.begin(), mergedDimensions.end(), dimension) ==
+                mergedDimensions.end())
+                mergedDimensions.push_back(dimension);
+        }
+        if (mergedGuides == current.guides && mergedDimensions == current.dimensions &&
+            sameSelection(merged, mergedEdges, mergedVertices, mergedPoints, mergedSegments,
                           current.guides, mergedInstances))
             return false;
         current.faces = merged;
@@ -2897,13 +2986,17 @@ bool SelectTool::boxSelect(const InferQuery& query, const glm::dvec2& other, boo
         current.vertices = mergedVertices;
         current.points = mergedPoints;
         current.segments = mergedSegments;
+        current.guides = mergedGuides;
+        current.dimensions = mergedDimensions;
         current.instances = mergedInstances;
         return true;
     }
 
-    if (sameSelection(hits, edgeHits, vertexHits, pointHits, segmentHits, {}, instanceHits))
+    if (guideHits.empty() && dimensionHits.empty() &&
+        sameSelection(hits, edgeHits, vertexHits, pointHits, segmentHits, {}, instanceHits))
         return false;
-    current = Selection{hits, edgeHits, vertexHits, pointHits, segmentHits, {}, {}, {}, instanceHits};
+    current = Selection{hits, edgeHits, vertexHits, pointHits, segmentHits, {}, guideHits,
+                        dimensionHits, instanceHits};
     return true;
 }
 
