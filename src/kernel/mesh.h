@@ -255,6 +255,15 @@ public:
     int splitFaceByPolygon(int face, const std::vector<Vec3>& polygon,
                            bool allowTemporaryFreeEdges = false);
 
+    /// Draws `polygon` on `face`'s plane when it lies strictly inside the
+    /// face's outer boundary and encloses one or more of its openings. The
+    /// enclosed openings move to a new ring face whose outer boundary is the
+    /// polygon; `face` keeps the openings that stay outside it. This is a
+    /// bigger circle drawn around a smaller circle already on a face. Returns
+    /// the new ring face index, or -1 when the polygon does not fit that case
+    /// or the rebuild fails.
+    int splitFaceByEnclosingLoop(int face, const std::vector<Vec3>& polygon);
+
     /// Splits a holed face beside one of its openings: the drawn polygon lies
     /// in the face region and along the rim of one or more openings, so the
     /// opening becomes the union outline of itself and the shape while the
@@ -393,6 +402,17 @@ public:
     /// shared with neighbours stay, so the surface is left open.
     bool removeFace(int face);
 
+    /// Removes a face that exactly fills an opening of another face and closes
+    /// that opening with it, so the surrounding face stays one clean surface
+    /// (erasing the middle circle of an offset circle gives one bigger circle
+    /// back). The rim stays with any walls on a non-manifold edge. Returns
+    /// false when the face does not fill an opening or the rebuild fails.
+    bool removeFaceMergingOpening(int face);
+
+    /// Returns the face whose opening this face exactly fills in the same
+    /// plane, or -1.
+    int faceFillsOpeningOf(int face) const;
+
     /// Eraser on an edge. Coplanar neighbours heal into one face; a hard edge
     /// (the edge of a box, where the two faces meet at an angle) takes both
     /// faces with it, and a border edge takes the single face that used it.
@@ -402,15 +422,17 @@ public:
     /// Returns false when the mesh could not be rebuilt.
     bool eraseEdge(int halfEdge);
 
-    /// Offset: replaces `face` with an inner face plus a ring of quads between
-    /// the old and new boundary, all in the face plane. Positive moves the
-    /// boundary outward, negative inward. Every loop of a face with openings is
-    /// offset together, so growing the face shrinks its openings and shrinking
-    /// it grows them. An opening that another coplanar face fills (a plate with
-    /// a shape drawn inside it) stays where it is: the plane there is already
-    /// covered, so only the outer boundary moves. The inner face keeps the
-    /// original face's id. Returns the inner face index, or -1 when the offset is
-    /// degenerate or self-intersecting.
+    /// Offset: replaces `face` with an inner face plus a ring face between the
+    /// old and new boundary, all in the face plane. The ring is one face whose
+    /// opening is the inner boundary, so there are no seams between the corners
+    /// (offsetting a circle gives two clean circles, not a fan of quads).
+    /// Positive moves the boundary outward, negative inward. Every loop of a
+    /// face with openings is offset together, so growing the face shrinks its
+    /// openings and shrinking it grows them. An opening that another coplanar
+    /// face fills (a plate with a shape drawn inside it) stays where it is: the
+    /// plane there is already covered, so only the outer boundary moves. The
+    /// inner face keeps the original face's id. Returns the inner face index, or
+    /// -1 when the offset is degenerate or self-intersecting.
     int offsetFace(int face, double distance);
 
     /// Rounds the edge at `halfEdge` by replacing it with a strip of `segments`

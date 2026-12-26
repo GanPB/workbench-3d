@@ -337,6 +337,19 @@ second click, the radius is shown at the cursor in the project unit, the same wa
 shows its sides and a line its length. The arc likewise takes a drag from its start to its end
 before the bulge click.
 
+A circle drawn around an existing smaller circle on the same plane is accepted: the face gains the
+bigger circle as its opening and a ring face fills the space between the two circles. This works
+when the smaller circle sits inside a larger face (for example on a box top), when the circles
+stand alone on the ground, and on the end cap of an extruded circle, even after a line across the
+cap marks its middle.
+
+To turn a ring and its middle face into one bigger circle, delete the middle face: select it and
+press Delete, or click it with the Eraser. The ring closes over the middle and becomes one clean
+bigger face with no hole, ready to push or pull. If the circle was grown on the top of an extruded
+circle, the cylinder walls stay in place. Selecting the inner circle edge with the Select tool
+picks the whole circle, even where the rim carries both the cap ring and the walls, and deleting
+that selected circle does the same merge.
+
 A rectangle or circle that was just drawn can still be corrected: type new dimensions and the shape
 is resized in place. The same goes for a finished push/pull: type a distance and the extrusion or
 new volume is rebuilt at that depth. Moving the mouse keeps that window open; clicking to start the
@@ -365,6 +378,15 @@ a wall of that step grows the step the same way, again without creating anything
 A face pushed **into** a solid carves a **recess**: the face becomes the floor, walls drop from the
 boundary it had, and the faces around it keep their shape. A shape cut into a larger face does the
 same. The recess stops at the far side of the solid — a push deep enough to pass through is refused.
+
+To cut a hole right **through** the solid, right-click a full circular face drawn inside a larger
+face and choose **Drill**. The material directly behind the circle is removed all the way out the
+far side, leaving a round tunnel with smooth walls and an opening on both faces. Drill is one undo
+step. Drill also works from the floor of a recess: push the circle in a little, then right-click
+its circular floor and choose **Drill** to open the rest of the way through. If an extruded shape
+is later deleted, right-click the face around the open rim, or the rim itself, and choose
+**Fill Opening** to put the missing face back. The face and its opening stay one closed surface
+again.
 
 When the shape reaches the **edge** of the solid, the cut opens out instead: the faces it runs into
 are trimmed rather than the push being refused. Draw the footprint on the board first, flush with
@@ -537,8 +559,9 @@ that is itself part of an opening's boundary is still refused.
   component being edited. It can be minimized with its header button and restored from
   View -> Properties.
 - Right-clicking a face, edge, vertex, or empty ground opens actions for the current context,
-  including Properties, Delete, Move, Push/Pull where applicable, Soften Edges and Harden Edges when
-  the selection holds edges, Clear Selection, Zoom Extents, and Reset View.
+  including Properties, Delete, Move, Push/Pull and Drill on a circular face inside a larger face,
+  Fill Opening on a face or rim with an open hole, Colour and finishes on a face, Soften Edges and
+  Harden Edges when the selection holds edges, Clear Selection, Zoom Extents, and Reset View.
 - Right-clicking any member of the current selection keeps the whole selection, so Delete, Move,
   Colour, Wood Finish and the group actions apply to everything selected. The menu header reports how many
   faces, edges or vertices are selected. Right-clicking unselected geometry replaces the selection
@@ -753,14 +776,20 @@ nothing. Each committed rotation or scale is one undo step.
 
 Click a face, then move the cursor in or out and click again, or type a distance. Positive distances
 move the boundary outward, negative inward (for example `-10`). The face is retiled: the smaller
-boundary stays one face and a ring of quads fills the space out to the original or new boundary, so
-a face that is part of a box keeps the solid closed. Every boundary of a face with openings offsets
-together: growing the face moves the outer boundary out and shrinks its openings, and shrinking it
-moves the outer boundary in and grows the openings. An opening that another face fills - a shape
-drawn inside a larger face leaves a ring around it - is not an outline of that surface, so it stays
-where it is and only the outer boundary moves: offsetting a plate with a rectangle drawn in it
-grows or shrinks the plate and leaves the rectangle alone. An offset that would collapse the face,
-turn it inside out, or make the boundary cross itself is refused and changes nothing.
+boundary stays one face and a ring face fills the space out to the original or new boundary, with
+the smaller boundary as the ring's opening, so the ring has no seams between its corners. Offsetting
+a circle therefore gives two clean circles, not a fan of spokes. A face that is part of a box keeps
+the solid closed. Every boundary of a face with openings offsets together: growing the face moves
+the outer boundary out and shrinks its openings, and shrinking it moves the outer boundary in and
+grows the openings. A circle that sits inside a larger face (for example on a box top) grows into
+that face when offset outward, the same as drawing the bigger circle around it. The top face of
+an extruded circle offsets outward too: the cap stays and a clean larger ring grows around it,
+like a flange on top of the cylinder. An opening that
+another face fills - a shape drawn inside a larger face leaves a ring around it - is not an outline
+of that surface, so it stays where it is and only the outer boundary moves: offsetting a plate with
+a rectangle drawn in it grows or shrinks the plate and leaves the rectangle alone. An offset that
+would collapse the face, turn it inside out, or make the boundary cross itself is refused and
+changes nothing.
 
 ### Fillet
 

@@ -1410,8 +1410,8 @@ void testOffsetWithAFilledOpening()
     check(plate.offsetFace(0, 0.5) >= 0, "a plate with a filled opening offsets outward");
     check(plate.faceHasHoles(0) && plate.faceLoops(0).size() == 2,
           "the ring keeps its opening");
-    check(plate.faceCount() == 6,
-          "only the outer boundary gains ring quads, got " + topology(plate));
+    check(plate.faceCount() == 3,
+          "only the outer boundary gains one ring face, got " + topology(plate));
     check(near(areaOf(wb::triangulate(plate)), 121.0, 1e-9),
           "the plate covers 11x11 with the drawn square in place, got " +
               std::to_string(areaOf(wb::triangulate(plate))));

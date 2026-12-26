@@ -4625,6 +4625,62 @@ void Viewport::contextMenuEvent(QContextMenuEvent* event)
         });
         menu.addSeparator();
     }
+    // A full circular face offers Drill: it cuts straight through the solid
+    // behind it. A face or rim with a free opening offers Fill Opening to put
+    // the missing face back, such as after deleting an extruded cylinder.
+    const auto faceIsFullCircle = [this](int face) {
+        const wb::Mesh& mesh = document_.mesh();
+        if (face < 0 || face >= mesh.faceCount() || mesh.faceHasHoles(face)) return false;
+        const int start = mesh.faces()[face].halfEdge;
+        if (start < 0) return false;
+        const std::vector<int> loop = mesh.faceLoop(face);
+        if (loop.size() < 6) return false;
+        if (wb::curveEdgeRun(mesh, start).size() != loop.size()) return false;
+        // Drill cuts through the material behind a shape drawn inside a
+        // larger face or at the floor of a recess. Every rim edge needs a
+        // neighbour, and a neighbour that is not coplanar (a recess wall) must
+        // rise from the rim, never drop below it into the solid: a cylinder
+        // cap has its walls below it, so it has nothing Drill can cut.
+        const wb::Vec3 normal = mesh.faceNormal(face);
+        const wb::Vec3 origin = mesh.vertices()[loop.front()].position;
+        int halfEdge = start;
+        for (std::size_t guard = 0; guard <= mesh.halfEdgeCount(); ++guard) {
+            const int twin = mesh.halfEdges()[halfEdge].twin;
+            if (twin < 0) return false;
+            const int neighbour = mesh.halfEdges()[twin].face;
+            if (neighbour < 0 || neighbour >= mesh.faceCount()) return false;
+            if (glm::dot(normal, mesh.faceNormal(neighbour)) < 1.0 - 1e-6) {
+                if (glm::dot(mesh.faceCenter(neighbour) - origin, normal) < -1e-7)
+                    return false;
+            }
+            halfEdge = mesh.halfEdges()[halfEdge].next;
+            if (halfEdge < 0) return false;
+            if (halfEdge == start) return true;
+        }
+        return false;
+    };
+    const auto openHoleFaceOnEdge = [this](int edge) {
+        const wb::Mesh& mesh = document_.mesh();
+        if (edge < 0 || edge >= mesh.halfEdgeCount()) return -1;
+        const int twin = mesh.halfEdges()[edge].twin;
+        const int sides[2] = {mesh.halfEdges()[edge].face,
+                              twin >= 0 ? mesh.halfEdges()[twin].face : -1};
+        for (int face : sides) {
+            if (face < 0 || face >= mesh.faceCount() || !document_.faceHasFreeOpening(face))
+                continue;
+            for (int start : mesh.faces()[face].holes) {
+                if (start < 0 || start >= mesh.halfEdgeCount()) continue;
+                int halfEdge = start;
+                for (int guard = 0; guard <= mesh.halfEdgeCount(); ++guard) {
+                    if (halfEdge == edge || mesh.halfEdges()[halfEdge].twin == edge) return face;
+                    halfEdge = mesh.halfEdges()[halfEdge].next;
+                    if (halfEdge < 0 || halfEdge == start) break;
+                }
+            }
+        }
+        return -1;
+    };
+
     if (hasTarget) {
         const std::size_t count = kind == wb::SelectionKind::Face
                                       ? current.faces.size()
@@ -4707,6 +4763,29 @@ void Viewport::contextMenuEvent(QContextMenuEvent* event)
             connect(pushPullAction, &QAction::triggered, this,
                     [this] { setTool(ToolKind::PushPull); });
 
+            if (faceIsFullCircle(index)) {
+                QAction* drillAction = menu.addAction(tr("Drill"));
+                connect(drillAction, &QAction::triggered, this, [this, index] {
+                    if (document_.drillFace(index) >= 0) {
+                        rebuildModel();
+                        updateOverlay();
+                        emitToolStatus();
+                        update();
+                    }
+                });
+            }
+            if (document_.faceHasFreeOpening(index)) {
+                QAction* fillAction = menu.addAction(tr("Fill Opening"));
+                connect(fillAction, &QAction::triggered, this, [this, index] {
+                    if (document_.fillOpenings(index) >= 0) {
+                        rebuildModel();
+                        updateOverlay();
+                        emitToolStatus();
+                        update();
+                    }
+                });
+            }
+
             QAction* colorAction = menu.addAction(tr("Colour…"));
             connect(colorAction, &QAction::triggered, this, [this] {
                 const std::vector<int> faces = document_.selection().faces;
@@ -4755,6 +4834,21 @@ void Viewport::contextMenuEvent(QContextMenuEvent* event)
                     update();
                 }
             });
+        }
+
+        if (kind == wb::SelectionKind::Edge) {
+            const int fillFace = openHoleFaceOnEdge(index);
+            if (fillFace >= 0) {
+                QAction* fillAction = menu.addAction(tr("Fill Opening"));
+                connect(fillAction, &QAction::triggered, this, [this, fillFace] {
+                    if (document_.fillOpenings(fillFace) >= 0) {
+                        rebuildModel();
+                        updateOverlay();
+                        emitToolStatus();
+                        update();
+                    }
+                });
+            }
         }
 
         if (!document_.selection().instances.empty()) {

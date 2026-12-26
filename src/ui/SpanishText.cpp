@@ -136,6 +136,8 @@ const Entry kSpanish[] = {
     {"Delete", "Eliminar", nullptr},
     {"Move", "Mover", nullptr},
     {"Push/Pull", "Empujar/Tirar", nullptr},
+    {"Drill", "Perforar", nullptr},
+    {"Fill Opening", "Rellenar abertura", nullptr},
     {"Colour…", "Color…", nullptr},
     {"Face Colour", "Color de cara", nullptr},
     {"Clear Colour", "Quitar color", nullptr},

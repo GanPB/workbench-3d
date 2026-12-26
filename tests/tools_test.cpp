@@ -3266,7 +3266,7 @@ void offsetKeepsThePlaneTiled()
         check(offset.previewLines().size() == 8, "the preview is the offset outline");
 
         check(offset.applyDistance(0.5), "a 0.5 outward offset commits");
-        check(document.mesh().faceCount() == 5, "inner face plus four ring quads, got " +
+        check(document.mesh().faceCount() == 2, "inner face plus one ring face, got " +
                                                     std::to_string(document.mesh().faceCount()));
         check(document.mesh().vertexCount() == 8, "four new corners, got " +
                                                       std::to_string(document.mesh().vertexCount()));
@@ -3304,7 +3304,7 @@ void offsetKeepsThePlaneTiled()
         check(offset.hoveredFace() == 0, "the ring is the face under the cursor");
         offset.click(queryAt(camera, document, wb::Vec3(1.0, 1.0, 0.0)));
         check(offset.applyDistance(0.5), "a plate with a filled opening offsets outward");
-        check(document.mesh().faceCount() == 6, "four ring quads are added, got " +
+        check(document.mesh().faceCount() == 3, "one ring face is added, got " +
                                                     std::to_string(document.mesh().faceCount()));
         check(near(area(document), 121.0, 1e-9),
               "the plate covers 11x11 with the drawn square in place, got " +
@@ -3322,7 +3322,7 @@ void offsetKeepsThePlaneTiled()
         offset.activate();
         offset.click(queryAt(camera, document, wb::Vec3(1.0, 1.0, 0.0)));
         check(offset.applyDistance(-0.5), "a negative offset moves inward");
-        check(document.mesh().faceCount() == 5, "an inward offset also makes a ring");
+        check(document.mesh().faceCount() == 2, "an inward offset also makes a ring");
         check(near(area(document), 4.0, 1e-9),
               "the ring and inner face still tile the original square, got " +
                   std::to_string(area(document)));
@@ -3370,31 +3370,568 @@ void offsetKeepsThePlaneTiled()
         check(offset.hoveredFace() >= 0, "the box top is picked");
         offset.click(queryAt(camera, document, wb::Vec3(1.0, 1.0, 1.0)));
         check(offset.applyDistance(-0.25), "the box top offsets inward");
-        check(document.mesh().faceCount() == 10, "six faces become ten, got " +
+        check(document.mesh().faceCount() == 7, "six faces become seven, got " +
                                                      std::to_string(document.mesh().faceCount()));
         check(near(area(document), 16.0, 1e-9),
               "the top plane is retiled, not added to, got " +
                   std::to_string(area(document)));
 
         // The inner face plus the ring must tile the original 2 x 2 top exactly.
+        // The ring is one face with an opening, so its triangles are what cover
+        // the top plane.
         double topArea = 0.0;
-        for (int face = 0; face < document.mesh().faceCount(); ++face) {
-            if (near(document.mesh().faceNormal(face).z, 1.0, 1e-9) &&
-                near(document.mesh().faceCenter(face).z, 1.0, 1e-9)) {
-                const std::vector<int> loop = document.mesh().faceLoop(face);
-                double faceArea = 0.0;
-                for (std::size_t i = 1; i + 1 < loop.size(); ++i) {
-                    const wb::Vec3 a = document.mesh().vertices()[loop[0]].position;
-                    const wb::Vec3 b = document.mesh().vertices()[loop[i]].position;
-                    const wb::Vec3 c = document.mesh().vertices()[loop[i + 1]].position;
-                    faceArea += 0.5 * glm::length(glm::cross(b - a, c - a));
-                }
-                topArea += faceArea;
-            }
+        const wb::RenderMesh topRender = wb::triangulate(document.mesh());
+        const auto& topPositions = topRender.trianglePositions;
+        for (std::size_t i = 0; i + 8 < topPositions.size(); i += 9) {
+            const wb::Vec3 a(topPositions[i], topPositions[i + 1], topPositions[i + 2]);
+            const wb::Vec3 b(topPositions[i + 3], topPositions[i + 4], topPositions[i + 5]);
+            const wb::Vec3 c(topPositions[i + 6], topPositions[i + 7], topPositions[i + 8]);
+            if (!near(a.z, 1.0, 1e-9) || !near(b.z, 1.0, 1e-9) || !near(c.z, 1.0, 1e-9))
+                continue;
+            topArea += 0.5 * glm::length(glm::cross(b - a, c - a));
         }
         check(near(topArea, 4.0, 1e-9), "the top faces tile the original top, got " +
                                              std::to_string(topArea));
         checkValid(document, "after offsetting the top of a box");
+    }
+}
+
+/// Offsetting a circle face gives two clean circles, not a fan of spokes, and
+/// drawing a bigger circle around a smaller one is accepted.
+void circleOffsetAndEnclosingCircle()
+{
+    const auto circle = [](const wb::Vec3& centre, double radius, int segments = 24) {
+        std::vector<wb::Vec3> points;
+        points.reserve(static_cast<std::size_t>(segments));
+        for (int i = 0; i < segments; ++i) {
+            const double angle = 2.0 * std::acos(-1.0) * i / segments;
+            points.push_back(
+                centre + wb::Vec3(radius * std::cos(angle), radius * std::sin(angle), 0.0));
+        }
+        return points;
+    };
+    const auto ngonArea = [](double radius, int segments = 24) {
+        return 0.5 * segments * radius * radius *
+               std::sin(2.0 * std::acos(-1.0) / segments);
+    };
+
+    // Offset on a lone circle: one inner disk and one ring face with the small
+    // circle as its opening; no radial spokes.
+    {
+        wb::Document document;
+        check(document.addFace(circle(wb::Vec3(0.0), 1.0), false), "a circle is drawn");
+        check(document.offsetFace(0, 0.5) >= 0, "the circle face offsets outward");
+        check(document.mesh().faceCount() == 2, "offsetting a circle gives disk and ring, got " +
+                                                    std::to_string(document.mesh().faceCount()));
+        int ring = -1;
+        for (int face = 0; face < document.mesh().faceCount(); ++face)
+            if (document.mesh().faceHasHoles(face)) ring = face;
+        check(ring >= 0, "the ring face carries the old circle as its opening");
+        const auto loops = document.mesh().faceLoops(ring);
+        check(loops.size() == 2 && loops[0].size() == 24 && loops[1].size() == 24,
+              "the ring is two clean 24-edge circles with no spokes");
+        const double offsetRadius = 1.0 + 0.5 / std::cos(std::acos(-1.0) / 24.0);
+        check(near(area(document), ngonArea(offsetRadius), 1e-9),
+              "the circle offset covers the bigger 24-gon once, got " +
+                  std::to_string(area(document)));
+        checkValid(document, "after offsetting a circle");
+
+        int seam = -1;
+        const wb::Mesh& circleMesh = document.mesh();
+        for (int h = 0; h < circleMesh.halfEdgeCount() && seam < 0; ++h) {
+            const wb::HalfEdge& edge = circleMesh.halfEdges()[h];
+            if (edge.next < 0) continue;
+            const wb::Vec3 a = circleMesh.vertices()[edge.origin].position;
+            const wb::Vec3 b =
+                circleMesh.vertices()[circleMesh.halfEdges()[edge.next].origin].position;
+            if (std::abs(glm::length(a) - 1.0) < 1e-6 &&
+                std::abs(glm::length(b) - 1.0) < 1e-6)
+                seam = h;
+        }
+        check(seam >= 0 && document.eraseEdge(seam), "the old circle edge can be erased");
+        check(document.mesh().faceCount() == 1 && !document.mesh().faceHasHoles(0) &&
+                  near(area(document), ngonArea(offsetRadius), 1e-9),
+              "erasing the old circle edge merges the ring and disk into one bigger circle");
+        checkValid(document, "after erasing the old circle edge");
+        check(document.undo(), "erasing the old circle edge undoes");
+        check(document.undo() && document.mesh().faceCount() == 1 &&
+                  !document.mesh().faceHasHoles(0),
+              "undo restores the single circle face");
+    }
+
+    // Offsetting a circle on a box top outward grows it into the surrounding
+    // top face, just like drawing the bigger circle there; the top stays
+    // covered once and the big circle is a clean rim.
+    {
+        wb::Document document;
+        document.addFace({wb::Vec3(0.0, 0.0, 0.0), wb::Vec3(4.0, 0.0, 0.0),
+                          wb::Vec3(4.0, 4.0, 0.0), wb::Vec3(0.0, 4.0, 0.0)});
+        check(document.extrudeFace(0, 2.0) >= 0, "the box is built");
+        check(document.addFace(circle(wb::Vec3(2.0, 2.0, 2.0), 0.5), false),
+              "a small circle is drawn on the box top");
+        int disk = -1;
+        for (int face = 0; face < document.mesh().faceCount(); ++face) {
+            if (document.mesh().faceNormal(face).z > 0.99 &&
+                near(document.mesh().faceCenter(face).x, 2.0, 1e-9) &&
+                near(document.mesh().faceCenter(face).y, 2.0, 1e-9) &&
+                near(document.mesh().faceCenter(face).z, 2.0, 1e-9) &&
+                document.mesh().faceLoop(face).size() == 24 &&
+                !document.mesh().faceHasHoles(face))
+                disk = face;
+        }
+        check(disk >= 0, "the circle face is found on the box top");
+        check(document.offsetFace(disk, 0.5) >= 0, "the circle offsets outward on the box top");
+        double topArea = 0.0;
+        const wb::RenderMesh render = wb::triangulate(document.mesh());
+        const auto& positions = render.trianglePositions;
+        for (std::size_t i = 0; i + 8 < positions.size(); i += 9) {
+            const wb::Vec3 a(positions[i], positions[i + 1], positions[i + 2]);
+            const wb::Vec3 b(positions[i + 3], positions[i + 4], positions[i + 5]);
+            const wb::Vec3 c(positions[i + 6], positions[i + 7], positions[i + 8]);
+            if (!near(a.z, 2.0, 1e-9) || !near(b.z, 2.0, 1e-9) || !near(c.z, 2.0, 1e-9))
+                continue;
+            topArea += 0.5 * glm::length(glm::cross(b - a, c - a));
+        }
+        check(near(topArea, 16.0, 1e-9),
+              "the box top stays covered once after offset, got " + std::to_string(topArea));
+        checkValid(document, "after offsetting a circle on a box top");
+    }
+
+    // A bigger circle drawn around a smaller circle on the ground becomes a
+    // ring face with the small circle as its opening.
+    {
+        wb::Document document;
+        check(document.addFace(circle(wb::Vec3(0.0), 0.5), false), "the small circle is drawn");
+        check(document.addFace(circle(wb::Vec3(0.0), 1.5), false),
+              "a bigger circle around it is accepted");
+        check(document.mesh().faceCount() == 2,
+              "the bigger circle adds a ring face, got " +
+                  std::to_string(document.mesh().faceCount()));
+        check(near(area(document), ngonArea(1.5), 1e-9),
+              "the two circles cover the bigger 24-gon once, got " +
+                  std::to_string(area(document)));
+        checkValid(document, "after drawing a bigger circle around a smaller one");
+    }
+
+    // The same on a box top: the top ring gains the big circle as its opening
+    // and a new ring face fills the space down to the small circle.
+    {
+        wb::Document document;
+        check(document.addFace({wb::Vec3(0.0, 0.0, 0.0), wb::Vec3(4.0, 0.0, 0.0),
+                                wb::Vec3(4.0, 4.0, 0.0), wb::Vec3(0.0, 4.0, 0.0)}),
+              "the box base is drawn");
+        check(document.extrudeFace(0, 2.0) >= 0, "the base is pulled into a box");
+        const wb::Vec3 topCentre(2.0, 2.0, 2.0);
+        check(document.addFace(circle(topCentre, 0.5), false),
+              "the small circle is on the box top");
+        const int before = document.mesh().faceCount();
+        check(document.addFace(circle(topCentre, 1.5), false),
+              "the bigger circle around it is accepted on the box top");
+        check(document.mesh().faceCount() == before + 1,
+              "the bigger circle adds one ring face on the box top, got " +
+                  std::to_string(document.mesh().faceCount()));
+        double topArea = 0.0;
+        const wb::RenderMesh render = wb::triangulate(document.mesh());
+        const auto& positions = render.trianglePositions;
+        for (std::size_t i = 0; i + 8 < positions.size(); i += 9) {
+            const wb::Vec3 a(positions[i], positions[i + 1], positions[i + 2]);
+            const wb::Vec3 b(positions[i + 3], positions[i + 4], positions[i + 5]);
+            const wb::Vec3 c(positions[i + 6], positions[i + 7], positions[i + 8]);
+            if (!near(a.z, 2.0, 1e-9) || !near(b.z, 2.0, 1e-9) || !near(c.z, 2.0, 1e-9))
+                continue;
+            topArea += 0.5 * glm::length(glm::cross(b - a, c - a));
+        }
+        check(near(topArea, 16.0, 1e-9),
+              "the box top stays covered once, got " + std::to_string(topArea));
+        checkValid(document, "after drawing a bigger circle on the box top");
+    }
+
+    // The top face of an extruded circle (a cylinder cap) also offsets
+    // outward: the cap stays and a clean ring grows around it.
+    {
+        wb::Document document;
+        check(document.addFace(circle(wb::Vec3(0.0), 1.0), false),
+              "the circle is drawn on the ground");
+        check(document.extrudeFace(0, 2.0) >= 0, "the circle is extruded into a cylinder");
+        int cap = -1;
+        for (int face = 0; face < document.mesh().faceCount(); ++face) {
+            if (document.mesh().faceNormal(face).z > 0.99 &&
+                near(document.mesh().faceCenter(face).z, 2.0, 1e-9) &&
+                document.mesh().faceLoop(face).size() == 24 &&
+                !document.mesh().faceHasHoles(face))
+                cap = face;
+        }
+        check(cap >= 0, "the cylinder top cap is found");
+        check(document.offsetFace(cap, 0.5) >= 0,
+              "the extruded circle face offsets outward");
+        const double offsetRadius = 1.0 + 0.5 / std::cos(std::acos(-1.0) / 24.0);
+        double topArea = 0.0;
+        const wb::RenderMesh render = wb::triangulate(document.mesh());
+        const auto& positions = render.trianglePositions;
+        for (std::size_t i = 0; i + 8 < positions.size(); i += 9) {
+            const wb::Vec3 a(positions[i], positions[i + 1], positions[i + 2]);
+            const wb::Vec3 b(positions[i + 3], positions[i + 4], positions[i + 5]);
+            const wb::Vec3 c(positions[i + 6], positions[i + 7], positions[i + 8]);
+            if (!near(a.z, 2.0, 1e-9) || !near(b.z, 2.0, 1e-9) || !near(c.z, 2.0, 1e-9))
+                continue;
+            topArea += 0.5 * glm::length(glm::cross(b - a, c - a));
+        }
+        check(near(topArea, ngonArea(offsetRadius), 1e-9),
+              "the cylinder top covers the bigger 24-gon once, got " +
+                  std::to_string(topArea));
+        checkValid(document, "after offsetting an extruded circle top");
+
+        // The flange rim carries three faces (cap, ring, wall), but selecting
+        // it still picks the whole circle, not one tiny segment.
+        int rimEdge = -1;
+        for (int h = 0; h < document.mesh().halfEdgeCount() && rimEdge < 0; ++h) {
+            const wb::HalfEdge& edge = document.mesh().halfEdges()[h];
+            if (edge.next < 0) continue;
+            const wb::Vec3 p = document.mesh().vertices()[edge.origin].position;
+            const wb::Vec3 q =
+                document.mesh().vertices()[document.mesh().halfEdges()[edge.next].origin].position;
+            if (near(p.z, 2.0, 1e-6) && near(q.z, 2.0, 1e-6) &&
+                near(std::hypot(p.x, p.y), 1.0, 1e-6) &&
+                near(std::hypot(q.x, q.y), 1.0, 1e-6))
+                rimEdge = h;
+        }
+        check(rimEdge >= 0, "the flange rim has an edge");
+        const std::vector<int> rimRun = wb::curveEdgeRun(document.mesh(), rimEdge);
+        check(rimRun.size() == 24,
+              "the whole inner circle is selected, got " + std::to_string(rimRun.size()));
+
+        // Deleting the middle cap face grows the ring into one bigger face and
+        // leaves the cylinder walls in place.
+        const int beforeDelete = document.mesh().faceCount();
+        check(document.eraseFace(cap), "the middle cap face is deleted");
+        check(document.mesh().faceCount() == beforeDelete - 1,
+              "the middle cap merges into the bigger circle");
+        int bigTop = -1;
+        int wallFaces = 0;
+        for (int face = 0; face < document.mesh().faceCount(); ++face) {
+            const wb::Vec3 normal = document.mesh().faceNormal(face);
+            if (std::abs(normal.z) < 0.1 &&
+                near(document.mesh().faceCenter(face).z, 1.0, 1e-6))
+                ++wallFaces;
+            if (normal.z > 0.99 && near(document.mesh().faceCenter(face).z, 2.0, 1e-6) &&
+                document.mesh().faceLoop(face).size() == 24 &&
+                !document.mesh().faceHasHoles(face)) {
+                const wb::Vec3 point =
+                    document.mesh().vertices()[document.mesh().faceLoop(face).front()].position;
+                if (near(std::hypot(point.x, point.y), offsetRadius, 1e-6)) bigTop = face;
+            }
+        }
+        check(bigTop >= 0, "the bigger circle is one face with no hole");
+        check(wallFaces == 24,
+              "all 24 wall faces of the tube stay, got " + std::to_string(wallFaces));
+        check(document.looseEdges().empty(), "deleting the middle face leaves no loose circle");
+        checkValid(document, "after deleting the middle cap of an offset extruded circle");
+        check(document.extrudeFace(bigTop, 1.0) >= 0,
+              "the bigger circle extrudes as one face without a hole");
+        checkValid(document, "after extruding the bigger circle from the flange");
+    }
+
+    // Deleting the middle face works the same on a circle offset in a flat
+    // surface: the ring and cap become one bigger circle.
+    {
+        wb::Document document;
+        document.addFace({wb::Vec3(0.0, 0.0, 0.0), wb::Vec3(4.0, 0.0, 0.0),
+                          wb::Vec3(4.0, 4.0, 0.0), wb::Vec3(0.0, 4.0, 0.0)});
+        check(document.extrudeFace(0, 2.0) >= 0, "the box is built");
+        check(document.addFace(circle(wb::Vec3(2.0, 2.0, 2.0), 0.5), false),
+              "the small circle is drawn on the box top");
+        int disk = -1;
+        for (int face = 0; face < document.mesh().faceCount(); ++face) {
+            if (document.mesh().faceNormal(face).z > 0.99 &&
+                near(document.mesh().faceCenter(face).x, 2.0, 1e-9) &&
+                near(document.mesh().faceCenter(face).y, 2.0, 1e-9) &&
+                near(document.mesh().faceCenter(face).z, 2.0, 1e-9) &&
+                document.mesh().faceLoop(face).size() == 24 &&
+                !document.mesh().faceHasHoles(face))
+                disk = face;
+        }
+        check(disk >= 0, "the small circle face is found");
+        check(document.offsetFace(disk, 0.5) >= 0, "the circle offsets outward on the box top");
+        int middle = -1;
+        for (int face = 0; face < document.mesh().faceCount(); ++face) {
+            if (document.mesh().faceNormal(face).z > 0.99 &&
+                near(document.mesh().faceCenter(face).x, 2.0, 1e-9) &&
+                near(document.mesh().faceCenter(face).y, 2.0, 1e-9) &&
+                near(document.mesh().faceCenter(face).z, 2.0, 1e-9) &&
+                document.mesh().faceLoop(face).size() == 24 &&
+                !document.mesh().faceHasHoles(face)) {
+                const wb::Vec3 point =
+                    document.mesh().vertices()[document.mesh().faceLoop(face).front()].position;
+                if (near(point.x, 2.5, 1e-6)) middle = face;
+            }
+        }
+        check(middle >= 0, "the middle cap face is found");
+        check(document.eraseFace(middle), "deleting the middle face merges the circles");
+        const double offsetRadius = 0.5 + 0.5 / std::cos(std::acos(-1.0) / 24.0);
+        int bigCircle = -1;
+        for (int face = 0; face < document.mesh().faceCount(); ++face) {
+            if (document.mesh().faceNormal(face).z > 0.99 &&
+                near(document.mesh().faceCenter(face).z, 2.0, 1e-9) &&
+                document.mesh().faceLoop(face).size() == 24 &&
+                !document.mesh().faceHasHoles(face)) {
+                const wb::Vec3 point =
+                    document.mesh().vertices()[document.mesh().faceLoop(face).front()].position;
+                if (near(std::hypot(point.x - 2.0, point.y - 2.0), offsetRadius, 1e-6))
+                    bigCircle = face;
+            }
+        }
+        check(bigCircle >= 0, "the bigger circle is one face on the box top");
+        check(document.looseEdges().empty(), "no old circle is left as loose lines");
+        checkValid(document, "after deleting the middle face of an offset circle on a box top");
+        wb::PushPullRefusal refusal = wb::PushPullRefusal::None;
+        check(document.extrudeFace(bigCircle, 0.5, false, &refusal) >= 0,
+              "the bigger circle on the box top extrudes, refusal " +
+                  std::to_string(static_cast<int>(refusal)) + " smooth " +
+                  std::to_string(document.mesh().smoothEdgeCount()));
+        checkValid(document, "after extruding the bigger circle on the box top");
+    }
+
+    // Deleting the whole selected rim circle on a flange merges ring and cap and
+    // keeps every wall.
+    {
+        wb::Document document;
+        check(document.addFace(circle(wb::Vec3(0.0), 1.0), false),
+              "the circle is drawn on the ground");
+        check(document.extrudeFace(0, 2.0) >= 0, "the circle is extruded into a cylinder");
+        int cap = -1;
+        for (int face = 0; face < document.mesh().faceCount(); ++face)
+            if (document.mesh().faceNormal(face).z > 0.99 &&
+                near(document.mesh().faceCenter(face).z, 2.0, 1e-9) &&
+                document.mesh().faceLoop(face).size() == 24 &&
+                !document.mesh().faceHasHoles(face))
+                cap = face;
+        check(cap >= 0 && document.offsetFace(cap, 0.5) >= 0,
+              "the extruded circle offsets outward");
+        int rimEdge = -1;
+        for (int h = 0; h < document.mesh().halfEdgeCount() && rimEdge < 0; ++h) {
+            const wb::HalfEdge& edge = document.mesh().halfEdges()[h];
+            if (edge.next < 0) continue;
+            const wb::Vec3 p = document.mesh().vertices()[edge.origin].position;
+            const wb::Vec3 q =
+                document.mesh().vertices()[document.mesh().halfEdges()[edge.next].origin].position;
+            if (near(p.z, 2.0, 1e-6) && near(q.z, 2.0, 1e-6) &&
+                near(std::hypot(p.x, p.y), 1.0, 1e-6) &&
+                near(std::hypot(q.x, q.y), 1.0, 1e-6))
+                rimEdge = h;
+        }
+        check(rimEdge >= 0, "the flange rim edge is found");
+        document.selection().edges = wb::curveEdgeRun(document.mesh(), rimEdge);
+        check(document.selection().edges.size() == 24, "the whole inner circle is selected");
+        check(document.deleteSelection(), "deleting the selected rim circle works");
+        check(document.selection().edges.empty(),
+              "the merged rim circle is no longer selected");
+        check(!document.deleteSelection(), "pressing Delete again does nothing");
+        int wallFaces = 0;
+        bool holedTop = false;
+        for (int face = 0; face < document.mesh().faceCount(); ++face) {
+            if (std::abs(document.mesh().faceNormal(face).z) < 0.1)
+                ++wallFaces;
+            if (document.mesh().faceNormal(face).z > 0.99 &&
+                near(document.mesh().faceCenter(face).z, 2.0, 1e-6) &&
+                document.mesh().faceHasHoles(face))
+                holedTop = true;
+        }
+        check(!holedTop, "the bigger top face has no hole");
+        check(wallFaces == 24,
+              "deleting the rim circle keeps all 24 walls, got " + std::to_string(wallFaces));
+        checkValid(document, "after deleting the selected flange rim circle");
+        // The old inner rim on the wall side is softened, not drawn over the
+        // merged face.
+        bool rimStillHard = false;
+        for (int h = 0; h < document.mesh().halfEdgeCount(); ++h) {
+            const wb::HalfEdge& edge = document.mesh().halfEdges()[h];
+            if (edge.next < 0) continue;
+            const wb::Vec3 p = document.mesh().vertices()[edge.origin].position;
+            const wb::Vec3 q = document.mesh()
+                                   .vertices()[document.mesh().halfEdges()[edge.next].origin]
+                                   .position;
+            if (near(p.z, 2.0, 1e-6) && near(q.z, 2.0, 1e-6) &&
+                near(std::hypot(p.x, p.y), 1.0, 1e-6) &&
+                near(std::hypot(q.x, q.y), 1.0, 1e-6) &&
+                !document.mesh().isEdgeSmooth(h))
+                rimStillHard = true;
+        }
+        check(!rimStillHard, "the old inner rim is not drawn across the merged face");
+    }
+
+    // Drawing a bigger circle from the middle of an extruded circle works too,
+    // even after a line across the cap splits it to mark the midpoint.
+    {
+        wb::Document document;
+        check(document.addFace(circle(wb::Vec3(0.0), 1.0), false),
+              "the circle is drawn on the ground");
+        check(document.extrudeFace(0, 2.0) >= 0, "the circle is extruded into a cylinder");
+        check(document.addEdge(wb::Vec3(-1.0, 0.0, 2.0), wb::Vec3(1.0, 0.0, 2.0)),
+              "a line across the cap splits it to mark the middle");
+        check(document.addFace(circle(wb::Vec3(0.0, 0.0, 2.0), 1.5), false),
+              "a bigger circle around the extruded circle is accepted");
+        double topArea = 0.0;
+        const wb::RenderMesh render = wb::triangulate(document.mesh());
+        const auto& positions = render.trianglePositions;
+        for (std::size_t i = 0; i + 8 < positions.size(); i += 9) {
+            const wb::Vec3 a(positions[i], positions[i + 1], positions[i + 2]);
+            const wb::Vec3 b(positions[i + 3], positions[i + 4], positions[i + 5]);
+            const wb::Vec3 c(positions[i + 6], positions[i + 7], positions[i + 8]);
+            if (!near(a.z, 2.0, 1e-9) || !near(b.z, 2.0, 1e-9) || !near(c.z, 2.0, 1e-9))
+                continue;
+            topArea += 0.5 * glm::length(glm::cross(b - a, c - a));
+        }
+        check(near(topArea, ngonArea(1.5), 1e-9),
+              "the bigger circle covers the cylinder top once, got " +
+                  std::to_string(topArea));
+        checkValid(document, "after drawing a bigger circle on an extruded circle");
+    }
+}
+
+/// Drill cuts a circular face through the whole solid; Fill Opening puts back
+/// the circular face left behind when an extrusion is deleted.
+void drillAndFillOpening()
+{
+    const auto circle = [](const wb::Vec3& centre, double radius, int segments = 24) {
+        std::vector<wb::Vec3> points;
+        points.reserve(static_cast<std::size_t>(segments));
+        for (int i = 0; i < segments; ++i) {
+            const double angle = 2.0 * std::acos(-1.0) * i / segments;
+            points.push_back(
+                centre + wb::Vec3(radius * std::cos(angle), radius * std::sin(angle), 0.0));
+        }
+        return points;
+    };
+    const auto ngonArea = [](double radius, int segments = 24) {
+        return 0.5 * segments * radius * radius *
+               std::sin(2.0 * std::acos(-1.0) / segments);
+    };
+    const auto topDisk = [](const wb::Document& document, const wb::Vec3& centre) {
+        for (int face = 0; face < document.mesh().faceCount(); ++face) {
+            if (document.mesh().faceNormal(face).z > 0.99 &&
+                near(document.mesh().faceCenter(face).x, centre.x, 1e-9) &&
+                near(document.mesh().faceCenter(face).y, centre.y, 1e-9) &&
+                near(document.mesh().faceCenter(face).z, centre.z, 1e-9) &&
+                document.mesh().faceLoop(face).size() == 24 &&
+                !document.mesh().faceHasHoles(face))
+                return face;
+        }
+        return -1;
+    };
+
+    // Drill through a box from a circle on its top.
+    {
+        wb::Document document;
+        document.addFace({wb::Vec3(0.0, 0.0, 0.0), wb::Vec3(4.0, 0.0, 0.0),
+                          wb::Vec3(4.0, 4.0, 0.0), wb::Vec3(0.0, 4.0, 0.0)});
+        check(document.extrudeFace(0, 2.0) >= 0, "the box is built");
+        check(document.addFace(circle(wb::Vec3(2.0, 2.0, 2.0), 0.8), false),
+              "the circle is drawn on the box top");
+        const int disk = topDisk(document, wb::Vec3(2.0, 2.0, 2.0));
+        check(disk >= 0, "the circular face is found on the box top");
+        wb::PushPullRefusal refusal = wb::PushPullRefusal::None;
+        check(document.drillFace(disk, &refusal) >= 0, "Drill cuts the circular face through");
+        check(refusal == wb::PushPullRefusal::None, "Drill accepts the face");
+        checkValid(document, "after drilling through a box");
+        int holed = 0;
+        for (int face = 0; face < document.mesh().faceCount(); ++face) {
+            const auto loops = document.mesh().faceLoops(face);
+            if (loops.size() == 2) {
+                ++holed;
+                check(loops[1].size() == 24, "the drilled opening keeps the 24-segment circle");
+            }
+        }
+        check(holed == 2, "the hole opens on both the top and bottom faces, got " +
+                              std::to_string(holed));
+        check(near(volume(document), 32.0 - 2.0 * ngonArea(0.8), 1e-9),
+              "the drilled box loses the cylinder volume, got " +
+                  std::to_string(volume(document)));
+        check(document.undo(), "a drill is one undo step");
+        checkValid(document, "after undoing Drill");
+    }
+
+    // Drill also works from the floor of a recess: push the circle in a
+    // little, then Drill opens the rest of the way through.
+    {
+        wb::Document document;
+        document.addFace({wb::Vec3(0.0, 0.0, 0.0), wb::Vec3(4.0, 0.0, 0.0),
+                          wb::Vec3(4.0, 4.0, 0.0), wb::Vec3(0.0, 4.0, 0.0)});
+        check(document.extrudeFace(0, 2.0) >= 0, "the box is built");
+        check(document.addFace(circle(wb::Vec3(2.0, 2.0, 2.0), 0.8), false),
+              "the circle is drawn on the box top");
+        const int disk = topDisk(document, wb::Vec3(2.0, 2.0, 2.0));
+        check(disk >= 0, "the circular face is found");
+        check(document.extrudeFace(disk, -0.5) >= 0, "the circle is pushed in to make a recess");
+        int floor = -1;
+        for (int face = 0; face < document.mesh().faceCount(); ++face) {
+            if (document.mesh().faceNormal(face).z > 0.99 &&
+                near(document.mesh().faceCenter(face).x, 2.0, 1e-9) &&
+                near(document.mesh().faceCenter(face).y, 2.0, 1e-9) &&
+                near(document.mesh().faceCenter(face).z, 1.5, 1e-9) &&
+                document.mesh().faceLoop(face).size() == 24 &&
+                !document.mesh().faceHasHoles(face))
+                floor = face;
+        }
+        check(floor >= 0, "the recess floor is the circular face at depth");
+        wb::PushPullRefusal refusal = wb::PushPullRefusal::None;
+        check(document.drillFace(floor, &refusal) >= 0,
+              "Drill cuts through from the recess floor");
+        checkValid(document, "after drilling through from a recess floor");
+        check(near(volume(document), 32.0 - 2.0 * ngonArea(0.8), 1e-9),
+              "the recess plus drill makes one through tunnel, got " +
+                  std::to_string(volume(document)));
+        check(document.undo(), "drilling a recess floor is one undo step");
+        checkValid(document, "after undoing the recess-floor drill");
+    }
+
+    // Delete an extrusion, then fill the opening with Fill Opening.
+    {
+        wb::Document document;
+        document.addFace({wb::Vec3(0.0, 0.0, 0.0), wb::Vec3(4.0, 0.0, 0.0),
+                          wb::Vec3(4.0, 4.0, 0.0), wb::Vec3(0.0, 4.0, 0.0)});
+        check(document.extrudeFace(0, 2.0) >= 0, "the box is built");
+        check(document.addFace(circle(wb::Vec3(2.0, 2.0, 2.0), 0.8), false),
+              "the circle is drawn on the box top");
+        const int disk = topDisk(document, wb::Vec3(2.0, 2.0, 2.0));
+        check(disk >= 0, "the circular face is found");
+        check(document.extrudeFace(disk, 1.0) >= 0, "the circle is extruded upward");
+
+        // The circle that was drawn is now covered by its fill face, so the
+        // opening is not free and Fill Opening is not offered for it.
+        int coveredRing = -1;
+        for (int face = 0; face < document.mesh().faceCount(); ++face) {
+            if (document.mesh().faceHasHoles(face) &&
+                near(document.mesh().faceCenter(face).z, 2.0, 1e-9))
+                coveredRing = face;
+        }
+        check(coveredRing >= 0 && !document.faceHasFreeOpening(coveredRing),
+              "a filled opening is not free");
+
+        // Remove the walls and cap of the extrusion together.
+        wb::SelectionIds extrusion;
+        for (int face = 0; face < document.mesh().faceCount(); ++face) {
+            if (document.mesh().faceCenter(face).z > 2.0 + 1e-6)
+                extrusion.faces.push_back(document.mesh().faceId(face));
+        }
+        check(!extrusion.faces.empty(), "the extrusion has faces to delete");
+        check(document.deleteEntities(extrusion, false), "the extrusion is deleted");
+        int opening = -1;
+        for (int face = 0; face < document.mesh().faceCount(); ++face) {
+            if (document.faceHasFreeOpening(face)) opening = face;
+        }
+        check(opening >= 0, "the deleted extrusion leaves a free circular opening");
+        check(document.fillOpenings(opening) >= 0, "Fill Opening closes the circular opening");
+        check(document.mesh().faceCount() == 7,
+              "the box has its top again, got " +
+                  std::to_string(document.mesh().faceCount()));
+        check(near(area(document), 64.0, 1e-6),
+              "the box surface is closed again, got " + std::to_string(area(document)));
+        checkValid(document, "after filling the opening");
+        check(document.undo(), "Fill Opening is one undo step");
+        bool stillOpen = false;
+        for (int face = 0; face < document.mesh().faceCount(); ++face)
+            if (document.faceHasFreeOpening(face)) stillOpen = true;
+        check(stillOpen, "undo removes the restored face and leaves the opening");
     }
 }
 
@@ -9055,11 +9592,11 @@ void offsetCanBeCorrectedAfterCommit()
     offset.click(queryAt(camera, document, wb::Vec3(1.0, 1.0, 0.0)));
     check(offset.applyDistance(-0.25), "a first inward offset commits");
     check(offset.hasLastDistance(), "the committed offset accepts a typed distance");
-    check(document.mesh().faceCount() == 5, "the ring and inner face are built");
+    check(document.mesh().faceCount() == 2, "the ring and inner face are built");
 
     check(offset.previewDistance(-0.5), "a typed correction previews");
     check(offset.applyDistance(-0.5), "a typed correction replaces the offset");
-    check(document.mesh().faceCount() == 5, "the correction replaces rather than stacks");
+    check(document.mesh().faceCount() == 2, "the correction replaces rather than stacks");
     check(near(area(document), 4.0, 1e-9), "the corrected ring still tiles the face, got " +
                                                std::to_string(area(document)));
     check(std::string(offset.prompt(wb::Unit::Millimeter).text).find("adjust") !=
@@ -16001,6 +16538,8 @@ int main()
     moveWorksInALevelView();
     moveClickAtBaseAcceptsTheMove();
     offsetKeepsThePlaneTiled();
+    circleOffsetAndEnclosingCircle();
+    drillAndFillOpening();
     pushPullToFace();
     nonUniformScale();
     rotateAndScaleSelection();

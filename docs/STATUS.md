@@ -1,5 +1,126 @@
 # Workbench — Status
 
+## Session 447 — Clean up the merged rim selection and its old circle line
+
+- **User report.** After selecting the inner circle edge of a flange and pressing Delete once,
+  the screen looked unchanged, but pushing the bigger face worked. Pressing Delete a second time
+  removed the tube.
+- **Second Delete is harmless.** `Document::deleteEntities` now drops the consumed rim edge ids
+  from the surviving selection before `reconcileEntities`. The wall side keeps the old rim edges
+  under the same edge ids, so they used to stay selected; a second Delete then erased the walls
+  one by one. A regression test selects the whole rim with `deleteSelection`, checks the selection
+  is empty afterwards, checks a second `deleteSelection` returns false, and checks all 24 walls
+  stay.
+- **Old circle line hidden.** `Mesh::removeFaceMergingOpening` marks the old rim edges that still
+  exist after the rebuild (the wall side of a flange) as soft, matching by position because the
+  rebuild renumbers vertices. The merged top face no longer shows the old inner circle line; the
+  earlier position-less marking had touched the wrong edges after renumbering and blocked
+  extrusion.
+- **Checks.** `kernel_test` and `tools_test` pass; full headless ctest excluding the known
+  `render_smoke` failure passes 11 of 11. Desktop UI not viewed.
+
+## Session 446 — Merge the middle face of an offset circle into one bigger face
+
+- **User report.** After offsetting a circle on an extruded circle, the top has a big ring and a
+  small middle face. Pushing the ring gives a hole, deleting the middle face leaves the ring open
+  so it cannot be extruded, and selecting the inner circle edge picks only one small segment;
+  deleting that segment loses a wall face of the tube.
+- **Deleting the middle face closes the ring.** New `Mesh::faceFillsOpeningOf` and
+  `Mesh::removeFaceMergingOpening`: when a face exactly fills an opening of another face in the
+  same plane, deleting it also removes that opening from the host face. `Document::eraseFace` and
+  `Document::deleteEntities` use this path, and skip keeping the old rim as loose lines because it
+  is now inside the merged face. `Mesh::removeFace` keeps its old behaviour for internal calls
+  such as Drill; otherwise cutting a hole would close it again.
+- **Whole-circle selection on a three-face rim.** `curveEdgeRun` now maps all half-edges along the
+  same two vertices to one representative and visits each geometric edge once. The extra,
+  untwinned half-edge of a flange rim no longer puts four edges at a vertex, so clicking the inner
+  circle selects all 24 segments instead of one.
+- **Erasing a flange rim edge keeps walls.** `Mesh::eraseEdge` detects a non-manifold edge where one
+  incident face fills another's opening and removes the fill face with the opening instead of
+  taking the paired wall face. `Document::deleteEntities` skips the remaining selected edges of
+  that rim so deleting the whole selected circle also merges ring and cap and keeps all 24 walls.
+- **Tests.** Extended `circleOffsetAndEnclosingCircle` with: selecting the flange rim gives 24
+  edges; deleting the middle cap on a cylinder flange merges into one bigger face, leaves 24
+  walls and no loose lines, and the bigger face extrudes without a hole; deleting the middle face
+  of an offset circle on a box top merges to one bigger face and extrudes; deleting the whole
+  selected flange rim keeps all walls and leaves no opening on top. `kernel_test`, `tools_test`
+  and the other headless checks pass. Desktop UI and mouse picking were not viewed.
+
+## Session 445 — Drill on a recess floor, offset and bigger circles on an extruded circle
+
+- **User report.** (1) Drill worked on a circle drawn in a cube face, but after pushing the
+  circle inward a little the Drill menu item was gone. (2) Offset worked on a circle in a flat
+  surface, but not on the face of an extruded circle (a cylinder cap). (3) On an extruded circle,
+  after drawing a horizontal line to mark the middle, a smaller circle was accepted from that
+  point but a bigger one was refused.
+- **Drill on a recess floor.** `Viewport::contextMenuEvent`'s `faceIsFullCircle` check no longer
+  requires every rim neighbour to be coplanar. A non-coplanar neighbour is accepted when its face
+  centre lies on the face's outward normal side (a recess wall rising from the rim), and rejected
+  when it lies below (a cylinder cap whose walls run down into the solid).
+  `Mesh::extrudeFaceThrough` already handles a recess floor: the new walls drop from the floor rim
+  and join the existing recess walls.
+- **Offset on an extruded circle face.** `Mesh::offsetFace` now rebuilds with non-manifold
+  allowance when the old boundary has no coplanar neighbour, so a cylinder cap can grow a clean
+  ring around it (the ring shares the old rim as a third face, like an overhanging flap). A
+  boundary beside a coplanar face still refuses and goes through the surrounding-face split, so
+  a circle on a box top does not stack a ring over the top.
+- **Bigger circle on an extruded circle.** `addFaceEnclosingCoplanarFaces` now adds the ring with
+  `allowNonManifold`, so drawing a bigger circle around a cylinder cap works even when its rim
+  already carries the side walls, and even after a diameter line has split the cap into halves.
+- **Tests.** Extended `circleOffsetAndEnclosingCircle` with offsetting a cylinder top cap outward
+  (top plane covers the bigger 24-gon once) and drawing a bigger circle on a cylinder cap after a
+  diameter line splits it. Extended `drillAndFillOpening` with pushing a circle inward to make a
+  recess and drilling through from the recess floor (volume equals box minus the full cylinder,
+  valid, one undo). `kernel_test` and `tools_test` pass in a debug build. Desktop app not viewed;
+  the menu change and the flange look were not seen on screen.
+
+## Session 444 — Drill through a circle, cleaner offset, bigger circles, fill opening
+
+- **User request.** (1) Add a Drill option on the right-click menu of a circular face drawn in a
+  face, to cut a clean hole or tunnel right through the solid. (2) Improve Offset for a circle
+  face: offsetting a circle to make a bigger one left many edges to erase before extruding, and
+  drawing the bigger circle around the smaller one with the Circle tool was refused. (3) Find a way
+  to regenerate a circular face after deleting an extrusion; drawing two arcs was the only
+  workaround.
+- **Drill.** New `Document::drillFace` wraps the existing `Mesh::extrudeFaceThrough` (already used
+  by through dado joints) in one undo step, adopting the new wall faces into the cut face's group
+  when it belongs to one. The context menu offers **Drill** for a full circular face whose rim
+  edges all border a coplanar face (a circle drawn inside a larger face), not for a cylinder cap
+  or a standalone circle. `extrudeFaceThrough` now softens its wall seams for a round hole, so the
+  tunnel reads as one smooth wall. Spanish entry added.
+- **Offset rings.** `Mesh::offsetFace` now builds one ring face whose opening is the smaller
+  boundary instead of a fan of quads joined corner to corner. Offsetting a circle gives two clean
+  circles with no spokes; offsetting a rectangle gives a frame with no corner seams. Embedding
+  faces and openings are offset the same way. Docs and comments updated. Existing tests that
+  expected four ring quads now expect one ring face, and the box-top area check triangulates the
+  top instead of summing outer loops.
+- **Offset into a surrounding face.** `Document::offsetFace` falls back to
+  `Mesh::splitFaceByEnclosingLoop` when a face inside coplanar surroundings is grown outward (a
+  circle on a box top). The surrounding face gains the new circle as its opening and a clean ring
+  face fills the space down to the old boundary, the same result as drawing the bigger circle.
+- **Bigger circle around a smaller one.** New `Mesh::splitFaceByEnclosingLoop` splits a face with
+  openings along a new loop that lies inside its outer boundary and encloses some of its openings:
+  the enclosed openings move to a new ring face and the new loop becomes the face's opening. New
+  `addFaceEnclosingCoplanarFaces` in `document.cpp` handles the case with no larger face behind it
+  (a bigger circle around a smaller circle on the ground, or around faces split into halves): the
+  outline of the enclosed faces is chained from the edges that do not cancel, and the ring face is
+  added with those outlines as openings.
+- **Fill Opening.** New `Document::faceHasFreeOpening` and `Document::fillOpenings`: an opening
+  whose rim edges have no twin (left by deleting an extruded shape) can be closed with
+  `Mesh::fillRim`, keeping the opening as the ring face's hole and adding the cap as the opposite
+  face, so the plane is covered once. The context menu offers **Fill Opening** on a face with a
+  free opening and on a rim edge of that opening. Spanish entry added.
+- **Tests.** New `circleOffsetAndEnclosingCircle` covers offsetting a lone circle (2 faces, two
+  24-edge circles, no spokes, area once), offsetting a circle on a box top, drawing a bigger circle
+  around a smaller one on the ground and on a box top (top area 16 once). New `drillAndFillOpening`
+  covers drilling a box through from a circular face (two 24-edge holes, volume lost, one undo) and
+  deleting an extrusion then filling the circular opening (surface closed once, one undo).
+  `circleOffsetAndEnclosingCircle` also checks that erasing the old circle edge merges the ring
+  and disk into one bigger circle, which is a one-click route to a single face before extruding.
+  `kernel_test` and `tools_test` pass in a debug build, and `ctest` passes 11/11 with
+  `render_smoke` left out (the known Mesa grid check on this machine). Desktop app not viewed;
+  the context menu items and the drilled/filled look were not seen on screen.
+
 ## Session 443 — Select whole circles and arcs as one curve
 
 - **User request.** Circles and arcs are stored as runs of short edges, so clicking one segment

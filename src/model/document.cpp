@@ -635,9 +635,30 @@ std::vector<int> curveEdgeRun(const Mesh& mesh, int halfEdge)
     constexpr double kMinTurn = 1e-4; // radians: keeps straight joins out
     constexpr int kMinCurveEdges = 6;
 
-    const auto canonical = [&edges](int h) {
-        const int twin = edges[static_cast<std::size_t>(h)].twin;
-        return twin >= 0 && twin < h ? twin : h;
+    // A geometric edge can carry a third face (an offset flange on a cylinder
+    // cap), and its third half-edge has no twin. Key every half-edge that runs
+    // along the same two vertices to one representative so the walk sees two
+    // edges at every vertex and still selects the whole circle.
+    const long long stride = static_cast<long long>(mesh.vertexCount()) + 1;
+    const auto edgeKey = [&edges, stride](int h) {
+        const int a = edges[static_cast<std::size_t>(h)].origin;
+        const int b = edges[static_cast<std::size_t>(edges[static_cast<std::size_t>(h)].next)].origin;
+        return static_cast<long long>(std::min(a, b)) * stride +
+               static_cast<long long>(std::max(a, b));
+    };
+    std::map<long long, int> representative;
+    for (int h = 0; h < mesh.halfEdgeCount(); ++h) {
+        const HalfEdge& edge = edges[static_cast<std::size_t>(h)];
+        if (edge.next < 0 || edge.origin < 0) continue;
+        const int far = edges[static_cast<std::size_t>(edge.next)].origin;
+        if (far < 0) continue;
+        const long long key = edgeKey(h);
+        const auto found = representative.find(key);
+        if (found == representative.end() || h < found->second) representative[key] = h;
+    }
+    const auto canonical = [&](int h) {
+        const auto found = representative.find(edgeKey(h));
+        return found == representative.end() ? h : found->second;
     };
 
     struct Neighbour {
@@ -646,15 +667,19 @@ std::vector<int> curveEdgeRun(const Mesh& mesh, int halfEdge)
     };
     std::vector<std::vector<Neighbour>> atVertex(
         static_cast<std::size_t>(mesh.vertexCount()));
+    std::map<long long, bool> visited;
     for (int h = 0; h < mesh.halfEdgeCount(); ++h) {
         const HalfEdge& edge = edges[static_cast<std::size_t>(h)];
-        if (edge.twin >= 0 && edge.twin < h) continue;
         if (edge.next < 0 || edge.origin < 0) continue;
         const int far = edges[static_cast<std::size_t>(edge.next)].origin;
         if (far < 0 || edge.origin >= mesh.vertexCount() || far >= mesh.vertexCount()) continue;
-        if (mesh.isEdgeSmooth(h)) continue;
-        atVertex[static_cast<std::size_t>(edge.origin)].push_back({h, far});
-        atVertex[static_cast<std::size_t>(far)].push_back({h, edge.origin});
+        const long long key = edgeKey(h);
+        if (visited[key]) continue;
+        visited[key] = true;
+        const int rep = canonical(h);
+        if (mesh.isEdgeSmooth(rep)) continue;
+        atVertex[static_cast<std::size_t>(edge.origin)].push_back({rep, far});
+        atVertex[static_cast<std::size_t>(far)].push_back({rep, edge.origin});
     }
 
     const int startEdge = canonical(halfEdge);
@@ -2076,6 +2101,158 @@ double loopArea(const std::vector<Vec3>& points)
     return 0.5 * glm::length(sum);
 }
 
+/// Draws a shape that surrounds existing coplanar face(s), with no larger face
+/// behind it (a bigger circle around a smaller circle on the ground). The
+/// space between the shape and those faces becomes one ring face whose outer
+/// boundary is the shape and whose openings are the outlines of the enclosed
+/// faces. The enclosed faces stay where they are. Returns false when the shape
+/// does not fit that case or would overlap other geometry.
+bool addFaceEnclosingCoplanarFaces(Mesh& mesh, const std::vector<Vec3>& polygon)
+{
+    if (polygon.size() < 3) return false;
+    Vec3 normal(0.0);
+    const Vec3& base = polygon.front();
+    for (std::size_t i = 1; i + 1 < polygon.size(); ++i)
+        normal += glm::cross(polygon[i] - base, polygon[i + 1] - base);
+    if (glm::length(normal) <= kGeometryEpsilon) return false;
+    normal = glm::normalize(normal);
+
+    const int axis = dominantAxis(normal);
+    std::vector<glm::dvec2> outer2;
+    outer2.reserve(polygon.size());
+    for (const Vec3& point : polygon) outer2.push_back(dropAxis(point, axis));
+
+    const auto loopInside = [&](const std::vector<int>& loop) {
+        for (int vertex : loop) {
+            const glm::dvec2 point = dropAxis(mesh.vertices()[vertex].position, axis);
+            if (!insidePolygon(outer2, point) || pointOnPolygonBoundary(outer2, point, 1e-9))
+                return false;
+        }
+        for (std::size_t i = 0; i < loop.size(); ++i) {
+            const glm::dvec2 a = dropAxis(mesh.vertices()[loop[i]].position, axis);
+            const glm::dvec2 b = dropAxis(mesh.vertices()[loop[(i + 1) % loop.size()]].position,
+                                          axis);
+            for (std::size_t j = 0; j < outer2.size(); ++j) {
+                if (segmentsTouch2(a, b, outer2[j], outer2[(j + 1) % outer2.size()]))
+                    return false;
+            }
+        }
+        return true;
+    };
+
+    std::vector<int> enclosed;
+    for (int face = 0; face < mesh.faceCount(); ++face) {
+        const Vec3 faceNormal = mesh.faceNormal(face);
+        if (glm::dot(faceNormal, normal) < 1.0 - 1e-6) continue;
+        const int start = mesh.faces()[face].halfEdge;
+        if (start < 0) continue;
+        const int originVertex = mesh.halfEdges()[start].origin;
+        if (originVertex < 0) continue;
+        const Vec3 origin = mesh.vertices()[originVertex].position;
+        bool coplanar = true;
+        for (const Vec3& point : polygon) {
+            if (std::abs(glm::dot(point - origin, faceNormal)) > 1e-7) {
+                coplanar = false;
+                break;
+            }
+        }
+        if (!coplanar) continue;
+
+        const std::vector<std::vector<int>> loops = mesh.faceLoops(face);
+        bool inside = !loops.empty();
+        for (const std::vector<int>& loop : loops) {
+            if (!loopInside(loop)) {
+                inside = false;
+                break;
+            }
+        }
+        if (inside) {
+            if (mesh.faceHasHoles(face)) return false;
+            enclosed.push_back(face);
+            continue;
+        }
+
+        // A coplanar face that is not enclosed must stay clear of the new shape.
+        for (const std::vector<int>& loop : loops) {
+            std::vector<glm::dvec2> flat;
+            flat.reserve(loop.size());
+            for (int vertex : loop) flat.push_back(dropAxis(mesh.vertices()[vertex].position, axis));
+            for (const glm::dvec2& point : flat) {
+                if (insidePolygon(outer2, point) && !pointOnPolygonBoundary(outer2, point, 1e-9))
+                    return false;
+            }
+            for (std::size_t i = 0; i < flat.size(); ++i) {
+                for (std::size_t j = 0; j < outer2.size(); ++j) {
+                    if (segmentsTouch2(flat[i], flat[(i + 1) % flat.size()], outer2[j],
+                                       outer2[(j + 1) % outer2.size()]))
+                        return false;
+                }
+            }
+            for (const glm::dvec2& point : outer2) {
+                if (insidePolygon(flat, point) && !pointOnPolygonBoundary(flat, point, 1e-9))
+                    return false;
+            }
+        }
+    }
+    if (enclosed.empty()) return false;
+
+    // The outline of the enclosed faces is the edge loop left after their shared
+    // interior seams cancel out. A circle split into two half disks by a line
+    // therefore gives back the one circle.
+    std::map<std::pair<int, int>, int> directed;
+    for (int face : enclosed) {
+        for (const std::vector<int>& loop : mesh.faceLoops(face)) {
+            for (std::size_t i = 0; i < loop.size(); ++i) {
+                const int a = loop[i];
+                const int b = loop[(i + 1) % loop.size()];
+                auto reverse = directed.find({b, a});
+                if (reverse != directed.end() && reverse->second > 0) {
+                    if (--reverse->second == 0) directed.erase(reverse);
+                } else {
+                    ++directed[{a, b}];
+                }
+            }
+        }
+    }
+    if (directed.empty()) return false;
+
+    std::map<int, int> next;
+    for (const auto& [edge, count] : directed) {
+        if (count != 1 || next.count(edge.first) != 0) return false;
+        next[edge.first] = edge.second;
+    }
+    std::set<int> visited;
+    std::vector<std::vector<Vec3>> holes;
+    for (const auto& [startVertex, unused] : next) {
+        (void)unused;
+        if (visited.count(startVertex) != 0) continue;
+        std::vector<int> loop;
+        int current = startVertex;
+        for (std::size_t guard = 0; guard <= next.size(); ++guard) {
+            if (!loop.empty() && current == startVertex) break;
+            if (visited.count(current) != 0) return false;
+            visited.insert(current);
+            loop.push_back(current);
+            const auto it = next.find(current);
+            if (it == next.end()) return false;
+            current = it->second;
+        }
+        if (current != startVertex || loop.size() < 3) return false;
+        std::vector<Vec3> points;
+        points.reserve(loop.size());
+        for (int vertex : loop) points.push_back(mesh.vertices()[vertex].position);
+        holes.push_back(std::move(points));
+    }
+    if (visited.size() != next.size()) return false;
+
+    std::vector<Vec3> outer = polygon;
+    if (glm::dot(mesh.faceNormal(enclosed.front()), normal) < 0.0)
+        std::reverse(outer.begin(), outer.end());
+    // Around a solid's end cap the enclosed rim already carries the side walls,
+    // so the new ring shares that rim as a third face, like an overhanging flap.
+    return mesh.addFaceWelded(outer, holes, true) >= 0;
+}
+
 }  // namespace
 
 bool Document::addFaceInternal(const std::vector<Vec3>& polygon)
@@ -2127,6 +2304,19 @@ bool Document::addFaceInternal(const std::vector<Vec3>& polygon)
             std::abs(loopArea(cleaned) - faceArea) <= 1e-6 * std::max(1.0, faceArea))
             return true;
     }
+
+    // A shape drawn around an opening of a coplanar face - a bigger circle
+    // around a smaller circle already on a box face - becomes that face's new
+    // opening, with the enclosed geometry kept and a ring face around it.
+    for (int face = 0; face < mesh_.faceCount(); ++face) {
+        if (!mesh_.faceHasHoles(face)) continue;
+        if (mesh_.splitFaceByEnclosingLoop(face, cleaned) >= 0) return true;
+    }
+
+    // With no larger face behind it, the shape surrounds existing coplanar
+    // faces on its own: a bigger circle around a smaller circle on the ground
+    // becomes a ring face with the small circle as its opening.
+    if (addFaceEnclosingCoplanarFaces(mesh_, cleaned)) return true;
 
     // A shape crossing a face boundary is not a stack of two coplanar faces:
     // split the face along the shape so its footprint becomes real edges, and
@@ -2558,6 +2748,24 @@ void adoptNewFacesIntoGroup(std::vector<Group>& groups, const Mesh& mesh, int gr
     }
 }
 
+/// True when the opening loop starting at `start` has no faces behind it: every
+/// edge along it is a free border. A recess rim or a drawn shape's opening has
+/// walls or a fill face on the other side, so it is not free.
+bool openingRimIsFree(const Mesh& mesh, int start)
+{
+    if (start < 0 || start >= mesh.halfEdgeCount()) return false;
+    const int halfEdgeCount = mesh.halfEdgeCount();
+    int halfEdge = start;
+    for (int guard = 0; guard <= halfEdgeCount; ++guard) {
+        if (halfEdge < 0 || halfEdge >= halfEdgeCount) return false;
+        const HalfEdge& edge = mesh.halfEdges()[halfEdge];
+        if (edge.twin >= 0) return false;
+        halfEdge = edge.next;
+        if (halfEdge == start) return true;
+    }
+    return false;
+}
+
 }  // namespace
 
 int Document::cutJointFootprint(const std::vector<Vec3>& footprint, double depth,
@@ -2880,11 +3088,109 @@ std::vector<int> Document::cutJoints(int face, const std::vector<std::vector<Vec
     return floors;
 }
 
+int Document::drillFace(int face, PushPullRefusal* refusal)
+{
+    if (refusal) *refusal = PushPullRefusal::None;
+    if (face < 0 || face >= mesh_.faceCount()) {
+        if (refusal) *refusal = PushPullRefusal::InvalidFace;
+        return -1;
+    }
+
+    ScopedEdit edit(*this, EditMesh | EditLooseEdges | EditGroups | EditComponents | EditSelection);
+    const SelectionIds selected = selectionIds();
+    const int cutGroup = groupIdForFace(face);
+    std::set<int> knownFaceIds;
+    for (int other = 0; other < mesh_.faceCount(); ++other)
+        knownFaceIds.insert(mesh_.faceId(other));
+
+    const int result = mesh_.extrudeFaceThrough(face, refusal);
+    if (result < 0) return -1;
+    consumeLooseEdgesUnderFaces();
+    adoptNewFacesIntoGroup(groups_, mesh_, cutGroup, knownFaceIds);
+    reconcileEntities(selected);
+    edit.commit();
+    touch();
+    return result;
+}
+
+bool Document::faceHasFreeOpening(int face) const
+{
+    if (face < 0 || face >= mesh_.faceCount()) return false;
+    for (int start : mesh_.faces()[face].holes) {
+        if (openingRimIsFree(mesh_, start)) return true;
+    }
+    return false;
+}
+
+int Document::fillOpenings(int face)
+{
+    if (!faceHasFreeOpening(face)) return -1;
+
+    ScopedEdit edit(*this, EditMesh | EditLooseEdges | EditGroups | EditComponents | EditSelection);
+    const SelectionIds selected = selectionIds();
+    const int fillGroup = groupIdForFace(face);
+    std::set<int> knownFaceIds;
+    for (int other = 0; other < mesh_.faceCount(); ++other)
+        knownFaceIds.insert(mesh_.faceId(other));
+
+    int cap = -1;
+    for (int hole = static_cast<int>(mesh_.faces()[face].holes.size()) - 1; hole >= 0; --hole) {
+        const int start = mesh_.faces()[face].holes[static_cast<std::size_t>(hole)];
+        if (!openingRimIsFree(mesh_, start)) continue;
+        const std::vector<std::vector<int>> loops = mesh_.faceLoops(face);
+        if (hole + 1 >= static_cast<int>(loops.size())) {
+            edit.abort();
+            return -1;
+        }
+        // The opening stays the ring face's hole; the cap shares its rim as the
+        // opposite face, so the plane is covered once. fillOpening would also
+        // drop the hole and leave the ring face covering the cap's area.
+        if (mesh_.fillRim(loops[static_cast<std::size_t>(hole) + 1]) < 0) {
+            edit.abort();
+            return -1;
+        }
+        cap = mesh_.faceCount() - 1;
+    }
+    if (cap < 0) {
+        edit.abort();
+        return -1;
+    }
+    consumeLooseEdgesUnderFaces();
+    adoptNewFacesIntoGroup(groups_, mesh_, fillGroup, knownFaceIds);
+    reconcileEntities(selected);
+    edit.commit();
+    touch();
+    return cap;
+}
+
 int Document::offsetFace(int face, double distance)
 {
     ScopedEdit edit(*this, EditMesh | EditGroups | EditComponents | EditSelection);
     const SelectionIds selected = selectionIds();
-    const int inner = mesh_.offsetFace(face, distance);
+    int inner = mesh_.offsetFace(face, distance);
+    if (inner < 0 && distance > kGeometryEpsilon && face >= 0 && face < mesh_.faceCount() &&
+        !mesh_.faceHasHoles(face)) {
+        // A face whose boundary is shared with coplanar surrounding faces (a
+        // circle drawn on a box top) cannot grow a ring over them. Grow it by
+        // splitting the surrounding face instead, exactly like drawing the
+        // bigger circle around it: the top keeps its outer ring, gains the new
+        // circle as its opening, and a clean ring face fills the space down to
+        // the old boundary.
+        std::vector<Vec3> positions;
+        for (int vertex : mesh_.faceLoop(face))
+            positions.push_back(mesh_.vertices()[vertex].position);
+        const std::vector<Vec3> grown = Mesh::offsetLoop(positions, distance);
+        if (grown.size() == positions.size()) {
+            for (int other = 0; other < mesh_.faceCount(); ++other) {
+                if (other == face || !mesh_.faceHasHoles(other)) continue;
+                const int ring = mesh_.splitFaceByEnclosingLoop(other, grown);
+                if (ring >= 0) {
+                    inner = ring;
+                    break;
+                }
+            }
+        }
+    }
     if (inner < 0) return -1;
 
     reconcileEntities(selected);
@@ -3604,18 +3910,70 @@ bool Document::deleteEntities(const SelectionIds& ids, bool keepBorders)
     for (int faceId : ids.faces) {
         const int face = mesh_.faceIndexById(faceId);
         if (face < 0) continue;
-        const std::vector<Segment> border = keepBorders ? faceBorderSegments(face)
-                                                       : std::vector<Segment>{};
-        if (mesh_.removeFace(face)) {
-            if (keepBorders) keepFaceBorder(border, deletedEdgeSegments);
+        // A face that exactly fills an opening merges into the face around it;
+        // keeping its old rim as loose lines would draw a circle across the
+        // merged surface.
+        const bool closesHost = mesh_.faceFillsOpeningOf(face) >= 0;
+        const std::vector<Segment> border = (keepBorders && !closesHost)
+                                                ? faceBorderSegments(face)
+                                                : std::vector<Segment>{};
+        const bool removed = closesHost ? mesh_.removeFaceMergingOpening(face)
+                                       : mesh_.removeFace(face);
+        if (removed) {
+            if (keepBorders && !closesHost) keepFaceBorder(border, deletedEdgeSegments);
             changed = true;
         }
     }
 
     // Edges by id too, since erasing one can take faces with it.
+    std::set<int> skipEdgeIds;
     for (int edgeId : ids.edges) {
+        if (skipEdgeIds.count(edgeId)) continue;
         const int halfEdge = mesh_.halfEdgeByEdgeId(edgeId);
-        if (halfEdge >= 0 && mesh_.eraseEdge(halfEdge)) changed = true;
+        if (halfEdge < 0) continue;
+
+        // A circle rim with a third face (offset flange on a cylinder cap)
+        // merges its fill face into the ring when one seam edge is erased, and
+        // the old rim stays on the walls. Skipping the rest of that rim keeps
+        // this Delete from taking the walls with it.
+        std::vector<int> consumed;
+        if (mesh_.edgeFaceCount(halfEdge) > 2 && mesh_.halfEdges()[halfEdge].next >= 0) {
+            const HalfEdge& edge = mesh_.halfEdges()[halfEdge];
+            const int a = edge.origin;
+            const int b = mesh_.halfEdges()[edge.next].origin;
+            std::vector<int> incident;
+            for (const HalfEdge& other : mesh_.halfEdges()) {
+                if (other.face < 0 || other.next < 0) continue;
+                const int oa = other.origin;
+                const int ob = mesh_.halfEdges()[other.next].origin;
+                if (!((oa == a && ob == b) || (oa == b && ob == a))) continue;
+                if (std::find(incident.begin(), incident.end(), other.face) == incident.end())
+                    incident.push_back(other.face);
+            }
+            for (int fill : incident) {
+                const int host = mesh_.faceFillsOpeningOf(fill);
+                if (host < 0 || host == fill ||
+                    std::find(incident.begin(), incident.end(), host) == incident.end())
+                    continue;
+                const std::vector<int> fillLoop = mesh_.faceLoop(fill);
+                for (std::size_t i = 0; i < fillLoop.size(); ++i) {
+                    const int u = fillLoop[i];
+                    const int v = fillLoop[(i + 1) % fillLoop.size()];
+                    for (int h = 0; h < mesh_.halfEdgeCount(); ++h) {
+                        const HalfEdge& rim = mesh_.halfEdges()[h];
+                        if (rim.next < 0 || rim.origin != u) continue;
+                        if (mesh_.halfEdges()[rim.next].origin != v) continue;
+                        consumed.push_back(mesh_.edgeId(h));
+                        break;
+                    }
+                }
+                break;
+            }
+        }
+        if (mesh_.eraseEdge(halfEdge)) {
+            changed = true;
+            for (int id : consumed) skipEdgeIds.insert(id);
+        }
     }
 
     // Points are removed from the back, so the remaining indices stay valid
@@ -3696,6 +4054,15 @@ bool Document::deleteEntities(const SelectionIds& ids, bool keepBorders)
     surviving.segments.clear();
     surviving.guides.clear();
     surviving.dimensions.clear();
+    // A rim circle that merged an opening into its host is gone as a seam even
+    // though the wall side keeps the old edge. Leaving it selected would let a
+    // second Delete take the walls with it.
+    if (!skipEdgeIds.empty()) {
+        surviving.edges.erase(
+            std::remove_if(surviving.edges.begin(), surviving.edges.end(),
+                           [&skipEdgeIds](int id) { return skipEdgeIds.count(id) > 0; }),
+            surviving.edges.end());
+    }
     reconcileEntities(surviving);
     // A label, guide or dimension that was just removed cannot stay selected;
     // the survivor remap has no ordinals for any of them, and the indices
@@ -4613,10 +4980,13 @@ bool Document::eraseFace(int face)
 {
     ScopedEdit edit(*this, EditMesh | EditLooseEdges | EditGroups | EditComponents | EditSelection);
     const SelectionIds selected = selectionIds();
-    const std::vector<Segment> border = faceBorderSegments(face);
-    if (!mesh_.removeFace(face)) return false;
+    const bool closesHost = mesh_.faceFillsOpeningOf(face) >= 0;
+    const std::vector<Segment> border = closesHost ? std::vector<Segment>{}
+                                                   : faceBorderSegments(face);
+    if (!(closesHost ? mesh_.removeFaceMergingOpening(face) : mesh_.removeFace(face)))
+        return false;
 
-    keepFaceBorder(border);
+    if (!closesHost) keepFaceBorder(border);
     reconcileEntities(selected);
     edit.commit();
     touch();

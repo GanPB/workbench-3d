@@ -352,8 +352,25 @@ public:
                                const std::vector<int>& isolateVertices = {},
                                const Vec3& isolateDelta = Vec3(0.0));
 
-    /// Offset: replaces `face` with an inner face and a ring of quads between
-    /// the old and new boundary, as one undo step.
+    /// Drill: cuts the material directly behind `face` all the way out the far
+    /// side, leaving a through hole with walls and no cap (a tunnel). Intended
+    /// for a circular face drawn on a solid. Returns the first wall face, or -1
+    /// with `refusal` saying why. One undo step.
+    int drillFace(int face, PushPullRefusal* refusal = nullptr);
+
+    /// True when `face` has an opening whose rim is free (no geometry stands
+    /// behind it), such as the circular rim left when an extruded cylinder is
+    /// deleted. Filled openings and recess rims with walls behind them are not
+    /// free.
+    bool faceHasFreeOpening(int face) const;
+
+    /// Fills every free opening of `face` with a new face, as one undo step.
+    /// Returns the last cap face, or -1 when there is no free opening or the
+    /// rebuild fails.
+    int fillOpenings(int face);
+
+    /// Offset: replaces `face` with an inner face and a ring face between the
+    /// old and new boundary, as one undo step.
     int offsetFace(int face, double distance);
 
     /// Rounds the edge at `halfEdge` by replacing it with a strip of `segments`
