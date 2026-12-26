@@ -77,6 +77,13 @@ std::vector<int> curveEdgeRun(const Mesh& mesh, int halfEdge);
 /// many-edged cut board does not rebuild it for every edge.
 std::vector<int> curveEdgeRunParts(const Mesh& mesh, const std::vector<int>& seeds);
 
+/// True when the boundary loop of `face` is one closed curve: at least six
+/// hard edges, every join gentle and turning the same way. It reads the face's
+/// own loop, so another edge touching a rim vertex (a drawn line left outside
+/// the circle) does not split the loop. A half circle, whose loop includes the
+/// straight diameter, is not a closed curve.
+bool faceBoundaryIsClosedCurve(const Mesh& mesh, int face);
+
 /// A screen-facing text label. `position` is where the text sits; `anchor` is the
 /// point in the model it describes, joined to the text by a leader line when
 /// `hasLeader` is set — which is what a label placed at the end of a drag has.
@@ -946,6 +953,19 @@ private:
 
     /// Cuts `face` with an edge between two points already on its boundary.
     bool cutFace(int face, const Vec3& a, const Vec3& b);
+    /// Cuts every coplanar face along the part of segment a-b inside it, one at
+    /// a time. Returns the parameter ranges [t0, t1] along a-b that became real
+    /// mesh edges.
+    std::vector<std::pair<double, double>> cutFacesAlongSegment(const Vec3& start,
+                                                                const Vec3& end);
+    /// Adds the parts of segment a-b not covered by `cutIntervals` as drawn
+    /// lines, so a line across a circle still shows the pieces outside it.
+    void addLooseRemainders(const Vec3& start, const Vec3& end,
+                            const std::vector<std::pair<double, double>>& cutIntervals);
+    /// Cuts existing drawn lines where they cross a face that was just added
+    /// (a circle drawn over a loose line): the part inside becomes a mesh edge
+    /// and the parts outside stay drawn lines.
+    void cutLooseEdgesAcrossFaces();
     bool addEdgeInternal(const Vec3& a, const Vec3& b);
 
     /// Turns the loose edges into faces wherever they now form a closed loop.

@@ -4664,8 +4664,7 @@ void Viewport::contextMenuEvent(QContextMenuEvent* event)
         const int start = mesh.faces()[face].halfEdge;
         if (start < 0) return false;
         const std::vector<int> loop = mesh.faceLoop(face);
-        if (loop.size() < 6) return false;
-        if (wb::curveEdgeRun(mesh, start).size() != loop.size()) return false;
+        if (!wb::faceBoundaryIsClosedCurve(mesh, face)) return false;
         // Drill cuts through the material behind a shape drawn inside a
         // larger face or at the floor of a recess. Every rim edge needs a
         // neighbour, and a neighbour that is not coplanar (a recess wall) must

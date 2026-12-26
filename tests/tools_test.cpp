@@ -1765,6 +1765,122 @@ void lineThroughACircleStaysAndSplitsIt()
     checkValid(document, "after erasing the line through the circle");
 }
 
+/// A line crossing a circle must behave the same in both drawing orders: the
+/// piece inside the circle splits its disk, the pieces outside stay as drawn
+/// lines, and clicking the rim selects one half arc instead of the whole circle.
+void linesAcrossACircleCutBothWays()
+{
+    const wb::Vec3 centre(2.0, 2.0, 2.0);
+    const double radius = 0.8;
+    const auto circle = [&]() {
+        std::vector<wb::Vec3> points;
+        for (int i = 0; i < 24; ++i) {
+            const double angle = 6.283185307179586 * i / 24.0;
+            points.push_back(centre + wb::Vec3(radius * std::cos(angle), radius * std::sin(angle), 0.0));
+        }
+        return points;
+    };
+    const auto makeBox = [](wb::Document& document) {
+        check(document.addFace({{0.0, 0.0, 0.0}, {4.0, 0.0, 0.0}, {4.0, 4.0, 0.0}, {0.0, 4.0, 0.0}}),
+              "4x4 base is built");
+        check(document.extrudeFace(0, 2.0) >= 0, "4x4x2 box is built");
+    };
+    const auto hasLoose = [](const wb::Document& document, const wb::Vec3& a, const wb::Vec3& b) {
+        for (const wb::Segment& s : document.looseEdges()) {
+            const bool same = glm::distance(s.a, a) <= 1e-6 && glm::distance(s.b, b) <= 1e-6;
+            const bool reversed = glm::distance(s.a, b) <= 1e-6 && glm::distance(s.b, a) <= 1e-6;
+            if (same || reversed) return true;
+        }
+        return false;
+    };
+    const auto hasChord = [](const wb::Document& document) {
+        const wb::Mesh& mesh = document.mesh();
+        for (int h = 0; h < mesh.halfEdgeCount(); ++h) {
+            const wb::HalfEdge& edge = mesh.halfEdges()[static_cast<std::size_t>(h)];
+            if (edge.next < 0 || (edge.twin >= 0 && edge.twin < h)) continue;
+            const wb::Vec3 p = mesh.vertices()[static_cast<std::size_t>(edge.origin)].position;
+            const wb::Vec3 q = mesh
+                                   .vertices()[static_cast<std::size_t>(
+                                       mesh.halfEdges()[static_cast<std::size_t>(edge.next)].origin)]
+                                   .position;
+            if (std::abs(p.z - 2.0) > 1e-6 || std::abs(q.z - 2.0) > 1e-6) continue;
+            const wb::Vec3 a(1.2, 2.0, 2.0);
+            const wb::Vec3 b(2.8, 2.0, 2.0);
+            if ((glm::distance(p, a) <= 1e-6 && glm::distance(q, b) <= 1e-6) ||
+                (glm::distance(p, b) <= 1e-6 && glm::distance(q, a) <= 1e-6))
+                return true;
+        }
+        return false;
+    };
+    const auto checkSplitCircle = [&](wb::Document& document, const char* order) {
+        int topFaces = 0;
+        int halfDisks = 0;
+        int rings = 0;
+        for (int f = 0; f < document.mesh().faceCount(); ++f) {
+            if (document.mesh().faceNormal(f).z < 0.99 ||
+                std::abs(document.mesh().faceCenter(f).z - 2.0) > 1e-6)
+                continue;
+            ++topFaces;
+            if (document.mesh().faceLoop(f).size() == 13) ++halfDisks;
+            if (document.mesh().faceHasHoles(f)) ++rings;
+        }
+        check(topFaces == 3 && halfDisks == 2 && rings == 1,
+              std::string(order) + ": the circle is two half disks inside one ring, got " +
+                  std::to_string(topFaces) + " top faces");
+        check(document.mesh().faceCount() == 8,
+              std::string(order) + ": the box gains the ring and two half disks");
+        check(hasChord(document), std::string(order) + ": the chord inside the circle is a mesh edge");
+        check(document.looseEdges().size() == 2,
+              std::string(order) + ": the line outside the circle is two drawn pieces, got " +
+                  std::to_string(document.looseEdges().size()));
+        check(hasLoose(document, {1.0, 2.0, 2.0}, {1.2, 2.0, 2.0}) &&
+                  hasLoose(document, {2.8, 2.0, 2.0}, {3.0, 2.0, 2.0}),
+              std::string(order) + ": both outside pieces run from the line ends to the rim");
+
+        wb::SelectTool select(document);
+        select.activate();
+        Camera camera = testCamera();
+        const double deg = 3.141592653589793 / 180.0;
+        const double halfSegment = 3.141592653589793 / 24.0;
+        const wb::Vec3 rimMid(centre.x + radius * std::cos(halfSegment) * std::cos(82.5 * deg),
+                              centre.y + radius * std::cos(halfSegment) * std::sin(82.5 * deg),
+                              centre.z);
+        check(select.click(queryAt(camera, document, rimMid), false),
+              std::string(order) + ": clicking the rim selects");
+        check(document.selection().edges.size() == 12,
+              std::string(order) + ": clicking the rim selects one half arc of 12 edges, got " +
+                  std::to_string(document.selection().edges.size()));
+        checkValid(document, order);
+    };
+
+    // Line first inside the face, then a circle centred on its middle.
+    {
+        wb::Document document;
+        makeBox(document);
+        check(document.addEdge({1.0, 2.0, 2.0}, {3.0, 2.0, 2.0}),
+              "a line inside the top face is drawn");
+        check(document.looseEdges().size() == 1 && document.mesh().faceCount() == 6,
+              "a line whose ends are not on an edge stays a drawn line");
+        check(document.addFace(circle(), false), "the circle is drawn on the middle of the line");
+        checkSplitCircle(document, "line then circle");
+        check(document.undo(), "undoing the circle is allowed");
+        check(document.mesh().faceCount() == 6 && document.looseEdges().size() == 1 &&
+                  hasLoose(document, {1.0, 2.0, 2.0}, {3.0, 2.0, 2.0}),
+              "undoing the circle restores the box and the whole drawn line");
+        checkValid(document, "after undoing the circle over a loose line");
+    }
+
+    // Circle first, then a line across it whose ends are not on a face edge.
+    {
+        wb::Document document;
+        makeBox(document);
+        check(document.addFace(circle(), false), "the circle is drawn on the top face");
+        check(document.addEdge({1.0, 2.0, 2.0}, {3.0, 2.0, 2.0}),
+              "a line across the circle is drawn");
+        checkSplitCircle(document, "circle then line");
+    }
+}
+
 /// Erasing the pieces of two lines that lie inside a circle must not crash.
 /// A line from the middle of another line leaves a slit in a face; removing
 /// the pieces inside the circle hit the slit split with an edge at the end of
@@ -3882,6 +3998,85 @@ void drillAndFillOpening()
                   std::to_string(volume(document)));
         check(document.undo(), "drilling a recess floor is one undo step");
         checkValid(document, "after undoing the recess-floor drill");
+    }
+
+    // A line drawn across the face to find its midpoint, then a circle centred
+    // on the line, then the line piece inside the circle deleted: the leftover
+    // line outside touches the circle rim at two vertices, and Drill must still
+    // be offered and cut through.
+    {
+        wb::Document document;
+        document.addFace({wb::Vec3(0.0, 0.0, 0.0), wb::Vec3(4.0, 0.0, 0.0),
+                          wb::Vec3(4.0, 4.0, 0.0), wb::Vec3(0.0, 4.0, 0.0)});
+        check(document.extrudeFace(0, 2.0) >= 0, "the box is built");
+        check(document.addEdge(wb::Vec3(0.0, 2.0, 2.0), wb::Vec3(4.0, 2.0, 2.0)),
+              "the line across the top is drawn");
+        check(document.addFace(circle(wb::Vec3(2.0, 2.0, 2.0), 0.8), false),
+              "the circle is drawn on the line midpoint");
+        for (int face = 0; face < document.mesh().faceCount(); ++face) {
+            if (document.mesh().faceLoop(face).size() != 13) continue;
+            check(!wb::faceBoundaryIsClosedCurve(document.mesh(), face),
+                  "a half disk is not a closed curve");
+        }
+        wb::SelectionIds inside;
+        for (int h = 0; h < document.mesh().halfEdgeCount(); ++h) {
+            const wb::HalfEdge& edge = document.mesh().halfEdges()[static_cast<std::size_t>(h)];
+            if (edge.next < 0 || (edge.twin >= 0 && edge.twin < h)) continue;
+            const wb::Vec3 p =
+                document.mesh().vertices()[static_cast<std::size_t>(edge.origin)].position;
+            const wb::Vec3 q = document.mesh()
+                                   .vertices()[static_cast<std::size_t>(
+                                       document.mesh()
+                                           .halfEdges()[static_cast<std::size_t>(edge.next)]
+                                           .origin)]
+                                   .position;
+            if (std::abs(p.y - 2.0) > 1e-6 || std::abs(q.y - 2.0) > 1e-6) continue;
+            if (std::abs(p.z - 2.0) > 1e-6 || std::abs(q.z - 2.0) > 1e-6) continue;
+            if (std::abs(p.x - 2.0) > 0.8 + 1e-6 || std::abs(q.x - 2.0) > 0.8 + 1e-6) continue;
+            inside.edges.push_back(document.mesh().edgeId(h));
+        }
+        check(inside.edges.size() == 1, "one line piece lies inside the circle, got " +
+                                            std::to_string(inside.edges.size()));
+        check(document.deleteEntities(inside, true), "the line inside the circle is deleted");
+        const int disk = topDisk(document, wb::Vec3(2.0, 2.0, 2.0));
+        check(disk >= 0, "the circular face is one full face again");
+        check(wb::faceBoundaryIsClosedCurve(document.mesh(), disk),
+              "the circle face with a line touching its rim is still a closed curve");
+        wb::PushPullRefusal refusal = wb::PushPullRefusal::None;
+        check(document.drillFace(disk, &refusal) >= 0,
+              "Drill cuts the circle with leftover lines on its rim");
+        check(refusal == wb::PushPullRefusal::None, "Drill accepts the face with rim lines");
+        checkValid(document, "after drilling the circle with leftover lines on its rim");
+        check(near(volume(document), 32.0 - 2.0 * ngonArea(0.8), 1e-9),
+              "the rim-line drill loses the cylinder volume, got " +
+                  std::to_string(volume(document)));
+        check(document.undo(), "the rim-line drill is one undo step");
+        checkValid(document, "after undoing the rim-line drill");
+
+        const int again = topDisk(document, wb::Vec3(2.0, 2.0, 2.0));
+        check(again >= 0 && document.extrudeFace(again, -0.5) >= 0,
+              "the touched circle is pushed in to make a recess");
+        int floor = -1;
+        for (int face = 0; face < document.mesh().faceCount(); ++face) {
+            if (document.mesh().faceNormal(face).z > 0.99 &&
+                near(document.mesh().faceCenter(face).x, 2.0, 1e-9) &&
+                near(document.mesh().faceCenter(face).y, 2.0, 1e-9) &&
+                near(document.mesh().faceCenter(face).z, 1.5, 1e-9) &&
+                document.mesh().faceLoop(face).size() == 24 &&
+                !document.mesh().faceHasHoles(face))
+                floor = face;
+        }
+        check(floor >= 0, "the recess floor is the circular face at depth");
+        check(wb::faceBoundaryIsClosedCurve(document.mesh(), floor),
+              "the recess floor is still a closed curve");
+        check(document.drillFace(floor, &refusal) >= 0,
+              "Drill cuts through from the floor under a rim-touching line");
+        checkValid(document, "after drilling the rim-touching recess floor");
+        check(near(volume(document), 32.0 - 2.0 * ngonArea(0.8), 1e-9),
+              "the rim-touching recess plus drill makes one through tunnel, got " +
+                  std::to_string(volume(document)));
+        check(document.undo(), "the rim-touching recess-floor drill is one undo step");
+        checkValid(document, "after undoing the rim-touching recess-floor drill");
     }
 
     // Delete an extrusion, then fill the opening with Fill Opening.
@@ -16824,6 +17019,7 @@ int main()
     pushPullAndNewBoxWorkWithFlaps();
     editsWorkOnAModelWithFlaps();
     lineThroughACircleStaysAndSplitsIt();
+    linesAcrossACircleCutBothWays();
     erasingLinesInsideACircleKeepsTheMeshValid();
     curveSelectionTakesWholeCircle();
     extrudedCircleWallsSoften();

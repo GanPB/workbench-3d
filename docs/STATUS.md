@@ -1,5 +1,66 @@
 # Workbench — Status
 
+## Session 458 — A line across a circle works in either drawing order
+
+- **User report.** Two line/circle cases looked wrong. Drawing a loose line inside a face and
+  then a circle on its middle left the line uncut and let a click select the whole circle rim.
+  Drawing a circle first and then a line across it kept only the piece inside the circle; the
+  pieces outside vanished.
+- **Cause.** `Document::addEdgeInternal` returned as soon as one face was cut and dropped the
+  rest of the segment, and a circle added later never looked at loose lines crossing its new
+  disk. `intervalsInsideFace` only sees a face's outer loop, and `cutFace` cannot cut a face with
+  a hole.
+- **Fix.** New `cutFacesAlongSegment` records the parameter ranges that became mesh edges;
+  `addLooseRemainders` keeps the uncovered pieces as drawn lines. `addEdgeInternal` uses both,
+  and new `cutLooseEdgesAcrossFaces` runs after `addFace` so an existing loose line cuts a face
+  just added over it. Both orders now produce the same result: the disk splits into two half
+  disks joined by the chord, the outside pieces stay as two drawn lines, and clicking the rim
+  selects one 12-edge half arc. A line inside a circle stays a whole drawn line.
+- **Checks.** Debug build clean. New `tools_test::linesAcrossACircleCutBothWays` covers both
+  orders, the selection size, undo of the circle and mesh validity. `tools_test` passes; full
+  `ctest` is 11 of 12 with only the known `render_smoke` Mesa check (17 loud pixels against a
+  limit of 16) failing. Desktop UI not viewed.
+
+## Session 457 — Drill stays offered after a line across the circle is partly deleted
+
+- **User report.** A circle drawn on a flat face offered Drill, also after pushing it in a
+  little. After drawing a line across the face to find the midpoint, drawing the circle on that
+  line, and deleting the line piece inside the circle, the Drill entry was gone.
+- **Cause.** The context menu's `faceIsFullCircle` check required
+  `curveEdgeRun(mesh, start).size() == loop.size()`. `curveEdgeRun` stops at any vertex where a
+  third hard edge meets the curve. The leftover line pieces outside the circle still touch the
+  rim at two vertices, so the walk returned 12 of the 24 rim edges. `Document::drillFace` itself
+  worked on that face and returned a valid tunnel.
+- **Fix.** New `faceBoundaryIsClosedCurve(mesh, face)` in `src/model/document.{h,cpp}` reads the
+  face's own loop: at least six hard edges, every join gentle and turning the same way. It does
+  not look at other edges meeting the rim. `Viewport::contextMenuEvent` uses it instead of the
+  `curveEdgeRun` size compare. A half disk is still rejected because its loop includes the
+  straight diameter.
+- **Checks.** Probe runs: plain circle, circle pushed in to a recess floor, line across the face
+  with the inside piece deleted (menu now YES, drill cuts, mesh valid, volume lost is one full
+  cylinder), a rotated line, a side face, and the cylinder cap (still refused, walls below the
+  rim). Added a `drillAndFillOpening` block covering the user's line, delete, drill, undo, push
+  in and drill-from-floor steps. Debug build clean; `tools_test` passes; full `ctest` 11 of 12
+  with only the known `render_smoke` Mesa grid check failing. Desktop UI not viewed.
+
+## Session 456 — Discard duplicate local edits and pull three commits
+
+- **What was found.** `dev` had 7 uncommitted files (`board.{h,cpp}`, `document.{h,cpp}`,
+  `tools.{h,cpp}`, `tests/tools_test.cpp`) holding an independent version of the same snap and
+  selection work already on `origin/dev`: local `PreparedBoardSnap`, `curveEdgeRuns`,
+  `BoardShape.componentId`, `boardShapeForComponent`. The 3 incoming commits use other names
+  (`BoardSnapPrep`, `curveEdgeRunParts`) and also carry the dovetail overlap shortcut, undo
+  crash, component paint, joint snapping, Viewport, UI and test changes. One untracked
+  `projects/arstastarstrast.wb` stays.
+- **Action.** Discarded the 7 files at the user's request and ran `git pull --ff-only`:
+  fast-forward `26445a7` to `9f994ee`. Working tree matches `origin/dev`.
+- **Checks.** Debug build succeeds. `ctest` is 11/12: `camera_test`, `kernel_test`, `tools_test`,
+  `io_test`, `language_test`, `units_test`, `perf_test`, `fuzz_test`, `ui_test`,
+  `screenshot_check` and `screenshot_check_2x` pass. `render_smoke` fails only the known
+  machine-specific check "reference at a box centre, 0.05 m" (17 loud pixels against a limit of
+  16), the same one recorded in Session 440; no pulled commit touches the grid, camera or
+  `tests/render_smoke.cpp`. Desktop app not viewed.
+
 ## Session 455 — Compact Tool Guide and unsquished Camera preferences
 
 - **User report.** The Tool Guide wasted space, and in Preferences → Camera the Speed and Direction

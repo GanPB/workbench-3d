@@ -796,6 +796,50 @@ std::vector<int> curveEdgeRunParts(const Mesh& mesh, const std::vector<int>& see
     return extra;
 }
 
+bool faceBoundaryIsClosedCurve(const Mesh& mesh, int face)
+{
+    if (face < 0 || face >= mesh.faceCount() || mesh.faceHasHoles(face)) return false;
+    const std::vector<int> loop = mesh.faceLoop(face);
+    if (static_cast<int>(loop.size()) < kMinCurveEdges) return false;
+    const int start = mesh.faces()[face].halfEdge;
+    if (start < 0) return false;
+    int halfEdge = start;
+    for (std::size_t guard = 0; guard <= loop.size(); ++guard) {
+        if (halfEdge < 0 || halfEdge >= mesh.halfEdgeCount()) return false;
+        if (mesh.isEdgeSmooth(halfEdge)) return false;
+        halfEdge = mesh.halfEdges()[halfEdge].next;
+        if (halfEdge == start) break;
+        if (guard == loop.size()) return false;
+    }
+    Vec3 reference(0.0);
+    bool haveReference = false;
+    const std::size_t count = loop.size();
+    for (std::size_t i = 0; i < count; ++i) {
+        const int before = loop[(i + count - 1) % count];
+        const int at = loop[i];
+        const int after = loop[(i + 1) % count];
+        for (int vertex : {before, at, after}) {
+            if (vertex < 0 || vertex >= mesh.vertexCount()) return false;
+        }
+        const Vec3 in = mesh.vertices()[at].position - mesh.vertices()[before].position;
+        const Vec3 out = mesh.vertices()[after].position - mesh.vertices()[at].position;
+        const double scale = glm::length(in) * glm::length(out);
+        if (scale <= kGeometryEpsilon) return false;
+        const double cosine = glm::clamp(glm::dot(in, out) / scale, -1.0, 1.0);
+        const double angle = std::acos(cosine);
+        if (angle < kCurveMinTurn || angle > kCurveMaxTurn) return false;
+        const Vec3 crossing = glm::cross(in, out);
+        if (glm::length(crossing) <= kGeometryEpsilon) return false;
+        if (!haveReference) {
+            reference = crossing;
+            haveReference = true;
+        } else if (glm::dot(crossing, reference) <= 0.0) {
+            return false;
+        }
+    }
+    return true;
+}
+
 InstanceTransform InstanceTransform::translated(const Vec3& offset)
 {
     InstanceTransform result;
@@ -2501,6 +2545,7 @@ bool Document::addFace(const std::vector<Vec3>& polygon, bool softenLoop)
         static_cast<std::size_t>(mesh_.vertexCount()) == verticesBefore)
         return true;
 
+    cutLooseEdgesAcrossFaces();
     consumeLooseEdgesUnderFaces();
     if (softenLoop) softenCurveEdges(polygon, true);
     reconcileEntities(selected);
@@ -5095,6 +5140,89 @@ bool Document::splitEdgeUnderPoint(const Vec3& point)
     return false;
 }
 
+std::vector<std::pair<double, double>> Document::cutFacesAlongSegment(const Vec3& start,
+                                                                      const Vec3& end)
+{
+    std::vector<std::pair<double, double>> cutIntervals;
+    for (int pass = 0; pass < 32; ++pass) {
+        bool cutSomething = false;
+        for (int face = 0; face < mesh_.faceCount() && !cutSomething; ++face) {
+            const std::vector<std::pair<double, double>> intervals =
+                intervalsInsideFace(mesh_, face, start, end);
+            for (const auto& interval : intervals) {
+                const Vec3 from = start + (end - start) * interval.first;
+                const Vec3 to = start + (end - start) * interval.second;
+                if (glm::distance(from, to) <= kOnEdgeTolerance) continue;
+                if (cutFace(face, from, to)) {
+                    cutIntervals.emplace_back(interval.first, interval.second);
+                    cutSomething = true;
+                    break;
+                }
+            }
+        }
+        if (!cutSomething) break;
+    }
+    return cutIntervals;
+}
+
+void Document::addLooseRemainders(
+    const Vec3& start, const Vec3& end,
+    const std::vector<std::pair<double, double>>& cutIntervals)
+{
+    if (cutIntervals.empty()) return;
+    std::vector<std::pair<double, double>> sorted = cutIntervals;
+    for (auto& interval : sorted) {
+        interval.first = std::clamp(interval.first, 0.0, 1.0);
+        interval.second = std::clamp(interval.second, 0.0, 1.0);
+        if (interval.second < interval.first) std::swap(interval.first, interval.second);
+    }
+    std::sort(sorted.begin(), sorted.end());
+    std::vector<std::pair<double, double>> merged;
+    for (const auto& interval : sorted) {
+        if (interval.second - interval.first <= 1e-9) continue;
+        if (merged.empty() || interval.first > merged.back().second + 1e-7)
+            merged.push_back(interval);
+        else
+            merged.back().second = std::max(merged.back().second, interval.second);
+    }
+    const auto add = [this, &start, &end](double t0, double t1) {
+        if (t1 - t0 <= 1e-9) return;
+        const Vec3 a = start + (end - start) * t0;
+        const Vec3 b = start + (end - start) * t1;
+        if (glm::distance(a, b) <= kWeldTolerance) return;
+        for (const Segment& existing : looseEdges_) {
+            const bool same = glm::distance(existing.a, a) <= kWeldTolerance &&
+                              glm::distance(existing.b, b) <= kWeldTolerance;
+            const bool reversed = glm::distance(existing.a, b) <= kWeldTolerance &&
+                                  glm::distance(existing.b, a) <= kWeldTolerance;
+            if (same || reversed) return;
+        }
+        looseEdges_.push_back(Segment{a, b});
+    };
+    double cursor = 0.0;
+    for (const auto& interval : merged) {
+        if (interval.first > cursor + 1e-7) add(cursor, interval.first);
+        cursor = std::max(cursor, interval.second);
+    }
+    if (cursor < 1.0 - 1e-7) add(cursor, 1.0);
+}
+
+void Document::cutLooseEdgesAcrossFaces()
+{
+    if (looseEdges_.empty()) return;
+    const std::vector<Segment> segments = looseEdges_;
+    looseEdges_.clear();
+    for (const Segment& segment : segments) {
+        const std::vector<std::pair<double, double>> cutIntervals =
+            cutFacesAlongSegment(segment.a, segment.b);
+        if (cutIntervals.empty()) {
+            looseEdges_.push_back(segment);
+            continue;
+        }
+        addLooseRemainders(segment.a, segment.b, cutIntervals);
+    }
+}
+
 bool Document::addEdgeInternal(const Vec3& a, const Vec3& b)
 {
     const Vec3 start = snap(a);
@@ -5135,27 +5263,14 @@ bool Document::addEdgeInternal(const Vec3& a, const Vec3& b)
     // geometry shared by the two halves. A line may span more than one coplanar
     // face, so cut every face it passes through, one at a time. Each cut can
     // renumber the faces, hence the restart by index after every success.
-    bool cut = false;
-    for (int pass = 0; pass < 32; ++pass) {
-        bool cutSomething = false;
-        for (int face = 0; face < mesh_.faceCount() && !cutSomething; ++face) {
-            const std::vector<std::pair<double, double>> intervals =
-                intervalsInsideFace(mesh_, face, start, end);
-            for (const auto& interval : intervals) {
-                const Vec3 from = start + (end - start) * interval.first;
-                const Vec3 to = start + (end - start) * interval.second;
-                if (glm::distance(from, to) <= kOnEdgeTolerance) continue;
-                if (cutFace(face, from, to)) {
-                    cutSomething = true;
-                    cut = true;
-                    break;
-                }
-            }
-        }
-        if (!cutSomething) break;
+    const std::vector<std::pair<double, double>> cutIntervals =
+        cutFacesAlongSegment(start, end);
+    if (!cutIntervals.empty()) {
+        // The parts of the line outside the faces it cut (the pieces on either
+        // side of a circle) stay as drawn lines instead of vanishing.
+        addLooseRemainders(start, end, cutIntervals);
+        return true;
     }
-
-    if (cut) return true;
 
     for (const Segment& existing : looseEdges_) {
         const bool same = glm::distance(existing.a, start) <= kWeldTolerance &&
