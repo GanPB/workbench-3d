@@ -3239,7 +3239,7 @@ QDialog* MainWindow::createAboutDialog()
     // it carries the light theme's surface behind it: identical in either theme
     // and visible on the dark dialog, where bare black would vanish.
     mark->setStyleSheet(QStringLiteral(
-        "background: #f7f9fc; border: 1px solid #d7dfea; border-radius: 16px;"));
+        "background: #f7f9fc; border: 1px solid #d7dfea; border-radius: 8px;"));
     mark->setContentsMargins(10, 10, 10, 10);
     mark->setFixedSize(106, 106);
     const QPixmap image = logoMark(84, devicePixelRatioF());

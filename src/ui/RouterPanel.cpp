@@ -38,14 +38,14 @@ void RouterPanel::applyStyle()
 {
     setStyleSheet(themedStyleSheet(QStringLiteral(
         "#routerPanel { background: @panel; border: 1px solid @panelBorder; "
-        "border-radius: 15px; }"
+        "border-radius: 6px; }"
         "QLabel#routerTitle { color: @ink; font-size: 14px; font-weight: 600; }"
         "QLabel#routerSection { color: @muted; font-size: 11px; font-weight: 600; }"
         "QLabel#routerHint { color: @hint; font-size: 11px; }"
         "QLabel#routerField { color: @ink; font-size: 12px; }"
         "QLabel#routerUnit { color: @hint; font-size: 11px; }"
         "QFrame#routerDivider { background: @softBorder; border: none; }"
-        "QPushButton { background: @control; border: 1px solid @border; border-radius: 7px; "
+        "QPushButton { background: @control; border: 1px solid @border; border-radius: 5px; "
         "color: @controlText; padding: 5px 8px; text-align: left; }"
         "QPushButton:hover { background: @hover; }"
         "QPushButton:checked { background: @selected; border: 1px solid @accent; }"

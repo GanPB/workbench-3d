@@ -1,5 +1,11 @@
 # Workbench — Status
 
+## Session 465 — Tinted material options and squarer cards
+
+- **Material options (`src/ui/FinishPanel.cpp`).** Each wood, surface and pattern button now has a background tinted to match its texture (oak, walnut, pine, mahogany, brick, concrete, checker, stripes, herringbone, plain), with matching text colours for hover and checked states. The colour chips stay transparent.
+- **Card corners.** Reduced border radius on the floating cards (Materials, Joints, Boards, Router, Properties, Scenes, Groups and components) from 14–15 px to 6 px. Also tightened corners on the material buttons, swatch focus rings, status pill, colour picker popup, start window tiles, QGroupBox and list widgets.
+- **Checks.** Debug build, `ui_test` and `language_test` pass. The result was not viewed on screen.
+
 ## Session 464 — Custom colour picker in the Materials card
 
 - **Custom colour tile (`src/ui/FinishPanel.cpp`, `FinishPanel.h`).** A rainbow "add colour" tile now fills the empty space beside the preset colour chips. Clicking it opens a compact popup picker with a saturation/value field, a hue strip, a preview, a hex readout and an Apply button. Applying sets the custom colour as the active material, updates the tile icon, and fills the selection through the existing `materialRequested` path. The button is in the swatch group, so it checks like the preset colours.

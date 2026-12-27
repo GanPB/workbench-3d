@@ -36,9 +36,9 @@ void CollectionsPanel::applyStyle()
 {
     setStyleSheet(themedStyleSheet(QStringLiteral(
         "#collectionsPanel { background: @panel; border: 1px solid @panelBorder; "
-        "border-radius: 15px; }"
+        "border-radius: 6px; }"
         "QLabel#collectionsTitle { color: @ink; font-size: 14px; font-weight: 600; }"
-        "QListWidget { background: @surface; border: 1px solid @border; border-radius: 8px; "
+        "QListWidget { background: @surface; border: 1px solid @border; border-radius: 5px; "
         "color: @ink; font-size: 12px; }"
         "QListWidget::item { padding: 1px 0; }"
         "QLabel#collectionRow { color: @ink; background: transparent; }"

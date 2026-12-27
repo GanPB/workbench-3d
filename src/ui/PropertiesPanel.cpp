@@ -206,7 +206,7 @@ void PropertiesPanel::applyStyle()
 {
     setStyleSheet(themedStyleSheet(QStringLiteral(
         "#propertiesPanel { background: @panel; border: 1px solid @panelBorder; "
-        "border-radius: 15px; }"
+        "border-radius: 6px; }"
         "QLabel#propertiesTitle { color: @ink; font-size: 14px; font-weight: 600; }"
         "QLabel#propertiesSection { color: @accent; font-size: 11px; font-weight: 600; }"
         "QLabel#propertiesSummary { color: @ink; font-size: 12px; font-weight: 600; }"

@@ -82,7 +82,7 @@ QIcon customSwatchIcon(const wb::Vec3* color, const QSize& logical)
         painter.setPen(QPen(QColor(120, 124, 134, 110), 1.0));
         painter.setBrush(rainbow);
     }
-    painter.drawRoundedRect(card, 6.0, 6.0);
+    painter.drawRoundedRect(card, 4.0, 4.0);
 
     if (!color) {
         const QPointF centre = card.center();
@@ -138,12 +138,12 @@ protected:
 
         painter.setPen(QPen(ui.panelBorder, 1.0));
         painter.setBrush(ui.surface);
-        painter.drawRoundedRect(QRectF(0.5, 0.5, width() - 1.0, height() - 1.0), 12.0, 12.0);
+        painter.drawRoundedRect(QRectF(0.5, 0.5, width() - 1.0, height() - 1.0), 6.0, 6.0);
 
         const QRectF sv = svRect();
         const QColor pure = QColor::fromHsvF(hue_, 1.0, 1.0);
         QPainterPath clip;
-        clip.addRoundedRect(sv, 7.0, 7.0);
+        clip.addRoundedRect(sv, 4.0, 4.0);
         painter.save();
         painter.setClipPath(clip);
         QLinearGradient across(sv.topLeft(), sv.topRight());
@@ -172,7 +172,7 @@ protected:
             spectrum.setColorAt(i / 6.0, QColor::fromHsvF(i / 6.0 * 0.999, 1.0, 1.0));
         painter.setPen(Qt::NoPen);
         painter.setBrush(spectrum);
-        painter.drawRoundedRect(hue, 6.0, 6.0);
+        painter.drawRoundedRect(hue, 4.0, 4.0);
         const double handleX = hue.left() + hue_ * hue.width();
         painter.setPen(QPen(QColor(0, 0, 0, 90), 1.0));
         painter.setBrush(Qt::white);
@@ -184,7 +184,7 @@ protected:
         const QRectF preview(12.0, 156.0, 34.0, 30.0);
         painter.setPen(QPen(chosen.darker(135), 1.0));
         painter.setBrush(chosen);
-        painter.drawRoundedRect(preview, 7.0, 7.0);
+        painter.drawRoundedRect(preview, 4.0, 4.0);
 
         painter.setPen(ui.ink);
         QFont hexFont = font();
@@ -197,7 +197,7 @@ protected:
         const QRectF apply = applyRect();
         painter.setPen(Qt::NoPen);
         painter.setBrush(ui.accent);
-        painter.drawRoundedRect(apply, 7.0, 7.0);
+        painter.drawRoundedRect(apply, 4.0, 4.0);
         painter.setPen(ui.accentText);
         QFont buttonFont = font();
         buttonFont.setPixelSize(12);
@@ -412,6 +412,26 @@ int grainCode(const wb::Vec3& direction)
     return 0;
 }
 
+/// The style key a material choice uses for its tinted background. Colour
+/// swatches have none: they show the colour itself and sit on the card.
+QString toneFor(const wb::Material& material)
+{
+    if (material.kind == wb::Material::Kind::None) return QStringLiteral("plain");
+    if (material.kind != wb::Material::Kind::Finish) return QString();
+    switch (material.finish) {
+    case wb::FaceFinish::Oak: return QStringLiteral("oak");
+    case wb::FaceFinish::Walnut: return QStringLiteral("walnut");
+    case wb::FaceFinish::Pine: return QStringLiteral("pine");
+    case wb::FaceFinish::Mahogany: return QStringLiteral("mahogany");
+    case wb::FaceFinish::Brick: return QStringLiteral("brick");
+    case wb::FaceFinish::Concrete: return QStringLiteral("concrete");
+    case wb::FaceFinish::Checker: return QStringLiteral("checker");
+    case wb::FaceFinish::Stripes: return QStringLiteral("stripes");
+    case wb::FaceFinish::Herringbone: return QStringLiteral("herringbone");
+    default: return QString();
+    }
+}
+
 QIcon swatchFor(const wb::Material& material)
 {
     if (material.kind == wb::Material::Kind::Color) return colorSwatch(material.color);
@@ -440,27 +460,59 @@ void FinishPanel::applyStyle()
 {
     setStyleSheet(themedStyleSheet(QStringLiteral(
         "#finishPanel { background: @panel; border: 1px solid @panelBorder; "
-        "border-radius: 14px; }"
+        "border-radius: 6px; }"
         "QLabel#finishTitle { color: @ink; font-size: 14px; font-weight: 700; }"
         "QLabel#finishCategory { color: @muted; font-size: 11px; font-weight: 700; }"
         "QFrame#finishDivider { background: @softBorder; border: none; }"
         "QLabel#finishStatus { color: @ink; font-size: 11px; font-weight: 600;"
-        " background: @control; border: 1px solid @border; border-radius: 7px;"
+        " background: @control; border: 1px solid @border; border-radius: 4px;"
         " padding: 4px 8px; }"
         "QLabel#finishHint { color: @hint; font-size: 11px; }"
-        "QPushButton { background: @control; border: 1px solid @border; border-radius: 8px; "
+        "QPushButton { background: @control; border: 1px solid @border; border-radius: 5px; "
         "color: @controlText; padding: 4px 8px; text-align: left; font-size: 12px; }"
         "QPushButton:hover { background: @hover; border: 1px solid @panelBorder; }"
         "QPushButton:checked { background: @selected; border: 1px solid @accent;"
         " color: @accent; font-weight: 600; }"
+        // Each finish option carries a tint of its own texture, so the card reads
+        // at a glance instead of nine identical grey buttons.
+        "QPushButton[tone=\"plain\"] { background: #ecece9; color: #333a45; }"
+        "QPushButton[tone=\"plain\"]:hover { background: #e2e2de; color: #333a45; }"
+        "QPushButton[tone=\"plain\"]:checked { background: #e6e6e1; color: #333a45; }"
+        "QPushButton[tone=\"oak\"] { background: #ecd9bd; color: #4a341d; }"
+        "QPushButton[tone=\"oak\"]:hover { background: #e3cba8; color: #4a341d; }"
+        "QPushButton[tone=\"oak\"]:checked { background: #e8d0ad; color: #4a341d; }"
+        "QPushButton[tone=\"walnut\"] { background: #c9ad92; color: #2f1d0f; }"
+        "QPushButton[tone=\"walnut\"]:hover { background: #bd9d7f; color: #2f1d0f; }"
+        "QPushButton[tone=\"walnut\"]:checked { background: #c3a283; color: #2f1d0f; }"
+        "QPushButton[tone=\"pine\"] { background: #f4e6c8; color: #5a431d; }"
+        "QPushButton[tone=\"pine\"]:hover { background: #ebd9b1; color: #5a431d; }"
+        "QPushButton[tone=\"pine\"]:checked { background: #efddb7; color: #5a431d; }"
+        "QPushButton[tone=\"mahogany\"] { background: #dbaa96; color: #4a1e12; }"
+        "QPushButton[tone=\"mahogany\"]:hover { background: #d0967e; color: #4a1e12; }"
+        "QPushButton[tone=\"mahogany\"]:checked { background: #d59f87; color: #4a1e12; }"
+        "QPushButton[tone=\"brick\"] { background: #e3b9aa; color: #4a1f13; }"
+        "QPushButton[tone=\"brick\"]:hover { background: #d9a794; color: #4a1f13; }"
+        "QPushButton[tone=\"brick\"]:checked { background: #dea996; color: #4a1f13; }"
+        "QPushButton[tone=\"concrete\"] { background: #dadcd9; color: #333834; }"
+        "QPushButton[tone=\"concrete\"]:hover { background: #cfd2ce; color: #333834; }"
+        "QPushButton[tone=\"concrete\"]:checked { background: #d4d7d3; color: #333834; }"
+        "QPushButton[tone=\"checker\"] { background: #474e5b; color: #f1eee5; }"
+        "QPushButton[tone=\"checker\"]:hover { background: #3d444f; color: #f1eee5; }"
+        "QPushButton[tone=\"checker\"]:checked { background: #414854; color: #f1eee5; }"
+        "QPushButton[tone=\"stripes\"] { background: #d6e5e2; color: #1e4f52; }"
+        "QPushButton[tone=\"stripes\"]:hover { background: #c5dad6; color: #1e4f52; }"
+        "QPushButton[tone=\"stripes\"]:checked { background: #cde0dc; color: #1e4f52; }"
+        "QPushButton[tone=\"herringbone\"] { background: #d9c4a9; color: #3b2816; }"
+        "QPushButton[tone=\"herringbone\"]:hover { background: #cdb391; color: #3b2816; }"
+        "QPushButton[tone=\"herringbone\"]:checked { background: #d2bb9c; color: #3b2816; }"
         "QPushButton[swatch=\"true\"] { background: transparent; border: 1px solid transparent; "
-        "border-radius: 8px; padding: 2px; }"
+        "border-radius: 5px; padding: 2px; }"
         "QPushButton[swatch=\"true\"]:hover { background: transparent;"
         " border: 1px solid @accent; }"
         "QPushButton[swatch=\"true\"]:checked { background: transparent; padding: 1px;"
         " border: 2px solid @accent; }"
         "QToolButton { border: none; color: @muted; font-size: 16px; padding: 1px 6px; }"
-        "QToolButton:hover { background: @hover; border-radius: 4px; }")));
+        "QToolButton:hover { background: @hover; border-radius: 3px; }")));
 }
 
 void FinishPanel::restyle()
@@ -763,6 +815,8 @@ QPushButton* FinishPanel::addSwatch(const QString& objectName, const QString& te
     button->setFocusPolicy(Qt::NoFocus);
     button->setCursor(Qt::PointingHandCursor);
     button->setToolTip(tooltip);
+    const QString tone = toneFor(material);
+    if (!tone.isEmpty()) button->setProperty("tone", tone);
     choices_->addButton(button);
     swatches_.emplace_back(material, button);
 

@@ -250,13 +250,13 @@ QString appStyleSheet(Theme theme, int chromeTranslucency)
             "QPushButton:disabled { color: @faint; background: @disabledSurface; }"
 
             // --- Cards and lists ---------------------------------------------
-            "QGroupBox { background: @surface; border: 1px solid @border; border-radius: 10px;"
+            "QGroupBox { background: @surface; border: 1px solid @border; border-radius: 6px;"
             "  margin-top: 12px; padding: 12px 10px 8px 10px; color: @ink;"
             "  font-weight: 600; }"
             "QGroupBox::title { subcontrol-origin: margin; subcontrol-position: top left;"
             "  left: 10px; padding: 0 4px; }"
             "QListWidget, QTableWidget, QTreeWidget { background: @surface; color: @ink;"
-            "  border: 1px solid @border; border-radius: 8px; }"
+            "  border: 1px solid @border; border-radius: 6px; }"
             "QHeaderView::section { background: @panel; color: @muted; border: none;"
             "  border-bottom: 1px solid @border; padding: 4px 8px; }"
             "QTableWidget QTableCornerButton::section { background: @panel; border: none; }"
