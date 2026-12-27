@@ -13,6 +13,7 @@
 #include <QPainterPath>
 #include <QPushButton>
 #include <QSignalBlocker>
+#include <QSizePolicy>
 #include <QToolButton>
 #include <QVBoxLayout>
 
@@ -26,13 +27,15 @@ namespace {
 /// white or a near-white swatch still reads as a card on the light theme.
 QIcon colorSwatch(const wb::Vec3& color)
 {
-    constexpr int logical = 18;
+    constexpr int logical = 20;
     QPixmap pixmap(logical * 2, logical * 2);
     pixmap.setDevicePixelRatio(2.0);
     pixmap.fill(Qt::transparent);
 
     QPainter painter(&pixmap);
     painter.setRenderHint(QPainter::Antialiasing, true);
+    // The artwork below is drawn on an 18 px grid; scale it to the card size.
+    painter.scale(logical / 18.0, logical / 18.0);
     const QColor surface(static_cast<int>(color.x * 255.0 + 0.5),
                          static_cast<int>(color.y * 255.0 + 0.5),
                          static_cast<int>(color.z * 255.0 + 0.5));
@@ -49,13 +52,15 @@ QIcon colorSwatch(const wb::Vec3& color)
 /// interface theme.
 QIcon finishSwatch(wb::FaceFinish finish)
 {
-    constexpr int logical = 18;
+    constexpr int logical = 20;
     QPixmap pixmap(logical * 2, logical * 2);
     pixmap.setDevicePixelRatio(2.0);
     pixmap.fill(Qt::transparent);
 
     QPainter painter(&pixmap);
     painter.setRenderHint(QPainter::Antialiasing, true);
+    // The artwork below is drawn on an 18 px grid; scale it to the card size.
+    painter.scale(logical / 18.0, logical / 18.0);
     const QRectF board(2.0, 2.0, 14.0, 14.0);
 
     if (finish == wb::FaceFinish::Oak || finish == wb::FaceFinish::Walnut ||
@@ -214,17 +219,22 @@ void FinishPanel::applyStyle()
 {
     setStyleSheet(themedStyleSheet(QStringLiteral(
         "#finishPanel { background: @panel; border: 1px solid @panelBorder; "
-        "border-radius: 15px; }"
-        "QLabel#finishTitle { color: @ink; font-size: 14px; font-weight: 600; }"
-        "QLabel#finishCategory { color: @muted; font-size: 11px; font-weight: 600; }"
+        "border-radius: 16px; }"
+        "QLabel#finishTitle { color: @ink; font-size: 15px; font-weight: 700; }"
+        "QLabel#finishCategory { color: @muted; font-size: 11px; font-weight: 700; }"
         "QFrame#finishDivider { background: @softBorder; border: none; }"
-        "QLabel#finishStatus { color: @ink; font-size: 12px; }"
+        "QLabel#finishStatus { color: @ink; font-size: 12px; font-weight: 600;"
+        " background: @control; border: 1px solid @border; border-radius: 8px;"
+        " padding: 6px 9px; }"
         "QLabel#finishHint { color: @hint; font-size: 11px; }"
-        "QPushButton { background: @control; border: 1px solid @border; border-radius: 7px; "
-        "color: @controlText; padding: 4px 8px; text-align: left; }"
-        "QPushButton[swatch=\"true\"] { padding: 2px; }"
-        "QPushButton:hover { background: @hover; }"
-        "QPushButton:checked { background: @selected; border: 1px solid @accent; }"
+        "QPushButton { background: @control; border: 1px solid @border; border-radius: 9px; "
+        "color: @controlText; padding: 5px 9px; text-align: left; font-size: 12px; }"
+        "QPushButton[swatch=\"true\"] { padding: 3px; }"
+        "QPushButton:hover { background: @hover; border: 1px solid @panelBorder; }"
+        "QPushButton:checked { background: @selected; border: 1px solid @accent;"
+        " color: @accent; font-weight: 600; }"
+        "QPushButton[swatch=\"true\"]:checked { padding: 2px;"
+        " border: 2px solid @accent; }"
         "QToolButton { border: none; color: @muted; font-size: 16px; padding: 1px 6px; }"
         "QToolButton:hover { background: @hover; border-radius: 4px; }")));
 }
@@ -244,8 +254,8 @@ FinishPanel::FinishPanel(QWidget* parent)
     applyStyle();
 
     auto* layout = new QVBoxLayout(this);
-    layout->setContentsMargins(14, 12, 14, 14);
-    layout->setSpacing(7);
+    layout->setContentsMargins(15, 13, 15, 15);
+    layout->setSpacing(8);
 
     auto* header = new QHBoxLayout();
     header->setContentsMargins(0, 0, 0, 0);
@@ -287,16 +297,18 @@ FinishPanel::FinishPanel(QWidget* parent)
 
     auto* colors = new QGridLayout();
     colors->setContentsMargins(0, 0, 0, 0);
-    colors->setHorizontalSpacing(4);
-    colors->setVerticalSpacing(4);
+    colors->setHorizontalSpacing(6);
+    colors->setVerticalSpacing(6);
     for (int i = 0; i < static_cast<int>(sizeof(kColors) / sizeof(kColors[0])); ++i) {
         const ColorEntry& entry = kColors[i];
         auto* button = addSwatch(
             QStringLiteral("materialColor%1").arg(i), QString(),
             wb::Material::colorOf(wb::Vec3(entry.r, entry.g, entry.b)), tr(entry.name));
         button->setProperty("swatch", true);
-        button->setFixedSize(34, 34);
-        button->setIconSize(QSize(24, 24));
+        button->setFixedHeight(36);
+        button->setMinimumWidth(36);
+        button->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
+        button->setIconSize(QSize(26, 26));
         colors->addWidget(button, i / 4, i % 4);
     }
     layout->addLayout(colors);
@@ -324,12 +336,17 @@ FinishPanel::FinishPanel(QWidget* parent)
     auto* mahogany = addSwatch(QStringLiteral("materialMahogany"), tr("Mahogany"),
                                wb::Material::finishOf(wb::FaceFinish::Mahogany),
                                tr("Give the selection a procedural mahogany board."));
-    for (QPushButton* button : {oak, walnut, pine, mahogany})
-        button->setIconSize(QSize(18, 18));
+    for (QPushButton* button : {oak, walnut, pine, mahogany}) {
+        button->setIconSize(QSize(20, 20));
+        button->setMinimumHeight(34);
+        button->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
+    }
     woods->addWidget(oak, 0, 0);
     woods->addWidget(walnut, 0, 1);
     woods->addWidget(pine, 1, 0);
     woods->addWidget(mahogany, 1, 1);
+    woods->setColumnStretch(0, 1);
+    woods->setColumnStretch(1, 1);
     layout->addLayout(woods);
     addDivider();
 
@@ -353,10 +370,16 @@ FinishPanel::FinishPanel(QWidget* parent)
     auto* concrete = addSwatch(QStringLiteral("materialConcrete"), tr("Concrete"),
                                wb::Material::finishOf(wb::FaceFinish::Concrete),
                                tr("Give the selection a procedural concrete surface."));
-    for (QPushButton* button : {plain, brick, concrete}) button->setIconSize(QSize(18, 18));
+    for (QPushButton* button : {plain, brick, concrete}) {
+        button->setIconSize(QSize(20, 20));
+        button->setMinimumHeight(34);
+        button->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
+    }
     surfaces->addWidget(plain, 0, 0);
     surfaces->addWidget(brick, 0, 1);
     surfaces->addWidget(concrete, 1, 0);
+    surfaces->setColumnStretch(0, 1);
+    surfaces->setColumnStretch(1, 1);
     layout->addLayout(surfaces);
     addDivider();
 
@@ -379,11 +402,16 @@ FinishPanel::FinishPanel(QWidget* parent)
     auto* herringbone = addSwatch(QStringLiteral("materialHerringbone"), tr("Herringbone"),
                                   wb::Material::finishOf(wb::FaceFinish::Herringbone),
                                   tr("Give the selection a herringbone parquet."));
-    for (QPushButton* button : {checker, stripes, herringbone})
-        button->setIconSize(QSize(18, 18));
+    for (QPushButton* button : {checker, stripes, herringbone}) {
+        button->setIconSize(QSize(20, 20));
+        button->setMinimumHeight(34);
+        button->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
+    }
     patterns->addWidget(checker, 0, 0);
     patterns->addWidget(stripes, 0, 1);
     patterns->addWidget(herringbone, 1, 0);
+    patterns->setColumnStretch(0, 1);
+    patterns->setColumnStretch(1, 1);
     layout->addLayout(patterns);
     addDivider();
 
@@ -396,6 +424,7 @@ FinishPanel::FinishPanel(QWidget* parent)
 
     auto* grainRow = new QHBoxLayout();
     grainRow->setContentsMargins(0, 0, 0, 0);
+    grainRow->setSpacing(6);
 
     grainScope_ = new QComboBox(this);
     grainScope_->setObjectName(QStringLiteral("materialGrainScope"));

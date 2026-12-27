@@ -1,5 +1,10 @@
 # Workbench — Status
 
+## Session 463 — Materials card style polish
+
+- **Materials card (`src/ui/FinishPanel.cpp`).** Larger painted swatches on a 20 px grid, colour swatches now fill each row as equal tiles, and wood/surface/pattern choices expand to two equal columns with taller buttons. The title and section captions are bolder, hover and checked states use a clearer border and accent text, and the selection status sits in a soft pill. Behaviour and object names are unchanged.
+- **Checks.** Debug build and `ui_test` pass. The card was not viewed on screen.
+
 ## Session 462 — Tracy profiler integration
 
 - **Profiling.** Added optional Tracy instrumentation behind a small `src/profile/Profile.h`
