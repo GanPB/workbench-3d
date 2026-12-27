@@ -3,20 +3,24 @@
 #include "ui/AppStyle.h"
 
 #include <QButtonGroup>
+#include <QCache>
 #include <QColor>
 #include <QComboBox>
+#include <QEvent>
 #include <QFont>
 #include <QFrame>
 #include <QGridLayout>
 #include <QGuiApplication>
 #include <QHBoxLayout>
 #include <QIcon>
+#include <QImage>
 #include <QKeyEvent>
 #include <QLabel>
 #include <QLinearGradient>
 #include <QMouseEvent>
 #include <QPainter>
 #include <QPainterPath>
+#include <QPixmap>
 #include <QPushButton>
 #include <QScreen>
 #include <QSignalBlocker>
@@ -29,8 +33,74 @@
 #include <functional>
 
 #include "model/document.h"
+#include "render/MaterialPreview.h"
 
 namespace {
+
+/// A small lit sphere that shows the material the cursor is over (or the
+/// active one when the cursor is elsewhere), drawn with the same texture
+/// maths as the viewport. Each material is rendered once and cached.
+class MaterialSpherePreview : public QWidget {
+public:
+    explicit MaterialSpherePreview(QWidget* parent) : QWidget(parent)
+    {
+        setAttribute(Qt::WA_TranslucentBackground, true);
+        cache_.setMaxCost(24);
+    }
+
+    void setMaterial(const wb::Material& material)
+    {
+        if (hasMaterial_ && material == material_) return;
+        hasMaterial_ = true;
+        material_ = material;
+        update();
+    }
+    wb::Material material() const { return material_; }
+
+protected:
+    void paintEvent(QPaintEvent*) override
+    {
+        const quint64 key = cacheKey(material_);
+        QPixmap* cached = cache_.object(key);
+        if (!cached) {
+            const int side = std::max(8, std::min(width(), height()));
+            const double ratio = devicePixelRatioF() > 1.5 ? 2.0 : 1.0;
+            const int pixels = static_cast<int>(std::lround(side * ratio));
+            std::vector<unsigned char> rgba;
+            wb::renderMaterialPreview(material_, pixels, rgba);
+            QImage image(rgba.data(), pixels, pixels, pixels * 4, QImage::Format_RGBA8888);
+            QPixmap pixmap = QPixmap::fromImage(image);
+            pixmap.setDevicePixelRatio(ratio);
+            cached = new QPixmap(std::move(pixmap));
+            cache_.insert(key, cached, 1);
+        }
+        QPainter painter(this);
+        painter.setRenderHint(QPainter::SmoothPixmapTransform, true);
+        painter.drawPixmap(QPointF((width() - cached->width() / cached->devicePixelRatio()) * 0.5,
+                                   (height() - cached->height() / cached->devicePixelRatio()) * 0.5),
+                           *cached);
+    }
+
+private:
+    static quint64 cacheKey(const wb::Material& material)
+    {
+        quint64 key = static_cast<quint64>(material.kind) << 60;
+        key |= static_cast<quint64>(material.finish) << 52;
+        if (material.kind == wb::Material::Kind::Color) {
+            const auto channel = [](double value) {
+                return static_cast<quint64>(std::clamp<long>(std::lround(value * 255.0), 0L, 255L));
+            };
+            key |= channel(material.color.x) << 32;
+            key |= channel(material.color.y) << 40;
+            key |= channel(material.color.z) << 48;
+        }
+        return key;
+    }
+
+    wb::Material material_;
+    bool hasMaterial_ = false;
+    QCache<quint64, QPixmap> cache_;
+};
 
 /// A colour swatch: a rounded card in the colour itself, with a darker rim so a
 /// white or a near-white swatch still reads as a card on the light theme.
@@ -463,6 +533,7 @@ void FinishPanel::applyStyle()
         "border-radius: 6px; }"
         "QLabel#finishTitle { color: @ink; font-size: 14px; font-weight: 700; }"
         "QLabel#finishCategory { color: @muted; font-size: 11px; font-weight: 700; }"
+        "QLabel#finishPreviewName { color: @ink; font-size: 13px; font-weight: 600; }"
         "QFrame#finishDivider { background: @softBorder; border: none; }"
         "QLabel#finishStatus { color: @ink; font-size: 11px; font-weight: 600;"
         " background: @control; border: 1px solid @border; border-radius: 4px;"
@@ -563,6 +634,36 @@ FinishPanel::FinishPanel(QWidget* parent)
         layout->addWidget(line);
     };
 
+    // --- Preview sphere -----------------------------------------------------
+    // Hovering any swatch shows its texture on this sphere, so the finishes
+    // can be compared before one is applied.
+    auto* previewRow = new QHBoxLayout();
+    previewRow->setContentsMargins(0, 0, 0, 0);
+    previewRow->setSpacing(10);
+    auto* preview = new MaterialSpherePreview(this);
+    preview->setObjectName(QStringLiteral("materialPreview"));
+    preview->setFixedSize(76, 76);
+    preview_ = preview;
+    previewRow->addWidget(preview, 0, Qt::AlignVCenter);
+    auto* previewLabels = new QVBoxLayout();
+    previewLabels->setContentsMargins(0, 0, 0, 0);
+    previewLabels->setSpacing(2);
+    auto* previewCaption = new QLabel(tr("Preview"), this);
+    previewCaption->setObjectName(QStringLiteral("finishCategory"));
+    previewName_ = new QLabel(this);
+    previewName_->setObjectName(QStringLiteral("finishPreviewName"));
+    auto* previewHint = new QLabel(tr("Hover a swatch to preview."), this);
+    previewHint->setObjectName(QStringLiteral("finishHint"));
+    previewHint->setWordWrap(true);
+    previewLabels->addStretch(1);
+    previewLabels->addWidget(previewCaption);
+    previewLabels->addWidget(previewName_);
+    previewLabels->addWidget(previewHint);
+    previewLabels->addStretch(1);
+    previewRow->addLayout(previewLabels, 1);
+    layout->addLayout(previewRow);
+    addDivider();
+
     choices_ = new QButtonGroup(this);
     choices_->setExclusive(true);
 
@@ -596,6 +697,7 @@ FinishPanel::FinishPanel(QWidget* parent)
     customButton_->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
     customButton_->setIconSize(QSize(80, 48));
     customButton_->setIcon(customSwatchIcon(nullptr, QSize(80, 48)));
+    customButton_->installEventFilter(this);
     choices_->addButton(customButton_);
     swatches_.emplace_back(wb::Material::colorOf(wb::Vec3(0.24, 0.42, 0.67)), customButton_);
     colors->addWidget(customButton_, 0, 4, 2, 2);
@@ -815,6 +917,7 @@ QPushButton* FinishPanel::addSwatch(const QString& objectName, const QString& te
     button->setFocusPolicy(Qt::NoFocus);
     button->setCursor(Qt::PointingHandCursor);
     button->setToolTip(tooltip);
+    button->installEventFilter(this);
     const QString tone = toneFor(material);
     if (!tone.isEmpty()) button->setProperty("tone", tone);
     choices_->addButton(button);
@@ -843,6 +946,54 @@ void FinishPanel::setActiveMaterial(const wb::Material& material)
 {
     active_ = material;
     checkOnly(material);
+    showPreview(material);
+}
+
+void FinishPanel::showPreview(const wb::Material& material)
+{
+    if (preview_) static_cast<MaterialSpherePreview*>(preview_)->setMaterial(material);
+    if (!previewName_) return;
+    switch (material.kind) {
+    case wb::Material::Kind::Color:
+        previewName_->setText(tr("Colour"));
+        break;
+    case wb::Material::Kind::Finish:
+        switch (material.finish) {
+        case wb::FaceFinish::Oak: previewName_->setText(tr("Oak")); break;
+        case wb::FaceFinish::Walnut: previewName_->setText(tr("Walnut")); break;
+        case wb::FaceFinish::Pine: previewName_->setText(tr("Pine")); break;
+        case wb::FaceFinish::Mahogany: previewName_->setText(tr("Mahogany")); break;
+        case wb::FaceFinish::Brick: previewName_->setText(tr("Brick")); break;
+        case wb::FaceFinish::Concrete: previewName_->setText(tr("Concrete")); break;
+        case wb::FaceFinish::Checker: previewName_->setText(tr("Checker")); break;
+        case wb::FaceFinish::Stripes: previewName_->setText(tr("Stripes")); break;
+        case wb::FaceFinish::Herringbone: previewName_->setText(tr("Herringbone")); break;
+        case wb::FaceFinish::Plain:
+        default: previewName_->setText(tr("Plain")); break;
+        }
+        break;
+    case wb::Material::Kind::None:
+    default:
+        previewName_->setText(tr("Plain"));
+        break;
+    }
+}
+
+bool FinishPanel::eventFilter(QObject* watched, QEvent* event)
+{
+    if (preview_ && (event->type() == QEvent::Enter || event->type() == QEvent::Leave)) {
+        if (event->type() == QEvent::Enter) {
+            for (const auto& swatch : swatches_) {
+                if (swatch.second == watched) {
+                    showPreview(swatch.first);
+                    break;
+                }
+            }
+        } else {
+            showPreview(active_);
+        }
+    }
+    return QWidget::eventFilter(watched, event);
 }
 
 void FinishPanel::clearActiveMaterial()

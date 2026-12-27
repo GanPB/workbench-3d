@@ -52,8 +52,14 @@ signals:
     /// zero vector clears those overrides and lets the object decide again.
     void faceGrainRequested(wb::Vec3 direction);
 
+protected:
+    /// Hovering a swatch shows its material on the preview sphere; leaving
+    /// puts the active material back.
+    bool eventFilter(QObject* watched, QEvent* event) override;
+
 private:
     void applyStyle();
+    void showPreview(const wb::Material& material);
     void openColorPicker();
     void applyCustomColor(const QColor& color);
     void updateGrainDirection();
@@ -63,6 +69,8 @@ private:
 
     QLabel* status_ = nullptr;
     QLabel* hint_ = nullptr;
+    QWidget* preview_ = nullptr;
+    QLabel* previewName_ = nullptr;
     QWidget* picker_ = nullptr;
     QPushButton* customButton_ = nullptr;
     wb::Material customMaterial_;

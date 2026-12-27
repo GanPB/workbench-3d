@@ -760,6 +760,8 @@ const Entry kSpanish[] = {
     {"Colors", "Colores", nullptr},
     {"Wood", "Madera", nullptr},
     {"Surfaces", "Superficies", nullptr},
+    {"Preview", "Vista previa", nullptr},
+    {"Hover a swatch to preview.", "Pasa el cursor por una muestra para verla.", nullptr},
     {"Plain", "Liso", nullptr},
     {"Oak", "Roble", nullptr},
     {"Walnut", "Nogal", nullptr},

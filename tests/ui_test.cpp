@@ -11,6 +11,7 @@
 #include <QCoreApplication>
 #include <QDialogButtonBox>
 #include <QDoubleSpinBox>
+#include <QEvent>
 #include <QSpinBox>
 #include <QFile>
 #include <QFileInfo>
@@ -1472,6 +1473,25 @@ int main(int argc, char** argv)
                   "clicking Oak finishes the selected face");
             check(oak->isChecked() && !plain->isChecked(),
                   "the panel shows the finish it just applied");
+
+            auto* preview = finish->findChild<QWidget*>(QStringLiteral("materialPreview"));
+            auto* previewName =
+                finish->findChild<QLabel*>(QStringLiteral("finishPreviewName"));
+            check(preview != nullptr && previewName != nullptr,
+                  "the materials panel shows a preview sphere with its material name");
+            if (previewName)
+                check(previewName->text() == QStringLiteral("Oak"),
+                      "the preview names the finish that was chosen");
+            if (preview && previewName) {
+                QEvent enter(QEvent::Enter);
+                QCoreApplication::sendEvent(brick, &enter);
+                check(previewName->text() == QStringLiteral("Brick"),
+                      "hovering a texture swatch previews it on the sphere");
+                QEvent leave(QEvent::Leave);
+                QCoreApplication::sendEvent(brick, &leave);
+                check(previewName->text() == QStringLiteral("Oak"),
+                      "leaving the swatch returns the preview to the active material");
+            }
             check(window.viewport()->tool() == ToolKind::Paint,
                   "choosing a swatch activates the Paint tool");
             QAction* paintAction = nullptr;

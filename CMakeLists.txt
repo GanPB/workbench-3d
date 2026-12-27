@@ -249,6 +249,8 @@ set(WORKBENCH_SOURCES
     src/render/Grid.cpp
     src/render/MeshRenderer.h
     src/render/MeshRenderer.cpp
+    src/render/MaterialPreview.h
+    src/render/MaterialPreview.cpp
     src/render/RouterCues.h
     src/render/RouterCues.cpp
     src/render/Viewport.h

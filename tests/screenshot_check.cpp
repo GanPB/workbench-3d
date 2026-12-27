@@ -215,6 +215,19 @@ int main(int argc, char** argv)
     }
 
     {
+        // The Materials card in place, with the preview sphere. Arming Paint
+        // brings the card up as the user would see it.
+        MainWindow window;
+        window.resize(1280, 800);
+        for (QAction* action : window.findChildren<QAction*>()) {
+            if (action->text() != QStringLiteral("Paint")) continue;
+            action->trigger();
+            save(QStringLiteral("main-window-materials"), window.grab());
+            break;
+        }
+    }
+
+    {
         // The About window, with the mark centred over the name and the
         // repository link under it. Built and rendered without being shown: a
         // modal dialog here would wait on events of its own, which is one thing

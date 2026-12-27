@@ -1,5 +1,23 @@
 # Workbench — Status
 
+## Session 468 — Preview sphere in the Materials card
+
+- **Preview sphere (`src/render/MaterialPreview.h/.cpp`, `src/ui/FinishPanel.cpp`).** The
+  Materials card now has a small lit sphere that shows the hovered swatch's material, and falls
+  back to the active material when the cursor leaves. It renders every wood, brick, concrete,
+  checker, stripes, herringbone and flat colour with the same texture maths as the solid fragment
+  shader, in `wb::renderMaterialPreview` (no Qt, no GL). Each material is rendered once and
+  cached; a 76 px wood preview takes about 80 ms in a Debug build.
+- **Wiring.** `FinishPanel` installs itself as an event filter on the swatch buttons, shows the
+  hovered material on Enter and the active material again on Leave, and names the material beside
+  the sphere. Added the `materialPreview` widget and `finishPreviewName` label, plus Spanish
+  entries for "Preview" and "Hover a swatch to preview."
+- **Checks.** Debug build passes; `ui_test` passes with new checks that the preview exists, names
+  the chosen finish, follows a hover and returns on leave. `language_test` passes.
+  `screenshot_check` passes and now also writes `main-window-materials.png`; the card and sphere
+  were viewed in that offscreen render. A contact sheet of all eleven materials was checked
+  separately. The hover interaction was not driven on a live display.
+
 ## Session 467 — Tracy performance-work prep
 
 - **Finer render and inference zones.** Added scopes to `Grid::draw`, `MeshRenderer::draw`
