@@ -1,5 +1,10 @@
 # Workbench — Status
 
+## Session 466 — Tracy MCP server for Freebuff
+
+- **Freebuff MCP config.** Added the Tracy MCP server as an HTTP server at `http://127.0.0.1:47380/mcp` in `~/.agents/mcp.json`, which Freebuff reads from the home `.agents` directory. The existing user service `tracy-mcp.service` stays active and answers MCP initialize requests.
+- **Checks.** JSON is valid and the running server answers `initialize`. Freebuff must start a new session to load the config; this session started before the file existed.
+
 ## Session 465 — Tinted material options and squarer cards
 
 - **Material options (`src/ui/FinishPanel.cpp`).** Each wood, surface and pattern button now has a background tinted to match its texture (oak, walnut, pine, mahogany, brick, concrete, checker, stripes, herringbone, plain), with matching text colours for hover and checked states. The colour chips stay transparent.
