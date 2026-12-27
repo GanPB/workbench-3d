@@ -172,6 +172,18 @@ RouterPanel::RouterPanel(QWidget* parent) : QWidget(parent)
     angleUnit_ = new QLabel(tr("°"), this);
     angleUnit_->setObjectName(QStringLiteral("routerUnit"));
 
+    insetLabel_ = new QLabel(tr("Inset"), this);
+    insetLabel_->setObjectName(QStringLiteral("routerField"));
+    inset_ = new QDoubleSpinBox(this);
+    inset_->setKeyboardTracking(false);
+    inset_->setMinimum(0.0);
+    inset_->setMaximum(1000.0);
+    inset_->setObjectName(QStringLiteral("routerInset"));
+    inset_->setFocusPolicy(Qt::ClickFocus);
+    inset_->setToolTip(tr("How far in from the edge the bit runs. Zero cuts at the edge."));
+    insetUnit_ = new QLabel(this);
+    insetUnit_->setObjectName(QStringLiteral("routerUnit"));
+
     fields->addWidget(sizeLabel_, 0, 0);
     fields->addWidget(size_, 0, 1);
     fields->addWidget(sizeUnit_, 0, 2);
@@ -181,6 +193,9 @@ RouterPanel::RouterPanel(QWidget* parent) : QWidget(parent)
     fields->addWidget(angleLabel_, 2, 0);
     fields->addWidget(angle_, 2, 1);
     fields->addWidget(angleUnit_, 2, 2);
+    fields->addWidget(insetLabel_, 3, 0);
+    fields->addWidget(inset_, 3, 1);
+    fields->addWidget(insetUnit_, 3, 2);
     fields->setColumnStretch(1, 1);
     layout->addLayout(fields);
 
@@ -194,7 +209,8 @@ RouterPanel::RouterPanel(QWidget* parent) : QWidget(parent)
     auto* hint = new QLabel(
         tr("Hover a straight convex edge to see the router base and its bit, then click to "
            "cut. Tab swaps the reference face, [ and ] change bit; type a depth in the "
-           "measurements box."),
+           "measurements box. Inset moves a Round nose or 120 V-groove cut in from the "
+           "edge to leave a groove in the face."),
         this);
     hint->setObjectName(QStringLiteral("routerHint"));
     hint->setWordWrap(true);
@@ -203,6 +219,7 @@ RouterPanel::RouterPanel(QWidget* parent) : QWidget(parent)
     connect(size_, &QDoubleSpinBox::valueChanged, this, [this] { emitBit(); });
     connect(depth_, &QDoubleSpinBox::valueChanged, this, [this] { emitBit(); });
     connect(angle_, &QDoubleSpinBox::valueChanged, this, [this] { emitBit(); });
+    connect(inset_, &QDoubleSpinBox::valueChanged, this, [this] { emitBit(); });
     connect(bearing_, &QCheckBox::toggled, this, [this] { emitBit(); });
 
     updateFields();
@@ -222,7 +239,7 @@ void RouterPanel::updateFields()
     const bool millimetres = unit_ == wb::Unit::Millimeter;
     const double scale = wb::unitInMeters(unit_);
     updating_ = true;
-    for (QDoubleSpinBox* field : {size_, depth_}) {
+    for (QDoubleSpinBox* field : {size_, depth_, inset_}) {
         field->setDecimals(millimetres ? 0 : 3);
         field->setSingleStep(millimetres ? 1.0 : 0.125);
         field->setMinimum(wb::kMetersPerMillimeter / scale);
@@ -235,6 +252,13 @@ void RouterPanel::syncUnitLabels()
     const QString unit = QString::fromLatin1(wb::unitSuffix(unit_));
     if (sizeUnit_) sizeUnit_->setText(unit);
     if (depthUnit_) depthUnit_->setText(unit);
+    if (insetUnit_) insetUnit_->setText(unit);
+    // Only a bit whose profile starts and ends on the reference face can be
+    // moved away from the edge to leave a groove there.
+    const bool inset = wb::routerBitCanInset(bit_.kind);
+    if (insetLabel_) insetLabel_->setVisible(inset);
+    if (inset_) inset_->setVisible(inset);
+    if (insetUnit_) insetUnit_->setVisible(inset);
     const bool chamfer = bit_.kind == wb::RouterBitKind::Chamfer;
     const bool angled = chamfer || bit_.kind == wb::RouterBitKind::VGroove ||
                         bit_.kind == wb::RouterBitKind::Dovetail;
@@ -279,6 +303,7 @@ void RouterPanel::setBit(const wb::RouterBit& bit)
     size_->setValue(std::max(0.0, bit_.size / scale));
     depth_->setValue(std::max(0.0, bit_.depth / scale));
     angle_->setValue(std::clamp(bit_.angleDegrees, 5.0, 85.0));
+    inset_->setValue(std::max(0.0, bit_.inset / scale));
     bearing_->setChecked(bit_.bearing);
     updating_ = false;
     syncUnitLabels();
@@ -299,6 +324,7 @@ void RouterPanel::emitBit()
     bit_.depth = depth_->value() * scale;
     bit_.angleDegrees = angle_->value();
     bit_.bearing = bearing_->isChecked() && wb::routerBitHasBearing(bit_.kind);
+    bit_.inset = inset_->value() * scale;
     syncUnitLabels();
-    emit bitChanged(bit_.size, bit_.depth, bit_.angleDegrees, bit_.bearing);
+    emit bitChanged(bit_.size, bit_.depth, bit_.angleDegrees, bit_.bearing, bit_.inset);
 }

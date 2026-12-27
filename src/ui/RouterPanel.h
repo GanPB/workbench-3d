@@ -33,7 +33,7 @@ public:
 signals:
     void collapseRequested();
     void bitKindChosen(wb::RouterBitKind kind);
-    void bitChanged(double size, double depth, double angleDegrees, bool bearing);
+    void bitChanged(double size, double depth, double angleDegrees, bool bearing, double inset);
 
 private:
     void applyStyle();
@@ -56,5 +56,8 @@ private:
     QLabel* angleLabel_ = nullptr;
     QDoubleSpinBox* angle_ = nullptr;
     QLabel* angleUnit_ = nullptr;
+    QLabel* insetLabel_ = nullptr;
+    QDoubleSpinBox* inset_ = nullptr;
+    QLabel* insetUnit_ = nullptr;
     QCheckBox* bearing_ = nullptr;
 };

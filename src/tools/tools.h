@@ -754,6 +754,10 @@ RouterBit defaultRouterBit(RouterBitKind kind);
 /// True for the bearing-guided bits. The other bits ride a fence, so the
 /// bearing-face cue has nothing to show and the switch is disabled.
 bool routerBitHasBearing(RouterBitKind kind);
+/// True for the bits whose cut can be set in from the edge: their profile
+/// starts and ends on the reference face, so the same profile makes a groove
+/// in that face when it is moved away from the edge.
+bool routerBitCanInset(RouterBitKind kind);
 
 /// Router: hover or click a straight convex edge and cut a router-bit profile
 /// along it. The face the base rides on is the reference face; a bearing bit
@@ -771,6 +775,9 @@ public:
     void setBitKind(RouterBitKind kind);
     void cycleBitKind(int step);
     void setBearing(bool bearing);
+    /// How far the cut sits in from the edge, across the reference face. Zero
+    /// cuts at the edge; a larger value leaves a groove in the face.
+    void setInset(double inset);
     bool previewDimensions(double size, double depth, double angleDegrees);
 
     /// The hovered edge and the two faces beside it. `referenceFace` is the

@@ -1,5 +1,83 @@
 # Workbench — Status
 
+## Session 473 — Round nose at a shared corner: inset flap fixed, inset 0 pinch left
+
+- **Committed.** Session 470-472 work is commit `4102e30` on `dev` (hover picking, router cost,
+  profiling zones). `projects/` stays untouched and uncommitted.
+- **What was checked.** A throwaway probe cut two adjacent top edges of a 100 mm box with a
+  20 mm Round nose bit (radius 10 mm, depth 10 mm), then drew the result in software from two
+  views and dumped the faces near the shared corner. Probe deleted; the two views are left in
+  `/tmp/round_nose_corner.png` and `/tmp/round_nose_corner_inside.png`.
+- **Result: the corner is bugged.** The two half-round flutes meet at the corner with a raised
+  triangular flap standing out of the surface, and the seam is ragged, not a curved miter. A
+  single cut along one edge is clean, so the fault is only where two cuts meet.
+- **The mesh stays closed.** `valid=1`, `free=0`, 21 faces, volume 971.04 cm3 against 1000 cm3
+  for the box minus 2 x 15.0 cm3 for the two flutes plus their overlap (about 1 cm3). Face area
+  and triangle area agree (612.51 cm2 each), so the triangulation is faithful and the model
+  itself is wrong, not the rendering of it.
+- **Where it goes wrong, from the face dump.** Cut B's strips are clipped cleanly by cut A's
+  profile (a strip ends on points (0,8.7,95) / (81.3,8.7,95) that lie on the first flute's arc),
+  but one strip of cut A runs across the corner face with a stray corner at (90,10,90), the
+  deepest point of cut B's arc, and the top face picks up collinear vertices at
+  (80, 3.7/7.3/12.7/23.7, 100). The void clip moves vertices onto the other cut's profile
+  points without splitting the strip there, and the rim closure then closes the leftover rim with
+  a fan, which is the flap that shows.
+- **The shape is also wrong on its own (user report, then confirmed here).** `routerProfile`
+  for Round nose runs from `(2r, 0)` across the reference face, around to `(0, 0)` — the edge
+  corner itself. It never reaches the bearing face, so the cut is a 20 mm wide, 10 mm deep
+  half-round groove sunk in the reference face whose mouth only touches the edge line. The edge
+  itself is not rounded; the groove sits beside it. That is what the user sees.
+- **The reference face decides which face gets the gash.** Cutting the same edge from the other
+  half-edge (`Tab` swaps the reference face) works the same way but mirrored: the flute moves to
+  the other face, and there the narrow face is trimmed flat 20 mm down instead of getting a
+  groove. So the cut's look depends on which face the pointer rode, and one of the two choices
+  is clearly not what a round-nose bit should do.
+- **Chamfer is correct on both half-edges**: it removes the corner between (z=80 on the wall)
+  and (y=20 on the top face), because its profile spans both faces. Round nose cannot, because
+  its profile ends on the edge.
+- **Answered by the user:** the cut should not be fixed to the corner. The user places the bit
+  where they want it in the object.
+- **Inset added (`RouterBit::inset`).** `routerProfile` shifts the whole profile across the
+  reference face by the inset, so a Round nose or 120 V-groove cut can sit away from the edge.
+  `Mesh::routerEdge` then fans the void from the first profile point instead of from the shared
+  corner, and builds the end caps from the profile ring alone, so the edge and the opposite face
+  are left alone and the reference face gets a slot with the groove under it. Only a bit whose
+  profile starts and ends on the reference face can be set in; `routerBitCanInset` keeps a
+  bearing bit at 0 and the kernel refuses any other combination. `RouterCutRecord::pocket` marks
+  such a cut so a later corner clip does not rebuild its void as a corner fan.
+- **Checked with the probe (100 mm box, top edge, 20 mm bit, 10 mm deep):** inset 0 removes
+  15.00 cm³ and stays the old edge groove; inset 15 mm removes 15.00 cm³ as a clean slot with its
+  mouth from y=15 to y=35 and its bottom at y=25, z=90, with the top face split in two and the
+  wall untouched; inset 40 mm is the same slot 40 mm in. All three keep the mesh valid with no
+  free edges.
+- **UI.** The Router bit card has an **Inset** field, shown only for Round nose and 120
+  V-groove; it goes to the tool through `Viewport::setRouterBitInset` and
+  `RouterTool::setInset`.
+- **Inset corner flap, fixed.** Two inset cuts that meet at a corner left two rim-closure fans
+  (centre vertices at (85.94, 10, 96.80) and (94.06, 10, 96.80) inside a 100 mm box, 12 mm bit,
+  4 mm and 20 mm inset). The cause was in `Mesh::routerEdge`: the corner void clip skipped every
+  `RouterCutRecord::pocket`, so the new strips were never trimmed against the earlier pocket's
+  void and the leftover rim was fanned. The clip now builds a pocket's fan from its first profile
+  point, the same origin the void removal uses. The default Round nose corner went from 41 faces
+  with two fans to 33 faces with none, and the software render shows a clean crossing.
+- **Inset 0 corner still shows a pinch.** The solid is right: a ray-parity occupancy check away
+  from the surfaces (0.4 mm grid, 0.5 mm band) finds no mismatch against the analytic union of
+  the two flutes, `valid=1` and `free=0` for all four reference-face choices. What shows is a
+  knife-thin wedge: each flute runs out of the top face at the corner and notches the
+  perpendicular wall, and where the two flutes are tangent to their walls the two surfaces meet
+  in a needle. That is inherent to two flutes that both reach the edge, not a clipping mistake.
+  A clean look needs the second cut to blend into the first (a union rebuild or a miter face),
+  which is the next step in `docs/ROUTER_CORNERS.md`.
+- **Test added.** `kernel_test` has `routerInsetMovesTheCut`: a Round nose set in 15 mm on the
+  top face cuts, stays a closed solid, removes exactly the swept profile times the edge length,
+  keeps the routed edge in one piece, leaves the land between edge and groove and the face
+  beyond it, refuses a step bit (its profile ends on the bearing face) with `InvalidEdge`, and
+  refuses an inset that leaves the face.
+- **Next.** Blend the inset 0 corner (union of the two voids, or a miter face on the bisector
+  through the shared corner). The same freedom to place a cut could later extend to the
+  fence-guided bits whose profile stops inside the material (Cove, Straight, Mortising), which
+  need an end wall added to the void ring.
+
 ## Session 472 — Router cuts: about twice as fast in Release
 
 - **What was slow.** Session 471 found the cut cost grows with the faces already on

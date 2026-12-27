@@ -1088,7 +1088,10 @@ router base rides on is tinted and labelled **Reference face**, and with the cue
 the edge is tinted separately and labelled **Bearing face**. The switch only shows or hides that cue
 and its wording in the status line: the cut itself depends on the bit kind, size, depth and angle,
 so the same result can be set up in the shop without a bearing by using a fence or a depth stop.
-**Tab** (or clicking the other face away from the edge) swaps which face is the reference. The preview follows the bit and depth:
+**Inset** moves the cut in from the edge, across the reference face, so the bit leaves a groove
+in that face instead of a profile on the edge. It applies to **Round nose** and
+**120 V-groove**, whose profile starts and ends on the reference face; at 0 the cut sits on the
+edge. **Tab** (or clicking the other face away from the edge) swaps which face is the reference. The preview follows the bit and depth:
 a shallow round-over leaves a land at the cut depth, a full-depth round-over reaches the bearing
 face, a chamfer clips at its leg, and a rabbet cuts a straight rectangular step. Click the edge to
 cut; the profiled strips and end caps are one undoable command and ordinary geometry afterwards.

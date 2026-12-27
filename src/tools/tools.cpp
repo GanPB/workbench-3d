@@ -5654,6 +5654,11 @@ bool routerBitHasBearing(RouterBitKind kind)
            kind == RouterBitKind::DoubleRoman;
 }
 
+bool routerBitCanInset(RouterBitKind kind)
+{
+    return kind == RouterBitKind::RoundNose || kind == RouterBitKind::VGroove;
+}
+
 RouterBit defaultRouterBit(RouterBitKind kind)
 {
     RouterBit bit;
@@ -5805,6 +5810,12 @@ void RouterTool::cycleBitKind(int step)
 void RouterTool::setBearing(bool bearing)
 {
     bit_.bearing = bearing && routerBitHasBearing(bit_.kind);
+    updatePreview();
+}
+
+void RouterTool::setInset(double inset)
+{
+    bit_.inset = routerBitCanInset(bit_.kind) ? std::max(0.0, inset) : 0.0;
     updatePreview();
 }
 

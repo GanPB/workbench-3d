@@ -4034,6 +4034,11 @@ std::vector<glm::dvec2> routerProfile(const RouterBit& bit)
             break;
         }
     }
+    // A bit set in from the edge cuts the same profile inside the reference
+    // face instead of at the edge.
+    if (bit.inset > kGeometryEpsilon) {
+        for (glm::dvec2& point : points) point.x += bit.inset;
+    }
     return points;
 }
 
@@ -4101,6 +4106,12 @@ RouterRefusal Mesh::routerEdgeRefusal(int halfEdge, const RouterBit& bit) const
     if (edgeLength <= kGeometryEpsilon) return RouterRefusal::InvalidEdge;
     if (edgeLength < 1e-4) return RouterRefusal::TooShort;
     const Vec3 E = edgeVec / edgeLength;
+
+    // A bit set in from the edge cuts a closed groove in the reference face, so
+    // its profile has to start and end on that face.
+    if (bit.inset > kGeometryEpsilon && (profile.front().y > kGeometryEpsilon ||
+                                         profile.back().y > kGeometryEpsilon))
+        return RouterRefusal::InvalidEdge;
 
     if (glm::dot(glm::cross(normalA, normalB), E) <= 1e-7)
         return RouterRefusal::ConcaveEdge;
@@ -4212,6 +4223,14 @@ int Mesh::routerEdge(int halfEdge, const RouterBit& bit, RouterRefusal* refusal)
     const Vec3 crossN = glm::cross(normalA, normalB);
     if (glm::dot(crossN, E) <= 1e-7) return refuse(RouterRefusal::ConcaveEdge);
 
+    // A bit set in from the edge leaves the edge untouched and cuts a closed
+    // groove in the reference face. That needs a profile that starts and ends
+    // on that face, since each end is the lip of the groove's mouth.
+    const bool pocketCut = bit.inset > kGeometryEpsilon;
+    if (pocketCut && (profile.front().y > kGeometryEpsilon ||
+                      profile.back().y > kGeometryEpsilon))
+        return refuse(RouterRefusal::InvalidEdge);
+
     double maxAcross = 0.0;
     double maxDown = 0.0;
     for (const glm::dvec2& point : profile) {
@@ -4294,7 +4313,7 @@ int Mesh::routerEdge(int halfEdge, const RouterBit& bit, RouterRefusal* refusal)
     const auto capWorld = [&](const Vec3& corner) {
         std::vector<Vec3> points;
         points.reserve(profile.size() + 1);
-        points.push_back(corner);
+        if (!pocketCut) points.push_back(corner);
         for (const glm::dvec2& point : profile) points.push_back(pointAt(point, corner));
         return points;
     };
@@ -4379,15 +4398,21 @@ int Mesh::routerEdge(int halfEdge, const RouterBit& bit, RouterRefusal* refusal)
             glm::normalize(glm::cross(faces_[static_cast<std::size_t>(refFace)].normal, oldE));
         const Vec3 oldTB =
             glm::normalize(glm::cross(oldE, faces_[static_cast<std::size_t>(bearFace)].normal));
-        std::vector<glm::dvec2> fan{{0.0, 0.0}};
+        // A cut at the edge fans its void from the shared corner; a groove set
+        // in from the edge fans it from the first profile point, because the
+        // material between the edge and the groove stays.
+        const glm::dvec2 fanOrigin = cut.pocket ? cut.profile.front() : glm::dvec2(0.0, 0.0);
+        std::vector<glm::dvec2> fan{fanOrigin};
         for (const glm::dvec2& p : cut.profile) fan.push_back(p);
         for (std::size_t t = 0; t + 1 < fan.size(); ++t) {
-            glm::dvec2 a = fan[t];
-            glm::dvec2 b = fan[t + 1];
+            glm::dvec2 a = fan[t] - fanOrigin;
+            glm::dvec2 b = fan[t + 1] - fanOrigin;
             const double twice = a.x * b.y - b.x * a.y;
             if (std::abs(twice) <= 1e-12) continue;
             if (twice < 0.0) std::swap(a, b);
-            const glm::dvec2 pts[3] = {{0.0, 0.0}, a, b};
+            a += fanOrigin;
+            b += fanOrigin;
+            const glm::dvec2 pts[3] = {fanOrigin, a, b};
             CutPrism prism;
             for (int e = 0; e < 3; ++e) {
                 const glm::dvec2 p = pts[e];
@@ -4612,7 +4637,7 @@ int Mesh::routerEdge(int halfEdge, const RouterBit& bit, RouterRefusal* refusal)
     };
 
     for (std::size_t k = 0; k + 1 < profile.size(); ++k) {
-        glm::dvec2 c0(0.0, 0.0);
+        glm::dvec2 c0 = pocketCut ? profile.front() : glm::dvec2(0.0, 0.0);
         glm::dvec2 c1 = profile[k];
         glm::dvec2 c2 = profile[k + 1];
         if (std::abs(cross2(c1 - c0, c2 - c0)) <= 1e-12) continue;
@@ -4824,7 +4849,7 @@ int Mesh::routerEdge(int halfEdge, const RouterBit& bit, RouterRefusal* refusal)
 
     const auto addCap = [&](const Vec3& corner, bool reverse) {
         std::vector<int> loop;
-        loop.push_back(scratch.addVertexWelded(corner));
+        if (!pocketCut) loop.push_back(scratch.addVertexWelded(corner));
         if (reverse) {
             for (std::size_t k = profile.size(); k-- > 0;)
                 loop.push_back(scratch.addVertexWelded(pointAt(profile[k], corner)));
@@ -5014,6 +5039,7 @@ int Mesh::routerEdge(int halfEdge, const RouterBit& bit, RouterRefusal* refusal)
     record.referenceFaceId = referenceFaceId;
     record.bearingFaceId = bearingFaceId;
     record.profile = profile;
+    record.pocket = pocketCut;
     scratch.routerCuts_.push_back(std::move(record));
     int firstNewId = -1;
     for (int id : newFaceIds) {

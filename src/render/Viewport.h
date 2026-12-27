@@ -176,6 +176,7 @@ public:
     void setRouterBitKind(wb::RouterBitKind kind);
     void setRouterBitBearing(bool bearing);
     void setRouterBitDimensions(double size, double depth, double angleDegrees);
+    void setRouterBitInset(double inset);
 
     wb::BoardPreset boardPreset() const { return boardTool_.preset(); }
     void setBoardPreset(wb::BoardPreset preset);

@@ -62,6 +62,11 @@ struct RouterBit {
     double depth = 0.006;
     double angleDegrees = 45.0;
     bool bearing = true;
+    /// How far the bit runs in from the edge, across the reference face. Zero
+    /// pins the profile to the edge; a larger value cuts a groove that sits in
+    /// the face, away from the edge. Only a bit whose profile starts and ends
+    /// on the reference face (Round nose, 120 V-groove) can be set in.
+    double inset = 0.0;
 };
 
 /// Why `routerEdge` refused. `CurvedEdge` is a softened polyline segment,
@@ -201,6 +206,9 @@ public:
         int referenceFaceId = -1;
         int bearingFaceId = -1;
         std::vector<glm::dvec2> profile;
+        /// True for a cut set in from the edge, whose void is a closed groove
+        /// in one face rather than a fan from the shared corner.
+        bool pocket = false;
     };
     const std::vector<RouterCutRecord>& routerCuts() const { return routerCuts_; }
 

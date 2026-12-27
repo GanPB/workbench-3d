@@ -2425,9 +2425,10 @@ void MainWindow::createSidePanels()
         routerPanel_->setBit(viewport_->routerBit());
     });
     connect(routerPanel_, &RouterPanel::bitChanged, this,
-            [this](double size, double depth, double angleDegrees, bool bearing) {
+            [this](double size, double depth, double angleDegrees, bool bearing, double inset) {
                 viewport_->setRouterBitDimensions(size, depth, angleDegrees);
                 viewport_->setRouterBitBearing(bearing);
+                viewport_->setRouterBitInset(inset);
             });
     connect(viewport_, &Viewport::routerSettingsChanged, this, [this] {
         routerPanel_->setUnit(viewport_->unit());

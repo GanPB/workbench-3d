@@ -1762,6 +1762,95 @@ void routerCornersStayClosed()
     check(freeHalfEdges(oversized) == 0, "the refused corner leaves the mesh closed");
 }
 
+/// A router bit set in from the edge cuts a closed groove inside the reference
+/// face: the edge stays sharp, the mouth moves in by the inset, and the groove
+/// removes exactly the swept profile. A profile that does not end on the
+/// reference face cannot be set in.
+void routerInsetMovesTheCut()
+{
+    const double s = 0.1;
+    // The half-edge of the top face, so the bit rides the top face as its
+    // reference face and the groove lands there.
+    const auto topEdge = [&](const wb::Mesh& mesh, const wb::Vec3& mid,
+                             const wb::Vec3& along) {
+        int best = -1;
+        double bestDistance = 1e9;
+        for (int h = 0; h < mesh.halfEdgeCount(); ++h) {
+            const wb::HalfEdge& edge = mesh.halfEdges()[h];
+            if (edge.twin < 0 || edge.next < 0) continue;
+            if (edge.face < 0 || mesh.faces()[edge.face].normal.z <= 0.99) continue;
+            const wb::Vec3 a = mesh.vertices()[edge.origin].position;
+            const wb::Vec3 b = mesh.vertices()[mesh.halfEdges()[edge.next].origin].position;
+            if (std::abs(a.z - s) > 1e-6 || std::abs(b.z - s) > 1e-6) continue;
+            if (std::abs(glm::dot(glm::normalize(b - a), along)) < 0.98) continue;
+            const double distance = glm::length((a + b) * 0.5 - mid);
+            if (distance < bestDistance) {
+                bestDistance = distance;
+                best = h;
+            }
+        }
+        return bestDistance < 0.03 ? best : -1;
+    };
+    const auto onSomeFace = [](const wb::Mesh& mesh, const wb::Vec3& point) {
+        for (int f = 0; f < mesh.faceCount(); ++f)
+            if (mesh.pointWithinFace(f, point)) return true;
+        return false;
+    };
+
+    wb::Mesh mesh = wb::makeBox(s);
+    const int edge = topEdge(mesh, wb::Vec3(s * 0.5, 0.0, s), wb::Vec3(1.0, 0.0, 0.0));
+    const double inset = 0.015;
+    const wb::RouterBit bit{wb::RouterBitKind::RoundNose, 0.02, 0.01, 45.0, false, inset};
+    wb::RouterRefusal refusal = wb::RouterRefusal::None;
+    check(edge >= 0 && mesh.routerEdge(edge, bit, &refusal) >= 0,
+          "a round nose set in from the edge cuts");
+    checkValid(mesh, "after an inset round nose cut");
+    check(freeHalfEdges(mesh) == 0, "the inset cut leaves a closed solid");
+
+    // The cut removes exactly the swept profile over the whole edge length.
+    const std::vector<glm::dvec2> profile = wb::routerProfile(bit);
+    double area = 0.0;
+    for (std::size_t i = 0; i < profile.size(); ++i) {
+        const glm::dvec2& p = profile[i];
+        const glm::dvec2& q = profile[(i + 1) % profile.size()];
+        area += p.x * q.y - q.x * p.y;
+    }
+    area = std::abs(area) * 0.5;
+    const double actual = volumeOf(wb::triangulate(mesh));
+    check(std::abs(actual - (s * s * s - area * s)) < 1e-10,
+          "the inset groove removes only the swept profile");
+
+    // The edge is untouched, the mouth starts at the inset and the face before
+    // it is still there.
+    check(topEdge(mesh, wb::Vec3(s * 0.5, 0.0, s), wb::Vec3(1.0, 0.0, 0.0)) >= 0,
+          "the routed edge stays in one piece");
+    check(onSomeFace(mesh, wb::Vec3(s * 0.5, 0.005, s)),
+          "the land between the edge and the groove is left");
+    check(!onSomeFace(mesh, wb::Vec3(s * 0.5, inset + 0.01, s)),
+          "the groove opens at the inset");
+    check(onSomeFace(mesh, wb::Vec3(s * 0.5, s * 0.7, s)),
+          "the face beyond the groove is left");
+
+    // The profile has to end on the reference face for the bit to be set in.
+    wb::Mesh stepped = wb::makeBox(s);
+    const int stepEdge = topEdge(stepped, wb::Vec3(s * 0.5, 0.0, s), wb::Vec3(1.0, 0.0, 0.0));
+    const wb::RouterBit straight{wb::RouterBitKind::Straight, 0.02, 0.01, 45.0, false, inset};
+    refusal = wb::RouterRefusal::None;
+    check(stepEdge >= 0 && stepped.routerEdge(stepEdge, straight, &refusal) < 0 &&
+              refusal == wb::RouterRefusal::InvalidEdge,
+          "a step bit cannot be set in from the edge");
+    check(freeHalfEdges(stepped) == 0, "the refused inset leaves the box closed");
+
+    // A bit set in so far that its mouth leaves the face is refused.
+    wb::Mesh tooWide = wb::makeBox(s);
+    const int wideEdge = topEdge(tooWide, wb::Vec3(s * 0.5, 0.0, s), wb::Vec3(1.0, 0.0, 0.0));
+    const wb::RouterBit far{wb::RouterBitKind::RoundNose, 0.02, 0.01, 45.0, false, 0.09};
+    refusal = wb::RouterRefusal::None;
+    check(wideEdge >= 0 && tooWide.routerEdge(wideEdge, far, &refusal) < 0,
+          "an inset that leaves the face is refused");
+    check(freeHalfEdges(tooWide) == 0, "the refused wide inset leaves the box closed");
+}
+
 void testRoutingEdges()
 {
     const auto profileContains = [](const std::vector<glm::dvec2>& points, double x, double y) {
@@ -2900,6 +2989,7 @@ int main()
     testSplittingAFaceWithAnInnerLoop();
     testFilletingEdges();
     routerCornersStayClosed();
+    routerInsetMovesTheCut();
     testRoutingEdges();
     testNoOpEditsAndRefusedFaces();
     testMultipleHoles();

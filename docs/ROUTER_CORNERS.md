@@ -1,7 +1,18 @@
 # Router corner seams
 
 Status: **fixed for the two-edge corner (sessions 420-426), with known
-multi-edge limits.** Session 426 merges the coplanar face fragments the prism
+multi-edge limits.** Session 473 closed the corner for cuts set in from the edge:
+the void clip skipped `RouterCutRecord::pocket` records, so the strips of an
+inset cut were never trimmed against an earlier inset cut's void and the rim
+closure fanned the leftover (two fans at 41 faces for the default 12 mm Round
+nose, 4 mm and 20 mm inset; 33 faces and no fan after the fix, which builds a
+pocket's clip fan from its first profile point). Two inset 0 flutes that both
+reach the edge still meet in a knife-thin wedge where they are tangent to their
+walls. Ray-parity occupancy (0.4 mm grid, 0.5 mm band, all four reference-face
+choices) matches the analytic union of the two flutes, so the solid is right and
+the wedge is the union's boundary, not a clipping mistake. Removing it needs a
+union rebuild or a miter face. `kernel_test` now covers the inset cut itself in
+`routerInsetMovesTheCut`. Session 426 merges the coplanar face fragments the prism
 clipping leaves, removing the crosshatch of internal lines in the corner; the
 merge is limited to the faces the cut created or changed. Session 424 rewrote the curved profiles to match their
 names and added prism-void clipping for Round nose, Cove and 120 V-groove.

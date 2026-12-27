@@ -1632,6 +1632,19 @@ void Viewport::setRouterBitDimensions(double size, double depth, double angleDeg
     emit routerSettingsChanged();
 }
 
+void Viewport::setRouterBitInset(double inset)
+{
+    routerTool_.setInset(inset);
+    if (tool_ == ToolKind::Router)
+        refreshHoverAtCursor();
+    else {
+        updateOverlay();
+        emitToolStatus();
+        update();
+    }
+    emit routerSettingsChanged();
+}
+
 void Viewport::setBoardPreset(wb::BoardPreset preset)
 {
     boardTool_.setPreset(preset);
