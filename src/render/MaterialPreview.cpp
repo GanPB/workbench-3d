@@ -423,21 +423,106 @@ Vec3 herringboneColor(const Vec3& p, const Vec3& normal, double crossScaleInput,
     return mix(Vec3(0.18, 0.11, 0.07), face, seam);
 }
 
+/// The finish colour on the ball's own surface, at a point and normal of the
+/// unit sphere. This is the one expensive call: it runs per cylinder texel.
+Vec3 finishColorAt(const Material& material, const Vec3& p, const Vec3& normal, double pixel)
+{
+    if (material.kind == Material::Kind::Color) return material.color;
+    if (material.kind != Material::Kind::Finish) return Vec3(0.91, 0.92, 0.94);
+
+    const Vec3 axis(1.0, 0.0, 0.0);
+    constexpr double crossScale = 1.0;
+    switch (material.finish) {
+    case FaceFinish::Brick:
+        return brickColor(p, normal, crossScale, pixel);
+    case FaceFinish::Concrete:
+        return concreteColor(p, crossScale, pixel);
+    case FaceFinish::Checker:
+        return checkerColor(p, normal, crossScale);
+    case FaceFinish::Stripes:
+        return stripeColor(p, normal, crossScale, pixel);
+    case FaceFinish::Herringbone:
+        return herringboneColor(p, normal, crossScale, pixel);
+    case FaceFinish::Oak:
+    case FaceFinish::Walnut:
+    case FaceFinish::Pine:
+    case FaceFinish::Mahogany:
+        return woodColor(p, normal, material.finish, axis, crossScale, pixel);
+    case FaceFinish::Plain:
+    default:
+        return Vec3(0.91, 0.92, 0.94);
+    }
+}
+
+constexpr double kPi = 3.14159265358979323846;
+
+unsigned char toByte(double value)
+{
+    return static_cast<unsigned char>(std::lround(std::clamp(value, 0.0, 1.0) * 255.0));
+}
+
 }  // namespace
 
-void renderMaterialPreview(const Material& material, int size, std::vector<unsigned char>& rgba)
+MaterialPreviewCylinder buildMaterialPreviewCylinder(const Material& material, int columns,
+                                                     int rows)
+{
+    MaterialPreviewCylinder cylinder;
+    cylinder.columns = std::max(columns, 8);
+    cylinder.rows = std::max(rows, 4);
+    cylinder.rgba.assign(static_cast<std::size_t>(cylinder.columns) *
+                             static_cast<std::size_t>(cylinder.rows) * 4,
+                         0);
+
+    // The finish sample point is the surface point in the solid space the
+    // shader uses (-0.5..0.5 across a solid's extent), so the grain, courses
+    // and tiles appear at the same scale as on a model. The texel footprint
+    // guides the texture maths' own detail cut-off.
+    constexpr double radius = 0.5;
+    const double pixel = (2.0 * radius) / cylinder.rows;
+
+    for (int row = 0; row < cylinder.rows; ++row) {
+        const double y = 1.0 - 2.0 * (row + 0.5) / cylinder.rows;
+        const double ring = std::sqrt(std::max(1.0 - y * y, 0.0));
+        for (int column = 0; column < cylinder.columns; ++column) {
+            const double angle = 2.0 * kPi * (column + 0.5) / cylinder.columns;
+            const Vec3 normal(ring * std::sin(angle), y, ring * std::cos(angle));
+            const Vec3 color = finishColorAt(material, normal * radius, normal, pixel);
+
+            const std::size_t offset =
+                (static_cast<std::size_t>(row) * static_cast<std::size_t>(cylinder.columns) +
+                 static_cast<std::size_t>(column)) *
+                4;
+            cylinder.rgba[offset] = toByte(color.x);
+            cylinder.rgba[offset + 1] = toByte(color.y);
+            cylinder.rgba[offset + 2] = toByte(color.z);
+            cylinder.rgba[offset + 3] = 255;
+        }
+    }
+    return cylinder;
+}
+
+void renderMaterialPreview(const MaterialPreviewCylinder& cylinder, int size,
+                           std::vector<unsigned char>& rgba, double yawRadians)
 {
     if (size < 2) size = 2;
     rgba.assign(static_cast<std::size_t>(size) * static_cast<std::size_t>(size) * 4, 0);
 
-    // A unit-diameter sphere. The finish sample point is the surface point in
-    // the solid space the shader uses (-0.5..0.5 across a solid's extent), so
-    // the grain, courses and tiles appear at the same scale as on a model.
+    const int columns = cylinder.columns;
+    const int rows = cylinder.rows;
+    if (columns < 1 || rows < 1 ||
+        cylinder.rgba.size() != static_cast<std::size_t>(columns) *
+                                     static_cast<std::size_t>(rows) * 4) {
+        return;
+    }
+
+    // A unit-diameter sphere. The light stays in view space, so the highlight
+    // does not swing with the turn; only the texture travels.
     constexpr double radius = 0.5;
     const Vec3 key = glm::normalize(Vec3(0.35, -0.55, 0.76));
     const Vec3 fill = glm::normalize(Vec3(-0.55, 0.65, 0.25));
-    const double worldPerPixel = (2.0 * radius) / size;
     const double half = size * 0.5;
+    // The turn in columns, so a lookup does not have to redo the angle maths.
+    const double yawColumns = yawRadians / (2.0 * kPi) * columns;
 
     for (int y = 0; y < size; ++y) {
         for (int x = 0; x < size; ++x) {
@@ -448,42 +533,41 @@ void renderMaterialPreview(const Material& material, int size, std::vector<unsig
 
             const double nz = std::sqrt(1.0 - rr);
             const Vec3 normal(sx, sy, nz);
-            // Grazing pixels cover more surface, like fwidth reports on screen.
-            const double pixel = worldPerPixel / std::max(nz, 0.25);
-            const Vec3 p = normal * radius;
 
-            Vec3 base(0.91, 0.92, 0.94);
-            if (material.kind == Material::Kind::Color) {
-                base = material.color;
-            } else if (material.kind == Material::Kind::Finish) {
-                const Vec3 axis(1.0, 0.0, 0.0);
-                constexpr double crossScale = 1.0;
-                switch (material.finish) {
-                case FaceFinish::Brick:
-                    base = brickColor(p, normal, crossScale, pixel);
-                    break;
-                case FaceFinish::Concrete:
-                    base = concreteColor(p, crossScale, pixel);
-                    break;
-                case FaceFinish::Checker:
-                    base = checkerColor(p, normal, crossScale);
-                    break;
-                case FaceFinish::Stripes:
-                    base = stripeColor(p, normal, crossScale, pixel);
-                    break;
-                case FaceFinish::Herringbone:
-                    base = herringboneColor(p, normal, crossScale, pixel);
-                    break;
-                case FaceFinish::Oak:
-                case FaceFinish::Walnut:
-                case FaceFinish::Pine:
-                case FaceFinish::Mahogany:
-                    base = woodColor(p, normal, material.finish, axis, crossScale, pixel);
-                    break;
-                case FaceFinish::Plain:
-                default:
-                    break;
-                }
+            // Math note: turning the ball by `yaw` moves the finish to a smaller
+            // local azimuth, so the lookup walks the cylinder backwards.
+            const double azimuth = std::atan2(sx, nz);
+            double column = azimuth / (2.0 * kPi) * columns - 0.5 - yawColumns;
+            column -= columns * std::floor(column / columns);
+            double line = (1.0 - sy) * 0.5 * rows - 0.5;
+            line = std::clamp(line, 0.0, static_cast<double>(rows - 1));
+
+            const int column0 = static_cast<int>(std::floor(column)) % columns;
+            const int column1 = (column0 + 1) % columns;
+            const double columnMix = column - std::floor(column);
+            const int line0 = static_cast<int>(std::floor(line));
+            const int line1 = std::min(line0 + 1, rows - 1);
+            const double lineMix = line - static_cast<double>(line0);
+
+            const auto texel = [&cylinder, columns](int row, int column, int channel) {
+                const std::size_t offset =
+                    (static_cast<std::size_t>(row) * static_cast<std::size_t>(columns) +
+                     static_cast<std::size_t>(column)) *
+                        4 +
+                    static_cast<std::size_t>(channel);
+                return static_cast<double>(cylinder.rgba[offset]) / 255.0;
+            };
+
+            Vec3 base(0.0);
+            for (int channel = 0; channel < 3; ++channel) {
+                const double top = mix(texel(line0, column0, channel),
+                                       texel(line0, column1, channel), columnMix);
+                const double bottom = mix(texel(line1, column0, channel),
+                                          texel(line1, column1, channel), columnMix);
+                const double value = mix(top, bottom, lineMix);
+                if (channel == 0) base.x = value;
+                else if (channel == 1) base.y = value;
+                else base.z = value;
             }
 
             const double keyLight = std::max(glm::dot(normal, key), 0.0);
@@ -498,9 +582,9 @@ void renderMaterialPreview(const Material& material, int size, std::vector<unsig
                 (static_cast<std::size_t>(y) * static_cast<std::size_t>(size) +
                  static_cast<std::size_t>(x)) *
                 4;
-            rgba[offset] = static_cast<unsigned char>(std::lround(color.x * 255.0));
-            rgba[offset + 1] = static_cast<unsigned char>(std::lround(color.y * 255.0));
-            rgba[offset + 2] = static_cast<unsigned char>(std::lround(color.z * 255.0));
+            rgba[offset] = toByte(color.x);
+            rgba[offset + 1] = toByte(color.y);
+            rgba[offset + 2] = toByte(color.z);
             rgba[offset + 3] = static_cast<unsigned char>(std::lround(alpha * 255.0));
         }
     }

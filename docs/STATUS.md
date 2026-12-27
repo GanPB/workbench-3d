@@ -1,5 +1,33 @@
 # Workbench — Status
 
+## Session 469 — The preview sphere turns
+
+- **Turning texture (`src/render/MaterialPreview.h/.cpp`).** The finish is sampled once onto a
+  cylinder around the ball, `wb::MaterialPreviewCylinder` (columns are compass angles, rows run
+  pole to pole), by `buildMaterialPreviewCylinder`. `renderMaterialPreview` takes that map and a
+  `yawRadians`, and a frame is a bilinear lookup: grain, courses and tiles stay stuck to the ball
+  and travel across it as it turns, while the light and the silhouette stay in view space so the
+  highlight does not swing. A turn is a shift along a map row, which is why the ball can be drawn
+  at any angle instead of in steps.
+- **Animation (`src/ui/FinishPanel.cpp`).** `MaterialSpherePreview` repaints on a 16 ms timer, about
+  60 frames a second, and takes its angle from a `QElapsedTimer`: one revolution in four seconds on
+  any machine. The map is built on first use for a material and kept for up to twelve, so hovering
+  back and forth stays instant. The timer starts on `showEvent` and on any paint, and `hideEvent`
+  stops it, so a closed card costs nothing. The widget publishes its angle in degrees as the
+  `spinAngle` property.
+- **Cost (probe on this machine).** At 76 px the map is 152 x 76 and takes 197 ms in a Debug build
+  (15 ms at -O2); a frame then costs 1.5 ms in Debug and 0.3 ms at -O2. At 152 px, for a 2x display,
+  the map is up to 256 x 128 and a frame costs 5.9 ms in Debug. The first look at a finish is the
+  only hitch, and it replaces the old 104 ms / 416 ms single-pose render.
+
+  The first version stepped through 36 cached poses (later slowed to 120 ms, four seconds a turn),
+  which read as a low frame rate; the map was the fix for that.
+- **Checks.** New `ui_test` checks: the preview reports a pose, and building a 64 x 32 map of Oak
+  and drawing it a quarter turn apart gives two different pictures. A six-pose contact sheet was rendered and viewed: the rings
+  travel around the ball and the end grain comes into view. Debug build clean; `ctest` is 10 of
+  12 with only the two known failures (`render_smoke`'s box-centre grid check and `tools_test`'s
+  missing `projects/box_joint_router_demo.wb`). The turn was not watched in the running app.
+
 ## Session 468 — Preview sphere in the Materials card
 
 - **Preview sphere (`src/render/MaterialPreview.h/.cpp`, `src/ui/FinishPanel.cpp`).** The

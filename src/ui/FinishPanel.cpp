@@ -3,15 +3,17 @@
 #include "ui/AppStyle.h"
 
 #include <QButtonGroup>
-#include <QCache>
 #include <QColor>
 #include <QComboBox>
+#include <QElapsedTimer>
 #include <QEvent>
 #include <QFont>
 #include <QFrame>
 #include <QGridLayout>
 #include <QGuiApplication>
+#include <QHash>
 #include <QHBoxLayout>
+#include <QHideEvent>
 #include <QIcon>
 #include <QImage>
 #include <QKeyEvent>
@@ -23,8 +25,10 @@
 #include <QPixmap>
 #include <QPushButton>
 #include <QScreen>
+#include <QShowEvent>
 #include <QSignalBlocker>
 #include <QSizePolicy>
+#include <QTimer>
 #include <QToolButton>
 #include <QVBoxLayout>
 
@@ -39,13 +43,28 @@ namespace {
 
 /// A small lit sphere that shows the material the cursor is over (or the
 /// active one when the cursor is elsewhere), drawn with the same texture
-/// maths as the viewport. Each material is rendered once and cached.
+/// maths as the viewport. The ball turns slowly about its vertical axis while
+/// it is on screen, so the grain, courses and tiles can be seen from every
+/// side without any input.
+///
+/// Each finish is sampled once into a cylinder map (about 0.2 s of work in a
+/// Debug build); every later frame is a lookup in that map, so the turn costs
+/// a few milliseconds and stays smooth however slowly it goes.
 class MaterialSpherePreview : public QWidget {
 public:
     explicit MaterialSpherePreview(QWidget* parent) : QWidget(parent)
     {
         setAttribute(Qt::WA_TranslucentBackground, true);
-        cache_.setMaxCost(24);
+        clock_.start();
+
+        spinTimer_ = new QTimer(this);
+        // 60 frames a second: the turn is drawn from the map, not re-rendered.
+        spinTimer_->setInterval(16);
+        QObject::connect(spinTimer_, &QTimer::timeout, this, [this] {
+            publishAngle();
+            update();
+        });
+        publishAngle();
     }
 
     void setMaterial(const wb::Material& material)
@@ -57,32 +76,80 @@ public:
     }
     wb::Material material() const { return material_; }
 
+    /// One revolution takes this long, so the turn is the same on any machine.
+    static constexpr double kSecondsPerTurn = 4.0;
+
 protected:
+    void showEvent(QShowEvent* event) override
+    {
+        QWidget::showEvent(event);
+        spinTimer_->start();
+    }
+
+    void hideEvent(QHideEvent* event) override
+    {
+        QWidget::hideEvent(event);
+        spinTimer_->stop();
+    }
+
     void paintEvent(QPaintEvent*) override
     {
-        const quint64 key = cacheKey(material_);
-        QPixmap* cached = cache_.object(key);
-        if (!cached) {
-            const int side = std::max(8, std::min(width(), height()));
-            const double ratio = devicePixelRatioF() > 1.5 ? 2.0 : 1.0;
-            const int pixels = static_cast<int>(std::lround(side * ratio));
-            std::vector<unsigned char> rgba;
-            wb::renderMaterialPreview(material_, pixels, rgba);
-            QImage image(rgba.data(), pixels, pixels, pixels * 4, QImage::Format_RGBA8888);
-            QPixmap pixmap = QPixmap::fromImage(image);
-            pixmap.setDevicePixelRatio(ratio);
-            cached = new QPixmap(std::move(pixmap));
-            cache_.insert(key, cached, 1);
-        }
+        // A paint without a show (an offscreen grab, for instance) still starts
+        // the turn, so what is drawn always keeps moving.
+        if (!spinTimer_->isActive()) spinTimer_->start();
+
+        const int side = std::max(8, std::min(width(), height()));
+        const double ratio = devicePixelRatioF() > 1.5 ? 2.0 : 1.0;
+        const int pixels = static_cast<int>(std::lround(side * ratio));
+
+        std::vector<unsigned char> rgba;
+        wb::renderMaterialPreview(cylinderFor(material_, pixels), pixels, rgba, spinAngle());
+        QImage image(rgba.data(), pixels, pixels, pixels * 4, QImage::Format_RGBA8888);
+        QPixmap pixmap = QPixmap::fromImage(image);
+        pixmap.setDevicePixelRatio(ratio);
+
         QPainter painter(this);
         painter.setRenderHint(QPainter::SmoothPixmapTransform, true);
-        painter.drawPixmap(QPointF((width() - cached->width() / cached->devicePixelRatio()) * 0.5,
-                                   (height() - cached->height() / cached->devicePixelRatio()) * 0.5),
-                           *cached);
+        painter.drawPixmap(QPointF((width() - pixmap.width() / pixmap.devicePixelRatio()) * 0.5,
+                                   (height() - pixmap.height() / pixmap.devicePixelRatio()) * 0.5),
+                           pixmap);
     }
 
 private:
-    static quint64 cacheKey(const wb::Material& material)
+    /// The finish sampled from every side, built once per material and kept for
+    /// a few so hovering back and forth stays instant.
+    const wb::MaterialPreviewCylinder& cylinderFor(const wb::Material& material, int pixels)
+    {
+        const quint64 key = materialKey(material);
+        auto found = cylinders_.find(key);
+        if (found != cylinders_.end()) return found.value();
+
+        if (cylinders_.size() >= 12) cylinders_.clear();
+        // Twice the drawn width by the drawn height is enough detail that the
+        // map is never sampled coarser than the frame, at 1x or 2x.
+        const int columns = std::clamp(pixels * 2, 64, 256);
+        const int rows = std::clamp(pixels, 32, 128);
+        return *cylinders_.insert(key, wb::buildMaterialPreviewCylinder(material, columns, rows));
+    }
+
+    /// How far the ball has turned, in radians, from the wall clock.
+    double spinAngle() const
+    {
+        const double seconds = static_cast<double>(clock_.elapsed()) / 1000.0;
+        return seconds / kSecondsPerTurn * 2.0 * 3.14159265358979323846;
+    }
+
+    /// Tells the test, and anyone watching the widget, how far the ball has
+    /// turned: the angle in degrees, 0 to 360.
+    void publishAngle()
+    {
+        const double seconds = static_cast<double>(clock_.elapsed()) / 1000.0;
+        double degrees = (seconds / kSecondsPerTurn) * 360.0;
+        degrees -= 360.0 * std::floor(degrees / 360.0);
+        setProperty("spinAngle", degrees);
+    }
+
+    static quint64 materialKey(const wb::Material& material)
     {
         quint64 key = static_cast<quint64>(material.kind) << 60;
         key |= static_cast<quint64>(material.finish) << 52;
@@ -99,7 +166,9 @@ private:
 
     wb::Material material_;
     bool hasMaterial_ = false;
-    QCache<quint64, QPixmap> cache_;
+    QElapsedTimer clock_;
+    QHash<quint64, wb::MaterialPreviewCylinder> cylinders_;
+    QTimer* spinTimer_ = nullptr;
 };
 
 /// A colour swatch: a rounded card in the colour itself, with a darker rim so a

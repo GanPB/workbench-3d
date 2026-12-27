@@ -53,6 +53,7 @@
 #include "io/document_io.h"
 #include "model/document.h"
 #include "render/JointLabels.h"
+#include "render/MaterialPreview.h"
 #include "render/Viewport.h"
 #include "ui/AppStyle.h"
 #include "ui/CollectionsPanel.h"
@@ -1491,6 +1492,24 @@ int main(int argc, char** argv)
                 QCoreApplication::sendEvent(brick, &leave);
                 check(previewName->text() == QStringLiteral("Oak"),
                       "leaving the swatch returns the preview to the active material");
+            }
+
+            // The sphere turns by itself while it is drawn, so every side of a
+            // finish can be seen without moving the pointer.
+            // The sphere turns on its own while it is drawn, so every side of a
+            // finish can be seen without moving the pointer. The widget reports
+            // the pose, and the renderer gives a different picture for each one.
+            if (preview) {
+                check(preview->property("spinAngle").isValid(),
+                      "the preview sphere reports the pose it is showing");
+                const wb::MaterialPreviewCylinder map = wb::buildMaterialPreviewCylinder(
+                    wb::Material::finishOf(wb::FaceFinish::Oak), 64, 32);
+                std::vector<unsigned char> front;
+                std::vector<unsigned char> side;
+                wb::renderMaterialPreview(map, 32, front, 0.0);
+                wb::renderMaterialPreview(map, 32, side, 3.14159265358979323846 / 2.0);
+                check(!front.empty() && front != side,
+                      "a turned sphere shows a different side of the texture");
             }
             check(window.viewport()->tool() == ToolKind::Paint,
                   "choosing a swatch activates the Paint tool");
