@@ -1,5 +1,11 @@
 # Workbench — Status
 
+## Session 464 — Custom colour picker in the Materials card
+
+- **Custom colour tile (`src/ui/FinishPanel.cpp`, `FinishPanel.h`).** A rainbow "add colour" tile now fills the empty space beside the preset colour chips. Clicking it opens a compact popup picker with a saturation/value field, a hue strip, a preview, a hex readout and an Apply button. Applying sets the custom colour as the active material, updates the tile icon, and fills the selection through the existing `materialRequested` path. The button is in the swatch group, so it checks like the preset colours.
+- **Spanish.** Added entries for the new tooltip and "Apply".
+- **Checks.** Debug build, `ui_test` and `language_test` pass. The picker was not viewed on screen.
+
 ## Session 463 — Materials card style polish
 
 - **Materials card (`src/ui/FinishPanel.cpp`).** Compact layout: 26 px colour chips on a transparent background, two equal columns of 30 px material buttons, tightened margins and spacing. The title and section captions are bolder, hover and checked states use an accent border, and the selection status sits in a soft pill. Behaviour and object names are unchanged.

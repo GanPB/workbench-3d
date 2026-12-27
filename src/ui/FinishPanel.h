@@ -1,5 +1,6 @@
 #pragma once
 
+#include <QColor>
 #include <QWidget>
 
 #include <utility>
@@ -53,6 +54,8 @@ signals:
 
 private:
     void applyStyle();
+    void openColorPicker();
+    void applyCustomColor(const QColor& color);
     void updateGrainDirection();
     QPushButton* addSwatch(const QString& objectName, const QString& text,
                            const wb::Material& material, const QString& tooltip);
@@ -60,6 +63,10 @@ private:
 
     QLabel* status_ = nullptr;
     QLabel* hint_ = nullptr;
+    QWidget* picker_ = nullptr;
+    QPushButton* customButton_ = nullptr;
+    wb::Material customMaterial_;
+    bool hasCustomColor_ = false;
     QComboBox* grainScope_ = nullptr;
     QComboBox* grain_ = nullptr;
     std::vector<int> grainFaces_;

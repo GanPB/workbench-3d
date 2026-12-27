@@ -800,6 +800,9 @@ const Entry kSpanish[] = {
      "Da a la selección rayas diagonales verde azulado.", nullptr},
     {"Give the selection a herringbone parquet.",
      "Da a la selección un parqué en espiga.", nullptr},
+    {"Pick a custom colour for the selection.",
+     "Elige un color personalizado para la selección.", nullptr},
+    {"Apply", "Aplicar", nullptr},
     {"Click a swatch to fill the selection, and the Paint tool paints faces with it.",
      "Haz clic en una muestra para rellenar la selección; la herramienta Pintar pinta caras "
      "con ella.", nullptr},

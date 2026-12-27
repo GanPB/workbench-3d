@@ -3,21 +3,30 @@
 #include "ui/AppStyle.h"
 
 #include <QButtonGroup>
+#include <QColor>
 #include <QComboBox>
+#include <QFont>
 #include <QFrame>
 #include <QGridLayout>
+#include <QGuiApplication>
 #include <QHBoxLayout>
 #include <QIcon>
+#include <QKeyEvent>
 #include <QLabel>
+#include <QLinearGradient>
+#include <QMouseEvent>
 #include <QPainter>
 #include <QPainterPath>
 #include <QPushButton>
+#include <QScreen>
 #include <QSignalBlocker>
 #include <QSizePolicy>
 #include <QToolButton>
 #include <QVBoxLayout>
 
+#include <algorithm>
 #include <cmath>
+#include <functional>
 
 #include "model/document.h"
 
@@ -45,6 +54,218 @@ QIcon colorSwatch(const wb::Vec3& color)
     painter.end();
     return QIcon(pixmap);
 }
+
+/// The custom colour tile: a rainbow card with a plus when no custom colour is
+/// chosen yet, or the chosen colour itself. Drawn at the tile's own size so it
+/// can fill the space beside the preset chips.
+QIcon customSwatchIcon(const wb::Vec3* color, const QSize& logical)
+{
+    QPixmap pixmap(logical * 2);
+    pixmap.setDevicePixelRatio(2.0);
+    pixmap.fill(Qt::transparent);
+
+    QPainter painter(&pixmap);
+    painter.setRenderHint(QPainter::Antialiasing, true);
+    const QRectF card(1.0, 1.0, logical.width() - 2.0, logical.height() - 2.0);
+    if (color) {
+        const QColor surface(static_cast<int>(color->x * 255.0 + 0.5),
+                             static_cast<int>(color->y * 255.0 + 0.5),
+                             static_cast<int>(color->z * 255.0 + 0.5));
+        painter.setPen(QPen(surface.darker(135), 1.0));
+        painter.setBrush(surface);
+    } else {
+        QLinearGradient rainbow(card.topLeft(), card.bottomRight());
+        for (int i = 0; i <= 6; ++i) {
+            const double t = i / 6.0;
+            rainbow.setColorAt(t, QColor::fromHsvF(t * 300.0 / 360.0, 0.82, 0.95));
+        }
+        painter.setPen(QPen(QColor(120, 124, 134, 110), 1.0));
+        painter.setBrush(rainbow);
+    }
+    painter.drawRoundedRect(card, 6.0, 6.0);
+
+    if (!color) {
+        const QPointF centre = card.center();
+        painter.setPen(Qt::NoPen);
+        painter.setBrush(QColor(255, 255, 255, 230));
+        painter.drawEllipse(centre, 9.0, 9.0);
+        painter.setPen(QPen(QColor(45, 52, 64), 1.8, Qt::SolidLine, Qt::RoundCap));
+        painter.drawLine(QPointF(centre.x() - 4.0, centre.y()),
+                         QPointF(centre.x() + 4.0, centre.y()));
+        painter.drawLine(QPointF(centre.x(), centre.y() - 4.0),
+                         QPointF(centre.x(), centre.y() + 4.0));
+    }
+    painter.end();
+    return QIcon(pixmap);
+}
+
+/// A compact popup colour picker: a saturation/value field, a hue strip, a
+/// preview and an Apply button, painted in one widget so it stays small and
+/// needs no layout. Clicking outside closes it without applying.
+class ColorPickerWidget : public QWidget {
+public:
+    explicit ColorPickerWidget(QWidget* parent) : QWidget(parent)
+    {
+        setWindowFlags(Qt::Popup | Qt::FramelessWindowHint);
+        setAttribute(Qt::WA_TranslucentBackground, true);
+        setFixedSize(208, 200);
+        setFocusPolicy(Qt::StrongFocus);
+        setCursor(Qt::CrossCursor);
+    }
+
+    std::function<void(const QColor&)> onPick;
+
+    void setColor(const QColor& color)
+    {
+        QColor c = color;
+        int hue = c.hue();
+        hue_ = hue < 0 ? 0.0 : hue / 360.0;
+        saturation_ = c.hsvSaturationF();
+        value_ = c.valueF();
+        update();
+    }
+
+    QRectF svRect() const { return QRectF(12.0, 12.0, width() - 24.0, 112.0); }
+    QRectF hueRect() const { return QRectF(12.0, 134.0, width() - 24.0, 12.0); }
+    QRectF applyRect() const { return QRectF(width() - 72.0, 156.0, 60.0, 30.0); }
+
+protected:
+    void paintEvent(QPaintEvent*) override
+    {
+        const UiColors& ui = uiColors();
+        QPainter painter(this);
+        painter.setRenderHint(QPainter::Antialiasing, true);
+
+        painter.setPen(QPen(ui.panelBorder, 1.0));
+        painter.setBrush(ui.surface);
+        painter.drawRoundedRect(QRectF(0.5, 0.5, width() - 1.0, height() - 1.0), 12.0, 12.0);
+
+        const QRectF sv = svRect();
+        const QColor pure = QColor::fromHsvF(hue_, 1.0, 1.0);
+        QPainterPath clip;
+        clip.addRoundedRect(sv, 7.0, 7.0);
+        painter.save();
+        painter.setClipPath(clip);
+        QLinearGradient across(sv.topLeft(), sv.topRight());
+        across.setColorAt(0.0, Qt::white);
+        across.setColorAt(1.0, pure);
+        painter.fillRect(sv, across);
+        QLinearGradient down(sv.topLeft(), sv.bottomLeft());
+        down.setColorAt(0.0, QColor(0, 0, 0, 0));
+        down.setColorAt(1.0, QColor(0, 0, 0, 255));
+        painter.fillRect(sv, down);
+        painter.restore();
+
+        // Cursor on the saturation/value field.
+        const QPointF point(sv.left() + saturation_ * sv.width(),
+                            sv.top() + (1.0 - value_) * sv.height());
+        painter.setBrush(Qt::NoBrush);
+        painter.setPen(QPen(QColor(0, 0, 0, 120), 4.0));
+        painter.drawEllipse(point, 6.0, 6.0);
+        painter.setPen(QPen(Qt::white, 2.0));
+        painter.drawEllipse(point, 6.0, 6.0);
+
+        // Hue strip with a handle at the chosen hue.
+        const QRectF hue = hueRect();
+        QLinearGradient spectrum(hue.topLeft(), hue.topRight());
+        for (int i = 0; i <= 6; ++i)
+            spectrum.setColorAt(i / 6.0, QColor::fromHsvF(i / 6.0 * 0.999, 1.0, 1.0));
+        painter.setPen(Qt::NoPen);
+        painter.setBrush(spectrum);
+        painter.drawRoundedRect(hue, 6.0, 6.0);
+        const double handleX = hue.left() + hue_ * hue.width();
+        painter.setPen(QPen(QColor(0, 0, 0, 90), 1.0));
+        painter.setBrush(Qt::white);
+        painter.drawRoundedRect(QRectF(handleX - 3.0, hue.top() - 2.0, 6.0, hue.height() + 4.0),
+                                3.0, 3.0);
+
+        // Preview of the colour the Apply button will commit.
+        const QColor chosen = QColor::fromHsvF(hue_, saturation_, value_);
+        const QRectF preview(12.0, 156.0, 34.0, 30.0);
+        painter.setPen(QPen(chosen.darker(135), 1.0));
+        painter.setBrush(chosen);
+        painter.drawRoundedRect(preview, 7.0, 7.0);
+
+        painter.setPen(ui.ink);
+        QFont hexFont = font();
+        hexFont.setPixelSize(12);
+        hexFont.setWeight(QFont::DemiBold);
+        painter.setFont(hexFont);
+        painter.drawText(QRectF(54.0, 156.0, 76.0, 30.0), Qt::AlignVCenter | Qt::AlignLeft,
+                         chosen.name(QColor::HexRgb).toUpper());
+
+        const QRectF apply = applyRect();
+        painter.setPen(Qt::NoPen);
+        painter.setBrush(ui.accent);
+        painter.drawRoundedRect(apply, 7.0, 7.0);
+        painter.setPen(ui.accentText);
+        QFont buttonFont = font();
+        buttonFont.setPixelSize(12);
+        buttonFont.setWeight(QFont::DemiBold);
+        painter.setFont(buttonFont);
+        painter.drawText(apply, Qt::AlignCenter, tr("Apply"));
+    }
+
+    void mousePressEvent(QMouseEvent* event) override
+    {
+        const QPointF pos = event->position();
+        if (svRect().contains(pos)) {
+            drag_ = Drag::Field;
+            updateFromPoint(pos);
+        } else if (hueRect().adjusted(0.0, -4.0, 0.0, 4.0).contains(pos)) {
+            drag_ = Drag::Hue;
+            updateFromPoint(pos);
+        } else if (applyRect().contains(pos)) {
+            finish();
+        }
+    }
+
+    void mouseMoveEvent(QMouseEvent* event) override
+    {
+        if (drag_ != Drag::None) updateFromPoint(event->position());
+    }
+
+    void mouseReleaseEvent(QMouseEvent*) override { drag_ = Drag::None; }
+
+    void keyPressEvent(QKeyEvent* event) override
+    {
+        if (event->key() == Qt::Key_Escape) {
+            close();
+        } else if (event->key() == Qt::Key_Return || event->key() == Qt::Key_Enter) {
+            finish();
+        } else {
+            QWidget::keyPressEvent(event);
+        }
+    }
+
+private:
+    enum class Drag { None, Field, Hue };
+
+    void updateFromPoint(const QPointF& pos)
+    {
+        if (drag_ == Drag::Field) {
+            const QRectF sv = svRect();
+            saturation_ = std::clamp((pos.x() - sv.left()) / sv.width(), 0.0, 1.0);
+            value_ = std::clamp(1.0 - (pos.y() - sv.top()) / sv.height(), 0.0, 1.0);
+        } else if (drag_ == Drag::Hue) {
+            const QRectF hue = hueRect();
+            hue_ = std::clamp((pos.x() - hue.left()) / hue.width(), 0.0, 0.999);
+        }
+        update();
+    }
+
+    void finish()
+    {
+        const QColor chosen = QColor::fromHsvF(hue_, saturation_, value_);
+        close();
+        if (onPick) onPick(chosen);
+    }
+
+    double hue_ = 0.58;
+    double saturation_ = 0.6;
+    double value_ = 0.75;
+    Drag drag_ = Drag::None;
+};
 
 /// The sample on a texture choice: a plain grey card, or a little of the
 /// material the shader draws. Painted rather than an asset, like every icon
@@ -312,8 +533,27 @@ FinishPanel::FinishPanel(QWidget* parent)
         button->setIconSize(QSize(22, 22));
         colors->addWidget(button, i / 4, i % 4);
     }
+    customButton_ = new QPushButton(this);
+    customButton_->setObjectName(QStringLiteral("materialColorCustom"));
+    customButton_->setCheckable(true);
+    customButton_->setFocusPolicy(Qt::NoFocus);
+    customButton_->setCursor(Qt::PointingHandCursor);
+    customButton_->setToolTip(tr("Pick a custom colour for the selection."));
+    customButton_->setProperty("swatch", true);
+    customButton_->setFixedHeight(56);
+    customButton_->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
+    customButton_->setIconSize(QSize(80, 48));
+    customButton_->setIcon(customSwatchIcon(nullptr, QSize(80, 48)));
+    choices_->addButton(customButton_);
+    swatches_.emplace_back(wb::Material::colorOf(wb::Vec3(0.24, 0.42, 0.67)), customButton_);
+    colors->addWidget(customButton_, 0, 4, 2, 2);
     colors->setColumnStretch(4, 1);
+    colors->setColumnStretch(5, 1);
     layout->addLayout(colors);
+    connect(customButton_, &QPushButton::clicked, this, [this] {
+        openColorPicker();
+        checkOnly(active_);
+    });
     addDivider();
 
     // --- Woods --------------------------------------------------------------
@@ -473,6 +713,45 @@ FinishPanel::FinishPanel(QWidget* parent)
 
     setActiveMaterial(wb::Material::none());
     setDocument(wb::Document());
+}
+
+void FinishPanel::openColorPicker()
+{
+    if (!picker_) {
+        auto* picker = new ColorPickerWidget(this);
+        picker->onPick = [this](const QColor& color) { applyCustomColor(color); };
+        picker_ = picker;
+    }
+    static_cast<ColorPickerWidget*>(picker_)->setColor(
+        hasCustomColor_ ? QColor::fromRgbF(static_cast<float>(customMaterial_.color.x),
+                                          static_cast<float>(customMaterial_.color.y),
+                                          static_cast<float>(customMaterial_.color.z))
+                        : QColor::fromHsvF(0.58, 0.6, 0.75));
+    const QPoint anchor = customButton_->mapToGlobal(QPoint(customButton_->width(),
+                                                           customButton_->height()));
+    QPoint pos(anchor.x() - picker_->width(), anchor.y() + 6);
+    if (const QScreen* screen = QGuiApplication::screenAt(anchor)) {
+        const QRect area = screen->availableGeometry();
+        pos.setX(std::clamp(pos.x(), area.left(), area.right() - picker_->width()));
+        if (pos.y() + picker_->height() > area.bottom())
+            pos.setY(anchor.y() - customButton_->height() - picker_->height() - 6);
+    }
+    picker_->move(pos);
+    picker_->show();
+    picker_->setFocus();
+}
+
+void FinishPanel::applyCustomColor(const QColor& color)
+{
+    const wb::Vec3 rgb(color.redF(), color.greenF(), color.blueF());
+    customMaterial_ = wb::Material::colorOf(rgb);
+    hasCustomColor_ = true;
+    for (auto& swatch : swatches_) {
+        if (swatch.second == customButton_) swatch.first = customMaterial_;
+    }
+    customButton_->setIcon(customSwatchIcon(&rgb, QSize(80, 48)));
+    setActiveMaterial(customMaterial_);
+    emit materialRequested(customMaterial_);
 }
 
 QPushButton* FinishPanel::addSwatch(const QString& objectName, const QString& text,
