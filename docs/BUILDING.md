@@ -77,12 +77,14 @@ Useful queries: total and mean time per zone, the slowest frame and its zones, a
 large model.
 
 Current zones include: `Viewport::paintGL` (with a frame mark), `Grid::draw`,
-`MeshRenderer::draw` (`shadowPass`, `faces`, `edges`, `drawOverlay`), `Viewport::rebuildModel`,
+`MeshRenderer::draw` (`shadowPass`, `faces`, `edges`, `drawOverlay`), `Viewport::rebuildModel`
+(`setMesh`, `bounds`, `looseAndGuides`), `wb::triangulate` (`finishSpaces`, `face`, `edges`),
 `Viewport::updateHighlight`, `Viewport::updateOverlay`, the viewport mouse and wheel handlers,
-`renderDocument`, `wb::infer`, `pickFace`, `pickEdge`, the `Document` edit and undo/redo wrappers,
+`renderDocument`, `wb::infer` (`projection`, `vertices`, `edges`), `pickFace`, `pickEdge`, the
+`Document` edit and undo/redo wrappers,
 the `Mesh` operations (`addFaceImpl`, `mergeCoplanarFaces`, `rebuildFromLoops`, `splitFace`,
-`splitFaceByPolygon`, `eraseEdge`, `offsetFace`, `filletEdge`, `routerEdge`, `extrudeFace`,
-`extrudeFaceThrough`) and the main tool clicks.
+`splitFaceByPolygon`, `removeFaces`, `insertVertexOnEdge`, `eraseEdge`, `offsetFace`,
+`filletEdge`, `routerEdge`, `extrudeFace`, `extrudeFaceThrough`) and the main tool clicks.
 
 To start the server after a reboot or logout, run `systemctl --user start tracy-mcp.service`.
 `sudo loginctl enable-linger gan` keeps it running without a login session.

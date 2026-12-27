@@ -8,6 +8,8 @@
 #include <numeric>
 #include <unordered_map>
 
+#include "profile/Profile.h"
+
 namespace wb {
 namespace {
 
@@ -472,10 +474,15 @@ std::vector<FinishSpace> finishSpaces(const Mesh& mesh, const std::vector<Vec3>&
 
 RenderMesh triangulate(const Mesh& mesh, const std::vector<Vec3>& faceGrain)
 {
+    WB_PROFILE_SCOPE("wb::triangulate");
     RenderMesh out;
 
     bool anyFinish = false;
-    const std::vector<FinishSpace> spaces = finishSpaces(mesh, faceGrain, &anyFinish);
+    std::vector<FinishSpace> spaces;
+    {
+        WB_PROFILE_SCOPE("triangulate::finishSpaces");
+        spaces = finishSpaces(mesh, faceGrain, &anyFinish);
+    }
 
     // A softened edge makes its two faces one surface: at the vertices it runs
     // between they share a normal instead of each shading from its own, so the
@@ -542,6 +549,7 @@ RenderMesh triangulate(const Mesh& mesh, const std::vector<Vec3>& faceGrain)
     }
 
     for (int face = 0; face < mesh.faceCount(); ++face) {
+        WB_PROFILE_SCOPE("triangulate::face");
         const std::vector<std::vector<int>> loops = mesh.faceLoops(face);
         if (loops.empty() || loops.front().size() < 3) continue;
 
@@ -627,6 +635,8 @@ RenderMesh triangulate(const Mesh& mesh, const std::vector<Vec3>& faceGrain)
 
     // One line per undirected edge. A softened edge is not drawn: the point of
     // the flag is that the surface reads as one piece there.
+    {
+    WB_PROFILE_SCOPE("triangulate::edges");
     for (int h = 0; h < mesh.halfEdgeCount(); ++h) {
         const HalfEdge& edge = mesh.halfEdges()[h];
         if (edge.twin >= 0 && edge.origin > mesh.halfEdges()[edge.twin].origin) continue;
@@ -640,6 +650,7 @@ RenderMesh triangulate(const Mesh& mesh, const std::vector<Vec3>& faceGrain)
                                  {static_cast<float>(from.x), static_cast<float>(from.y),
                                   static_cast<float>(from.z), static_cast<float>(to.x),
                                   static_cast<float>(to.y), static_cast<float>(to.z)});
+    }
     }
 
     return out;

@@ -224,7 +224,7 @@ std::size_t Mesh::memoryFootprint() const
                         faces_.capacity() * sizeof(Face);
     for (const Face& face : faces_) bytes += face.holes.capacity() * sizeof(int);
 
-    // Map nodes carry the key, the value and the tree links; the exact layout
+    // Map nodes carry the key, the value and the bucket links; the exact layout
     // is the standard library's, so this is an estimate that only has to be
     // close enough to bound the history.
     bytes += edgeSlots_.size() * (sizeof(std::pair<int, int>) + sizeof(std::array<int, 2>) +
@@ -346,30 +346,40 @@ int Mesh::addFaceImpl(const std::vector<int>& loop, const std::vector<std::vecto
 
     // A hole must wind opposite to the outer boundary so the face is always on
     // the same side of each edge. Normalise that here, using the face's own 2D
-    // basis so it works on any plane.
-    const Vec3 helper = std::abs(normal.x) < 0.9 ? Vec3(1.0, 0.0, 0.0) : Vec3(0.0, 1.0, 0.0);
-    const Vec3 u = glm::normalize(glm::cross(helper, normal));
-    const Vec3 v = glm::cross(normal, u);
-    const Vec3 origin = vertices_[loop.front()].position;
+    // basis so it works on any plane. Most faces carry no opening, so the basis
+    // is only built when there is one to orient.
     std::vector<std::vector<int>> orientedHoles;
     orientedHoles.reserve(holes.size());
-    for (const std::vector<int>& hole : holes) {
-        if (hole.size() < 3) return -1;
-        double twiceArea = 0.0;
-        for (std::size_t i = 0; i < hole.size(); ++i) {
-            const Vec3 a = vertices_[hole[i]].position - origin;
-            const Vec3 b = vertices_[hole[(i + 1) % hole.size()]].position - origin;
-            const glm::dvec2 pa(glm::dot(a, u), glm::dot(a, v));
-            const glm::dvec2 pb(glm::dot(b, u), glm::dot(b, v));
-            twiceArea += pa.x * pb.y - pb.x * pa.y;
+    if (!holes.empty()) {
+        const Vec3 helper = std::abs(normal.x) < 0.9 ? Vec3(1.0, 0.0, 0.0) : Vec3(0.0, 1.0, 0.0);
+        const Vec3 u = glm::normalize(glm::cross(helper, normal));
+        const Vec3 v = glm::cross(normal, u);
+        const Vec3 origin = vertices_[loop.front()].position;
+        for (const std::vector<int>& hole : holes) {
+            if (hole.size() < 3) return -1;
+            double twiceArea = 0.0;
+            for (std::size_t i = 0; i < hole.size(); ++i) {
+                const Vec3 a = vertices_[hole[i]].position - origin;
+                const Vec3 b = vertices_[hole[(i + 1) % hole.size()]].position - origin;
+                const glm::dvec2 pa(glm::dot(a, u), glm::dot(a, v));
+                const glm::dvec2 pb(glm::dot(b, u), glm::dot(b, v));
+                twiceArea += pa.x * pb.y - pb.x * pa.y;
+            }
+            std::vector<int> oriented = hole;
+            if (twiceArea > 0.0) std::reverse(oriented.begin(), oriented.end());
+            orientedHoles.push_back(std::move(oriented));
         }
-        std::vector<int> oriented = hole;
-        if (twiceArea > 0.0) std::reverse(oriented.begin(), oriented.end());
-        orientedHoles.push_back(std::move(oriented));
     }
 
     const int vertexTotal = vertexCount();
-    std::unordered_set<long long> directed;
+    // Faces arrive with a handful of corners, so a short vector beats a hash
+    // set here and it saves an allocation on every face add.
+    std::vector<long long> directed;
+    const auto insertDirected = [&directed](long long key) {
+        if (std::find(directed.begin(), directed.end(), key) != directed.end()) return false;
+        directed.push_back(key);
+        return true;
+    };
 
     // Validate every cycle before mutating anything.
     const auto validateLoop = [&](const std::vector<int>& cycle) {
@@ -379,8 +389,7 @@ int Mesh::addFaceImpl(const std::vector<int>& loop, const std::vector<std::vecto
             const int b = cycle[(i + 1) % size];
             if (a < 0 || b < 0 || a >= vertexTotal || b >= vertexTotal) return false;
             if (a == b) return false;
-            if (!directed.insert(static_cast<long long>(a) * vertexTotal + b).second)
-                return false;
+            if (!insertDirected(static_cast<long long>(a) * vertexTotal + b)) return false;
 
             const auto it = edgeSlots_.find({std::min(a, b), std::max(a, b)});
             if (it == edgeSlots_.end()) continue;
@@ -921,10 +930,15 @@ bool Mesh::rebuildFromLoops(const std::vector<std::vector<int>>& loops,
     Mesh rebuilt;
     rebuilt.vertices_ = vertices_;
     for (Vertex& vertex : rebuilt.vertices_) vertex.halfEdge = -1;
-    rebuilt.spatialHash_ = spatialHash_;
     rebuilt.nextVertexId_ = nextVertexId_;
     rebuilt.nextFaceId_ = nextFaceId_;
     rebuilt.nextEdgeId_ = nextEdgeId_;
+
+    // The rebuild adds the same amount of topology back, so the containers can
+    // be sized once instead of growing again on every face.
+    rebuilt.faces_.reserve(loops.size());
+    rebuilt.halfEdges_.reserve(halfEdges_.size() + loops.size() * 2);
+    rebuilt.edgeSlots_.reserve(edgeSlots_.size());
 
     static const std::vector<std::vector<int>> noHoles;
     for (std::size_t i = 0; i < loops.size(); ++i) {
@@ -1006,7 +1020,7 @@ void Mesh::pruneUnusedVertices()
     // vertices that survived keep the geometry they described.
     for (HalfEdge& halfEdge : halfEdges_) halfEdge.origin = remap[halfEdge.origin];
 
-    std::map<std::pair<int, int>, std::array<int, 2>> slots;
+    std::unordered_map<std::pair<int, int>, std::array<int, 2>, EdgeKeyHash> slots;
     for (const auto& [pair, slot] : edgeSlots_) {
         slots.emplace(std::make_pair(remap[pair.first], remap[pair.second]), slot);
     }
@@ -1017,6 +1031,7 @@ void Mesh::pruneUnusedVertices()
 
 int Mesh::insertVertexOnEdge(int from, int to, const Vec3& position, bool allowNonManifold)
 {
+    WB_PROFILE_SCOPE("Mesh::insertVertexOnEdge");
     if (from < 0 || to < 0 || from >= vertexCount() || to >= vertexCount()) return -1;
 
     // Snap to an endpoint rather than inventing a zero-length edge.
@@ -2509,7 +2524,14 @@ int Mesh::splitFaceByPolygon(int face, const std::vector<Vec3>& polygon,
         const int id = faces_[static_cast<std::size_t>(edge.face)].id;
         if (id != originalId) ++freeEdgesByFace[id];
     }
-    Mesh backup = *this;
+    // Only the topology has to come back on a refused split; the lookup maps
+    // are rebuilt from it afterwards, which is cheaper than copying them on
+    // every split.
+    Mesh backup = copyWithoutIndices();
+    const auto restore = [&]() {
+        *this = std::move(backup);
+        rebuildDerivedIndices();
+    };
 
     std::vector<std::vector<int>> loops = allLoops();
     std::vector<std::vector<std::vector<int>>> holes;
@@ -2621,7 +2643,7 @@ int Mesh::splitFaceByPolygon(int face, const std::vector<Vec3>& polygon,
     }
 
     if (!validate(nullptr)) {
-        *this = std::move(backup);
+        restore();
         return -1;
     }
     std::unordered_map<int, int> freeAfter;
@@ -2633,7 +2655,7 @@ int Mesh::splitFaceByPolygon(int face, const std::vector<Vec3>& polygon,
         for (const auto& [id, before] : freeEdgesByFace) {
             const auto it = freeAfter.find(id);
             if (it != freeAfter.end() && it->second > before) {
-                *this = std::move(backup);
+                restore();
                 return -1;
             }
         }
@@ -2687,7 +2709,7 @@ int Mesh::splitFaceByPolygon(int face, const std::vector<Vec3>& polygon,
                 }
             }
             if (overlaps) {
-                *this = std::move(backup);
+                restore();
                 return -1;
             }
         }
@@ -2902,6 +2924,28 @@ bool Mesh::removeFace(int face)
     faceIds.reserve(loops.size());
     for (int i = 0; i < faceCount(); ++i) {
         if (i != face) faceIds.push_back(faces_[i].id);
+    }
+    return rebuildFromLoops(loops, faceIds, nullptr, hasNonManifoldEdges());
+}
+
+bool Mesh::removeFaces(const std::vector<int>& faces)
+{
+    WB_PROFILE_SCOPE("Mesh::removeFaces");
+    if (faces.empty()) return true;
+    std::vector<char> drop(faces_.size(), 0);
+    for (int face : faces) {
+        if (face < 0 || face >= faceCount()) return false;
+        drop[static_cast<std::size_t>(face)] = 1;
+    }
+
+    std::vector<std::vector<int>> loops;
+    std::vector<int> faceIds;
+    loops.reserve(faces_.size());
+    faceIds.reserve(faces_.size());
+    for (int other = 0; other < faceCount(); ++other) {
+        if (drop[static_cast<std::size_t>(other)]) continue;
+        loops.push_back(faceLoop(other));
+        faceIds.push_back(faces_[other].id);
     }
     return rebuildFromLoops(loops, faceIds, nullptr, hasNonManifoldEdges());
 }
@@ -4536,10 +4580,11 @@ int Mesh::routerEdge(int halfEdge, const RouterBit& bit, RouterRefusal* refusal)
                 continue;
             }
             if (scratch.splitFaceByPolygon(target, cleaned, true) < 0) return false;
-            bool removed = false;
-            for (int guard = 0; guard < 64; ++guard) {
-                int cutCell = -1;
-                for (int f = 0; f < scratch.faceCount(); ++f) {
+            // Every coplanar cell that lies wholly inside the polygon goes. They
+            // are all found first and then removed in one rebuild, rather than
+            // rebuilding the whole mesh once per removed cell.
+            std::vector<int> cutCells;
+            for (int f = 0; f < scratch.faceCount(); ++f) {
                     if (glm::dot(scratch.faces_[f].normal, unitNormal) < 1.0 - 1e-6) continue;
                     const int start = scratch.faces_[f].halfEdge;
                     if (start < 0) continue;
@@ -4558,14 +4603,10 @@ int Mesh::routerEdge(int halfEdge, const RouterBit& bit, RouterRefusal* refusal)
                     }
                     if (!allInside) continue;
                     if (!pointInPolygon2(poly2, project(scratch.faceCenter(f)))) continue;
-                    cutCell = f;
-                    break;
-                }
-                if (cutCell < 0) break;
-                if (!scratch.removeFace(cutCell)) return false;
-                removed = true;
+                    cutCells.push_back(f);
             }
-            if (!removed) return false;
+            if (cutCells.empty()) return false;
+            if (!scratch.removeFaces(cutCells)) return false;
         }
         return false;
     };
@@ -6928,10 +6969,11 @@ int Mesh::extrudeFaceThrough(int face, PushPullRefusal* refusal)
                 continue;
             }
             if (scratch.splitFaceByPolygon(target, cleaned) < 0) return false;
-            bool removed = false;
-            for (int guard = 0; guard < 64; ++guard) {
-                int cutCell = -1;
-                for (int f = 0; f < scratch.faceCount(); ++f) {
+            // Every coplanar cell that lies wholly inside the polygon goes. They
+            // are all found first and then removed in one rebuild, rather than
+            // rebuilding the whole mesh once per removed cell.
+            std::vector<int> cutCells;
+            for (int f = 0; f < scratch.faceCount(); ++f) {
                     if (std::abs(glm::dot(scratch.faces_[f].normal, unitNormal)) < 1.0 - 1e-6)
                         continue;
                     const int start = scratch.faces_[f].halfEdge;
@@ -6951,14 +6993,10 @@ int Mesh::extrudeFaceThrough(int face, PushPullRefusal* refusal)
                     }
                     if (!allInside) continue;
                     if (!pointInPolygon2(poly2, project(scratch.faceCenter(f)))) continue;
-                    cutCell = f;
-                    break;
-                }
-                if (cutCell < 0) break;
-                if (!scratch.removeFace(cutCell)) return false;
-                removed = true;
+                    cutCells.push_back(f);
             }
-            if (!removed) return false;
+            if (cutCells.empty()) return false;
+            if (!scratch.removeFaces(cutCells)) return false;
         }
         return false;
     };

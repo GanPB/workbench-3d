@@ -402,6 +402,10 @@ public:
     /// shared with neighbours stay, so the surface is left open.
     bool removeFace(int face);
 
+    /// Removes several faces in one rebuild, so a cut that clears a handful of
+    /// cells does not rebuild the whole mesh once per cell.
+    bool removeFaces(const std::vector<int>& faces);
+
     /// Removes a face that exactly fills an opening of another face and closes
     /// that opening with it, so the surrounding face stays one clean surface
     /// (erasing the middle circle of an offset circle gives one bigger circle
@@ -747,6 +751,14 @@ private:
         }
     };
 
+    struct EdgeKeyHash {
+        std::size_t operator()(const std::pair<int, int>& key) const
+        {
+            return std::hash<long long>{}(static_cast<long long>(key.first) << 32 |
+                                          static_cast<unsigned int>(key.second));
+        }
+    };
+
     struct CellKeyHash {
         std::size_t operator()(const CellKey& key) const
         {
@@ -863,7 +875,7 @@ private:
     int nextEdgeId_ = 0;
     int nextFaceId_ = 0;
 
-    std::map<std::pair<int, int>, std::array<int, 2>> edgeSlots_;
+    std::unordered_map<std::pair<int, int>, std::array<int, 2>, EdgeKeyHash> edgeSlots_;
     std::unordered_map<CellKey, std::vector<int>, CellKeyHash> spatialHash_;
     /// Keyed by stable face id so a colour follows its face through rebuilds.
     std::unordered_map<int, Vec3> faceColors_;

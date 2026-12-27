@@ -1,5 +1,100 @@
 # Workbench — Status
 
+## Session 472 — Router cuts: about twice as fast in Release
+
+- **What was slow.** Session 471 found the cut cost grows with the faces already on
+  the model. The capture also showed why the per-face work mattered so much: a cut calls
+  `Mesh::rebuildFromLoops` about 130 times over 45 edges, and each call rebuilds every face.
+  So the fixes here cut the cost of a rebuild and of the split that starts one.
+- **Changes (`src/kernel/mesh.cpp`, `src/kernel/mesh.h`).**
+  - `edgeSlots_` is an `unordered_map` with a small pair hash instead of a `std::map`, so
+    every face add does a hash lookup, not a tree walk. `pruneUnusedVertices` builds the same
+    map type.
+  - `rebuildFromLoops` no longer copies the spatial hash into the scratch mesh: the rebuild
+    only adds faces and the vertex indices do not move, so the hash stays valid in place.
+  - The scratch mesh reserves its face, half-edge and edge-slot space up front.
+  - `addFaceImpl` skips building the hole basis when the face has no opening (most faces),
+    and checks duplicate directed edges in a short vector instead of an `unordered_set`.
+  - A refused split restores from `copyWithoutIndices()` and rebuilds the lookup maps, rather
+    than deep-copying both maps on every split.
+  - New `Mesh::removeFaces` removes all the cells a cut covers in one rebuild. Both
+    `subtractFromPlane` copies (router and push/pull) use it instead of one rebuild per cell.
+  - New Tracy zones `Mesh::removeFaces` and `Mesh::insertVertexOnEdge`.
+- **Measured (Cove, 20 mm bit, 100 mm box, median of 3 cuts, Debug probe).** Twelve edges:
+  total 4580 -> 3079 ms, slowest cut 1023 -> 715 ms; eight edges 1428 -> 864 ms. The face
+  counts are unchanged (14 / 22 / 38 / 70 / 114), and a dump of every face loop after four
+  cuts is identical to the one from the committed code.
+- **Release.** Twelve edges total 219 ms and the slowest cut 48.3 ms, against 450 ms and
+  96.2 ms in session 471; eight edges total 74 ms, slowest 26.2 ms.
+- **Tried and reverted.** Folding the cell removal into the split's own rebuild (one rebuild
+  per subtract instead of two) made the first edges about five times faster, but it changed
+  the face layout and then refused the later edges with `RebuildFailed`. The cause is the
+  difference between "the cell is covered" and "every cell corner is inside the outline";
+  the removal in the committed path is the stricter test. The probe was rebuilt from the
+  committed form afterwards, and the change leaves the tree.
+- **Checks.** Debug and Release builds clean; `kernel_test` passes; `tools_test` fails exactly
+  as before (its 13 failures cascade from the missing
+  `projects/box_joint_router_demo.wb`). The router corner probe cuts all twelve edges. The
+  probe source is back to its committed version; the temporary timing copy was deleted.
+
+## Session 471 — Router cuts at shared corners: measured, not yet changed
+
+- **Probe.** A throwaway program built a 100 mm box and cut the same bit along 1, 2, 4, 8 and 12 of
+  its edges (top four first, so every pair shares a corner), timed each `Mesh::routerEdge` call and
+  the `wb::triangulate` that follows, and printed the median of three runs. Built against both the
+  Debug and the Release libraries, and wrapped in a three-second Tracy capture for the Cove case at
+  eight edges. Probe and captures are deleted.
+- **The drop is real, and it is the cut itself.** One isolated cut (Release): Chamfer 0.12 ms,
+  120 V-groove 0.09 ms, Cove 0.58 ms, Round nose 0.35 ms, Round-over 0.72 ms, Double Roman 0.61 ms.
+  The slowest single cut then grows with each edge already cut: Cove 4.3 ms at two edges, 23.5 ms at
+  four, 59.1 ms at eight, 96.2 ms at twelve; Round nose 1.6 / 10.1 / 30.2 / 62.8 ms; Round-over
+  3.5 / 9.4 / 15.0 / 14.8 ms. All twelve edges cost 450 ms for Cove, 275 ms for Round nose, 87 ms for
+  Round-over. The straight-profile bits stay flat: Chamfer tops out at 0.45 ms, Straight at 1.2 ms,
+  Mortising at 1.4 ms.
+- **Same shape in Debug**, about ten times slower: Cove at twelve edges is 4.5 s in total, Round nose
+  2.4 s, Chamfer 26 ms. Triangulation is not the cost in either build (0.16 ms at twelve Cove edges
+  in Release, 9.6 ms in Debug).
+- **Where the time goes** (Debug capture, Cove, eight edges, `Mesh::routerEdge` mean 181 ms):
+  `Mesh::addFaceImpl` 104,476 calls (mean 15 us), `Mesh::rebuildFromLoops` 2,291 calls (0.92 ms) and
+  `Mesh::splitFaceByPolygon` 762 calls (1.84 ms). So a cut re-adds thousands of small faces, and the
+  number grows as cuts stack at the corners; the per-face work is already flat.
+- **Face growth follows the cost**: Cove and Round-over grow 14 -> 22 -> 38 -> 70 -> 102/114 faces
+  over those five runs, while Chamfer goes 7 -> 18. Rabbeting, Straight, Dovetail, Mortising and
+  120 V-groove refuse one or two of the twelve edges; Cove, Round nose, Roman ogee and Double Roman
+  cut all twelve.
+- **Checks.** No source change. Debug and Release libraries were rebuilt before the probe ran;
+  `ctest` was not rerun because nothing in `src/` changed.
+
+## Session 470 — Hover cost from a Tracy capture
+
+- **Capture.** Drove the real shell window (a throwaway probe that opens
+  `projects/03.wb`, 456 faces, on `DISPLAY=:1`, then orbits the camera and moves the pointer
+  across the model) and took three-second captures with `tracy-capture` on port 8086, read back
+  with `tracy-csvexport`. `tracy-csvexport` hangs on an eight-second capture of this app (17 MB);
+  three seconds (5 MB) exports in a second.
+- **What the first capture showed.** One painted frame is cheap: `Viewport::paintGL` 0.43 ms mean,
+  with the grid 15 us, faces 7.7 us and edges 2.3 us inside it. A hover costs several times that:
+  `Viewport::mouseMoveEvent` 2.8 ms, of which `wb::infer` 2.1 ms, the edge pass 1.2 ms, the vertex
+  projection 0.52 ms and the vertex pass 0.32 ms, plus `pickEdge` 0.51 ms in the select tool. One
+  full render rebuild after an edit costs 14 ms: `wb::triangulate` 9.5 ms and
+  `MeshRenderer::setMesh` 4.1 ms.
+- **Fix (`src/infer/infer.cpp`).** The vertex and edge passes and `pickEdge` now do their
+  closest-point and distance arithmetic in plain `double` rather than through `glm` calls: a Debug
+  build makes every `glm::dot` and `glm::distance` a real call, and these loops run over every
+  vertex and half edge of the mesh on every mouse move. `pickEdge` and the infer edge pass also
+  skip the `isEdgeSmooth` hash lookup when the model softens no edge at all.
+- **Measured after the change** (same model, Debug, same probe): hover 2.81 -> 2.11 ms, `wb::infer`
+  2.06 -> 1.62 ms, edge pass 1.21 -> 0.85 ms, vertex pass 0.32 -> 0.27 ms, `pickEdge` 0.51 ->
+  0.19 ms. The frame itself is unchanged at 0.43 ms.
+- **Zones.** Added `infer::projection`, `infer::vertices`, `infer::edges`, `wb::triangulate` with
+  `triangulate::finishSpaces`, `triangulate::face` and `triangulate::edges`, and `rebuild::setMesh`,
+  `rebuild::bounds`, `rebuild::looseAndGuides`.
+- **Checks.** Debug build clean; `ctest` is 10 of 12 with only the two known failures
+  (`render_smoke`'s box-centre grid check and `tools_test`'s missing
+  `projects/box_joint_router_demo.wb`). The probe was a throwaway under `/tmp` and is deleted; the
+  captures were not kept. Left for a later session: the 14 ms rebuild after an edit (per-face
+  triangulation caching is the way in) and the 0.5 ms vertex projection rebuilt on every hover.
+
 ## Session 469 — The preview sphere turns
 
 - **Turning texture (`src/render/MaterialPreview.h/.cpp`).** The finish is sampled once onto a

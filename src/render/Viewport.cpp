@@ -1130,6 +1130,7 @@ void Viewport::rebuildModel()
     const int onlyComponent = hiddenRestComponent();
     wb::RenderMesh render = wb::renderDocument(document_, onlyComponent);
     if (onlyComponent < 0) {
+        WB_PROFILE_SCOPE("rebuild::looseAndGuides");
         for (const wb::Segment& segment : document_.looseEdges()) {
             const wb::Vec3 points[2] = {segment.a, segment.b};
             for (const wb::Vec3& point : points) {
@@ -1166,6 +1167,7 @@ void Viewport::rebuildModel()
     // from the world origin would otherwise lose its millimetre detail to the
     // float mantissa on the way in, however precise the camera is.
     if (!document_.empty()) {
+        WB_PROFILE_SCOPE("rebuild::bounds");
         wb::Vec3 minimum;
         wb::Vec3 maximum;
         document_.bounds(minimum, maximum);
@@ -1174,7 +1176,10 @@ void Viewport::rebuildModel()
         renderReference_ = camera_.target();
     }
 
-    meshRenderer_.setMesh(this, render, highlightedFaces_, hoveredFaces_, renderReference_);
+    {
+        WB_PROFILE_SCOPE("rebuild::setMesh");
+        meshRenderer_.setMesh(this, render, highlightedFaces_, hoveredFaces_, renderReference_);
+    }
     meshRenderer_.setFaceMarks(this, highlightedFaces_, hoveredFaces_, dangerFaces_,
                                document_.selection().instances, hoveredInstances_,
                                dangerInstances_);
