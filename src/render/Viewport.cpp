@@ -1,4 +1,5 @@
 #include "Viewport.h"
+#include "profile/Profile.h"
 
 #include <QColorDialog>
 #include <QContextMenuEvent>
@@ -376,6 +377,7 @@ void Viewport::resizeGL(int w, int h)
 
 void Viewport::paintGL()
 {
+    WB_PROFILE_SCOPE("Viewport::paintGL");
     if (!ready_) return;
 
     const auto now = std::chrono::steady_clock::now();
@@ -1092,6 +1094,8 @@ void Viewport::paintGL()
                             QColor(200, 30, 30));
         }
     }
+
+    WB_PROFILE_FRAME();
 }
 
 // ---------------------------------------------------------------------------
@@ -1100,6 +1104,7 @@ void Viewport::paintGL()
 
 void Viewport::rebuildModel()
 {
+    WB_PROFILE_SCOPE("Viewport::rebuildModel");
     if (!ready_) return;
     renderedRevision_ = document_.revision();
 
@@ -1405,6 +1410,7 @@ std::vector<int> Viewport::hoveredInstances() const
 
 void Viewport::updateHighlight()
 {
+    WB_PROFILE_SCOPE("Viewport::updateHighlight");
     // The selection carries its cue stipple; whatever the active tool hovers is
     // stippled over it. Both are just per-vertex marks, so a cue change rewrites
     // the mark buffer and nothing else: no retriangulation and no geometry
@@ -2517,6 +2523,7 @@ bool Viewport::zoomAnchorAt(const QPointF& position, glm::dvec3& anchor) const
 
 void Viewport::updateOverlay()
 {
+    WB_PROFILE_SCOPE("Viewport::updateOverlay");
     if (!ready_) return;
 
     std::vector<float> overlay;
@@ -3669,6 +3676,7 @@ bool Viewport::eventFilter(QObject* watched, QEvent* event)
 
 void Viewport::mousePressEvent(QMouseEvent* event)
 {
+    WB_PROFILE_SCOPE("Viewport::mousePressEvent");
     cursorPosition_ = event->position();
     hasCursor_ = true;
 
@@ -3939,6 +3947,7 @@ void Viewport::mousePressEvent(QMouseEvent* event)
 
 void Viewport::mouseMoveEvent(QMouseEvent* event)
 {
+    WB_PROFILE_SCOPE("Viewport::mouseMoveEvent");
     cursorPosition_ = event->position();
     hasCursor_ = true;
 
@@ -4182,6 +4191,7 @@ void Viewport::mouseMoveEvent(QMouseEvent* event)
 
 void Viewport::mouseReleaseEvent(QMouseEvent* event)
 {
+    WB_PROFILE_SCOPE("Viewport::mouseReleaseEvent");
     if (event->button() == Qt::LeftButton && walkingDrag_) {
         // The drag is over but Walk stays armed for the next step.
         walkingDrag_ = false;
@@ -5105,6 +5115,7 @@ void Viewport::mouseDoubleClickEvent(QMouseEvent* event)
 
 void Viewport::wheelEvent(QWheelEvent* event)
 {
+    WB_PROFILE_SCOPE("Viewport::wheelEvent");
     const QPointF pos = event->position();
     const glm::dvec2 viewport = camera_.viewportSize();
     const double sx = viewport.x / std::max(1.0, static_cast<double>(width()));

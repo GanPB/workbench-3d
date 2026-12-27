@@ -19,6 +19,7 @@
 #include "ui/Language.h"
 #include "ui/MainWindow.h"
 #include "ui/StartWindow.h"
+#include "profile/Profile.h"
 
 namespace {
 
@@ -57,6 +58,8 @@ QString startupProject()
 
 int main(int argc, char** argv)
 {
+    WB_PROFILE_THREAD("Main");
+    WB_PROFILE_MESSAGE("Workbench started");
     configureSurfaceFormat();
 
     QApplication app(argc, argv);

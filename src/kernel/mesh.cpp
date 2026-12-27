@@ -1,4 +1,5 @@
 #include "mesh.h"
+#include "profile/Profile.h"
 
 #include <algorithm>
 #include <cmath>
@@ -337,6 +338,7 @@ int Mesh::addFace(const std::vector<int>& loop, const std::vector<std::vector<in
 int Mesh::addFaceImpl(const std::vector<int>& loop, const std::vector<std::vector<int>>& holes,
                       bool allowNonManifold)
 {
+    WB_PROFILE_SCOPE("Mesh::addFaceImpl");
     const int count = static_cast<int>(loop.size());
     if (count < 3) return -1;
 
@@ -779,6 +781,7 @@ int Mesh::mergeCoplanarFaces()
 
 int Mesh::mergeCoplanarFaces(const std::vector<int>& only)
 {
+    WB_PROFILE_SCOPE("Mesh::mergeCoplanarFaces");
     const int total = faceCount();
     if (total < 2) return 0;
 
@@ -901,6 +904,7 @@ bool Mesh::rebuildFromLoops(const std::vector<std::vector<int>>& loops,
                             const std::vector<std::vector<std::vector<int>>>* holes,
                             bool allowNonManifold)
 {
+    WB_PROFILE_SCOPE("Mesh::rebuildFromLoops");
     if (loops.size() != faceIds.size()) return false;
     if (holes && holes->size() != loops.size()) return false;
 
@@ -1177,6 +1181,7 @@ bool Mesh::eraseSplitVertex(int vertex)
 
 bool Mesh::splitFace(int face, int vertexA, int vertexB)
 {
+    WB_PROFILE_SCOPE("Mesh::splitFace");
     std::vector<int> loop = faceLoop(face);
     const int count = static_cast<int>(loop.size());
     if (count < 3 || vertexA == vertexB) return false;
@@ -2050,6 +2055,7 @@ int Mesh::splitFaceBesideOpening(int face, const std::vector<Vec3>& polygon)
 int Mesh::splitFaceByPolygon(int face, const std::vector<Vec3>& polygon,
                              bool allowTemporaryFreeEdges)
 {
+    WB_PROFILE_SCOPE("Mesh::splitFaceByPolygon");
     if (face < 0 || face >= faceCount()) return -1;
     if (polygon.size() < 3) return -1;
 
@@ -2967,6 +2973,7 @@ bool Mesh::removeFaceMergingOpening(int face)
 
 bool Mesh::eraseEdge(int halfEdge)
 {
+    WB_PROFILE_SCOPE("Mesh::eraseEdge");
     if (halfEdge < 0 || halfEdge >= halfEdgeCount()) return false;
 
     const HalfEdge& edge = halfEdges_[halfEdge];
@@ -3375,6 +3382,7 @@ std::vector<Vec3> Mesh::offsetLoop(const std::vector<Vec3>& loop, double distanc
 
 int Mesh::offsetFace(int face, double distance)
 {
+    WB_PROFILE_SCOPE("Mesh::offsetFace");
     if (face < 0 || face >= faceCount()) return -1;
     if (std::abs(distance) <= kGeometryEpsilon) return -1;
 
@@ -3592,6 +3600,7 @@ int Mesh::offsetFace(int face, double distance)
 
 int Mesh::filletEdge(int halfEdge, double radius, int segments, FilletRefusal* refusal)
 {
+    WB_PROFILE_SCOPE("Mesh::filletEdge");
     const auto refuse = [refusal](FilletRefusal reason) {
         if (refusal) *refusal = reason;
         return -1;
@@ -4095,6 +4104,7 @@ RouterRefusal Mesh::routerEdgeRefusal(int halfEdge, const RouterBit& bit) const
 
 int Mesh::routerEdge(int halfEdge, const RouterBit& bit, RouterRefusal* refusal)
 {
+    WB_PROFILE_SCOPE("Mesh::routerEdge");
     const auto refuse = [refusal](RouterRefusal reason) {
         if (refusal) *refusal = reason;
         return -1;
@@ -5318,6 +5328,7 @@ bool Mesh::sweepsThroughAnotherSolid(int face, const Vec3& delta) const
 
 int Mesh::extrudeFace(int face, double distance, bool asNew, PushPullRefusal* refusal)
 {
+    WB_PROFILE_SCOPE("Mesh::extrudeFace");
     const auto refuse = [refusal](PushPullRefusal reason) {
         if (refusal) *refusal = reason;
         return -1;
@@ -6758,6 +6769,7 @@ int Mesh::extrudeFaceOpen(int face, double distance, const std::vector<int>& ope
 
 int Mesh::extrudeFaceThrough(int face, PushPullRefusal* refusal)
 {
+    WB_PROFILE_SCOPE("Mesh::extrudeFaceThrough");
     const auto refuse = [refusal](PushPullRefusal reason) {
         if (refusal) *refusal = reason;
         return -1;

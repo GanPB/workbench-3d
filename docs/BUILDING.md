@@ -43,6 +43,20 @@ Run the tests with:
 ctest --test-dir build --output-on-failure
 ```
 
+## Profiling with Tracy
+
+Debug builds include the Tracy client by default (`-DWORKBENCH_TRACY=ON`). The first configure
+downloads the pinned Tracy source from GitHub. Normal and Release builds compile the profiling
+macros out unless `WORKBENCH_TRACY` is set explicitly.
+
+Start Workbench, then connect the Tracy profiler GUI to it. Capture is on demand, so the app does
+no recording until the GUI connects. The viewport frame, document edits, kernel rebuilds, picking
+and tool clicks have named zones. To build without Tracy, configure with:
+
+```bash
+cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Debug -DWORKBENCH_TRACY=OFF
+```
+
 The render smoke test needs an offscreen OpenGL context. On a headless Linux machine, run the tests
 under Xvfb:
 

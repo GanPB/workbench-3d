@@ -1,4 +1,5 @@
 #include "document.h"
+#include "profile/Profile.h"
 
 #include <algorithm>
 #include <cmath>
@@ -1699,6 +1700,7 @@ bool Document::renameComponentInstance(int instanceId, const std::string& name)
 bool Document::transformComponentInstances(const std::vector<int>& instanceIds,
                                            const InstanceTransform& worldTransform)
 {
+    WB_PROFILE_SCOPE("Document::transformComponentInstances");
     if (!validInstanceTransform(worldTransform) || instanceIds.empty()) return false;
 
     ScopedEdit edit(*this, EditComponents);
@@ -2339,6 +2341,7 @@ bool addFaceEnclosingCoplanarFaces(Mesh& mesh, const std::vector<Vec3>& polygon)
 
 bool Document::addFaceInternal(const std::vector<Vec3>& polygon)
 {
+    WB_PROFILE_SCOPE("Document::addFaceInternal");
     std::vector<Vec3> cleaned;
     cleaned.reserve(polygon.size());
     for (const Vec3& point : polygon) {
@@ -2532,6 +2535,7 @@ void Document::softenCurveEdges(const std::vector<Vec3>& points, bool closed)
 
 bool Document::addFace(const std::vector<Vec3>& polygon, bool softenLoop)
 {
+    WB_PROFILE_SCOPE("Document::addFace");
     ScopedEdit edit(*this, EditMesh | EditLooseEdges | EditGroups | EditComponents | EditSelection);
     const SelectionIds selected = selectionIds();
     const std::size_t facesBefore = static_cast<std::size_t>(mesh_.faceCount());
@@ -2557,6 +2561,7 @@ bool Document::addFace(const std::vector<Vec3>& polygon, bool softenLoop)
 bool Document::addFaceAndExtrude(const std::vector<Vec3>& polygon, double height,
                                  PushPullRefusal* refusal)
 {
+    WB_PROFILE_SCOPE("Document::addFaceAndExtrude");
     if (refusal) *refusal = PushPullRefusal::None;
     if (polygon.size() < 3) return false;
 
@@ -2720,6 +2725,7 @@ bool Document::addFaceFromVertices(const std::vector<int>& loop,
 
 int Document::extrudeFace(int face, double distance, bool asNew, PushPullRefusal* refusal)
 {
+    WB_PROFILE_SCOPE("Document::extrudeFace");
     ScopedEdit edit(*this, EditMesh | EditGroups | EditComponents | EditSelection);
     const SelectionIds selected = selectionIds();
     const int top = mesh_.extrudeFace(face, distance, asNew, refusal);
@@ -2905,6 +2911,7 @@ int Document::cutJointFootprint(const std::vector<Vec3>& footprint, double depth
 int Document::cutJoint(int face, const std::vector<Vec3>& footprint, double depth,
                        PushPullRefusal* refusal)
 {
+    WB_PROFILE_SCOPE("Document::cutJoint");
     if (refusal) *refusal = PushPullRefusal::None;
     if (face < 0 || face >= mesh_.faceCount()) {
         if (refusal) *refusal = PushPullRefusal::InvalidFace;
@@ -3173,6 +3180,7 @@ std::vector<int> Document::cutJoints(int face, const std::vector<std::vector<Vec
 
 int Document::drillFace(int face, PushPullRefusal* refusal)
 {
+    WB_PROFILE_SCOPE("Document::drillFace");
     if (refusal) *refusal = PushPullRefusal::None;
     if (face < 0 || face >= mesh_.faceCount()) {
         if (refusal) *refusal = PushPullRefusal::InvalidFace;
@@ -3248,6 +3256,7 @@ int Document::fillOpenings(int face)
 
 int Document::offsetFace(int face, double distance)
 {
+    WB_PROFILE_SCOPE("Document::offsetFace");
     ScopedEdit edit(*this, EditMesh | EditGroups | EditComponents | EditSelection);
     const SelectionIds selected = selectionIds();
     int inner = mesh_.offsetFace(face, distance);
@@ -3284,6 +3293,7 @@ int Document::offsetFace(int face, double distance)
 
 int Document::filletEdge(int halfEdge, double radius, int segments, FilletRefusal* refusal)
 {
+    WB_PROFILE_SCOPE("Document::filletEdge");
     ScopedEdit edit(*this, EditMesh | EditGroups | EditComponents | EditSelection);
     const SelectionIds selected = selectionIds();
     const int firstFace = mesh_.filletEdge(halfEdge, radius, segments, refusal);
@@ -3297,6 +3307,7 @@ int Document::filletEdge(int halfEdge, double radius, int segments, FilletRefusa
 
 int Document::routerEdge(int halfEdge, const RouterBit& bit, RouterRefusal* refusal)
 {
+    WB_PROFILE_SCOPE("Document::routerEdge");
     ScopedEdit edit(*this, EditMesh | EditGroups | EditComponents | EditSelection);
     const SelectionIds selected = selectionIds();
     const int firstFace = mesh_.routerEdge(halfEdge, bit, refusal);
@@ -3393,6 +3404,7 @@ bool Document::beginMove(const std::vector<int>& vertices, const std::vector<int
 
 bool Document::updateMove(const Vec3& totalDelta)
 {
+    WB_PROFILE_SCOPE("Document::updateMove");
     if (!moveInProgress_) return false;
 
     // Only the step since the last update is applied: the snapshot is taken
@@ -3425,6 +3437,7 @@ bool Document::updateMove(const Vec3& totalDelta)
 
 bool Document::endMove()
 {
+    WB_PROFILE_SCOPE("Document::endMove");
     if (!moveInProgress_) return false;
 
     const bool changed = moveChanged_ && glm::length(moveApplied_) > kGeometryEpsilon;
@@ -6191,6 +6204,7 @@ void Document::applyUndoEntry(UndoEntry& entry, bool touchRevision)
 
 bool Document::undo()
 {
+    WB_PROFILE_SCOPE("Document::undo");
     // An unfinished drag is not on the history stack. Put its geometry back
     // before an earlier step changes the same mesh.
     if (moveInProgress_) cancelMove();
@@ -6205,6 +6219,7 @@ bool Document::undo()
 
 bool Document::redo()
 {
+    WB_PROFILE_SCOPE("Document::redo");
     if (moveInProgress_) cancelMove();
     if (redo_.empty()) return false;
 

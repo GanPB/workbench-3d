@@ -12,6 +12,42 @@ find_package(Qt6 6.4 REQUIRED COMPONENTS Widgets OpenGL OpenGLWidgets)
 find_package(OpenGL REQUIRED)
 find_package(glm QUIET)
 
+# Tracy profiling is on by default in Debug builds. It is an interface target
+# so every library and test gets the same WB_TRACY definition and include path;
+# normal and release builds compile the macros out completely.
+set(_workbench_tracy_default OFF)
+if(CMAKE_BUILD_TYPE STREQUAL "Debug")
+    set(_workbench_tracy_default ON)
+endif()
+option(WORKBENCH_TRACY "Build the Tracy profiler client into Workbench" ${_workbench_tracy_default})
+
+add_library(wb_profile INTERFACE)
+target_include_directories(wb_profile INTERFACE src)
+if(WORKBENCH_TRACY)
+    find_package(Tracy QUIET)
+    if(NOT TARGET Tracy::TracyClient)
+        include(FetchContent)
+        set(TRACY_ENABLE ON CACHE BOOL "Enable profiling" FORCE)
+        set(TRACY_ON_DEMAND ON CACHE BOOL "Capture only while the Tracy GUI is connected" FORCE)
+        FetchContent_Declare(
+            tracy
+            GIT_REPOSITORY https://github.com/wolfpld/tracy.git
+            GIT_TAG v0.15.1
+            GIT_SHALLOW TRUE
+        )
+        FetchContent_MakeAvailable(tracy)
+    endif()
+    if(TARGET Tracy::TracyClient)
+        target_compile_definitions(wb_profile INTERFACE WB_TRACY=1)
+        target_link_libraries(wb_profile INTERFACE Tracy::TracyClient)
+        message(STATUS "Tracy profiling: enabled")
+    else()
+        message(WARNING "Tracy was requested but no Tracy::TracyClient target was found; profiling is off")
+    endif()
+else()
+    message(STATUS "Tracy profiling: disabled")
+endif()
+
 # Qt 6.10 and later may be built with -fno-direct-access-external-data, which
 # makes its data symbols non-copyable: Qt then carries
 # GNU_PROPERTY_1_NEEDED_INDIRECT_EXTERN_ACCESS, and the loader aborts a program
@@ -155,6 +191,7 @@ target_include_directories(OpenSkp PRIVATE
 add_library(wb_kernel STATIC ${WORKBENCH_KERNEL_SOURCES})
 add_library(wb::kernel ALIAS wb_kernel)
 target_include_directories(wb_kernel PUBLIC src)
+target_link_libraries(wb_kernel PUBLIC wb_profile)
 workbench_warnings(wb_kernel)
 
 # `kernel/types.h` includes glm, so the include path has to be public: every
@@ -169,7 +206,7 @@ endif()
 add_library(wb_model STATIC ${WORKBENCH_MODEL_SOURCES})
 add_library(wb::model ALIAS wb_model)
 target_include_directories(wb_model PUBLIC src)
-target_link_libraries(wb_model PUBLIC wb_kernel PRIVATE OpenSkp)
+target_link_libraries(wb_model PUBLIC wb_kernel wb_profile PRIVATE OpenSkp)
 workbench_warnings(wb_model)
 
 set(WORKBENCH_SOURCES
@@ -300,6 +337,7 @@ target_link_libraries(workbench PRIVATE
     Qt6::OpenGLWidgets
     OpenGL::GL
     wb_model
+    wb_profile
 )
 
 # ---------------------------------------------------------------------------
@@ -446,7 +484,7 @@ if (BUILD_TESTING)
         src/render/RouterCues.cpp
     )
     target_link_libraries(render_smoke PRIVATE
-        Qt6::Gui Qt6::OpenGL OpenGL::GL wb_model)
+        Qt6::Gui Qt6::OpenGL OpenGL::GL wb_model wb_profile)
     workbench_warnings(render_smoke)
 
     add_test(NAME render_smoke COMMAND render_smoke)

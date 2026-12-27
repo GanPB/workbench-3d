@@ -1,5 +1,21 @@
 # Workbench — Status
 
+## Session 462 — Tracy profiler integration
+
+- **Profiling.** Added optional Tracy instrumentation behind a small `src/profile/Profile.h`
+  wrapper. Debug builds enable it by default; normal and Release builds compile the macros out.
+  CMake fetches Tracy v0.15.1 when no installed `Tracy::TracyClient` is found, with capture on
+  demand so Workbench records only while the Tracy GUI is connected.
+- **Zones.** Named scopes cover viewport painting and input, rebuild/highlight/overlay updates,
+  document edits and undo/redo, render mesh expansion, face/edge picking, tool clicks, selection
+  box drags and the heavy mesh operations (extrude, split, erase, offset, fillet, router,
+  rebuild and coplanar merge). The viewport paint marks a Tracy frame. The main thread is named
+  and startup logs a user message.
+- **Checks.** Debug configure and build pass with Tracy enabled (`ui_test`, `kernel_test`,
+  `perf_test`, `language_test` and `io_test` pass), and a `WORKBENCH_TRACY=OFF` Debug build also
+  compiles and passes `kernel_test`. `tools_test` was not rerun. Desktop app not viewed; not
+  connected to the Tracy GUI.
+
 ## Session 461 — Label leader lines while editing and ruler guides on flat faces
 
 - **Text label editing.** `Viewport::paintGL` previously skipped the entire label

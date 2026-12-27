@@ -1,4 +1,5 @@
 #include "document_render.h"
+#include "profile/Profile.h"
 
 #include <algorithm>
 #include <cmath>
@@ -97,6 +98,7 @@ void appendTransformedTriangle(RenderMesh& out, int triangle,
 
 RenderMesh renderDocument(const Document& document, int onlyComponent)
 {
+    WB_PROFILE_SCOPE("renderDocument");
     const Mesh& mesh = document.mesh();
     RenderMesh out = triangulate(mesh, document.faceGrainAxes());
     if (onlyComponent >= 0) {

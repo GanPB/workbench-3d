@@ -1,4 +1,5 @@
 #include "tools.h"
+#include "profile/Profile.h"
 
 #include "model/component_geometry.h"
 #include "kernel/joint_pattern.h"
@@ -2310,6 +2311,7 @@ void SelectTool::setHovered(SelectionKind kind, int index)
 
 void SelectTool::hover(const InferQuery& query)
 {
+    WB_PROFILE_SCOPE("SelectTool::hover");
     setHovered(SelectionKind::None, -1);
     if (!query.camera || !query.mesh) return;
 
@@ -2497,6 +2499,7 @@ bool SelectTool::selectGuide(int index, bool additive)
 
 bool SelectTool::click(const InferQuery& query, bool additive)
 {
+    WB_PROFILE_SCOPE("SelectTool::click");
     hover(query);
     Selection& current = document_.selection();
     if (hoveredKind_ == SelectionKind::None) {
@@ -2632,6 +2635,7 @@ bool SelectTool::click(const InferQuery& query, bool additive)
 
 bool SelectTool::boxSelect(const InferQuery& query, const glm::dvec2& other, bool additive)
 {
+    WB_PROFILE_SCOPE("SelectTool::boxSelect");
     if (!query.camera || !query.mesh) return false;
 
     const glm::dvec2 low(std::min(query.screen.x, other.x), std::min(query.screen.y, other.y));
@@ -3465,6 +3469,7 @@ void MoveTool::updatePreview()
 
 bool MoveTool::click(const InferQuery& query)
 {
+    WB_PROFILE_SCOPE("MoveTool::click");
     hover(query);
 
     if (!hasBase_) {
@@ -4981,6 +4986,7 @@ void PushPullTool::updatePreview()
 
 bool PushPullTool::click(const InferQuery& query)
 {
+    WB_PROFILE_SCOPE("PushPullTool::click");
     hover(query);
 
     if (activeFace_ < 0) {
@@ -8323,6 +8329,7 @@ void JointTool::turnReference(int step)
 
 bool JointTool::click(const InferQuery& query)
 {
+    WB_PROFILE_SCOPE("JointTool::click");
     hover(query);
     if (face_ < 0) return false;
     return cut(point_);

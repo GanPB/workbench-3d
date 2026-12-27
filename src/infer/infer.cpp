@@ -1,4 +1,5 @@
 #include "infer.h"
+#include "profile/Profile.h"
 
 #include <algorithm>
 #include <cmath>
@@ -1246,6 +1247,7 @@ SnapHit infer(const InferQuery& query)
 int pickFace(const Mesh& mesh, const Camera& camera, const glm::dvec2& screen,
              PickCache* cache)
 {
+    WB_PROFILE_SCOPE("pickFace");
     if (cache && cache->hasFace && cache->faceMesh == &mesh && cache->faceCamera == &camera &&
         cache->faceScreen.x == screen.x && cache->faceScreen.y == screen.y)
         return cache->face;
@@ -1386,6 +1388,7 @@ Vec3 closestPointOnHalfEdge(const Mesh& mesh, const Camera& camera, int halfEdge
 int pickEdge(const Mesh& mesh, const Camera& camera, const glm::dvec2& screen,
              double tolerancePixels, PickCache* cache)
 {
+    WB_PROFILE_SCOPE("pickEdge");
     const Ray ray = camera.rayThrough(screen);
     int picked = -1;
     double bestDistance = tolerancePixels;
