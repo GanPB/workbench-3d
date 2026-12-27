@@ -472,6 +472,7 @@ const char* snapLabel(SnapKind kind)
 
 SnapHit infer(const InferQuery& query)
 {
+    WB_PROFILE_SCOPE("wb::infer");
     SnapHit result;
     if (!query.camera) return result;
 

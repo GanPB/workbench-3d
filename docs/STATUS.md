@@ -1,5 +1,26 @@
 # Workbench — Status
 
+## Session 467 — Tracy performance-work prep
+
+- **Finer render and inference zones.** Added scopes to `Grid::draw`, `MeshRenderer::draw`
+  (`shadowPass`, `faces`, `edges`) and `drawOverlay`, and `wb::infer`. `Viewport::paintGL` and the
+  other existing zones stay as they were. All macros compile out without `WB_TRACY`.
+- **MCP service capture directory.** `tracy-mcp.service` now sets
+  `TRACY_CAPTURES_DIR=/home/gan/wb-traces`, which exists. `save_trace` with a bare name and
+  `list_captures` use it. The service was restarted and is active.
+- **End-to-end check.** Debug build passes with Tracy on. Started the app on `DISPLAY=:1`,
+  called MCP `discover_instances`, `live_connect` (port 8086), `save_trace` (2.2 MB capture) and
+  `unload_capture`; then closed the app and deleted the probe trace. The new zones were not
+  exercised by a frame in that probe (only the start window was open).
+- **Docs.** `docs/BUILDING.md` now describes the MCP profiling workflow, the trace folder and the
+  current zone list.
+- **Next session — use Tracy to improve performance.** Start a new Freebuff session so the Tracy
+  MCP tools load. Run the Debug app, connect, open a real model (for example
+  `projects/arstastarstrast.wb`) and capture: orbit on a large model, hover/pick, one push/pull,
+  one undo. Compare `Viewport::paintGL` sub-zones and `rebuildModel` against kernel zones, fix the
+  top cost, then compare the printed numbers from `perf_test`. Linger is still off; a logged-out
+  user needs `systemctl --user start tracy-mcp.service`.
+
 ## Session 466 — Tracy MCP server for Freebuff
 
 - **Freebuff MCP config.** Added the Tracy MCP server as an HTTP server at `http://127.0.0.1:47380/mcp` in `~/.agents/mcp.json`, which Freebuff reads from the home `.agents` directory. The existing user service `tracy-mcp.service` stays active and answers MCP initialize requests.

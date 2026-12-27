@@ -1,5 +1,7 @@
 #include "MeshRenderer.h"
 
+#include "profile/Profile.h"
+
 #include <algorithm>
 #include <cmath>
 
@@ -925,10 +927,12 @@ void MeshRenderer::setFaceMarks(QOpenGLFunctions_3_3_Core* gl,
 
 void MeshRenderer::draw(QOpenGLFunctions_3_3_Core* gl, const glm::mat4& viewProjection)
 {
+    WB_PROFILE_SCOPE("MeshRenderer::draw");
     if (solidVertexCount_ == 0 && edgeVertexCount_ == 0) return;
 
     glm::mat4 lightViewProj(1.0f);
     if (sunShadows_ && solidVertexCount_ > 0) {
+        WB_PROFILE_SCOPE("MeshRenderer::shadowPass");
         const glm::dvec3 sunDirection = glm::normalize(glm::dvec3(0.35, -0.55, 0.76));
         const double radius = std::max(sceneRadius_, 1.0);
         const double distance = radius * 3.0;
@@ -992,6 +996,7 @@ void MeshRenderer::draw(QOpenGLFunctions_3_3_Core* gl, const glm::mat4& viewProj
 
     // --- Faces -------------------------------------------------------------
     if (solidVertexCount_ > 0) {
+        WB_PROFILE_SCOPE("MeshRenderer::faces");
         gl->glEnable(GL_DEPTH_TEST);
         // X-ray faces are glass: they never occlude what is behind them, so
         // every edge of the model stays drawable.
@@ -1087,6 +1092,7 @@ void MeshRenderer::draw(QOpenGLFunctions_3_3_Core* gl, const glm::mat4& viewProj
 
     // --- Edges -------------------------------------------------------------
     if (edgeVertexCount_ > 0) {
+        WB_PROFILE_SCOPE("MeshRenderer::edges");
         // In x-ray the depth buffer is empty (the faces above did not write it),
         // so the far side of the model draws too; in the solid view it is tested
         // normally and the hidden lines stay hidden.
@@ -1158,6 +1164,7 @@ void MeshRenderer::setOverlayFill(QOpenGLFunctions_3_3_Core* gl,
 void MeshRenderer::drawOverlay(QOpenGLFunctions_3_3_Core* gl,
                               const glm::mat4& viewProjection)
 {
+    WB_PROFILE_SCOPE("MeshRenderer::drawOverlay");
     if (overlayVertexCount_ == 0 && overlayFillVertexCount_ == 0) return;
 
     if (overlayDepthTest_)

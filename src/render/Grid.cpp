@@ -1,5 +1,7 @@
 #include "Grid.h"
 
+#include "profile/Profile.h"
+
 #include <algorithm>
 #include <cmath>
 #include <vector>
@@ -228,6 +230,7 @@ bool Grid::buildAxes(QOpenGLFunctions_3_3_Core* gl)
 void Grid::draw(QOpenGLFunctions_3_3_Core* gl, const glm::mat4& viewProjection,
                 const glm::dvec3& focus, double viewHeight, const glm::dvec3& reference)
 {
+    WB_PROFILE_SCOPE("Grid::draw");
     const double height = std::max(viewHeight, 1e-9);
     // Positions are built around the reference the view matrix was made for.
     const glm::dvec3 localFocus = focus - reference;

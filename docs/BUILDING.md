@@ -49,13 +49,43 @@ Debug builds include the Tracy client by default (`-DWORKBENCH_TRACY=ON`). The f
 downloads the pinned Tracy source from GitHub. Normal and Release builds compile the profiling
 macros out unless `WORKBENCH_TRACY` is set explicitly.
 
-Start Workbench, then connect the Tracy profiler GUI to it. Capture is on demand, so the app does
-no recording until the GUI connects. The viewport frame, document edits, kernel rebuilds, picking
-and tool clicks have named zones. To build without Tracy, configure with:
+Start Workbench, then connect a Tracy client to it. Capture is on demand, so the app does no
+recording until a client connects. The viewport frame, render passes, document edits, kernel
+rebuilds, inference and picking, and tool clicks have named zones. To build without Tracy,
+configure with:
 
 ```bash
 cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Debug -DWORKBENCH_TRACY=OFF
 ```
+
+### Profiling through the MCP server
+
+The Tracy MCP server runs as the user service `tracy-mcp.service` on
+`http://127.0.0.1:47380/mcp`. Freebuff reads it from `~/.agents/mcp.json`. It drives Tracy without a
+display, so an AI session can connect to the running app, query the captured zones and save a
+trace.
+
+1. Start `./build/workbench` on a display (Debug build, Tracy on).
+2. Ask the session to connect. It calls `discover_instances`, then `live_connect` on port 8086.
+   Capture starts when the connection is made.
+3. Do the action in the app (orbit, hover, push/pull, undo) while the session is connected.
+4. Save the capture with `save_trace` to a name under `/home/gan/wb-traces`
+   (`TRACY_CAPTURES_DIR`), then query it with `eval` (`ctx` is the Tracy Worker).
+
+Useful queries: total and mean time per zone, the slowest frame and its zones, a comparison of
+`Viewport::rebuildModel` against the kernel zones for one edit, and the same action on a small vs a
+large model.
+
+Current zones include: `Viewport::paintGL` (with a frame mark), `Grid::draw`,
+`MeshRenderer::draw` (`shadowPass`, `faces`, `edges`, `drawOverlay`), `Viewport::rebuildModel`,
+`Viewport::updateHighlight`, `Viewport::updateOverlay`, the viewport mouse and wheel handlers,
+`renderDocument`, `wb::infer`, `pickFace`, `pickEdge`, the `Document` edit and undo/redo wrappers,
+the `Mesh` operations (`addFaceImpl`, `mergeCoplanarFaces`, `rebuildFromLoops`, `splitFace`,
+`splitFaceByPolygon`, `eraseEdge`, `offsetFace`, `filletEdge`, `routerEdge`, `extrudeFace`,
+`extrudeFaceThrough`) and the main tool clicks.
+
+To start the server after a reboot or logout, run `systemctl --user start tracy-mcp.service`.
+`sudo loginctl enable-linger gan` keeps it running without a login session.
 
 The render smoke test needs an offscreen OpenGL context. On a headless Linux machine, run the tests
 under Xvfb:
