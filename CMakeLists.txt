@@ -261,7 +261,10 @@ qt_add_executable(workbench ${WORKBENCH_SOURCES})
 # The images the program carries at runtime. The start window reads its logo
 # from the resource system, so anything that builds that window needs them too —
 # a check without them renders a blank tile and sees nothing.
-set(WORKBENCH_IMAGE_RESOURCES docs/images/logo-mark.png)
+set(WORKBENCH_IMAGE_RESOURCES
+    docs/images/logo-mark.png     # the bare mark, for the start window and About
+    docs/images/logo_03.png       # the mark on its white tile, for the window icon
+)
 qt_add_resources(workbench "workbench_logo"
     PREFIX "/"
     FILES ${WORKBENCH_IMAGE_RESOURCES}

@@ -1,5 +1,31 @@
 # Workbench — Status
 
+## Session 501 — App icon on the white tile (logo_03.png)
+
+- **Cause.** The bare mark is black line work on a transparent background, so the window icon
+  nearly vanished on a dark taskbar or title bar.
+- **Source.** `docs/images/logo_03.png` (5000 x 5000, transparent rounded corners) is now kept
+  as supplied. It is the same bear inside a white rounded tile with a black outline.
+- **Windows.** `resources/windows/workbench.ico` regenerated from `logo_03.png`: 16, 24, 32,
+  48, 64, 128 and 256 px, 32-bit RGBA frames.
+- **Window icon.** `src/main.cpp` sets the application icon to `:/docs/images/logo_03.png` on
+  every platform; `CMakeLists.txt` adds the file to `WORKBENCH_IMAGE_RESOURCES` so the program,
+  `ui_test` and `screenshot_check` embed it.
+- **Linux.** The five hicolor PNGs (32 to 256) regenerated from `logo_03.png` to match.
+- **Start window header** (`src/ui/StartWindow.cpp`). The tile next to the title now shows
+  `logo_03.png` at 72 px; its own white tile and outline replace the old light chip, so it
+  reads on light and dark windows. `updateLogo()` first crops the artwork's clear margin by
+  its alpha bounds (`trimTransparent()`), so the outline fills the box, then scales it for
+  the device pixel ratio. A 4 px margin under the title row keeps the subtitle off the tile.
+  The About dialog keeps the bare `logo-mark.png` on its chip.
+- **Unchanged.** `site/images/icon.png` untouched.
+- **Note.** `docs/images/logo_03.png` is still untracked; it must be added to git for the
+  build to find it.
+- **Checks.** Debug build; `ui_test` and `screenshot_check` pass offscreen. The `.ico` frames
+  were rendered onto a dark and a light strip and viewed (tile visible on both; the bear is
+  small but readable at 16 and 24 px). The start-window light and dark renders were viewed:
+  the header tile shows the bear in its outline on both. Not tried on Windows itself.
+
 ## Session 500 — Router bit icons drawn in code
 
 - **Eleven bit glyphs** (`src/ui/LucideIcons.h/.cpp`). New `LucideGlyph` values

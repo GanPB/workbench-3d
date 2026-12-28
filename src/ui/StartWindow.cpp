@@ -65,6 +65,9 @@ constexpr int kEmptyCardHeight = 180;
 constexpr int kChromeHeight = 120;
 constexpr int kMinWindowHeight = 440;
 constexpr int kMaxWindowHeight = 620;
+/// The header logo tile. It stands a little taller than the title's 30 px cap
+/// height so the bear is readable at a glance.
+constexpr int kLogoTileSize = 72;
 
 int previewHeightForWidth(int cardWidth)
 {
@@ -476,12 +479,10 @@ StartWindow::StartWindow(QWidget* parent)
         "#startWindow { background: @window; color: @ink; }"
         "#startWindow QLabel { color: @ink; }"
         "QLabel#startTitle { color: @ink; font-size: 30px; font-weight: 600; }"
-        // The tile keeps the light theme's surface in both themes. The mark is
-        // the artwork's own black line work, so it needs a light chip to be seen
-        // at all on a dark window, and with it the logo looks the same either
-        // way; a themed tile would need a themed mark to go with it.
-        "QLabel#startLogo { background: #f7f9fc; border: 1px solid #d7dfea;"
-        "  border-radius: 6px; padding: 5px; }"
+        // The tile carries its own artwork: the supplied logo_03.png is the mark
+        // on a white rounded tile with a black outline, so it sits on a light
+        // or a dark window alike and needs no chip behind it.
+        "QLabel#startLogo { background: transparent; border: none; padding: 0px; }"
         "QLabel#startSubtitle { color: @muted; font-size: 14px; }"
         "QLabel#startSection { color: @hint; font-size: 11px; font-weight: 600;"
         "  letter-spacing: 1px; }"
@@ -517,18 +518,19 @@ StartWindow::StartWindow(QWidget* parent)
     titleRow->setSpacing(14);
     logo_ = new QLabel(this);
     logo_->setObjectName(QStringLiteral("startLogo"));
-    logo_->setFixedSize(58, 58);
+    logo_->setFixedSize(kLogoTileSize, kLogoTileSize);
     logo_->setAlignment(Qt::AlignCenter);
     logo_->setAccessibleName(tr("Workbench 3D logo"));
-    // The bundled mark is already cropped to the figure and drawn on a
-    // transparent background, so the tile shows the drawing itself rather than a
-    // white square behind it; the tile's own surface is the only background.
-    // updateLogo() draws it in the active theme's ink, because the artwork's own
-    // black would disappear on the dark theme.
+    // The bundled tile is the artwork as supplied: the mark inside a white
+    // rounded tile with a black outline. It is the same in both themes and does
+    // not need a chip behind it.
     updateLogo();
     titleRow->addWidget(logo_, 0, Qt::AlignVCenter);
     titleRow->addWidget(title, 0, Qt::AlignVCenter);
     titleRow->addStretch(1);
+    // A little air under the tile, which is taller than the title text; without
+    // it the subtitle sits right against the tile's bottom outline.
+    titleRow->setContentsMargins(0, 0, 0, 4);
     auto* subtitle = new QLabel(tr("Sketch in 3D: draw a shape, then push it into a solid."),
                                 this);
     subtitle->setObjectName(QStringLiteral("startSubtitle"));
@@ -778,12 +780,54 @@ void StartWindow::fitHeightToCards(int columns)
     fittingHeight_ = false;
 }
 
+/// The supplied artwork has clear margin around its rounded tile. Cropping to
+/// the pixels that carry ink lets the label's box be the tile itself, with no
+/// empty ring inside it.
+static QImage trimTransparent(const QImage& source)
+{
+    const QImage argb = source.convertToFormat(QImage::Format_ARGB32);
+    const int width = argb.width();
+    const int height = argb.height();
+    constexpr int kInk = 8;
+
+    auto rowHasInk = [&](int y) {
+        const QRgb* line = reinterpret_cast<const QRgb*>(argb.constScanLine(y));
+        for (int x = 0; x < width; ++x)
+            if (qAlpha(line[x]) > kInk) return true;
+        return false;
+    };
+    auto columnHasInk = [&](int x) {
+        for (int y = 0; y < height; ++y)
+            if (qAlpha(argb.pixel(x, y)) > kInk) return true;
+        return false;
+    };
+
+    int top = 0;
+    while (top < height - 1 && !rowHasInk(top)) ++top;
+    int bottom = height - 1;
+    while (bottom > top && !rowHasInk(bottom)) --bottom;
+    int left = 0;
+    while (left < width - 1 && !columnHasInk(left)) ++left;
+    int right = width - 1;
+    while (right > left && !columnHasInk(right)) --right;
+    return argb.copy(left, top, right - left + 1, bottom - top + 1);
+}
+
 void StartWindow::updateLogo()
 {
     if (!logo_) return;
-    // The tile is 58 logical pixels with a 46 px mark inside it.
-    const QPixmap mark = logoMark(46, devicePixelRatioF());
-    if (!mark.isNull()) logo_->setPixmap(mark);
+    // The tile fills the label. The artwork's own margin is cropped away first,
+    // so the outline sits at the edge of the box rather than inside a ring of
+    // empty space.
+    const QImage source(QStringLiteral(":/docs/images/logo_03.png"));
+    if (source.isNull()) return;
+    const QImage tile = trimTransparent(source);
+    const qreal ratio = devicePixelRatioF() > 1.0 ? devicePixelRatioF() : 1.0;
+    const int side = qMax(1, qRound(kLogoTileSize * ratio));
+    QPixmap pixmap = QPixmap::fromImage(
+        tile.scaled(side, side, Qt::KeepAspectRatio, Qt::SmoothTransformation));
+    pixmap.setDevicePixelRatio(ratio);
+    logo_->setPixmap(pixmap);
 }
 
 bool StartWindow::event(QEvent* event)

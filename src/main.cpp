@@ -97,12 +97,11 @@ int main(int argc, char** argv)
                                                      themeKey(kDefaultThemeChoice))
                                               .toString()));
 
-    // The mark with no background: an icon is drawn over the desktop's own
-    // surface, so a white square behind it reads as a block rather than a logo.
-    // It is the artwork as drawn and does not follow the interface theme, the same
-    // way the mark inside the windows does not; the desktop supplies whatever it
-    // puts behind an icon.
-    app.setWindowIcon(QIcon(QStringLiteral(":/docs/images/logo-mark.png")));
+    // The mark on its white tile: a window icon is drawn over whatever surface
+    // the desktop or the title bar supplies, and the bare black line work
+    // vanished on a dark one. The tile keeps the drawing visible either way and
+    // does not follow the interface theme, like the other artwork in the windows.
+    app.setWindowIcon(QIcon(QStringLiteral(":/docs/images/logo_03.png")));
 
     QString project = startupProject();
     bool creatingProject = false;
