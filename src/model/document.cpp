@@ -771,10 +771,170 @@ struct CurveGraph {
 std::vector<int> curveEdgeRun(const Mesh& mesh, int halfEdge)
 {
     if (halfEdge < 0 || halfEdge >= mesh.halfEdgeCount()) return {};
-    const HalfEdge& picked = mesh.halfEdges()[static_cast<std::size_t>(halfEdge)];
+    const auto& edges = mesh.halfEdges();
+    const HalfEdge& picked = edges[static_cast<std::size_t>(halfEdge)];
     if (picked.origin < 0 || picked.next < 0) return {halfEdge};
     if (mesh.isEdgeSmooth(halfEdge)) return {halfEdge};
-    return CurveGraph(mesh).run(halfEdge);
+
+    // The same walk as CurveGraph::run, but the neighbours of a vertex are
+    // read from its own half-edge ring instead of building the whole mesh's
+    // adjacency: a single-edge query runs on every hover move, and building
+    // the graph for every edge cost milliseconds on a large model.
+    const auto& vertices = mesh.vertices();
+    const int edgeCount = mesh.halfEdgeCount();
+    const int vertexCount = mesh.vertexCount();
+
+    const auto destination = [&](int h) {
+        const int next = edges[static_cast<std::size_t>(h)].next;
+        return next >= 0 ? edges[static_cast<std::size_t>(next)].origin : -1;
+    };
+
+    // One entry per undirected edge at `vertex`: the lower half-edge index of
+    // the pair and the other end, with soft edges left out. This matches the
+    // list CurveGraph builds for the same vertex.
+    const auto incident = [&](int vertex, std::vector<CurveNeighbour>& list) {
+        list.clear();
+        if (vertex < 0 || vertex >= vertexCount) return;
+        const int start = vertices[static_cast<std::size_t>(vertex)].halfEdge;
+        if (start < 0 || start >= edgeCount) return;
+        const auto add = [&](int h) {
+            const int other =
+                edges[static_cast<std::size_t>(h)].origin == vertex
+                    ? destination(h)
+                    : edges[static_cast<std::size_t>(h)].origin;
+            if (other < 0 || other >= vertexCount) return;
+            for (CurveNeighbour& entry : list) {
+                if (entry.vertex == other) {
+                    if (h < entry.edge) entry.edge = h;
+                    return;
+                }
+            }
+            list.push_back({h, other});
+        };
+        int h = start;
+        for (int guard = 0; guard <= edgeCount; ++guard) {
+            if (h < 0 || h >= edgeCount) break;
+            const HalfEdge& edge = edges[static_cast<std::size_t>(h)];
+            if (edge.origin != vertex) break;
+            add(h);
+            const int prev = edge.prev;
+            if (prev >= 0 && prev < edgeCount) add(prev);
+            const int twin = prev >= 0 ? edges[static_cast<std::size_t>(prev)].twin : -1;
+            if (twin < 0 || twin == start) break;
+            h = twin;
+        }
+        std::size_t keep = 0;
+        for (std::size_t i = 0; i < list.size(); ++i) {
+            if (list[i].edge >= 0 && !mesh.isEdgeSmooth(list[i].edge))
+                list[keep++] = list[i];
+        }
+        list.resize(keep);
+    };
+
+    const int startU = picked.origin;
+    const int startV = destination(halfEdge);
+    if (startU < 0 || startV < 0 || startU >= vertexCount || startV >= vertexCount)
+        return {halfEdge};
+    std::vector<CurveNeighbour> aroundStart;
+    incident(startU, aroundStart);
+    int startEdge = halfEdge;
+    bool foundStart = false;
+    for (const CurveNeighbour& entry : aroundStart) {
+        if (entry.vertex == startV) {
+            startEdge = entry.edge;
+            foundStart = true;
+        }
+    }
+    if (!foundStart) return {halfEdge};
+    const HalfEdge& start = edges[static_cast<std::size_t>(startEdge)];
+    if (start.origin < 0 || start.next < 0) return {halfEdge};
+
+    const auto point = [&](int vertex) {
+        return vertices[static_cast<std::size_t>(vertex)].position;
+    };
+    const auto gentle = [&point](int from, int at, int to, Vec3& reference,
+                                 bool& haveReference) {
+        const Vec3 in = point(at) - point(from);
+        const Vec3 out = point(to) - point(at);
+        const double scale = glm::length(in) * glm::length(out);
+        if (scale <= kGeometryEpsilon) return false;
+        const double cosine = glm::clamp(glm::dot(in, out) / scale, -1.0, 1.0);
+        const double angle = std::acos(cosine);
+        if (angle < kCurveMinTurn || angle > kCurveMaxTurn) return false;
+        const Vec3 crossing = glm::cross(in, out);
+        if (glm::length(crossing) <= kGeometryEpsilon) return false;
+        if (!haveReference) {
+            reference = crossing;
+            haveReference = true;
+        } else if (glm::dot(crossing, reference) <= 0.0) {
+            return false;
+        }
+        return true;
+    };
+    std::vector<CurveNeighbour> incidentAt;
+    const auto otherEdgeAt = [&](int at, int current, CurveNeighbour* next) {
+        incident(at, incidentAt);
+        if (incidentAt.size() != 2) return false;
+        for (const CurveNeighbour& candidate : incidentAt) {
+            if (candidate.edge == current) continue;
+            *next = candidate;
+            return true;
+        }
+        return false;
+    };
+
+    const int startUCanonical = start.origin;
+    const int startVCanonical = destination(startEdge);
+    if (startUCanonical < 0 || startVCanonical < 0) return {halfEdge};
+
+    std::vector<int> forward{startEdge};
+    bool closed = false;
+    Vec3 forwardReference(0.0);
+    bool haveForwardReference = false;
+    {
+        int from = startUCanonical;
+        int at = startVCanonical;
+        int current = startEdge;
+        for (int guard = 0; guard <= edgeCount; ++guard) {
+            CurveNeighbour next;
+            if (!otherEdgeAt(at, current, &next)) break;
+            if (!gentle(from, at, next.vertex, forwardReference, haveForwardReference)) break;
+            if (next.edge == startEdge) {
+                closed = true;
+                break;
+            }
+            forward.push_back(next.edge);
+            from = at;
+            at = next.vertex;
+            current = next.edge;
+        }
+    }
+
+    std::vector<int> backward;
+    if (!closed) {
+        Vec3 backwardReference(0.0);
+        bool haveBackwardReference = false;
+        int from = startVCanonical;
+        int at = startUCanonical;
+        int current = startEdge;
+        for (int guard = 0; guard <= edgeCount; ++guard) {
+            CurveNeighbour next;
+            if (!otherEdgeAt(at, current, &next)) break;
+            if (!gentle(from, at, next.vertex, backwardReference, haveBackwardReference)) break;
+            if (next.edge == startEdge) break;
+            backward.push_back(next.edge);
+            from = at;
+            at = next.vertex;
+            current = next.edge;
+        }
+    }
+
+    std::vector<int> result;
+    result.reserve(backward.size() + forward.size());
+    result.insert(result.end(), backward.rbegin(), backward.rend());
+    result.insert(result.end(), forward.begin(), forward.end());
+    if (static_cast<int>(result.size()) < kMinCurveEdges) return {halfEdge};
+    return result;
 }
 
 std::vector<int> curveEdgeRunParts(const Mesh& mesh, const std::vector<int>& seeds)

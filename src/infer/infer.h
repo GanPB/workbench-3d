@@ -62,11 +62,13 @@ int worldAxisOfDirection(const Vec3& direction);
 struct PickCache {
     const Mesh* mesh = nullptr;
     const Camera* camera = nullptr;
+    unsigned long long cameraRevision = 0;
     std::vector<glm::dvec2> screen;
     std::vector<unsigned char> visible;
 
     const Mesh* faceMesh = nullptr;
     const Camera* faceCamera = nullptr;
+    unsigned long long faceCameraRevision = 0;
     glm::dvec2 faceScreen{0.0};
     int face = -1;
     bool hasFace = false;
@@ -75,8 +77,10 @@ struct PickCache {
     {
         mesh = nullptr;
         camera = nullptr;
+        cameraRevision = 0;
         faceMesh = nullptr;
         faceCamera = nullptr;
+        faceCameraRevision = 0;
         hasFace = false;
         face = -1;
     }

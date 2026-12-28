@@ -65,6 +65,23 @@ The Tracy MCP server runs as the user service `tracy-mcp.service` on
 display, so an AI session can connect to the running app, query the captured zones and save a
 trace.
 
+On a new machine, clone Tracy (`git clone https://github.com/wolfpld/tracy.git ~/tracy`), build
+the Python bindings with CMake (`cmake -S ~/tracy -B ~/tracy/build -G Ninja
+-DCMAKE_BUILD_TYPE=Release -DTRACY_CLIENT_PYTHON=ON -DTRACY_STATIC=OFF` and build the
+`TracyServerBindings` and `TracyClientBindings` targets), then make a venv in `~/tracy/extra/mcp`
+with the same Python version as the bindings (system Python 3.14 here) and install
+`requirements.txt` in it. The service runs `tracy_mcp.py` with that venv and
+`PYTHONPATH=~/tracy/build/python`. A venv made by `uv` defaults to another Python version and
+then cannot import the bindings. Add `TRACY_CAPTURES_DIR` to the service or to
+`start_mcp.local.sh`.
+
+Build the bindings from the Tracy tag the app fetches (0.15.1, see
+`build/_deps/tracy-src/public/common/TracyVersion.hpp`), not from the clone's master. A worktree
+at `/home/gan/tracy-0.15.1` holds it here, and the service's `PYTHONPATH` points at its `build/python`.
+With the master-clone bindings one capture showed frame marks but no zones. Connect the live
+session while the model is loading or just after; a session connected long after startup may miss
+the zone source locations announced before it.
+
 1. Start `./build/workbench` on a display (Debug build, Tracy on).
 2. Ask the session to connect. It calls `discover_instances`, then `live_connect` on port 8086.
    Capture starts when the connection is made.

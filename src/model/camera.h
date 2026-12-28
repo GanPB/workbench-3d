@@ -55,6 +55,11 @@ public:
     void setOrthographic(bool on);
     bool orthographic() const { return ortho_; }
 
+    /// Counter bumped by every change of view state. Picking and inference
+    /// keep their vertex projection while this stays the same, so a hover
+    /// that does not move the camera skips reprojecting the mesh.
+    unsigned long long revision() const { return revision_; }
+
     /// Snapshot of the camera state for a saved scene, and the inverse that
     /// restores it. `setView` refuses non-finite values and clamps the angles,
     /// distance and height into the same range the mouse interactions use,
@@ -102,7 +107,11 @@ public:
     glm::dvec3 target() const { return target_; }
     double distance() const { return distance_; }
 
-    void setTarget(const glm::dvec3& target) { target_ = target; }
+    void setTarget(const glm::dvec3& target)
+    {
+        target_ = target;
+        ++revision_;
+    }
     void setDistance(double distance);
     /// Move the eye to `point` without changing the view direction or the
     /// distance to the target. Walk uses this to follow the ground under it.
@@ -187,6 +196,9 @@ private:
     bool invertOrbit_ = false;
     bool invertPan_ = false;
     bool invertZoom_ = false;
+
+    void touch() { ++revision_; }
+    unsigned long long revision_ = 0;
 
     mutable bool basisValid_ = false;
     mutable glm::dvec3 basisOffset_{0.0};

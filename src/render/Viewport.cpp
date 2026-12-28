@@ -465,6 +465,7 @@ void Viewport::paintGL()
     std::vector<QRectF> placedLabels;
     const auto drawCursorLabel = [this, &placedLabels](const QPointF& point,
                                                        const QString& text, const QColor& ink) {
+        WB_PROFILE_SCOPE("paint::cursorLabel");
         QPainter painter(this);
         painter.setRenderHint(QPainter::Antialiasing, true);
         const QFontMetrics metrics(painter.font());
@@ -635,6 +636,7 @@ void Viewport::paintGL()
     };
 
     if (!document_.guides().empty() || (tool_ == ToolKind::TapeMeasure && tapeTool_.hasStart())) {
+        WB_PROFILE_SCOPE("paint::guides");
         QPainter painter(this);
         painter.setRenderHint(QPainter::Antialiasing, true);
         // A protractor's angle guide has a direction, not a length worth
@@ -653,6 +655,7 @@ void Viewport::paintGL()
     // formatted here, when it is drawn, so changing the project unit changes how
     // the length reads without touching the geometry or the saved anchors.
     if (!document_.dimensions().empty()) {
+        WB_PROFILE_SCOPE("paint::dimensions");
         QPainter painter(this);
         painter.setRenderHint(QPainter::Antialiasing, true);
         const glm::dvec2 viewport = camera_.viewportSize();
@@ -753,6 +756,7 @@ void Viewport::paintGL()
     // drawing lives in render/JointLabels, so it can be painted into an image
     // and checked without a window.
     if (tool_ == ToolKind::Joint && jointTool_.hasFace() && !jointTool_.gaps().empty()) {
+        WB_PROFILE_SCOPE("paint::jointLabels");
         std::vector<wb::PlacementGap> gaps;
         gaps.reserve(jointTool_.gaps().size());
         for (const wb::JointGap& gap : jointTool_.gaps())
@@ -767,6 +771,7 @@ void Viewport::paintGL()
     // has a bearing, the bearing face it follows. Distinct tints make the swap
     // from Tab readable before the cut, and the labels name each face.
     if (tool_ == ToolKind::Router && routerTool_.hasEdge()) {
+        WB_PROFILE_SCOPE("paint::routerCues");
         QPainter painter(this);
         painter.setRenderHint(QPainter::Antialiasing, true);
         wb::drawRouterFaceCues(painter, document_.mesh(), camera_, width(), height(),
@@ -782,6 +787,7 @@ void Viewport::paintGL()
     const std::vector<int>& pickedGuides = document_.selection().guides;
     const int hoveredGuide = selectTool_.hoveredGuide();
     if (!pickedGuides.empty() || hoveredGuide >= 0) {
+        WB_PROFILE_SCOPE("paint::guideHighlight");
         QPainter painter(this);
         painter.setRenderHint(QPainter::Antialiasing, true);
         const glm::dvec2 viewport = camera_.viewportSize();
@@ -859,6 +865,7 @@ void Viewport::paintGL()
     // Model text labels: screen-facing, anchored at their model point, so they
     // stay readable at any zoom or orbit.
     if (!document_.texts().empty()) {
+        WB_PROFILE_SCOPE("paint::textLabels");
         QPainter painter(this);
         painter.setRenderHint(QPainter::Antialiasing, true);
         const glm::dvec2 viewport = camera_.viewportSize();
@@ -944,6 +951,7 @@ void Viewport::paintGL()
     // Component edit mode says so on the canvas: the rest of the model is still
     // visible for reference, but only the open component can be picked.
     if (editComponent_ >= 0) {
+        WB_PROFILE_SCOPE("paint::componentChrome");
         QPainter painter(this);
         painter.setRenderHint(QPainter::Antialiasing, true);
 
@@ -1005,6 +1013,7 @@ void Viewport::paintGL()
     // While a mate cut is armed, the canvas names the mode and the piece being
     // drawn, so the state is clear even when the Joints card is closed.
     if (tool_ == ToolKind::Joint && jointTool_.mateMode()) {
+        WB_PROFILE_SCOPE("paint::mateBanner");
         QPainter painter(this);
         painter.setRenderHint(QPainter::Antialiasing, true);
         QFont font = painter.font();
@@ -1057,6 +1066,7 @@ void Viewport::paintGL()
     // thickened crimson lines over marked edges/guides, and a marked count
     // badge beside the cursor so it is obvious what will be deleted on release.
     if (tool_ == ToolKind::Eraser) {
+        WB_PROFILE_SCOPE("paint::eraserFeedback");
         const std::vector<wb::Vec3>& markedLines = eraserTool_.previewLines();
         if ((erasing_ && eraserStrokePath_.size() >= 2) || !markedLines.empty()) {
             QPainter painter(this);
@@ -1106,6 +1116,9 @@ void Viewport::rebuildModel()
 {
     WB_PROFILE_SCOPE("Viewport::rebuildModel");
     if (!ready_) return;
+    // Geometry changed: drop the cached vertex projection so the next hover
+    // reprojects the mesh.
+    pickCache_.clear();
     renderedRevision_ = document_.revision();
 
     // initializeGL already holds the context; drawing input does not.
@@ -2385,7 +2398,9 @@ void Viewport::hoverTool(const QPointF& position, bool cameraGesture)
 {
     if (tool_ == ToolKind::None) return;
 
-    pickCache_.clear();
+    // The cache survives between moves and validates itself against the camera
+    // revision and the face screen position, so a hover no longer reprojects
+    // the whole mesh on every mouse move.
     wb::InferQuery query = inferQueryAt(position);
     query.cache = &pickCache_;
     query.cameraGesture = cameraGesture;
@@ -2573,6 +2588,7 @@ void Viewport::updateOverlay()
     // click selects.
     const auto appendEdgeRun = [this, &appendEdge](const wb::Mesh& mesh, int halfEdge,
                                                    const glm::vec3& color) {
+        WB_PROFILE_SCOPE("overlay::edgeRun");
         for (int edge : wb::curveEdgeRun(mesh, halfEdge)) appendEdge(mesh, edge, color);
     };
     const auto appendSegment = [this, &overlay](int index, const glm::vec3& color) {
@@ -2933,12 +2949,15 @@ void Viewport::updateOverlay()
     // With nothing to draw the two calls only reset their vertex counts; do
     // not borrow the context for an empty overlay, which happens on every
     // camera drag step in View mode.
-    const bool hasOverlay = !overlay.empty() || !overlayFill.empty();
-    const bool borrowed = hasOverlay && QOpenGLContext::currentContext() != context();
-    if (borrowed) makeCurrent();
-    meshRenderer_.setOverlayFill(this, overlayFill);
-    meshRenderer_.setOverlay(this, overlay);
-    if (borrowed) doneCurrent();
+    {
+        WB_PROFILE_SCOPE("overlay::upload");
+        const bool hasOverlay = !overlay.empty() || !overlayFill.empty();
+        const bool borrowed = hasOverlay && QOpenGLContext::currentContext() != context();
+        if (borrowed) makeCurrent();
+        meshRenderer_.setOverlayFill(this, overlayFill);
+        meshRenderer_.setOverlay(this, overlay);
+        if (borrowed) doneCurrent();
+    }
 }
 
 namespace {

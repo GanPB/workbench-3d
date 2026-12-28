@@ -1,5 +1,79 @@
 # Workbench — Status
 
+## Session 476 — First Tracy capture, hover projection and curve lookup
+
+- **Connecting.** This session had no `tracy` tools in its list, so it called the MCP server over
+  HTTP. The master-clone bindings (`~/tracy/build/python`) gave a live session with frame marks but
+  zero zones. Added a worktree of the 0.15.1 tag (the version the app fetches) at
+  `~/tracy-0.15.1`, built `TracyServerBindings` there, pointed `tracy-mcp.service` at
+  `~/tracy-0.15.1/build/python`, and connected while the model loaded. Zones then appeared; it is not
+  proven which of the two changes fixed it.
+- **Driving the app.** Launched `./build/workbench projects/neighborhood.wb` with
+  `DISPLAY=:1 QT_QPA_PLATFORM=xcb` and temporary `XDG_CONFIG_HOME`/`XDG_DATA_HOME` so the recovery
+  prompt did not block it. Sent mouse input with python-xlib XTEST in a `/tmp` venv (the app ran
+  on Wayland without `QT_QPA_PLATFORM=xcb`, where XTEST does not reach it). Window positions shift
+  between launches, so scripts locate the window with Xlib and use window-local coordinates.
+- **What the capture showed (Debug, `neighborhood.wb`, 7,817 faces, 14,438 edges, 8,365
+  vertices).** Orbit frames cost 2.3–10 ms of `Viewport::paintGL`, mostly the 2D overlay
+  (`paint::dimensions` ~2–4 ms, `paint::textLabels` ~1 ms). One first paint took 2.87 s, but later
+  launches painted the first frame in 4–7 ms; the cause of the spike was not found. Model load
+  (`rebuildModel`) was 0.23–0.70 s, mostly `wb::triangulate` and `rebuild::setMesh`. Hover was the
+  top cost: a mouse move over geometry took ~15–31 ms (max 280 ms), with `wb::infer` ~14–19 ms
+  (`infer::edges` ~11 ms, `infer::projection` 5.6 ms), `SelectTool::hover`/`pickEdge` ~7–9 ms and
+  `updateOverlay` ~7.6 ms.
+- **Changes.** `Camera` now keeps a `revision()` bumped by every view change; `PickCache` stores
+  the camera revision and is cleared by `rebuildModel()` instead of by every hover, so a mouse
+  move that does not move the camera reuses the vertex projection (and the cached face pick).
+  `infer::edges` and `pickEdge` reject edges by squared distance before the square root. `curveEdgeRun`
+  walks the vertex half-edge rings instead of building the whole `CurveGraph` for one edge; the
+  list version (`curveEdgeRunParts`, box select) still builds the graph once. New zones:
+  `paint::cursorLabel`, `paint::guides`, `paint::dimensions`, `paint::jointLabels`,
+  `paint::routerCues`, `paint::guideHighlight`, `paint::textLabels`, `paint::componentChrome`,
+  `paint::mateBanner`, `paint::eraserFeedback`, `overlay::edgeRun`, `overlay::upload`.
+- **Measured after (same model and hover script, Debug).** `infer::projection` 5.6 -> 0.015 ms per
+  call (6.9 ms total over 456 calls), `overlay::edgeRun` 6.9 -> ~0.005 ms, `updateOverlay` 7.1 -> 0.47 ms
+  per call, `pickEdge` 8.8 -> 6.0 ms, `mouseMoveEvent` 31 -> 14 ms mean over the hover sweep, while
+  `infer::edges` stayed at ~10.7 ms and `infer::vertices` at 1.35 ms.
+- **Checks.** Debug build clean. `ctest` is 11 of 12: only `tools_test` fails, with the same 33
+  failures from the locally modified `projects/box_joint_router_demo.wb` as in Session 474.
+  `kernel_test`, `camera_test` and `perf_test` pass. The app was viewed through an X11 window
+  grab (screenshot) to place the pointer; no interaction was watched live.
+- **Left.** The two edge scans per hover: `infer::edges` (10.7 ms) and `pickEdge` (6.0 ms) each walk
+  every half-edge and do the same projected distance test. Sharing one scan between them, or a
+  screen-space index over the projected edges, is the next way in. Push/pull and undo were not
+  captured yet. The service still runs the bindings from the 0.15.1 worktree; if `~/tracy-0.15.1`
+  is removed, point `PYTHONPATH` back at `~/tracy/build/python`.
+
+## Session 475 — Tracy MCP server on the new machine
+
+- **Setup.** Cloned Tracy at `~/tracy` (`de70b370`). Built the Python bindings with CMake
+  (`-DTRACY_CLIENT_PYTHON=ON`, Release, Ninja), giving
+  `~/tracy/build/python/TracyServerBindings.cpython-314-x86_64-linux-gnu.so`. Made the venv in
+  `~/tracy/extra/mcp/.venv` with system Python 3.14 (a `uv` default venv used 3.12 and could not
+  import the bindings) and installed `mcp>=2,<3`.
+- **Service and config.** Wrote `~/tracy/extra/mcp/start_mcp.local.sh`,
+  `~/.config/systemd/user/tracy-mcp.service` (venv python, `PYTHONPATH=~/tracy/build/python`,
+  `TRACY_CAPTURES_DIR=/home/gan/wb-traces`, port 47380), enabled it, and wrote `~/.agents/mcp.json`
+  with the `tracy` HTTP server. Created `/home/gan/wb-traces`.
+- **Check.** Service is active and answers MCP `initialize`. Started the Debug app on `DISPLAY=:1`,
+  ran `discover_instances` (port 8086), `live_connect` (connected in 0.1 s) and an `eval` that
+  reports `ctx.is_connected()` and lists the Worker methods. The app was left running and connected
+  as instance `wb`. Freebuff must start a new session to load the MCP tools. The Tracy GUI is not
+  needed; the MCP path uses only the bindings.
+- **Next.** Use the Tracy MCP tools in a new session to capture orbit, hover/pick, push/pull and
+  undo on a large model, then fix the top cost.
+
+## Session 474 — Pull and verify
+
+- **Pull.** `git pull --ff-only origin dev` fast-forwarded from `b1e9bae` to `da95c2a` and brought two
+  commits: `4102e30` (hover picking and router cut speed, profiling zones) and `da95c2a` (router bit
+  inset). The local `projects/` edits were left alone.
+- **Checks.** Debug build passes (103 steps). `ctest` is 11 of 12: `render_smoke`, `camera_test`,
+  `kernel_test`, `io_test`, `language_test`, `units_test`, `perf_test`, `fuzz_test`, `ui_test`,
+  `screenshot_check` and `screenshot_check_2x` pass. `tools_test` fails with the same 33 failures
+  from the locally modified `projects/box_joint_router_demo.wb` as in Session 448. Desktop app not
+  viewed.
+
 ## Session 473 — Round nose at a shared corner: inset flap fixed, inset 0 pinch left
 
 - **Committed.** Session 470-472 work is commit `4102e30` on `dev` (hover picking, router cost,

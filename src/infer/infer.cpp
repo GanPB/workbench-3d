@@ -102,11 +102,16 @@ bool insidePolygon(const Mesh& mesh, int face, const Vec3& normal, const Vec3& p
 /// the mesh is projected once.
 void ensureProjection(PickCache& cache, const Mesh& mesh, const Camera& camera)
 {
-    if (cache.mesh == &mesh && cache.camera == &camera && !cache.screen.empty())
+    const int count = mesh.vertexCount();
+    // The revision lets a hover keep the table while the camera stays put; a
+    // camera move bumps it, and an edit clears the cache with the rebuild.
+    if (cache.mesh == &mesh && cache.camera == &camera &&
+        cache.cameraRevision == camera.revision() &&
+        cache.screen.size() == static_cast<std::size_t>(count))
         return;
     cache.mesh = &mesh;
     cache.camera = &camera;
-    const int count = mesh.vertexCount();
+    cache.cameraRevision = camera.revision();
     cache.screen.resize(static_cast<std::size_t>(count));
     cache.visible.assign(static_cast<std::size_t>(count), 0);
     for (int vertex = 0; vertex < count; ++vertex) {
@@ -692,6 +697,7 @@ SnapHit infer(const InferQuery& query)
         // Softened seams are not drawn, so they cannot pull a snap either.
         WB_PROFILE_SCOPE("infer::edges");
         const std::vector<HalfEdge>& edges = mesh->halfEdges();
+        const double toleranceSquared = tolerance * tolerance;
         // `isEdgeSmooth` is a hash lookup, and most models soften nothing, so a
         // model with no softened edge skips the lookup on every half edge.
         const bool anySmooth = mesh->smoothEdgeCount() > 0;
@@ -723,11 +729,13 @@ SnapHit infer(const InferQuery& query)
                 t = ((query.screen.x - screenA.x) * abx + (query.screen.y - screenA.y) * aby) /
                     lengthSquared;
             }
-            t = std::clamp(t, 0.0, 1.0);
+            if (t < 0.0) t = 0.0;
+            else if (t > 1.0) t = 1.0;
             const double offsetX = screenA.x + abx * t - query.screen.x;
             const double offsetY = screenA.y + aby * t - query.screen.y;
-            const double distance = std::sqrt(offsetX * offsetX + offsetY * offsetY);
-            if (distance > tolerance) continue;
+            const double distanceSquared = offsetX * offsetX + offsetY * offsetY;
+            if (distanceSquared > toleranceSquared) continue;
+            const double distance = std::sqrt(distanceSquared);
 
             const Vec3 midpoint = 0.5 * (a + b);
             glm::dvec2 midpointScreen;
@@ -1276,7 +1284,8 @@ int pickFace(const Mesh& mesh, const Camera& camera, const glm::dvec2& screen,
 {
     WB_PROFILE_SCOPE("pickFace");
     if (cache && cache->hasFace && cache->faceMesh == &mesh && cache->faceCamera == &camera &&
-        cache->faceScreen.x == screen.x && cache->faceScreen.y == screen.y)
+        cache->faceCameraRevision == camera.revision() && cache->faceScreen.x == screen.x &&
+        cache->faceScreen.y == screen.y)
         return cache->face;
 
     const Ray ray = camera.rayThrough(screen);
@@ -1307,6 +1316,7 @@ int pickFace(const Mesh& mesh, const Camera& camera, const glm::dvec2& screen,
     if (cache) {
         cache->faceMesh = &mesh;
         cache->faceCamera = &camera;
+        cache->faceCameraRevision = camera.revision();
         cache->faceScreen = screen;
         cache->face = picked;
         cache->hasFace = true;
@@ -1425,6 +1435,7 @@ int pickEdge(const Mesh& mesh, const Camera& camera, const glm::dvec2& screen,
     PickCache& projected = cache ? *cache : localCache;
     ensureProjection(projected, mesh, camera);
     const bool anySmooth = mesh.smoothEdgeCount() > 0;
+    const double toleranceSquared = tolerancePixels * tolerancePixels;
     for (int h = 0; h < mesh.halfEdgeCount(); ++h) {
         const HalfEdge& edge = mesh.halfEdges()[h];
         if (edge.twin >= 0 && edge.twin < h) continue;
@@ -1450,11 +1461,13 @@ int pickEdge(const Mesh& mesh, const Camera& camera, const glm::dvec2& screen,
         if (lengthSquared > 1e-12) {
             t = ((screen.x - screenA.x) * abx + (screen.y - screenA.y) * aby) / lengthSquared;
         }
-        t = std::clamp(t, 0.0, 1.0);
+        if (t < 0.0) t = 0.0;
+        else if (t > 1.0) t = 1.0;
         const double offsetX = screenA.x + abx * t - screen.x;
         const double offsetY = screenA.y + aby * t - screen.y;
-        const double distance = std::sqrt(offsetX * offsetX + offsetY * offsetY);
-        if (distance > tolerancePixels) continue;
+        const double distanceSquared = offsetX * offsetX + offsetY * offsetY;
+        if (distanceSquared > toleranceSquared) continue;
+        const double distance = std::sqrt(distanceSquared);
 
         const Vec3 closest = a + (b - a) * t;
         const double depth = glm::dot(closest - ray.origin, ray.dir);
