@@ -1,5 +1,23 @@
 # Workbench — Status
 
+## Session 500 — Router bit icons drawn in code
+
+- **Eleven bit glyphs** (`src/ui/LucideIcons.h/.cpp`). New `LucideGlyph` values
+  `RouterBitRoundOver` … `RouterBitMortise`, drawn here in the 24 x 24 stroked style (not from
+  Lucide). Each is the bit upright in side view: shank, cutter silhouette built from the
+  kernel's `routerProfile()` across-value plus the guide radius, and the bearing as a small
+  rounded guide under the cutter on the five bearing bits. Mortising carries two flute lines.
+- **Router panel** (`src/ui/RouterPanel.cpp/.h`). The eleven bit buttons now carry their icons
+  at 18 px, theme ink when idle and the accent when chosen (the palette's two-state pattern).
+  `refreshIcons()` re-paints them from `restyle()` so a theme change reaches the card.
+- **Screenshot** (`tests/screenshot_check.cpp`). New `main-window-router` capture; no golden
+  committed. Also run once at 700 x 620 to check the narrow panel: no text is clipped there.
+- **Before this:** four QuiverAI free-plan bit icons were tried and rejected (they read as
+  bells and gems). `docs/images/icons.zip`, `circle.svg`, `ruler.svg` and `square.svg` are
+  scratch files, untracked, not to be committed.
+- **Checks.** Debug build; `screenshot_check` (all checks passed) and `ui_test` pass offscreen.
+  Not opened in the running app on a display.
+
 ## Session 499 — README and site updated; site repository synced
 
 - **Showcase images committed.** The three session 494 captures (`dovetail-box.png`,

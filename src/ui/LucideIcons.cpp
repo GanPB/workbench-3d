@@ -468,6 +468,53 @@ const char* const kTypeData[] = {
     "M12 4v20",
 };
 
+// The router bits, drawn here in the same 24 x 24 stroked style and not taken
+// from Lucide. Each is the bit upright in side view: the shank at the top, the
+// cutter silhouette below it (the radius at each depth is the kernel's
+// routerProfile() across-value plus the guide radius), and the bearing as a
+// small rounded guide under the cutter on the bits that ride one. The four
+// curved profiles (round-over, cove, Roman ogee, the wavy Double Roman) are the
+// sampled profile curves; the rest are straight edges.
+const char* const kBitRoundOverData[] = {
+    "M10 4a2 2 0 0 1 4 0V8H20A5 9.5 0 0 0 15 17.5V20.3a1.2 1.2 0 0 1-1.2 1.2H10.2a1.2 1.2 0 0 "
+    "1-1.2-1.2V17.5H9A5 9.5 0 0 0 4 8H10Z",
+};
+const char* const kBitChamferData[] = {
+    "M10 4a2 2 0 0 1 4 0V8H20L15 17.5V20.3a1.2 1.2 0 0 1-1.2 1.2H10.2a1.2 1.2 0 0 1-1.2-1.2V17.5H9L4 8H10Z",
+};
+const char* const kBitRabbetData[] = {
+    "M10 4a2 2 0 0 1 4 0V8H20V17.5H15V20.3a1.2 1.2 0 0 1-1.2 1.2H10.2a1.2 1.2 0 0 1-1.2-1.2V17.5H4V8H10Z",
+};
+const char* const kBitDovetailData[] = {
+    "M10 4a2 2 0 0 1 4 0V8L20 21.5H4L10 8Z",
+};
+const char* const kBitRoundNoseData[] = {
+    "M10 4a2 2 0 0 1 4 0V8H18V12A6 6 0 0 1 6 12V8H10Z",
+};
+const char* const kBitVGrooveData[] = {
+    "M10 4a2 2 0 0 1 4 0V9.5H20L12 21.5L4 9.5H10Z",
+};
+const char* const kBitCoveData[] = {
+    "M10 4a2 2 0 0 1 4 0V8H20A5.5 13.5 0 0 1 14.5 21.5H9.5A5.5 13.5 0 0 1 4 8H10Z",
+};
+const char* const kBitStraightData[] = {
+    "M10 4a2 2 0 0 1 4 0V8H18.5V21.5H5.5V8H10Z",
+};
+const char* const kBitRomanOgeeData[] = {
+    "M10 4a2 2 0 0 1 4 0V8H20A2.5 4.75 0 0 1 17.5 12.75A2.5 4.75 0 0 0 15 17.5V20.3a1.2 1.2 0 0 1-1.2 "
+    "1.2H10.2a1.2 1.2 0 0 1-1.2-1.2V17.5A2.5 4.75 0 0 0 6.5 12.75A2.5 4.75 0 0 1 4 8H10Z",
+};
+const char* const kBitDoubleRomanData[] = {
+    "M10 4a2 2 0 0 1 4 0V8H20L19.56 9 18.5 9.99 17.44 10.99 17 11.99 17.19 12.61 17.65 13.23 18.11 13.84 "
+    "18.3 14.46 17.82 15.22 16.65 15.98 15.48 16.74 15 17.5V20.3a1.2 1.2 0 0 1-1.2 1.2H10.2a1.2 1.2 0 0 1-1.2-1.2V17.5"
+    "L8.52 16.74 7.35 15.98 6.18 15.22 5.7 14.46 5.89 13.84 6.35 13.23 6.81 12.61 7 11.99 6.56 10.99 5.5 9.99 4.44 9 4 8H10Z",
+};
+const char* const kBitMortiseData[] = {
+    "M10 4a2 2 0 0 1 4 0V8H16.5V21.5H7.5V8H10Z",
+    "M8.5 11.5 16 14.2",
+    "M8.5 15.6 16 18.3",
+};
+
 }  // namespace
 
 QPainterPath lucidePath(LucideGlyph glyph)
@@ -597,6 +644,50 @@ QPainterPath lucidePath(LucideGlyph glyph)
         case LucideGlyph::Type:
             data = kTypeData;
             count = static_cast<int>(sizeof(kTypeData) / sizeof(kTypeData[0]));
+            break;
+        case LucideGlyph::RouterBitRoundOver:
+            data = kBitRoundOverData;
+            count = static_cast<int>(sizeof(kBitRoundOverData) / sizeof(kBitRoundOverData[0]));
+            break;
+        case LucideGlyph::RouterBitChamfer:
+            data = kBitChamferData;
+            count = static_cast<int>(sizeof(kBitChamferData) / sizeof(kBitChamferData[0]));
+            break;
+        case LucideGlyph::RouterBitRabbet:
+            data = kBitRabbetData;
+            count = static_cast<int>(sizeof(kBitRabbetData) / sizeof(kBitRabbetData[0]));
+            break;
+        case LucideGlyph::RouterBitDovetail:
+            data = kBitDovetailData;
+            count = static_cast<int>(sizeof(kBitDovetailData) / sizeof(kBitDovetailData[0]));
+            break;
+        case LucideGlyph::RouterBitRoundNose:
+            data = kBitRoundNoseData;
+            count = static_cast<int>(sizeof(kBitRoundNoseData) / sizeof(kBitRoundNoseData[0]));
+            break;
+        case LucideGlyph::RouterBitVGroove:
+            data = kBitVGrooveData;
+            count = static_cast<int>(sizeof(kBitVGrooveData) / sizeof(kBitVGrooveData[0]));
+            break;
+        case LucideGlyph::RouterBitCove:
+            data = kBitCoveData;
+            count = static_cast<int>(sizeof(kBitCoveData) / sizeof(kBitCoveData[0]));
+            break;
+        case LucideGlyph::RouterBitStraight:
+            data = kBitStraightData;
+            count = static_cast<int>(sizeof(kBitStraightData) / sizeof(kBitStraightData[0]));
+            break;
+        case LucideGlyph::RouterBitRomanOgee:
+            data = kBitRomanOgeeData;
+            count = static_cast<int>(sizeof(kBitRomanOgeeData) / sizeof(kBitRomanOgeeData[0]));
+            break;
+        case LucideGlyph::RouterBitDoubleRoman:
+            data = kBitDoubleRomanData;
+            count = static_cast<int>(sizeof(kBitDoubleRomanData) / sizeof(kBitDoubleRomanData[0]));
+            break;
+        case LucideGlyph::RouterBitMortise:
+            data = kBitMortiseData;
+            count = static_cast<int>(sizeof(kBitMortiseData) / sizeof(kBitMortiseData[0]));
             break;
     }
 

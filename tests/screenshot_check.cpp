@@ -215,6 +215,19 @@ int main(int argc, char** argv)
     }
 
     {
+        // The Router card in place: the eleven bit buttons carry their cutter
+        // profile icons, with the chosen bit's drawn in the accent.
+        MainWindow window;
+        window.resize(1280, 800);
+        for (QAction* action : window.findChildren<QAction*>()) {
+            if (action->text() != QStringLiteral("Router")) continue;
+            action->trigger();
+            save(QStringLiteral("main-window-router"), window.grab());
+            break;
+        }
+    }
+
+    {
         // The Materials card in place, with the preview sphere. Arming Paint
         // brings the card up as the user would see it.
         MainWindow window;

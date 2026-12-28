@@ -44,6 +44,20 @@ enum class LucideGlyph {
     Copy,
     CornerDownRight,
     Type,
+    // The router bits. Drawn here, not from Lucide: each is the bit in side
+    // view, built from the cutter cross-section the kernel's routerProfile()
+    // cuts, with the guide bearing drawn where the bit has one.
+    RouterBitRoundOver,
+    RouterBitChamfer,
+    RouterBitRabbet,
+    RouterBitDovetail,
+    RouterBitRoundNose,
+    RouterBitVGroove,
+    RouterBitCove,
+    RouterBitStraight,
+    RouterBitRomanOgee,
+    RouterBitDoubleRoman,
+    RouterBitMortise,
 };
 
 /// The glyph as a painter path in Lucide's own 24 x 24 coordinate system. A

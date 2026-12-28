@@ -37,6 +37,7 @@ signals:
 
 private:
     void applyStyle();
+    void refreshIcons();
     void updateFields();
     void syncUnitLabels();
     void emitBit();

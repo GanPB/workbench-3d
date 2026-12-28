@@ -1,9 +1,13 @@
 #include "ui/RouterPanel.h"
 
 #include "ui/AppStyle.h"
+#include "ui/LucideIcons.h"
 
 #include <QButtonGroup>
 #include <QCheckBox>
+#include <QIcon>
+#include <QPainter>
+#include <QPixmap>
 #include <QSignalBlocker>
 #include <QDoubleSpinBox>
 #include <QFrame>
@@ -32,6 +36,50 @@ constexpr wb::RouterBitKind kBits[] = {
     wb::RouterBitKind::Mortise,
 };
 
+wb::LucideGlyph bitGlyph(wb::RouterBitKind kind)
+{
+    switch (kind) {
+        case wb::RouterBitKind::RoundOver: return wb::LucideGlyph::RouterBitRoundOver;
+        case wb::RouterBitKind::Chamfer: return wb::LucideGlyph::RouterBitChamfer;
+        case wb::RouterBitKind::Rabbet: return wb::LucideGlyph::RouterBitRabbet;
+        case wb::RouterBitKind::Dovetail: return wb::LucideGlyph::RouterBitDovetail;
+        case wb::RouterBitKind::RoundNose: return wb::LucideGlyph::RouterBitRoundNose;
+        case wb::RouterBitKind::VGroove: return wb::LucideGlyph::RouterBitVGroove;
+        case wb::RouterBitKind::Cove: return wb::LucideGlyph::RouterBitCove;
+        case wb::RouterBitKind::Straight: return wb::LucideGlyph::RouterBitStraight;
+        case wb::RouterBitKind::RomanOgee: return wb::LucideGlyph::RouterBitRomanOgee;
+        case wb::RouterBitKind::DoubleRoman: return wb::LucideGlyph::RouterBitDoubleRoman;
+        case wb::RouterBitKind::Mortise: return wb::LucideGlyph::RouterBitMortise;
+    }
+    return wb::LucideGlyph::RouterBitStraight;
+}
+
+/// A bit's icon, in the same 24 x 24 stroked space as the palette's: the theme's
+/// icon ink when idle, the accent when it is the chosen bit, so the button says
+/// which bit is armed even before its ring is noticed.
+QIcon bitIcon(wb::RouterBitKind kind)
+{
+    const auto paintGlyph = [kind](const QColor& ink) {
+        constexpr int logical = 24;
+        QPixmap pixmap(logical * 2, logical * 2);
+        pixmap.setDevicePixelRatio(2.0);
+        pixmap.fill(Qt::transparent);
+
+        QPainter painter(&pixmap);
+        painter.setRenderHint(QPainter::Antialiasing, true);
+        painter.setPen(QPen(ink, 2.0, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+        painter.setBrush(Qt::NoBrush);
+        painter.drawPath(wb::lucidePath(bitGlyph(kind)));
+        painter.end();
+        return pixmap;
+    };
+
+    QIcon icon;
+    icon.addPixmap(paintGlyph(uiColors().icon), QIcon::Normal, QIcon::Off);
+    icon.addPixmap(paintGlyph(uiColors().accent), QIcon::Normal, QIcon::On);
+    return icon;
+}
+
 }  // namespace
 
 void RouterPanel::applyStyle()
@@ -57,7 +105,18 @@ void RouterPanel::applyStyle()
         "QToolButton:hover { background: @hover; border-radius: 4px; }")));
 }
 
-void RouterPanel::restyle() { applyStyle(); }
+void RouterPanel::restyle()
+{
+    applyStyle();
+    refreshIcons();
+}
+
+void RouterPanel::refreshIcons()
+{
+    for (int i = 0; i < static_cast<int>(buttons_.size()); ++i) {
+        buttons_[i]->setIcon(bitIcon(kBits[i]));
+    }
+}
 
 RouterPanel::RouterPanel(QWidget* parent) : QWidget(parent)
 {
@@ -110,6 +169,8 @@ RouterPanel::RouterPanel(QWidget* parent) : QWidget(parent)
         button->setCheckable(true);
         button->setFocusPolicy(Qt::NoFocus);
         button->setCursor(Qt::PointingHandCursor);
+        button->setIcon(bitIcon(kind));
+        button->setIconSize(QSize(18, 18));
         choices_->addButton(button);
         buttons_.push_back(button);
         // Three short names fit on one row; the grid wraps them to two columns.
