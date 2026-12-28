@@ -1,5 +1,65 @@
 # Workbench — Status
 
+## Session 478 — Joints tool actions driven and measured
+
+- **Scope.** Drove the Joints tool on the `dovetail_box.wb` model (158 faces) through the XTEST
+  driver, with Tracy connected as instance `joints2`. Switched between the three families
+  (One joint, Dovetails, Box joint) by clicking the family tabs; cycled presets with `[`/`]`;
+  cut, undid, and re-cut on the side face of a board.
+- **Successful cut (One joint, Rabbet, side face).** `Document::cutJoint` 4.85 ms,
+  `JointTool::click` 6.63 ms (single cut ~2.2 ms), `Viewport::rebuildModel` 19.18 ms (2 rebuilds,
+  9.59 ms each), `wb::triangulate` 13.92 ms, `Mesh::rebuildFromLoops` 1.66 ms,
+  `Mesh::splitFaceByPolygon` 3.13 ms, `Document::addFaceInternal` 3.60 ms,
+  `Mesh::addFaceImpl` 1.15 ms (159 faces), `Mesh::insertVertexOnEdge` 4.13 ms (2 vertices).
+- **Refused cut (One joint, Groove, same face).** `Document::cutJoint` 12.03 ms, but the result
+  could not be joined to the board ("new faces could not be joined to the board"); the mesh
+  transaction rolled back and the face count stayed at 158. Other One-joint presets on the same
+  face (Dado, Half lap, Dovetail, Mortise, Tenon) and all Dovetails/Box-joint previews were
+  refused ("that pattern does not fit across this face" / needs a board end).
+- **Families needing a board end.** Dovetails and Box joint arms require hovering a board end
+  face. The end faces of this model are narrow (~19 mm) and could not be hit reliably through
+  XTEST, so no successful dovetail or box-joint cut, and therefore no mate cut (M) or mate-mode
+  measurement, was captured. Family switching, preset cycling and the field edits were exercised.
+- **Undo.** Works through the toolbar Undo button; Ctrl+Z did not undo in this session. After a
+  refused cut, two undos restored the original face count.
+- **Keyboard shortcuts.** `[` and `]` cycle presets (and, at the end of a family's list, move to
+  the next family). Arrow-turn, Shift+wheel sizing, Ctrl+wheel deepening and M mate cut were not
+  driven: they need a locked hover on a valid face, which the board-end geometry did not allow.
+- **Not tested.** Fit evenly toggle, manual width/depth edits, angle, count changes beyond the
+  defaults, mate cut, and touchpad sizing. The Joints card rendering and all of the above were
+  viewed in screenshots; the dovetail/box-joint cut path itself was not seen succeed.
+- **Checks.** Debug build clean. `ctest` not rerun this session (no source change); the last run
+  was 11 of 12 with only `tools_test` failing on the locally modified
+  `projects/box_joint_router_demo.wb`.
+
+
+## Session 477 — Push/pull and undo captured; one edge scan per hover
+
+- **Push/pull and undo (Debug, `projects/box_joint_router_demo.wb`, 50 faces).** A committed
+  pull is 21.5 ms: `PushPullTool::click` 21.6 ms, `Document::extrudeFace` 21.5 ms,
+  `Mesh::extrudeFace` 21.4 ms, with `Mesh::rebuildFromLoops` (17 calls, 11.4 ms) and
+  `Mesh::addFaceImpl` (1,075 calls, 8.0 ms) inside it. The follow-up rebuild is 2.6 ms
+  (`renderDocument` 2.4, `wb::triangulate` 1.8, `rebuild::setMesh` 0.6), the paint about 1 ms,
+  and undo is 0.4 ms for `Document::undo` plus about 3 ms to rebuild and paint. Nothing there
+  needs work on this model.
+- **One edge scan per hover.** `PickCache` now keeps the edges whose projection is within the
+  cursor's snap budget, with their pixel distances, keyed by mesh, camera revision, cursor and
+  tolerance; a later caller with a smaller tolerance filters the same list. `wb::infer` and
+  `pickEdge` both read it. New zone `infer::edgeScan` separates the model-wide scan from the
+  candidate work in `infer::edges`.
+- **Measured after (Debug, `neighborhood.wb`, 271 hovers over the model).** `infer::edgeScan`
+  6.5 ms, `infer::edges` 5.7 ms, `pickEdge` 0.002 ms per call (was 6.0 ms), `wb::infer` 15.8 ms,
+  `infer::vertices` 1.9 ms, `SelectTool::hover` 0.9 ms, `updateOverlay` 0.5 ms, `paintGL` 3.0 ms,
+  `Viewport::mouseMoveEvent` 18.3 ms mean. Before the shared list the same areas were
+  `infer::edges` 10.7 ms plus `pickEdge` 6.0 ms.
+- **Checks.** Debug build clean. `ctest` is 11 of 12; only `tools_test` fails, with the same 33
+  failures from the locally modified `projects/box_joint_router_demo.wb`. `kernel_test` and
+  `camera_test` pass. The app was driven with XTEST; a screenshot of a hovered edge did not
+  show the highlight clearly, so the visual cue is unverified, though picking tests pass.
+- **Note.** The machine rebooted between sessions; `/tmp` helpers were recreated and the app
+  restarted. The Tracy tools are native in the Freebuff session now, and the service points at
+  the 0.15.1 bindings worktree.
+
 ## Session 476 — First Tracy capture, hover projection and curve lookup
 
 - **Connecting.** This session had no `tracy` tools in its list, so it called the MCP server over

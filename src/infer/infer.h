@@ -73,6 +73,18 @@ struct PickCache {
     int face = -1;
     bool hasFace = false;
 
+    /// The edges whose projection passes within the cursor's snap budget, so
+    /// inference and the select tool share one scan of the mesh per query.
+    const Mesh* edgeMesh = nullptr;
+    const Camera* edgeCamera = nullptr;
+    unsigned long long edgeCameraRevision = 0;
+    glm::dvec2 edgeScreen{0.0};
+    /// The tolerance the list was built with. A caller asking for a smaller
+    /// budget reads the same list and filters by `nearbyEdgeDistances`.
+    double edgeTolerance = -1.0;
+    std::vector<int> nearbyEdges;
+    std::vector<double> nearbyEdgeDistances;
+
     void clear()
     {
         mesh = nullptr;
@@ -83,6 +95,12 @@ struct PickCache {
         faceCameraRevision = 0;
         hasFace = false;
         face = -1;
+        edgeMesh = nullptr;
+        edgeCamera = nullptr;
+        edgeCameraRevision = 0;
+        edgeTolerance = -1.0;
+        nearbyEdges.clear();
+        nearbyEdgeDistances.clear();
     }
 };
 

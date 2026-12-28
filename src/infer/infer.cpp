@@ -121,6 +121,78 @@ void ensureProjection(PickCache& cache, const Mesh& mesh, const Camera& camera)
     }
 }
 
+/// The undirected, visible, hard edges whose projected segment passes within
+/// `tolerance` pixels of `screen`. Inference and the select tool ask the same
+/// question on every hover, over every edge of the model; one scan answers it
+/// and both read the list.
+void collectNearbyEdges(const Mesh& mesh, const PickCache& projected, const glm::dvec2& screen,
+                        double tolerance, std::vector<int>& out,
+                        std::vector<double>& distances)
+{
+    out.clear();
+    distances.clear();
+    const std::vector<HalfEdge>& edges = mesh.halfEdges();
+    // `isEdgeSmooth` is a hash lookup, and most models soften nothing, so a
+    // model with no softened edge skips the lookup on every half edge.
+    const bool anySmooth = mesh.smoothEdgeCount() > 0;
+    const double toleranceSquared = tolerance * tolerance;
+    for (int h = 0; h < static_cast<int>(edges.size()); ++h) {
+        if (edges[h].twin >= 0 && edges[h].twin < h) continue;
+        const int next = edges[h].next;
+        if (next < 0) continue;
+        // A softened edge is not drawn: it must not hover or pick either.
+        if (anySmooth && mesh.isEdgeSmooth(h)) continue;
+
+        const int originIndex = edges[h].origin;
+        const int destinationIndex = edges[next].origin;
+        if (originIndex < 0 || destinationIndex < 0 ||
+            !projected.visible[static_cast<std::size_t>(originIndex)] ||
+            !projected.visible[static_cast<std::size_t>(destinationIndex)])
+            continue;
+        const glm::dvec2& screenA = projected.screen[static_cast<std::size_t>(originIndex)];
+        const glm::dvec2& screenB = projected.screen[static_cast<std::size_t>(destinationIndex)];
+
+        // Plain arithmetic: this runs over every edge of the model on a hover,
+        // and a Debug build makes each glm call a real call.
+        const double abx = screenB.x - screenA.x;
+        const double aby = screenB.y - screenA.y;
+        const double lengthSquared = abx * abx + aby * aby;
+        double t = 0.0;
+        if (lengthSquared > 1e-12) {
+            t = ((screen.x - screenA.x) * abx + (screen.y - screenA.y) * aby) / lengthSquared;
+        }
+        if (t < 0.0) t = 0.0;
+        else if (t > 1.0) t = 1.0;
+        const double offsetX = screenA.x + abx * t - screen.x;
+        const double offsetY = screenA.y + aby * t - screen.y;
+        const double distanceSquared = offsetX * offsetX + offsetY * offsetY;
+        if (distanceSquared > toleranceSquared) continue;
+        out.push_back(h);
+        distances.push_back(std::sqrt(distanceSquared));
+    }
+}
+
+/// Fills `cache.nearbyEdges` for one cursor query and returns it. The mesh,
+/// the camera revision, the cursor and the tolerance key the list, so the
+/// second consumer of the same query reads the first consumer's scan.
+const std::vector<int>& nearbyEdges(PickCache& cache, const Mesh& mesh, const Camera& camera,
+                                    const glm::dvec2& screen, double tolerance)
+{
+    if (cache.edgeMesh == &mesh && cache.edgeCamera == &camera &&
+        cache.edgeCameraRevision == camera.revision() && cache.edgeScreen.x == screen.x &&
+        cache.edgeScreen.y == screen.y && cache.edgeTolerance >= tolerance &&
+        cache.edgeTolerance > 0.0)
+        return cache.nearbyEdges;
+    cache.edgeMesh = &mesh;
+    cache.edgeCamera = &camera;
+    cache.edgeCameraRevision = camera.revision();
+    cache.edgeScreen = screen;
+    cache.edgeTolerance = tolerance;
+    collectNearbyEdges(mesh, cache, screen, tolerance, cache.nearbyEdges,
+                       cache.nearbyEdgeDistances);
+    return cache.nearbyEdges;
+}
+
 double distanceToSegment(const Vec3& a, const Vec3& b, const Vec3& point)
 {
     const Vec3 ab = b - a;
@@ -695,32 +767,28 @@ SnapHit infer(const InferQuery& query)
     if (mesh) {
         // One pass per undirected edge, for both midpoints and on-edge points.
         // Softened seams are not drawn, so they cannot pull a snap either.
+        // The select tool asks the same question on the same query, so the
+        // scan over the model happens once and the loop below measures the
+        // short list of edges near the cursor.
+        const std::vector<int>* nearbyList = nullptr;
+        {
+            WB_PROFILE_SCOPE("infer::edgeScan");
+            nearbyList = &nearbyEdges(projected, *mesh, camera, query.screen, tolerance);
+        }
         WB_PROFILE_SCOPE("infer::edges");
+        const std::vector<int>& nearby = *nearbyList;
         const std::vector<HalfEdge>& edges = mesh->halfEdges();
-        const double toleranceSquared = tolerance * tolerance;
-        // `isEdgeSmooth` is a hash lookup, and most models soften nothing, so a
-        // model with no softened edge skips the lookup on every half edge.
-        const bool anySmooth = mesh->smoothEdgeCount() > 0;
-        for (int h = 0; h < static_cast<int>(edges.size()); ++h) {
-            if (edges[h].twin >= 0 && edges[h].twin < h) continue;
-            const int next = edges[h].next;
-            if (next < 0) continue;
-            if (anySmooth && mesh->isEdgeSmooth(h)) continue;
-
+        for (std::size_t nearIndex = 0; nearIndex < nearby.size(); ++nearIndex) {
+            const int h = nearby[nearIndex];
             const int originIndex = edges[h].origin;
-            const int destinationIndex = edges[next].origin;
-            if (originIndex < 0 || destinationIndex < 0 ||
-                !projected.visible[static_cast<std::size_t>(originIndex)] ||
-                !projected.visible[static_cast<std::size_t>(destinationIndex)])
-                continue;
+            const int destinationIndex = edges[edges[h].next].origin;
             const Vec3 a = mesh->vertices()[originIndex].position;
             const Vec3 b = mesh->vertices()[destinationIndex].position;
             const glm::dvec2 screenA = projected.screen[static_cast<std::size_t>(originIndex)];
             const glm::dvec2 screenB = projected.screen[static_cast<std::size_t>(destinationIndex)];
 
-            // Same closest-point test as before, in plain arithmetic: this is
-            // the inner loop of every hover, over every edge in the model, and
-            // a Debug build pays for each glm call it makes here.
+            // Plain arithmetic: this is the inner loop of every hover, and a
+            // Debug build pays for each glm call it makes here.
             const double abx = screenB.x - screenA.x;
             const double aby = screenB.y - screenA.y;
             const double lengthSquared = abx * abx + aby * aby;
@@ -731,11 +799,7 @@ SnapHit infer(const InferQuery& query)
             }
             if (t < 0.0) t = 0.0;
             else if (t > 1.0) t = 1.0;
-            const double offsetX = screenA.x + abx * t - query.screen.x;
-            const double offsetY = screenA.y + aby * t - query.screen.y;
-            const double distanceSquared = offsetX * offsetX + offsetY * offsetY;
-            if (distanceSquared > toleranceSquared) continue;
-            const double distance = std::sqrt(distanceSquared);
+            const double distance = projected.nearbyEdgeDistances[nearIndex];
 
             const Vec3 midpoint = 0.5 * (a + b);
             glm::dvec2 midpointScreen;
@@ -1434,20 +1498,16 @@ int pickEdge(const Mesh& mesh, const Camera& camera, const glm::dvec2& screen,
     PickCache localCache;
     PickCache& projected = cache ? *cache : localCache;
     ensureProjection(projected, mesh, camera);
-    const bool anySmooth = mesh.smoothEdgeCount() > 0;
-    const double toleranceSquared = tolerancePixels * tolerancePixels;
-    for (int h = 0; h < mesh.halfEdgeCount(); ++h) {
+    // The same list inference builds for this query: the edges within the
+    // cursor's budget are found once and both consumers read them.
+    const std::vector<int>& nearby = nearbyEdges(projected, mesh, camera, screen, tolerancePixels);
+    for (std::size_t nearIndex = 0; nearIndex < nearby.size(); ++nearIndex) {
+        // The list may have been built for a wider budget by inference; this
+        // tool keeps its own narrower one.
+        if (projected.nearbyEdgeDistances[nearIndex] > tolerancePixels) continue;
+        const int h = nearby[nearIndex];
         const HalfEdge& edge = mesh.halfEdges()[h];
-        if (edge.twin >= 0 && edge.twin < h) continue;
-        if (edge.origin < 0 || edge.next < 0) continue;
-        // A softened edge is not drawn: it must not hover or pick either.
-        if (anySmooth && mesh.isEdgeSmooth(h)) continue;
-
         const int destination = mesh.halfEdges()[edge.next].origin;
-        if (destination < 0 ||
-            !projected.visible[static_cast<std::size_t>(edge.origin)] ||
-            !projected.visible[static_cast<std::size_t>(destination)])
-            continue;
         const Vec3& a = mesh.vertices()[edge.origin].position;
         const Vec3& b = mesh.vertices()[destination].position;
 
@@ -1463,11 +1523,7 @@ int pickEdge(const Mesh& mesh, const Camera& camera, const glm::dvec2& screen,
         }
         if (t < 0.0) t = 0.0;
         else if (t > 1.0) t = 1.0;
-        const double offsetX = screenA.x + abx * t - screen.x;
-        const double offsetY = screenA.y + aby * t - screen.y;
-        const double distanceSquared = offsetX * offsetX + offsetY * offsetY;
-        if (distanceSquared > toleranceSquared) continue;
-        const double distance = std::sqrt(distanceSquared);
+        const double distance = projected.nearbyEdgeDistances[nearIndex];
 
         const Vec3 closest = a + (b - a) * t;
         const double depth = glm::dot(closest - ray.origin, ray.dir);
