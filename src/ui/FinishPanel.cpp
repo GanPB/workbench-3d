@@ -5,6 +5,7 @@
 #include <QButtonGroup>
 #include <QColor>
 #include <QComboBox>
+#include <QCoreApplication>
 #include <QElapsedTimer>
 #include <QEnterEvent>
 #include <QEvent>
@@ -24,14 +25,19 @@
 #include <QPainter>
 #include <QPainterPath>
 #include <QPixmap>
+#include <QPointer>
 #include <QPushButton>
+#include <QRunnable>
 #include <QScreen>
+#include <QSet>
 #include <QShowEvent>
 #include <QSignalBlocker>
 #include <QSizePolicy>
+#include <QThreadPool>
 #include <QTimer>
 #include <QToolButton>
 #include <QVBoxLayout>
+#include <QVector>
 
 #include <algorithm>
 #include <cmath>
@@ -48,9 +54,46 @@ namespace {
 /// it is on screen, so the grain, courses and tiles can be seen from every
 /// side without any input.
 ///
-/// Each finish is sampled once into a cylinder map (about 0.2 s of work in a
-/// Debug build); every later frame is a lookup in that map, so the turn costs
-/// a few milliseconds and stays smooth however slowly it goes.
+/// Builds one finish's cylinder map on the thread pool. Plain colours skip this
+/// and are built at once, because they cost almost nothing.
+class PreviewCylinderJob : public QRunnable {
+public:
+    using Done = std::function<void(quint64, wb::MaterialPreviewCylinder)>;
+
+    PreviewCylinderJob(quint64 key, const wb::Material& material, int columns, int rows,
+                       QObject* owner, Done done)
+        : key_(key), material_(material), columns_(columns), rows_(rows), owner_(owner),
+          done_(std::move(done))
+    {
+    }
+
+    void run() override
+    {
+        wb::MaterialPreviewCylinder cylinder =
+            wb::buildMaterialPreviewCylinder(material_, columns_, rows_);
+        if (!owner_) return;
+        QMetaObject::invokeMethod(
+            owner_,
+            [key = key_, cylinder = std::move(cylinder), done = std::move(done_)]() mutable {
+                if (done) done(key, std::move(cylinder));
+            },
+            Qt::QueuedConnection);
+    }
+
+private:
+    quint64 key_;
+    wb::Material material_;
+    int columns_;
+    int rows_;
+    QPointer<QObject> owner_;
+    Done done_;
+};
+
+/// Each finish is sampled once into a cylinder map; every later frame is a
+/// lookup in that map, so the turn costs a few milliseconds and stays smooth
+/// however slowly it goes. The map is built on the thread pool, so the first
+/// hover on a finish shows a quiet disc for a moment instead of freezing the
+/// card while the texture maths runs.
 class MaterialSpherePreview : public QWidget {
 public:
     explicit MaterialSpherePreview(QWidget* parent) : QWidget(parent)
@@ -104,12 +147,25 @@ protected:
         const int pixels = static_cast<int>(std::lround(side * ratio));
 
         std::vector<unsigned char> rgba;
-        wb::renderMaterialPreview(cylinderFor(material_, pixels), pixels, rgba, spinAngle());
+        const wb::MaterialPreviewCylinder* cylinder = cylinderFor(material_, pixels);
+        QPainter painter(this);
+        if (!cylinder) {
+            // The map is still being built on a worker thread: draw a quiet
+            // disc so the card never waits for the texture maths.
+            const double margin = side * 0.125;
+            painter.setRenderHint(QPainter::Antialiasing, true);
+            painter.setPen(QPen(uiColors().softBorder, 1.0));
+            painter.setBrush(uiColors().control);
+            painter.drawEllipse(QRectF(margin + 0.5, margin + 0.5,
+                                       side - 2.0 * margin - 1.0,
+                                       side - 2.0 * margin - 1.0));
+            return;
+        }
+        wb::renderMaterialPreview(*cylinder, pixels, rgba, spinAngle());
         QImage image(rgba.data(), pixels, pixels, pixels * 4, QImage::Format_RGBA8888);
         QPixmap pixmap = QPixmap::fromImage(image);
         pixmap.setDevicePixelRatio(ratio);
 
-        QPainter painter(this);
         painter.setRenderHint(QPainter::SmoothPixmapTransform, true);
         painter.drawPixmap(QPointF((width() - pixmap.width() / pixmap.devicePixelRatio()) * 0.5,
                                    (height() - pixmap.height() / pixmap.devicePixelRatio()) * 0.5),
@@ -118,19 +174,36 @@ protected:
 
 private:
     /// The finish sampled from every side, built once per material and kept for
-    /// a few so hovering back and forth stays instant.
-    const wb::MaterialPreviewCylinder& cylinderFor(const wb::Material& material, int pixels)
+    /// a few so hovering back and forth stays instant. A textured finish is
+    /// scheduled on the thread pool and nullptr is returned until its map lands.
+    const wb::MaterialPreviewCylinder* cylinderFor(const wb::Material& material, int pixels)
     {
         const quint64 key = materialKey(material);
-        auto found = cylinders_.find(key);
-        if (found != cylinders_.end()) return found.value();
+        auto found = cylinders_.constFind(key);
+        if (found != cylinders_.constEnd()) return &found.value();
 
-        if (cylinders_.size() >= 12) cylinders_.clear();
         // Twice the drawn width by the drawn height is enough detail that the
         // map is never sampled coarser than the frame, at 1x or 2x.
         const int columns = std::clamp(pixels * 2, 64, 256);
         const int rows = std::clamp(pixels, 32, 128);
-        return *cylinders_.insert(key, wb::buildMaterialPreviewCylinder(material, columns, rows));
+        const bool cheap = material.kind != wb::Material::Kind::Finish ||
+                           material.finish == wb::FaceFinish::Plain;
+        if (cheap) {
+            if (cylinders_.size() >= 12) cylinders_.clear();
+            return &*cylinders_.insert(key, wb::buildMaterialPreviewCylinder(material, columns, rows));
+        }
+        if (!pending_.contains(key)) {
+            pending_.insert(key);
+            QThreadPool::globalInstance()->start(new PreviewCylinderJob(
+                key, material, columns, rows, this,
+                [this](quint64 finishedKey, wb::MaterialPreviewCylinder cylinder) {
+                    pending_.remove(finishedKey);
+                    if (cylinders_.size() >= 12) cylinders_.clear();
+                    cylinders_.insert(finishedKey, std::move(cylinder));
+                    update();
+                }));
+        }
+        return nullptr;
     }
 
     /// How far the ball has turned, in radians, from the wall clock.
@@ -169,6 +242,7 @@ private:
     bool hasMaterial_ = false;
     QElapsedTimer clock_;
     QHash<quint64, wb::MaterialPreviewCylinder> cylinders_;
+    QSet<quint64> pending_;
     QTimer* spinTimer_ = nullptr;
 };
 
@@ -553,12 +627,14 @@ int grainCode(const wb::Vec3& direction)
     return 0;
 }
 
-/// Flat sample of a material, rendered once per material and reused by every
-/// button that shows it. Small on purpose: the texture is stretched over the
-/// button, so a Debug build does not stall when the card opens.
-QPixmap materialTilePixmap(const wb::Material& material)
+/// A flat sample of a material plus the average brightness its name pill uses.
+struct MaterialTile {
+    QPixmap pixmap;
+    double luminance = 0.5;
+};
+
+quint64 materialTileKey(const wb::Material& material)
 {
-    static QHash<quint64, QPixmap> cache;
     quint64 key = static_cast<quint64>(material.kind) << 60;
     key |= static_cast<quint64>(material.finish) << 52;
     if (material.kind == wb::Material::Kind::Color) {
@@ -569,17 +645,96 @@ QPixmap materialTilePixmap(const wb::Material& material)
         key |= channel(material.color.y) << 40;
         key |= channel(material.color.z) << 48;
     }
-    const auto found = cache.find(key);
-    if (found != cache.end()) return found.value();
+    return key;
+}
 
-    constexpr int width = 96;
-    constexpr int height = 28;
-    std::vector<unsigned char> rgba;
-    wb::renderMaterialTile(material, width, height, rgba);
-    QImage image(rgba.data(), width, height, width * 4, QImage::Format_RGBA8888);
-    const QPixmap pixmap = QPixmap::fromImage(image.copy());
-    cache.insert(key, pixmap);
-    return pixmap;
+struct MaterialTileCache {
+    QHash<quint64, MaterialTile> tiles;
+    QSet<quint64> pending;
+};
+
+MaterialTileCache& materialTileCache()
+{
+    static MaterialTileCache cache;
+    return cache;
+}
+
+QVector<QPointer<QWidget>>& materialTileWatchers()
+{
+    static QVector<QPointer<QWidget>> watchers;
+    return watchers;
+}
+
+/// Renders one tile on the thread pool. The image is built off the UI thread
+/// and handed back to the widget thread to become a QPixmap and repaint the
+/// buttons waiting for it.
+class MaterialTileJob : public QRunnable {
+public:
+    MaterialTileJob(quint64 key, const wb::Material& material)
+        : key_(key), material_(material)
+    {
+    }
+
+    void run() override
+    {
+        constexpr int width = 96;
+        constexpr int height = 28;
+        std::vector<unsigned char> rgba;
+        wb::renderMaterialTile(material_, width, height, rgba);
+        QImage image(rgba.data(), width, height, width * 4, QImage::Format_RGBA8888);
+        image = image.copy();
+        double total = 0.0;
+        int samples = 0;
+        for (int y = 0; y < height; y += 4) {
+            const unsigned char* line = image.constScanLine(y);
+            for (int x = 0; x < width; x += 4) {
+                const unsigned char* px = line + x * 4;
+                total += (0.2126 * px[0] + 0.7152 * px[1] + 0.0722 * px[2]) / 255.0;
+                ++samples;
+            }
+        }
+        const double luminance = samples > 0 ? total / samples : 0.5;
+        // The cache outlives any one window, so the result is always stored; a
+        // window closed before it lands just has no watcher left to repaint.
+        QObject* target = QCoreApplication::instance();
+        if (!target) return;
+        QMetaObject::invokeMethod(
+            target,
+            [key = key_, image, luminance]() {
+                MaterialTileCache& cache = materialTileCache();
+                cache.pending.remove(key);
+                MaterialTile tile;
+                tile.pixmap = QPixmap::fromImage(image);
+                tile.luminance = luminance;
+                cache.tiles.insert(key, tile);
+                auto& watchers = materialTileWatchers();
+                for (int i = watchers.size() - 1; i >= 0; --i) {
+                    if (watchers[i]) watchers[i]->update();
+                    else watchers.removeAt(i);
+                }
+            },
+            Qt::QueuedConnection);
+    }
+
+private:
+    quint64 key_;
+    wb::Material material_;
+};
+
+/// Looks up a material's flat tile. A missing tile is scheduled on the thread
+/// pool and an empty tile is returned at once, so the card opens without
+/// waiting for the texture maths; the buttons repaint when the job finishes.
+MaterialTile materialTileFor(const wb::Material& material)
+{
+    MaterialTileCache& cache = materialTileCache();
+    const quint64 key = materialTileKey(material);
+    const auto found = cache.tiles.constFind(key);
+    if (found != cache.tiles.constEnd()) return found.value();
+    if (!cache.pending.contains(key)) {
+        cache.pending.insert(key);
+        QThreadPool::globalInstance()->start(new MaterialTileJob(key, material));
+    }
+    return MaterialTile{};
 }
 
 /// A solid colour chip that fills its whole box: the colour shows up to the
@@ -642,6 +797,10 @@ public:
         : QPushButton(text, parent), material_(material)
     {
         setAttribute(Qt::WA_Hover, true);
+        materialTileWatchers().append(this);
+        // Start the render as soon as the button exists, so the texture is
+        // usually ready before the card is opened.
+        materialTileFor(material_);
     }
 
 protected:
@@ -664,17 +823,19 @@ protected:
         QPainterPath clip;
         clip.addRoundedRect(box, 4.0, 4.0);
 
-        const QPixmap tile = materialTilePixmap(material_);
+        const MaterialTile tile = materialTileFor(material_);
         painter.save();
         painter.setClipPath(clip);
-        if (!tile.isNull()) {
+        if (!tile.pixmap.isNull()) {
             // Cover the whole button: keep the aspect and crop the overflow.
             const double scale =
-                std::max(box.width() / tile.width(), box.height() / tile.height());
-            const QSizeF drawn(tile.width() * scale, tile.height() * scale);
+                std::max(box.width() / tile.pixmap.width(), box.height() / tile.pixmap.height());
+            const QSizeF drawn(tile.pixmap.width() * scale, tile.pixmap.height() * scale);
             const QPointF topLeft(box.center().x() - drawn.width() * 0.5,
                                   box.center().y() - drawn.height() * 0.5);
-            painter.drawPixmap(QRectF(topLeft, drawn), tile, QRectF(tile.rect()));
+            painter.drawPixmap(QRectF(topLeft, drawn), tile.pixmap, QRectF(tile.pixmap.rect()));
+        } else {
+            painter.fillRect(rect(), uiColors().control);
         }
         if (isChecked())
             painter.fillRect(rect(), QColor(0, 0, 0, 24));
@@ -695,22 +856,9 @@ protected:
         // The name sits on a small rounded pill that hugs the text, so a mixed
         // texture (checker, bricks, stripes) cannot leave the letters on a
         // patch of the same tone. The pill takes the darker or lighter tone
-        // that contrasts with the texture's average brightness.
-        double luminance = 0.5;
-        if (!tile.isNull()) {
-            const QImage image = tile.toImage();
-            double total = 0.0;
-            int samples = 0;
-            for (int y = 0; y < image.height(); y += 4) {
-                for (int x = 0; x < image.width(); x += 4) {
-                    const QColor c = image.pixelColor(x, y);
-                    total += 0.2126 * c.redF() + 0.7152 * c.greenF() + 0.0722 * c.blueF();
-                    ++samples;
-                }
-            }
-            if (samples > 0) luminance = total / samples;
-        }
-        const bool lightText = luminance < 0.5;
+        // that contrasts with the texture's average brightness, which is
+        // cached with the tile instead of being sampled on every repaint.
+        const bool lightText = tile.luminance < 0.5;
         const QColor ink = lightText ? QColor(250, 247, 240) : QColor(38, 30, 22);
         const QColor pill = lightText ? QColor(24, 22, 20, 200) : QColor(250, 247, 240, 228);
         QFont textFont = font();

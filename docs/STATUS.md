@@ -1,5 +1,25 @@
 # Workbench — Status
 
+## Session 490 — Materials card opens without rendering on the UI thread
+
+- **Cause (measured in a Debug probe).** The first paint of the card rendered every finish tile
+  on the UI thread: 10 tiles at 96 x 28 took about 610 ms (wood 104 ms each, concrete 70 ms,
+  brick 51 ms). The preview sphere also built each hovered finish's cylinder map on the UI thread:
+  71–434 ms per finish. The button paint also converted the pixmap back to an image and sampled
+  its brightness on every repaint.
+- **Tiles.** `MaterialTileJob` renders each tile on `QThreadPool`; the cache holds the pixmap and
+  its average brightness, and the buttons repaint when the job lands. The render starts when a
+  material button is built, so the textures are usually ready before the card is opened. A missing
+  tile paints the theme's control colour with the name pill until it is ready.
+- **Preview sphere.** `PreviewCylinderJob` builds textured cylinder maps on the thread pool too;
+  while one is pending the sphere shows a quiet disc instead of waiting. Plain and solid colour
+  maps are still built at once because they are a constant colour per texel. In exchange, a first
+  hover on a finish can show the disc briefly before the sphere appears.
+- **Checks.** Debug build clean. `ui_test`, `language_test`, `screenshot_check` and
+  `screenshot_check_2x` pass. With a wait for the worker events, the Materials card renders all
+  tiles correctly (viewed); an immediate offscreen grab can catch the flat placeholders for one
+  event-loop turn.
+
 ## Session 489 — Theme picker split into Appearance and Palette
 
 - **Two lists.** Preferences -> Display -> Interface now has **Interface theme** (Light, Dark,
