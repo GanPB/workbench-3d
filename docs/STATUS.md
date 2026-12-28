@@ -1,5 +1,21 @@
 # Workbench — Status
 
+## Session 492 — Logo replaced with logo_02.png everywhere
+
+- **Source.** `docs/images/logo_02.png` is the same bear line work as `logo_01.png`, but it
+  already carries a transparent background (black ink, alpha only). It is now the only source;
+  `docs/images/logo_01.png` is deleted.
+- **Regenerated from it** (ink cropped to its alpha bounds, fitted to 88% of the canvas, centred,
+  transparent corners): `docs/images/logo-mark.png` (1024, the Qt resource used by the window
+  icon, start tile and About dialog), the five Linux hicolor icons (32 to 256),
+  `site/images/icon.png` and `site/workbench/images/icon.png` (256), and
+  `resources/windows/workbench.ico` (16, 24, 32, 48, 64, 128, 256, 32-bit PNG frames).
+- **Full-size artwork.** `docs/images/logo.png` and `site/images/logo.png` are now copies of
+  `logo_02.png`.
+- **Checks.** Debug build clean. `language_test`, `ui_test`, `screenshot_check` and
+  `screenshot_check_2x` pass. The new mark, the icon sheet and the start and About renders were
+  viewed on light and dark backgrounds. The Windows icon was not tried in Windows itself.
+
 ## Session 491 — Checks made to pass after the merge to main
 
 - **Why.** `tools_test` loaded `projects/box_joint_router_demo.wb`, but `projects/` is not tracked
