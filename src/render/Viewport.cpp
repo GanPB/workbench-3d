@@ -1,7 +1,6 @@
 #include "Viewport.h"
 #include "profile/Profile.h"
 
-#include <QColorDialog>
 #include <QContextMenuEvent>
 #include <QCoreApplication>
 #include <QDebug>
@@ -4892,6 +4891,21 @@ void Viewport::contextMenuEvent(QContextMenuEvent* event)
     }
 
     if (hasTarget || !document_.selection().empty()) {
+        // A full circular face leads with Drill: it is the action the user
+        // most often wants on a circle, before the editing commands.
+        if (kind == wb::SelectionKind::Face && faceIsFullCircle(index)) {
+            QAction* drillAction = menu.addAction(tr("Drill"));
+            connect(drillAction, &QAction::triggered, this, [this, index] {
+                if (document_.drillFace(index) >= 0) {
+                    rebuildModel();
+                    updateOverlay();
+                    emitToolStatus();
+                    update();
+                }
+            });
+            menu.addSeparator();
+        }
+
         if (!document_.selection().faces.empty()) {
             QAction* copyAction = menu.addAction(tr("Copy"));
             connect(copyAction, &QAction::triggered, this, [this] {
@@ -4912,9 +4926,6 @@ void Viewport::contextMenuEvent(QContextMenuEvent* event)
         connect(deleteAction, &QAction::triggered, this, [this] {
             deleteSelection();
         });
-
-        QAction* moveAction = menu.addAction(tr("Move"));
-        connect(moveAction, &QAction::triggered, this, [this] { setTool(ToolKind::Move); });
 
         // Soften what the selection holds, not only what the cursor is over: a
         // box over a solid takes its faces and their edges together, so the
@@ -4939,21 +4950,6 @@ void Viewport::contextMenuEvent(QContextMenuEvent* event)
         }
 
         if (kind == wb::SelectionKind::Face) {
-            QAction* pushPullAction = menu.addAction(tr("Push/Pull"));
-            connect(pushPullAction, &QAction::triggered, this,
-                    [this] { setTool(ToolKind::PushPull); });
-
-            if (faceIsFullCircle(index)) {
-                QAction* drillAction = menu.addAction(tr("Drill"));
-                connect(drillAction, &QAction::triggered, this, [this, index] {
-                    if (document_.drillFace(index) >= 0) {
-                        rebuildModel();
-                        updateOverlay();
-                        emitToolStatus();
-                        update();
-                    }
-                });
-            }
             if (document_.faceHasFreeOpening(index)) {
                 QAction* fillAction = menu.addAction(tr("Fill Opening"));
                 connect(fillAction, &QAction::triggered, this, [this, index] {
@@ -4966,54 +4962,6 @@ void Viewport::contextMenuEvent(QContextMenuEvent* event)
                 });
             }
 
-            QAction* colorAction = menu.addAction(tr("Colour…"));
-            connect(colorAction, &QAction::triggered, this, [this] {
-                const std::vector<int> faces = document_.selection().faces;
-                if (faces.empty()) return;
-                const QColor initial(230, 232, 236);
-                const QColor chosen =
-                    QColorDialog::getColor(initial, this, tr("Face Colour"));
-                if (!chosen.isValid()) return;
-                const wb::Vec3 color(chosen.redF(), chosen.greenF(), chosen.blueF());
-                if (document_.setFaceColors(faces, color)) {
-                    rebuildModel();
-                    updateOverlay();
-                    update();
-                }
-            });
-
-            QAction* clearColorAction = menu.addAction(tr("Clear Colour"));
-            connect(clearColorAction, &QAction::triggered, this, [this] {
-                if (document_.clearFaceColors(document_.selection().faces)) {
-                    rebuildModel();
-                    updateOverlay();
-                    update();
-                }
-            });
-
-            // The finish sits beside the colour: both belong to the faces being
-            // held, and both are one undo step. Wood is a procedural plank drawn
-            // from world position, so a whole object reads as one board.
-            menu.addSeparator();
-            QAction* woodAction = menu.addAction(tr("Wood Finish"));
-            connect(woodAction, &QAction::triggered, this, [this] {
-                if (document_.setFaceFinishes(document_.selection().faces,
-                                              wb::FaceFinish::Oak)) {
-                    rebuildModel();
-                    updateOverlay();
-                    update();
-                }
-            });
-
-            QAction* plainAction = menu.addAction(tr("Plain Finish"));
-            connect(plainAction, &QAction::triggered, this, [this] {
-                if (document_.setFaceFinishes(document_.selection().faces,
-                                              wb::FaceFinish::Plain)) {
-                    rebuildModel();
-                    updateOverlay();
-                    update();
-                }
-            });
         }
 
         if (kind == wb::SelectionKind::Edge) {
