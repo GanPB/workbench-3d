@@ -16,7 +16,10 @@ Draw → Split → Push/Pull → Assemble
 
 - Draw lines, rectangles, circles, polygons, and arcs with inference and snapping.
 - Push/pull faces into connected solids; move, rotate, scale, offset, and fillet geometry.
-- Measure, add labels, group geometry, and save projects in the `.wb` format.
+- Place stock boards, cut rabbets, grooves, dados, half laps, dovetails, mortises and tenons, and
+  rout edge profiles with a bit catalogue.
+- Measure, add labels, group geometry, paint faces with colours and materials, and save projects in
+  the `.wb` format. Open SketchUp `.skp` files and export STL, OBJ or SketchUp models.
 
 ## Screenshots
 
@@ -32,6 +35,18 @@ Draw → Split → Push/Pull → Assemble
   <img src="docs/images/dinner-table.png" alt="Workbench 3D modelling a wooden dining table with a table runner and candlesticks" width="720">
 </p>
 
+<p align="center">
+  <img src="docs/images/dovetail-box.png" alt="Workbench 3D modelling a wooden box with dovetail joints at all four corners" width="720">
+</p>
+
+<p align="center">
+  <img src="docs/images/finger-joint-box.png" alt="Workbench 3D modelling a wooden box with finger joints at all four corners" width="720">
+</p>
+
+<p align="center">
+  <img src="docs/images/router-bit-samples.png" alt="Workbench 3D showing ten labelled boards, one routed with each router bit" width="720">
+</p>
+
 ## Download
 
 Get the latest packages from the [Workbench 3D Releases page](https://github.com/GanPB/workbench-3d/releases/latest):
@@ -40,6 +55,7 @@ Get the latest packages from the [Workbench 3D Releases page](https://github.com
   warning because the downloads are unsigned.
 - **Linux x86_64:** `.tar.gz` archive. It requires the Qt 6 runtime and an OpenGL 3.3-capable driver.
   Extract it and run `bin/workbench`.
+- **macOS:** not built yet.
 - **Checksums:** every release publishes a `SHA256SUMS.txt` beside the downloads. Compare a file
   with `sha256sum <file>` on Linux, or `Get-FileHash <file> -Algorithm SHA256` in PowerShell on
   Windows.

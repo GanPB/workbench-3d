@@ -1,5 +1,16 @@
 # Workbench — Status
 
+## Session 499 — README and site updated; site repository synced
+
+- **Showcase images committed.** The three session 494 captures (`dovetail-box.png`,
+  `finger-joint-box.png`, `router-bit-samples.png`) and their model files
+  (`projects/box_dovetail.wb`, `box_finger_joint.wb`, `router_samples.wb`) are committed.
+- **README.** Added the three screenshots, the boards/joints/router/materials features, SketchUp
+  import and STL/OBJ/SketchUp export, and noted that macOS is not built yet.
+- **Site.** `site/workbench/index.html` now lists the six screenshots, mentions boards and joints,
+  and sets `softwareVersion` to 0.2.0. The synced `GanPB.github.io` repository receives the newer
+  `workbench/index.html` and all six images, keeping its verification file and own top-level files.
+
 ## Session 498 — Release 0.2.0
 
 - **Committed.** The uncommitted fixes from sessions 494–497 are committed on `dev` and pushed

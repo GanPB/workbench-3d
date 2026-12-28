@@ -209,7 +209,9 @@ before copying the site.
 `GanPB.github.io` repository (`main` branch, pushed to `git@github.com:GanPB/GanPB.github.io.git`;
 the stored remote is HTTPS and needs credentials).
 
-**Verify.** After the push, open <https://ganpb.github.io/workbench/> and check the three furniture
+**State (session 499).** The three new showcase captures are approved and on the page with the
+three furniture ones; the README and site page are updated, and the `GanPB.github.io` repository
+is synced and pushed. After the push, open <https://ganpb.github.io/workbench/> and check all six
 screenshots and the favicon, and that
 <https://ganpb.github.io/workbench/images/bed-frame.png> resolves. Confirm the Google verification
 file and the repository's `README.md` are still in place, and `git status` in the site repository
