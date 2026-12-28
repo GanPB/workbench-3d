@@ -534,7 +534,9 @@ bool loadDocument(Document& document, std::istream& in, std::string* error)
             Vec3 position;
             if (!parsePoint(stream, &position) || !atEnd(stream))
                 return bad("malformed point coordinates.");
-            if (loaded.addPoint(position) < 0) return bad("a duplicate point.");
+            // A duplicate marker is redundant, not a broken file: Alt-copy
+            // used to write one on every selected vertex. Keep the first.
+            loaded.addPoint(position);
         } else if (kind == "text") {
             Vec3 position;
             if (!parsePoint(stream, &position)) return bad("malformed text position.");

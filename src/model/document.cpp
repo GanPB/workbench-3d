@@ -4919,11 +4919,20 @@ bool Document::copyPoints(const std::vector<Vec3>& positions, const Vec3& delta)
     if (positions.empty() || glm::length(delta) <= kWeldTolerance) return false;
 
     ScopedEdit edit(*this, EditPoints | EditSelection);
+    // A point marker already at the spot (or a second copy in this batch) is
+    // not added: the saved file refuses duplicate points, and two markers on
+    // one spot cannot be told apart in the viewport.
+    const auto occupied = [this](const Vec3& point) {
+        for (const PointMarker& marker : points_)
+            if (glm::distance(marker.position, point) <= kWeldTolerance) return true;
+        return false;
+    };
     std::vector<int> newPoints;
     for (const Vec3& position : positions) {
         const Vec3 moved = position + delta;
         if (!std::isfinite(moved.x) || !std::isfinite(moved.y) || !std::isfinite(moved.z))
             continue;
+        if (occupied(moved)) continue;
         points_.push_back(PointMarker{moved});
         newPoints.push_back(static_cast<int>(points_.size()) - 1);
     }
@@ -4950,11 +4959,18 @@ bool Document::arrayPoints(const std::vector<int>& points, const Vec3& delta, in
     if (unique.empty()) return false;
 
     ScopedEdit edit(*this, EditPoints | EditSelection);
+    const auto occupied = [this](const Vec3& point) {
+        for (const PointMarker& marker : points_)
+            if (glm::distance(marker.position, point) <= kWeldTolerance) return true;
+        return false;
+    };
     std::vector<int> selected = unique;
     for (int copy = 1; copy < totalCount; ++copy) {
         const Vec3 shift = delta * static_cast<double>(copy);
         for (int index : unique) {
-            points_.push_back(PointMarker{points_[static_cast<std::size_t>(index)].position + shift});
+            const Vec3 moved = points_[static_cast<std::size_t>(index)].position + shift;
+            if (occupied(moved)) continue;
+            points_.push_back(PointMarker{moved});
             selected.push_back(static_cast<int>(points_.size()) - 1);
         }
     }
@@ -4988,10 +5004,13 @@ int Document::copySelectionToClipboard()
                 record.outer.clear();
                 break;
             }
-            if (loop == 0)
+            if (loop == 0) {
                 record.outer = std::move(points);
-            else
+                record.outerVertices = loops[loop];
+            } else {
                 record.holes.push_back(std::move(points));
+                record.holeVertices.push_back(loops[loop]);
+            }
         }
         if (record.outer.size() < 3) continue;
 
@@ -5067,38 +5086,48 @@ bool Document::pasteClipboard(const Vec3& delta)
     std::vector<int> newFaces;
     if (hasFaces) {
         Mesh pasted = mesh_;
-        struct Placed {
-            Vec3 position;
-            int vertex;
+        // A pasted corner is the source vertex it came from, not any vertex at
+        // the same spot. Distinct source vertices can share a position (two
+        // parts that touch along a seam); welding them by position makes the
+        // pasted faces share an edge in the same direction and the face fails
+        // to add. Mapping the original vertex ids keeps the topology intact.
+        std::unordered_map<int, int> pastedVertexMap;
+        const auto vertexFor = [&pasted, &pastedVertexMap, &delta](int source,
+                                                                   const Vec3& point) {
+            if (source >= 0) {
+                const auto found = pastedVertexMap.find(source);
+                if (found != pastedVertexMap.end()) return found->second;
+            }
+            const int vertex = pasted.addVertex(point + delta);
+            if (source >= 0) pastedVertexMap[source] = vertex;
+            return vertex;
         };
-        std::vector<Placed> placed;
         std::vector<std::pair<int, Vec3>> pastedGrain;
         newFaces.reserve(clipboard_.size());
 
         for (const ClipboardFace& record : clipboard_) {
-            // A clipboard face's loops share corners with each other and with
-            // the other faces, so a vertex is added once per position, not once
-            // per loop or per face.
-            const auto vertexFor = [&pasted, &placed, &delta](const Vec3& point) {
-                const Vec3 moved = point + delta;
-                for (const Placed& entry : placed)
-                    if (glm::distance(entry.position, moved) <= kWeldTolerance)
-                        return entry.vertex;
-                const int vertex = pasted.addVertex(moved);
-                placed.push_back(Placed{moved, vertex});
-                return vertex;
-            };
-
             std::vector<int> outer;
             outer.reserve(record.outer.size());
-            for (const Vec3& point : record.outer) outer.push_back(vertexFor(point));
+            for (std::size_t i = 0; i < record.outer.size(); ++i) {
+                const int source = i < record.outerVertices.size()
+                                       ? record.outerVertices[i]
+                                       : -1;
+                outer.push_back(vertexFor(source, record.outer[i]));
+            }
 
             std::vector<std::vector<int>> holes;
             holes.reserve(record.holes.size());
-            for (const std::vector<Vec3>& hole : record.holes) {
+            for (std::size_t h = 0; h < record.holes.size(); ++h) {
+                const std::vector<Vec3>& hole = record.holes[h];
                 std::vector<int> indices;
                 indices.reserve(hole.size());
-                for (const Vec3& point : hole) indices.push_back(vertexFor(point));
+                for (std::size_t i = 0; i < hole.size(); ++i) {
+                    const int source = h < record.holeVertices.size() &&
+                                               i < record.holeVertices[h].size()
+                                           ? record.holeVertices[h][i]
+                                           : -1;
+                    indices.push_back(vertexFor(source, hole[i]));
+                }
                 holes.push_back(std::move(indices));
             }
 
@@ -5536,6 +5565,7 @@ void Document::fillLoopsBeside(int face)
 
 int Document::healLoops(const Vec3& a, const Vec3& b, int ignoreFace)
 {
+    const int faceMark = mesh_.faceCount();
     // Erasing a hard edge (a box corner) takes both faces that met there. When
     // the user draws that edge back, both faces have to return. Each is a flat
     // loop of existing edges closed by the new segment, and the region inside
@@ -5669,11 +5699,71 @@ int Document::healLoops(const Vec3& a, const Vec3& b, int ignoreFace)
             std::reverse(polygon.begin(), polygon.end());
             face = mesh_.addFaceWelded(polygon);
         }
-        // A flap hanging off an edge that is already shared by two faces (the
-        // lines joined two faces of a solid) makes that edge non-manifold, as
-        // it does in SketchUp, rather than refusing and leaving bare lines.
+        // Both windings meet an edge that already has a face on each side: the
+        // new face sits on a strut joining two faces of a solid. It still goes
+        // in (a flap, as in SketchUp), but the winding matters: the face that
+        // is replaced must be the smaller patch the strut covers, never a
+        // coplanar neighbour. Pick the winding whose conflicts are the smaller,
+        // non-coplanar existing faces; the covered face is dropped below.
         if (face < 0) {
-            std::reverse(polygon.begin(), polygon.end());
+            const Vec3 candidateNormal = [&]() {
+                Vec3 n(0.0);
+                for (std::size_t i = 0; i < polygon.size(); ++i) {
+                    const Vec3& current = polygon[i];
+                    const Vec3& next = polygon[(i + 1) % polygon.size()];
+                    n.x += (current.y - next.y) * (current.z + next.z);
+                    n.y += (current.z - next.z) * (current.x + next.x);
+                    n.z += (current.x - next.x) * (current.y + next.y);
+                }
+                return glm::length(n) > kGeometryEpsilon ? glm::normalize(n) : Vec3(0.0);
+            }();
+            const long long stride = static_cast<long long>(mesh_.vertexCount()) + 1;
+            std::unordered_map<long long, std::vector<int>> directed;
+            for (int edge = 0; edge < mesh_.halfEdgeCount(); ++edge) {
+                const HalfEdge& half = mesh_.halfEdges()[edge];
+                if (half.next < 0 || half.next >= mesh_.halfEdgeCount()) continue;
+                const int nextOrigin = mesh_.halfEdges()[half.next].origin;
+                if (half.origin < 0 || nextOrigin < 0) continue;
+                directed[static_cast<long long>(half.origin) * stride + nextOrigin]
+                    .push_back(half.face);
+            }
+            const auto nodeIndex = [&nodes](const Vec3& point) {
+                for (std::size_t i = 0; i < nodes.size(); ++i)
+                    if (glm::distance(nodes[i], point) <= kWeldTolerance)
+                        return static_cast<int>(i);
+                return -1;
+            };
+            const auto conflictScore = [&](const std::vector<Vec3>& candidate) {
+                double score = 0.0;
+                for (std::size_t i = 0; i < candidate.size(); ++i) {
+                    const int from = nodeIndex(candidate[i]);
+                    const int to = nodeIndex(candidate[(i + 1) % candidate.size()]);
+                    if (from < 0 || to < 0 || from >= mesh_.vertexCount() || to >= mesh_.vertexCount())
+                        continue;
+                    const auto found = directed.find(static_cast<long long>(from) * stride + to);
+                    if (found == directed.end()) continue;
+                    for (int conflicting : found->second) {
+                        if (conflicting < 0 || conflicting >= mesh_.faceCount()) continue;
+                        const std::vector<int>& faceLoop = mesh_.faceLoop(conflicting);
+                        std::vector<Vec3> facePoints;
+                        facePoints.reserve(faceLoop.size());
+                        for (int vertex : faceLoop)
+                            facePoints.push_back(mesh_.vertices()[vertex].position);
+                        const double area = std::abs(loopArea(facePoints));
+                        const Vec3 faceNormal = mesh_.faceNormal(conflicting);
+                        const bool coplanar =
+                            !facePoints.empty() &&
+                            std::abs(glm::dot(faceNormal, candidateNormal)) > 0.999 &&
+                            std::abs(glm::dot(facePoints.front() - candidate.front(), faceNormal)) <=
+                                kOnEdgeTolerance;
+                        score += coplanar ? 1e6 : area;
+                    }
+                }
+                return score;
+            };
+            std::vector<Vec3> reversed(polygon.rbegin(), polygon.rend());
+            const bool keepCurrent = conflictScore(polygon) <= conflictScore(reversed);
+            if (!keepCurrent) polygon = reversed;
             face = mesh_.addFaceWelded(polygon, {}, true);
             if (face < 0) {
                 std::reverse(polygon.begin(), polygon.end());
@@ -5682,6 +5772,53 @@ int Document::healLoops(const Vec3& a, const Vec3& b, int ignoreFace)
         }
         if (face < 0) continue;
         ++created;
+    }
+
+    // A face whose every edge is now shared by a new face in the same
+    // direction was replaced by those new faces: a strut built between two
+    // faces of one solid covers them completely. Drop the covered faces and
+    // rebuild, so the new faces stitch to the neighbours instead of standing
+    // as non-manifold flaps. A partly covered face stays: it is still part of
+    // the old surface.
+    if (created > 0 && mesh_.hasNonManifoldEdges()) {
+        const std::vector<HalfEdge>& halfEdges = mesh_.halfEdges();
+        const long long stride = static_cast<long long>(mesh_.vertexCount()) + 1;
+        std::unordered_map<long long, std::vector<int>> directed;
+        directed.reserve(halfEdges.size());
+        for (int edge = 0; edge < mesh_.halfEdgeCount(); ++edge) {
+            const HalfEdge& half = halfEdges[static_cast<std::size_t>(edge)];
+            if (half.next < 0 || half.next >= mesh_.halfEdgeCount()) continue;
+            const int nextOrigin = halfEdges[static_cast<std::size_t>(half.next)].origin;
+            if (half.origin < 0 || nextOrigin < 0) continue;
+            directed[static_cast<long long>(half.origin) * stride + nextOrigin].push_back(edge);
+        }
+        std::vector<int> covered;
+        for (int face = 0; face < faceMark; ++face) {
+            bool replaced = true;
+            bool hasEdges = false;
+            for (const std::vector<int>& loop : mesh_.faceLoops(face)) {
+                const int count = static_cast<int>(loop.size());
+                for (int i = 0; i < count && replaced; ++i) {
+                    const int from = loop[static_cast<std::size_t>(i)];
+                    const int to = loop[static_cast<std::size_t>((i + 1) % count)];
+                    hasEdges = true;
+                    bool matched = false;
+                    const auto found = directed.find(static_cast<long long>(from) * stride + to);
+                    if (found != directed.end()) {
+                        for (int edge : found->second) {
+                            if (halfEdges[static_cast<std::size_t>(edge)].face != face) {
+                                matched = true;
+                                break;
+                            }
+                        }
+                    }
+                    if (!matched) replaced = false;
+                }
+                if (!replaced) break;
+            }
+            if (hasEdges && replaced) covered.push_back(face);
+        }
+        if (!covered.empty()) mesh_.removeFaces(covered);
     }
 
     return created;

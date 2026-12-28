@@ -3607,6 +3607,28 @@ bool MoveTool::commit(const Vec3& delta)
     clearArrayState();
     if (wasCopy) {
         document_.cancelMove();
+        const wb::Mesh& mesh = document_.mesh();
+        // A box selection holds a face's vertices and edges together. The faces
+        // and lines bring their corners with them, so those vertices must not
+        // also become point markers (the dots left on every edge).
+        std::vector<char> vertexOnCopy(static_cast<std::size_t>(mesh.vertexCount()), 0);
+        for (int face : faces_) {
+            if (face < 0 || face >= mesh.faceCount()) continue;
+            for (const std::vector<int>& loop : mesh.faceLoops(face))
+                for (int vertex : loop)
+                    if (vertex >= 0 && vertex < mesh.vertexCount()) vertexOnCopy[vertex] = 1;
+        }
+        for (int edgeIndex : edges_) {
+            if (edgeIndex < 0 || edgeIndex >= mesh.halfEdgeCount()) continue;
+            const wb::HalfEdge& edge = mesh.halfEdges()[edgeIndex];
+            if (edge.origin >= 0 && edge.origin < mesh.vertexCount())
+                vertexOnCopy[edge.origin] = 1;
+            if (edge.next >= 0) {
+                const int destination = mesh.halfEdges()[edge.next].origin;
+                if (destination >= 0 && destination < mesh.vertexCount())
+                    vertexOnCopy[destination] = 1;
+            }
+        }
         if (!faces_.empty()) {
             changed = document_.copyFaces(faces_, delta);
             if (changed) copiedFaces = document_.selection().faces;
@@ -3619,7 +3641,6 @@ bool MoveTool::commit(const Vec3& delta)
             }
         }
         std::vector<wb::Segment> lineSources;
-        const wb::Mesh& mesh = document_.mesh();
         const auto onCopiedFace = [this, &mesh](int edgeIndex) {
             if (faces_.empty()) return false;
             const auto copied = [this](int face) {
@@ -3654,6 +3675,7 @@ bool MoveTool::commit(const Vec3& delta)
         std::vector<wb::Vec3> pointSources;
         for (int vertex : vertexIndices_) {
             if (vertex < 0 || vertex >= mesh.vertexCount()) continue;
+            if (vertexOnCopy[static_cast<std::size_t>(vertex)]) continue;
             pointSources.push_back(mesh.vertices()[vertex].position);
         }
         for (int index : pointIndices_) {

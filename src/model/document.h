@@ -512,7 +512,9 @@ public:
     /// and the paste.
     struct ClipboardFace {
         std::vector<Vec3> outer;
+        std::vector<int> outerVertices;
         std::vector<std::vector<Vec3>> holes;
+        std::vector<std::vector<int>> holeVertices;
         bool hasColor = false;
         Vec3 color{1.0};
         FaceFinish finish = FaceFinish::Plain;

@@ -1561,6 +1561,105 @@ void pushPullAndNewBoxWorkWithFlaps()
     checkValid(document, "after adding a new box beside a model with flaps");
 }
 
+/// A brace drawn between two 40x40 patches of one L solid (the two patches
+/// are real faces) must join the solid as a proper bulge: the four new faces
+/// replace the two patches, the shared edges stitch, and no non-manifold edge
+/// or loose line is left.
+void connectingLinesJoinABraceAsASolid()
+{
+    const wb::Vec3 origin(0.044338, -0.471455, 0.000000);
+    const std::vector<wb::Vec3> points = {
+        {0.0000, 0.0000, 0.0000},
+        {0.0400, 0.0000, 0.0000},
+        {0.0400, -0.0400, 0.0000},
+        {0.0000, -0.0400, 0.0000},
+        {0.0400, -0.0400, 0.0500},
+        {0.0400, -0.0400, 0.0900},
+        {0.0400, -0.0400, 0.3100},
+        {0.0400, -0.0400, 0.3500},
+        {0.0400, -0.0400, 0.4000},
+        {0.0000, -0.0400, 0.4000},
+        {0.0400, 0.0000, 0.0500},
+        {0.0400, 0.0000, 0.0900},
+        {0.0000, 0.0000, 0.4000},
+        {0.0400, 0.0000, 0.4000},
+        {0.0400, 0.0000, 0.3500},
+        {0.0400, 0.0000, 0.3100},
+        {0.0400, -0.0400, 0.3500},
+        {0.0400, -0.0400, 0.3100},
+        {0.2000, -0.0400, 0.3100},
+        {0.2400, -0.0400, 0.3100},
+        {0.3400, -0.0400, 0.3100},
+        {0.3400, -0.0400, 0.3500},
+        {0.2000, 0.0000, 0.3100},
+        {0.2400, 0.0000, 0.3100},
+        {0.0400, 0.0000, 0.3100},
+        {0.0400, 0.0000, 0.3500},
+        {0.3400, 0.0000, 0.3500},
+        {0.3400, 0.0000, 0.3100},
+    };
+    const std::vector<std::vector<int>> loops = {
+        {0, 1, 2, 3},
+        {3, 2, 4, 5, 6, 7, 8, 9},
+        {10, 11, 5, 4},
+        {1, 0, 12, 13, 14, 15, 11, 10},
+        {0, 3, 9, 12},
+        {9, 8, 13, 12},
+        {14, 13, 8, 7},
+        {7, 6, 15, 14},
+        {16, 17, 18, 19, 20, 21},
+        {22, 23, 19, 18},
+        {24, 25, 26, 27, 23, 22},
+        {25, 16, 21, 26},
+        {21, 20, 27, 26},
+        {11, 15, 6, 5},
+        {4, 2, 1, 10},
+        {23, 27, 20, 19},
+        {18, 17, 24, 22},
+    };
+    wb::Document document;
+    wb::Mesh& mesh = document.mesh();
+    std::vector<int> ids;
+    for (const wb::Vec3& point : points) ids.push_back(mesh.addVertex(origin + point));
+    for (const std::vector<int>& loop : loops) {
+        std::vector<int> face = loop;
+        for (int& index : face) index = ids[static_cast<std::size_t>(index)];
+        check(mesh.addFace(face, {}) >= 0, "the L faces are built");
+    }
+    auto openEdges = [&document]() {
+        int open = 0;
+        const wb::Mesh& m = document.mesh();
+        for (int h = 0; h < m.halfEdgeCount(); ++h) {
+            const wb::HalfEdge& edge = m.halfEdges()[h];
+            if (edge.next >= 0 && edge.twin < 0) ++open;
+        }
+        return open;
+    };
+    const int facesBefore = document.mesh().faceCount();
+    const int openBefore = openEdges();
+    check(facesBefore == 17, "the L has its 17 faces, got " + std::to_string(facesBefore));
+    // Side patch corners: relative points 10, 11 (y = 0) and 4, 5 (y = 0.04).
+    // Underside patch corners: relative points 23, 22 (y = 0) and 19, 18.
+    const auto at = [&](int index) { return origin + points[static_cast<std::size_t>(index)]; };
+    check(document.addEdge(at(10), at(23)) && document.addEdge(at(4), at(19)) &&
+              document.addEdge(at(11), at(22)) && document.addEdge(at(5), at(18)),
+          "the four connecting lines are drawn");
+    check(document.looseEdges().empty(), "the connecting lines became face edges");
+    check(document.mesh().faceCount() == 19,
+          "the two patches are replaced by four faces, got " +
+              std::to_string(document.mesh().faceCount()));
+    bool nonManifold = false;
+    for (int h = 0; h < document.mesh().halfEdgeCount(); ++h)
+        if (document.mesh().isNonManifoldEdge(h)) nonManifold = true;
+    check(!nonManifold, "the brace leaves no non-manifold edge");
+    check(openEdges() == openBefore,
+          "the brace closes the patches without new open edges, got " + std::to_string(openEdges()));
+    checkValid(document, "after drawing the brace");
+    check(document.undo() && document.undo() && document.undo() && document.undo(),
+          "the four lines undo as four steps");
+    checkValid(document, "after undoing the brace");
+}
+
 /// Editing tools away from the flaps of the L shape must still build: offset,
 /// fillet, router, eraser, a split-then-erased seam, and a mirror scale.
 void editsWorkOnAModelWithFlaps()
@@ -13189,7 +13288,9 @@ void copyingEdgesAndVerticesRepeatsThem()
     check(boxEdges.size() == 4, "the face has four boundary edges");
     wb::MoveTool boxCopy(boxed);
     boxCopy.activate();
-    boxCopy.setSelection({0}, boxEdges, {}, {}, {});
+    // A box selection also holds the face's vertices; they come with the
+    // face and must not become point markers (the dots on every edge).
+    boxCopy.setSelection({0}, boxEdges, {0, 1, 2, 3}, {}, {});
     check(!boxCopy.click(queryAt(camera, boxed, wb::Vec3(1.0, 1.0, 0.0))),
           "the boxed copy's first click sets its base");
     boxCopy.setCopyModifier(true);
@@ -13198,8 +13299,35 @@ void copyingEdgesAndVerticesRepeatsThem()
     check(boxed.mesh().faceCount() == 2, "the copied face is added");
     check(boxed.looseEdges().empty(),
           "copying a face with its edges leaves no stray loose lines");
-    check(boxed.undo() && boxed.mesh().faceCount() == 1 && boxed.looseEdges().empty(),
+    check(boxed.points().empty(),
+          "copying a face with its vertices leaves no point markers");
+    check(boxed.undo() && boxed.mesh().faceCount() == 1 && boxed.looseEdges().empty() &&
+              boxed.points().empty(),
           "undoing the boxed copy removes the face in one step");
+
+    // Copy and paste two faces that touch along an edge but hold their own
+    // vertices (a seam between two parts). Welding them by position on paste
+    // makes the shared edge non-manifold and the second face fails to add.
+    {
+        wb::Document seam;
+        wb::Mesh& seamMesh = seam.mesh();
+        const std::vector<int> left = {seamMesh.addVertex({0.0, 0.0, 0.0}),
+                                       seamMesh.addVertex({1.0, 0.0, 0.0}),
+                                       seamMesh.addVertex({1.0, 1.0, 0.0}),
+                                       seamMesh.addVertex({0.0, 1.0, 0.0})};
+        const std::vector<int> right = {seamMesh.addVertex({1.0, 0.0, 0.0}),
+                                        seamMesh.addVertex({1.0, 1.0, 0.0}),
+                                        seamMesh.addVertex({2.0, 1.0, 0.0}),
+                                        seamMesh.addVertex({2.0, 0.0, 0.0})};
+        check(seamMesh.addFace(left, {}) >= 0 && seamMesh.addFace(right, {}) >= 0,
+              "the two touching faces are built with separate vertices");
+        seam.selection().faces = {0, 1};
+        check(seam.copySelectionToClipboard() == 2, "both seam faces are copied");
+        check(seam.pasteClipboard(wb::Vec3(0.0, 3.0, 0.0)),
+              "faces that touch along a seam paste");
+        check(seam.mesh().faceCount() == 4, "the pasted seam faces are added, got " +
+                                               std::to_string(seam.mesh().faceCount()));
+    }
 
     // The same boxed selection under Rotate: a rotated face copy brings its own
     // edges and leaves no loose lines behind either.
@@ -17090,6 +17218,7 @@ int main()
     curvesStayVisibleWhenDrawn();
     linesBetweenFacesCloseTheLoop();
     pushPullAndNewBoxWorkWithFlaps();
+    connectingLinesJoinABraceAsASolid();
     editsWorkOnAModelWithFlaps();
     lineThroughACircleStaysAndSplitsIt();
     linesAcrossACircleCutBothWays();

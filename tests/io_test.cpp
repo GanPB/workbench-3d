@@ -2604,6 +2604,30 @@ void recoverySnapshotsRoundTrip()
     std::filesystem::remove_all(directory, ignored);
 }
 
+/// A file saved while Alt-copy wrote two markers on one spot still opens: the
+/// extra point line is redundant and the first marker is kept.
+void duplicatePointLinesLoadAsOne()
+{
+    wb::Document original;
+    original.addPoint(wb::Vec3(2.0, 1.0, 0.0));
+    std::stringstream stream;
+    std::string error;
+    check(wb::saveDocument(original, stream, &error), "saving a point succeeds: " + error);
+    std::string text = stream.str();
+    const std::size_t at = text.find("point ");
+    check(at != std::string::npos, "the saved file holds a point line");
+    if (at == std::string::npos) return;
+    const std::size_t end = text.find('\n', at);
+    check(end != std::string::npos, "the point line ends");
+    if (end == std::string::npos) return;
+    text.insert(end + 1, text.substr(at, end - at + 1));
+    std::stringstream repaired(text);
+    wb::Document loaded;
+    check(wb::loadDocument(loaded, repaired, &error), "a duplicate point loads: " + error);
+    check(loaded.points().size() == 1,
+          "the duplicate point is dropped, got " + std::to_string(loaded.points().size()));
+}
+
 int main()
 {
     roundTrip();
@@ -2637,6 +2661,7 @@ int main()
     nestedAnnotationsRoundTrip();
     boardMetadataRoundTrips();
     recoverySnapshotsRoundTrip();
+    duplicatePointLinesLoadAsOne();
 
     if (g_failures == 0) {
         std::printf("io_test: all checks passed\n");
