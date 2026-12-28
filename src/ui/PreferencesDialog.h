@@ -111,6 +111,7 @@ private:
     QComboBox* cues_ = nullptr;
     QSpinBox* chromeTranslucency_ = nullptr;
     QComboBox* theme_ = nullptr;
+    QComboBox* palette_ = nullptr;
     QCheckBox* autoSaveEnabled_ = nullptr;
     QCheckBox* autoSaveNotification_ = nullptr;
     QComboBox* autoSave_ = nullptr;

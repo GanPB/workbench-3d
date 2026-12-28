@@ -220,12 +220,14 @@ which lets a little of what is underneath show without the icons losing contrast
 the window's own background, so the effect there is slight; the cards float over the drawing, where
 the grid is what comes through.
 
-**Display -> Interface -> Interface theme** draws the interface in **Light** or **Dark**, or lets it
-**follow the system**'s own light or dark setting. It covers the window, the menus and the bar, the
-panels and the dialogs; the drawing keeps its own backdrop, grid and model
-colours, so a dark interface does not change what the model looks like. Unlike the interface
-language, a theme is applied as soon as it is chosen, and a window that follows the system changes
-with the system while it is open.
+**Display -> Interface -> Interface theme** picks the brightness: **Light**, **Dark**, or **Follow
+the system** to use the operating system's own light or dark setting. The **Palette** list beside
+it picks the colours: **Classic**, **Graphite**, **Studio**, **Teal**, **Forest**, **Plum**,
+**Amber** or **Rose**. Every palette works with every brightness, including Follow the system. It
+covers the window, the menus and the bar, the panels and the dialogs; the drawing keeps its own
+backdrop, grid and model colours, so a dark interface does not change what the model looks like.
+Unlike the interface language, a theme is applied as soon as it is chosen, and a window that
+follows the system changes with the system while it is open.
 
 ### Hiding placements
 

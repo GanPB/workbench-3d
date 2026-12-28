@@ -336,16 +336,43 @@ PreferencesDialog::PreferencesDialog(const Settings& current, QWidget* parent)
     auto* interfaceForm = new QFormLayout(interfaceBox);
     theme_ = new QComboBox(interfaceBox);
     styleComboBoxPopup(theme_);
-    theme_->addItem(tr("Light"), themeKey(ThemeChoice::Light));
-    theme_->addItem(tr("Dark"), themeKey(ThemeChoice::Dark));
-    theme_->addItem(tr("Follow the system"), themeKey(ThemeChoice::System));
+    theme_->addItem(tr("Light"), themeModeKey(ThemeMode::Light));
+    theme_->addItem(tr("Dark"), themeModeKey(ThemeMode::Dark));
+    theme_->addItem(tr("Follow the system"), themeModeKey(ThemeMode::System));
     theme_->setObjectName(QStringLiteral("uiTheme"));
-    const int chosenTheme = theme_->findData(themeKey(themeChoiceFromKey(current.theme)));
-    if (chosenTheme >= 0) theme_->setCurrentIndex(chosenTheme);
+    const ThemeChoice storedTheme = themeChoiceFromKey(current.theme);
+    const int chosenMode = theme_->findData(themeModeKey(themeModeOf(storedTheme)));
+    if (chosenMode >= 0) theme_->setCurrentIndex(chosenMode);
     theme_->setToolTip(tr("Draws the menus, bars, panels and dialogs in this theme, as soon as\n"
                           "it is chosen. Follow the system uses the operating system's light\n"
                           "or dark setting. The editor keeps its own colours."));
     interfaceForm->addRow(tr("Interface theme:"), theme_);
+    // The palette is its own list, so the brightness list above stays three
+    // rows and every named palette still works with Light, Dark or the system.
+    palette_ = new QComboBox(interfaceBox);
+    styleComboBoxPopup(palette_);
+    const struct {
+        const char* name;
+        ThemePalette palette;
+    } palettes[] = {
+        {"Classic", ThemePalette::Classic},
+        {"Graphite", ThemePalette::Graphite},
+        {"Studio", ThemePalette::Studio},
+        {"Teal", ThemePalette::Teal},
+        {"Forest", ThemePalette::Forest},
+        {"Plum", ThemePalette::Plum},
+        {"Amber", ThemePalette::Amber},
+        {"Rose", ThemePalette::Rose},
+    };
+    for (const auto& entry : palettes)
+        palette_->addItem(tr(entry.name), themePaletteKey(entry.palette));
+    palette_->setObjectName(QStringLiteral("uiPalette"));
+    const int chosenPalette =
+        palette_->findData(themePaletteKey(themePaletteOf(storedTheme)));
+    if (chosenPalette >= 0) palette_->setCurrentIndex(chosenPalette);
+    palette_->setToolTip(tr("Chooses the colour palette for the interface, as soon as\n"
+                            "it is chosen. The editor keeps its own colours."));
+    interfaceForm->addRow(tr("Palette:"), palette_);
     chromeTranslucency_ = new QSpinBox(interfaceBox);
     chromeTranslucency_->setRange(0, 80);
     chromeTranslucency_->setSingleStep(5);
@@ -530,7 +557,12 @@ void PreferencesDialog::restoreDefaults()
     if (lengthRounding_) lengthRounding_->setChecked(false);
     if (boardSnapping_) boardSnapping_->setChecked(true);
     if (cues_) cues_->setCurrentIndex(0);
-    if (theme_) theme_->setCurrentIndex(theme_->findData(themeKey(kDefaultThemeChoice)));
+    if (theme_)
+        theme_->setCurrentIndex(
+            theme_->findData(themeModeKey(themeModeOf(kDefaultThemeChoice))));
+    if (palette_)
+        palette_->setCurrentIndex(
+            palette_->findData(themePaletteKey(themePaletteOf(kDefaultThemeChoice))));
     if (chromeTranslucency_) chromeTranslucency_->setValue(kDefaultChromeTranslucency);
     if (autoSaveEnabled_) autoSaveEnabled_->setChecked(true);
     if (autoSaveNotification_) autoSaveNotification_->setChecked(true);
@@ -565,8 +597,11 @@ PreferencesDialog::Settings PreferencesDialog::settings() const
     chosen.mutedSelection = cues_ && cues_->currentIndex() == 1;
     chosen.chromeTranslucency = chromeTranslucency_ ? chromeTranslucency_->value()
                                                     : kDefaultChromeTranslucency;
-    chosen.theme = theme_ ? themeKey(themeChoiceFromKey(theme_->currentData().toString()))
-                          : themeKey(kDefaultThemeChoice);
+    chosen.theme =
+        theme_ && palette_
+            ? themeKey(themeChoiceFor(themeModeFromKey(theme_->currentData().toString()),
+                                      themePaletteFromKey(palette_->currentData().toString())))
+            : themeKey(kDefaultThemeChoice);
     chosen.lengthRounding = lengthRounding_ && lengthRounding_->isChecked();
     chosen.boardSnapping = !boardSnapping_ || boardSnapping_->isChecked();
     chosen.pointer = pointer_ && !pointer_->currentData().toString().isEmpty()

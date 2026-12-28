@@ -923,18 +923,39 @@ int main(int argc, char** argv)
         PreferencesDialog lightPreferences(PreferencesDialog::Settings{}, &window);
         auto* theme =
             lightPreferences.findChild<QComboBox*>(QStringLiteral("uiTheme"));
-        check(theme != nullptr, "Display offers an interface theme");
-        if (theme) {
+        auto* paletteCombo =
+            lightPreferences.findChild<QComboBox*>(QStringLiteral("uiPalette"));
+        check(theme != nullptr && paletteCombo != nullptr,
+              "Display offers an appearance and a palette");
+        if (theme && paletteCombo) {
             check(theme->currentData().toString() == QStringLiteral("light"),
                   "the interface starts on the light theme");
             check(theme->findData(QStringLiteral("system")) >= 0,
                   "the theme can follow the system");
+            check(theme->count() == 3,
+                  "the appearance list has only Light, Dark and Follow the system");
+            check(paletteCombo->count() == 8,
+                  "the palette list has the classic and seven named palettes");
+            check(paletteCombo->findData(QStringLiteral("classic")) >= 0 &&
+                      paletteCombo->findData(QStringLiteral("rose")) >= 0,
+                  "the palette list carries every palette");
             theme->setCurrentIndex(theme->findData(QStringLiteral("dark")));
             check(lightPreferences.settings().theme == QStringLiteral("dark"),
                   "choosing Dark is what the dialog returns");
             theme->setCurrentIndex(theme->findData(QStringLiteral("system")));
             check(lightPreferences.settings().theme == QStringLiteral("system"),
                   "choosing Follow the system is what the dialog returns");
+            paletteCombo->setCurrentIndex(
+                paletteCombo->findData(QStringLiteral("amber")));
+            check(lightPreferences.settings().theme == QStringLiteral("amber-system"),
+                  "a palette combines with the appearance");
+            theme->setCurrentIndex(theme->findData(QStringLiteral("light")));
+            check(lightPreferences.settings().theme == QStringLiteral("amber-light"),
+                  "a named theme is stored with its palette and appearance");
+            paletteCombo->setCurrentIndex(
+                paletteCombo->findData(QStringLiteral("classic")));
+            check(lightPreferences.settings().theme == QStringLiteral("light"),
+                  "back to the classic light theme");
         }
     }
     check(themeKey(kDefaultThemeChoice) == QStringLiteral("light"),
@@ -949,6 +970,50 @@ int main(int argc, char** argv)
               resolveTheme(ThemeChoice::System) == Theme::Dark,
           "following the system resolves to a real theme");
 
+    // Every named palette has light, dark and follow-the-system keys that
+    // round-trip, and the palette and mode come from the choice.
+    for (const ThemeChoice choice :
+         {ThemeChoice::GraphiteLight, ThemeChoice::GraphiteDark,
+          ThemeChoice::StudioLight, ThemeChoice::StudioDark,
+          ThemeChoice::TealLight, ThemeChoice::TealDark,
+          ThemeChoice::ForestLight, ThemeChoice::ForestDark,
+          ThemeChoice::PlumLight, ThemeChoice::PlumDark,
+          ThemeChoice::AmberLight, ThemeChoice::AmberDark,
+          ThemeChoice::RoseLight, ThemeChoice::RoseDark,
+          ThemeChoice::GraphiteSystem, ThemeChoice::StudioSystem,
+          ThemeChoice::TealSystem, ThemeChoice::ForestSystem,
+          ThemeChoice::PlumSystem, ThemeChoice::AmberSystem,
+          ThemeChoice::RoseSystem}) {
+        check(themeChoiceFromKey(themeKey(choice)) == choice,
+              "a named theme key round-trips");
+    }
+    check(themePaletteOf(ThemeChoice::ForestDark) == ThemePalette::Forest,
+          "a named theme resolves to its own palette");
+    check(themePaletteOf(ThemeChoice::System) == ThemePalette::Classic,
+          "following the system alone uses the classic palette");
+    check(themePaletteOf(ThemeChoice::RoseSystem) == ThemePalette::Rose &&
+              themeModeOf(ThemeChoice::RoseSystem) == ThemeMode::System &&
+              themeChoiceFor(ThemeMode::System, ThemePalette::Rose) ==
+                  ThemeChoice::RoseSystem,
+          "a palette can follow the system too");
+    check(resolveTheme(ThemeChoice::ForestSystem) == Theme::Light ||
+              resolveTheme(ThemeChoice::ForestSystem) == Theme::Dark,
+          "a named palette following the system resolves to a real brightness");
+    check(resolveTheme(ThemeChoice::AmberLight) == Theme::Light &&
+              resolveTheme(ThemeChoice::AmberDark) == Theme::Dark,
+          "a named theme keeps its light or dark brightness");
+    applyAppStyle(app, ThemeChoice::ForestDark);
+    check(app.palette().color(QPalette::Base).lightness() < 100 &&
+              uiColors().accent.green() > uiColors().accent.red(),
+          "a named dark theme draws its own dark palette");
+    applyAppStyle(app, ThemeChoice::RoseLight);
+    check(app.palette().color(QPalette::Base).lightness() > 200 &&
+              uiColors().accent.red() > uiColors().accent.green(),
+          "a named light theme draws its own light palette");
+    applyAppStyle(app, ThemeChoice::ForestSystem);
+    check(uiColors().accent.green() > uiColors().accent.red(),
+          "a named palette following the system keeps its colours");
+
     applyAppStyle(app, ThemeChoice::Dark);
     check(app.palette().color(QPalette::Base).lightness() < 100,
           "the dark theme gives the application a dark palette");
@@ -959,6 +1024,12 @@ int main(int argc, char** argv)
         // instead of recolouring the drawing.
         const QImage mark = logoMark(46, 1.0).toImage();
         check(!mark.isNull(), "the mark is drawn from the bundled artwork");
+        // The mark and the program icon carry no background: an icon sits on the
+        // desktop or taskbar's own surface, so the corners are clear and only
+        // the line work has ink.
+        check(mark.pixelColor(0, 0).alpha() == 0 &&
+                  mark.pixelColor(mark.width() - 1, mark.height() - 1).alpha() == 0,
+              "the mark has no background");
         int darkest = 255;
         for (int y = 0; y < mark.height(); ++y) {
             for (int x = 0; x < mark.width(); ++x) {

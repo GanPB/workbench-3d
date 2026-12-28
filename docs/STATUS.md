@@ -1,5 +1,82 @@
 # Workbench — Status
 
+## Session 489 — Theme picker split into Appearance and Palette
+
+- **Two lists.** Preferences -> Display -> Interface now has **Interface theme** (Light, Dark,
+  Follow the system; 3 rows) and **Palette** (Classic, Graphite, Studio, Teal, Forest, Plum,
+  Amber, Rose; 8 rows), instead of one 17-entry list. `uiTheme` lists only the three modes and
+  `uiPalette` lists the palettes.
+- **Model.** `ThemeChoice` gained the seven palette-plus-system choices (`GraphiteSystem` ...
+  `RoseSystem`), and `ThemeMode`/`ThemePalette` are exposed with `themeModeOf`, `themePaletteOf`,
+  `themeChoiceFor`, `themeModeKey`, `themeModeFromKey`, `themePaletteKey`,
+  `themePaletteFromKey`. Follow the system now works with every palette; the old keys (`light`,
+  `dark`, `system`, `graphite-light`, ...) still load, and stored keys look like `graphite-system`.
+  The system-theme listener in `MainWindow` now checks `themeModeOf(themeChoice_) == ThemeMode::System`.
+- **Spanish/docs/tests.** Added "Palette:", "Classic" and the palette tooltip to Spanish; updated
+  `docs/USER_GUIDE.md`. `ui_test` checks the two lists, their counts, combinations, the system
+  palette choice and the new key round trips.
+- **Checks.** Debug build clean. `ui_test`, `language_test`, `screenshot_check` and
+  `screenshot_check_2x` pass. I viewed the Display page render: the two rows sit under each other
+  and the dialog stays compact.
+
+## Session 488 — New logo artwork
+
+- **Source.** `docs/images/logo_01.png` (5000 x 5000, black line work on white) now replaces the
+  old bear logo everywhere. The supplied file is kept as the source.
+- **Transparent mark.** `docs/images/logo-mark.png` (1024) is cut from the new artwork: alpha is
+  the ink coverage (`255 - luminance`, black ink), the figure is cropped to its ink bounds and
+  centred with a 6% margin. The white background is gone, so the window icon, start tile and
+  About dialog use the new mark with transparency.
+- **Icons regenerated.** `resources/windows/workbench.ico` now carries 16, 24, 32, 48, 64, 128
+  and 256 px frames, every one transparent at the corners; the Linux hicolor PNGs (32 to 256) and
+  `site/images/icon.png` come from the same mark. `docs/images/logo.png` and `site/images/logo.png`
+  are the new 5000 px artwork.
+- **Checks.** Debug build clean. `ui_test` passes with a new check that the mark's corners are
+  transparent; `screenshot_check` passes and the start/about renders were viewed in light and dark
+  themes with the new mark. The Windows icon frames were rendered on light and dark backgrounds
+  and viewed; none were seen in Windows itself.
+
+## Session 487 — Named theme palettes in Preferences
+
+- **Theme choices.** `ThemeChoice` now carries the three original choices (Light, Dark, Follow
+  the system) plus a light and a dark choice for each named palette: Graphite, Studio, Teal,
+  Forest, Plum, Amber and Rose. `ThemePalette` names the colour family, and `colorsFor` returns
+  the right table for the family and brightness. `themeKey`/`themeChoiceFromKey` store keys such
+  as `graphite-light`; an unknown key still falls back to Light.
+- **Preferences.** Display -> Interface -> Interface theme lists Light, Dark, Follow the system,
+  then the seven palettes as `Name — Light` and `Name — Dark` after a separator. Choosing one
+  applies it at once like the old choices. Follow the system keeps the classic palette and follows
+  the platform's light or dark setting.
+- **Spanish.** Added the new palette names to the Spanish table (Graphite and Teal were already
+  present from the materials card).
+- **Docs and tests.** `docs/USER_GUIDE.md` describes the named choices. `ui_test` checks the
+  named key round trips, palette family, brightness, dialog entries and a named dark and light
+  palette; `language_test` passes with the new strings.
+- **Checks.** Debug build clean. `ui_test`, `language_test`, `screenshot_check` and
+  `screenshot_check_2x` pass. No golden changed (the default Light classic theme is unchanged).
+  The open Preferences combo dropdown was not viewed on a live display.
+
+## Session 486 — Four more colour mockups (not applied)
+
+- **More directions.** The user wants a theme picker that keeps Light, Dark and Follow system,
+  plus extra palettes. Four more mockups were rendered for dark and light: D Forest (deep green
+  charcoal, moss accent), E Plum (aubergine charcoal, violet accent), F Amber (high-contrast
+  neutral black/white, amber accent), G Rose (soft neutral, dusty rose accent).
+- **Images.** `build/screenshots/mockups/sheet_D.png` through `sheet_G.png`, with full-size
+  captures in `mockups/D/` to `mockups/G/`. `src/ui/AppStyle.cpp` is unchanged; no theme picker
+  work started yet.
+
+## Session 485 — Colour direction mockups (not applied)
+
+- **Why.** Both themes read as one colour: all neutrals are blue-tinted and blue is the only
+  accent. The user asked to see options before choosing a direction.
+- **Mockups.** Three temporary palettes were rendered offscreen for the dark and light themes
+  (main window with Materials card, start window): A neutral graphite with a blue accent, B warm
+  studio (paper and charcoal) with a terracotta accent, C neutral cool grey with a teal accent.
+  Images are in `build/screenshots/mockups/` (`sheet_A.png`, `sheet_B.png`, `sheet_C.png` and the
+  full-size captures in `A/`, `B/`, `C/`). No source palette was changed; `src/ui/AppStyle.cpp`
+  is as committed.
+
 ## Session 484 — Readable names on mixed-texture material buttons
 
 - **Material button labels.** The name on each textured button now sits on a small rounded pill

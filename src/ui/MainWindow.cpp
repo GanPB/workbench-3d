@@ -626,7 +626,7 @@ MainWindow::MainWindow(QWidget* parent)
     // Following the system means following it while the window is open: the
     // platform says when its scheme changed, and the theme is chosen again.
     connect(QGuiApplication::styleHints(), &QStyleHints::colorSchemeChanged, this, [this] {
-        if (themeChoice_ == ThemeChoice::System) applyInterfaceTheme();
+        if (themeModeOf(themeChoice_) == ThemeMode::System) applyInterfaceTheme();
     });
 #endif
 
