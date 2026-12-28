@@ -32,4 +32,11 @@ MaterialPreviewCylinder buildMaterialPreviewCylinder(const Material& material, i
 void renderMaterialPreview(const MaterialPreviewCylinder& cylinder, int size,
                            std::vector<unsigned char>& rgba, double yawRadians = 0.0);
 
+/// Draws a flat sample of `material` into an RGBA8 buffer of `width` x `height`
+/// pixels, row-major with the top row first. Used for the texture behind a
+/// material button in the Materials card, with the same maths as the solid
+/// shader so the button shows the finish it applies.
+void renderMaterialTile(const Material& material, int width, int height,
+                        std::vector<unsigned char>& rgba);
+
 }  // namespace wb

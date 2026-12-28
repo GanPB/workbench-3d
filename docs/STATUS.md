@@ -1,5 +1,55 @@
 # Workbench — Status
 
+## Session 484 — Readable names on mixed-texture material buttons
+
+- **Material button labels.** The name on each textured button now sits on a small rounded pill
+  that hugs the text. The pill and the text take contrasting tones from the tile's average
+  brightness: a dark pill with a cream label on dark tiles, a light pill with a dark label on
+  light tiles. Mixed textures (Checker, Brick, Stripes, Herringbone) can no longer leave the
+  letters on a patch of the same colour. The label is also DemiBold at 12 px.
+- **Checks.** Debug build clean. `ui_test`, `screenshot_check`, `screenshot_check_2x` and
+  `language_test` pass. The 1x and 2x materials renders were viewed and all labels are readable.
+
+## Session 483 — Materials card textures, colour boxes, and card right clicks
+
+- **Card right clicks.** Every floating card (`Properties`, `Collections`, `Scenes`, `Materials`,
+  `Joints`, `Boards`, `Router`) now has `Qt::PreventContextMenu`, so a right click inside a card
+  does nothing instead of reaching the viewport's context menu. Text fields keep their own
+  cut/copy/paste menu. A `ui_test` check holds each card's policy.
+- **Colour swatches.** Preset colour chips and the last-colour slot are now `SolidColorButton`:
+  the colour fills the whole 26 x 26 box, and the hover or checked ring sits on its edge with no
+  grey gap. The custom rainbow tile is fixed at 82 x 56 with an 80 x 54 icon, so its hover border
+  matches the tile size instead of a wider button.
+- **Material buttons.** `wb::renderMaterialTile` draws a flat sample of a finish with the same
+  maths as the preview sphere, cached per material. Wood, surface and pattern buttons paint that
+  texture behind the name, and the name takes a light or dark colour from the tile's brightness.
+  Set `kTextureBackgrounds` to false in `src/ui/FinishPanel.cpp` to return to the old flat tinted
+  buttons with swatch icons; that path and its stylesheet rules are kept.
+- **Palette corners.** The tool palette and side rail card corners drop from 15 px to 6 px, and
+  their buttons from 9 px to 5 px, matching the cards.
+- **Stale face cache.** `pickFace`'s cache key now includes the mesh face count, the same guard
+  the edge cache got. This fixes the `ui_test` vector assertion that appeared after a direct
+  document undo (previously noted as a pre-existing abort).
+- **Checks.** Debug build clean. `ui_test`, `screenshot_check`, `screenshot_check_2x` and
+  `language_test` pass. `tools_test` passes with the clean `box_joint_router_demo.wb` and has the
+  known 33 failures with the local modified copy. The card was viewed in the offscreen 1x and 2x
+  renders; the hover ring and right-click behaviour were not driven on a live display.
+
+## Session 482 — Review fixes for the Tracy performance work
+
+- **Curve walk at multi-fan vertices.** `Vertex` now carries `incidentHalfEdges`, kept by
+  `addFaceImpl` and reset in `rebuildFromLoops`. The local walk in `curveEdgeRun` compares the
+  ring's outgoing count with it; when the ring misses another fan (a bow-tie vertex or a
+  non-manifold edge) the call falls back to `CurveGraph::run`, so it gives the same result as
+  `curveEdgeRunParts` again.
+- **Edge cache key.** `PickCache` now stores the mesh's vertex and half-edge counts in the shared
+  nearby-edge key, so a reused mesh address or a size change cannot hit a stale list. `infer`
+  also notes in a comment that `considerSnap` applies its own tolerance to a wider list.
+- **Indentation.** The `triangulate::edges` scope block is indented.
+- **Checks.** Debug build clean. `camera_test`, `kernel_test`, `perf_test`, `fuzz_test` pass.
+  `tools_test` passes with the clean `projects/box_joint_router_demo.wb`; with the local modified
+  file it has the same 33 failures as before. `ui_test` and the screenshot checks were not rerun.
+
 ## Session 481 — Materials last-colour slot
 
 - **Materials card.** The custom colour tile now always opens the colour picker, so another

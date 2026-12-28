@@ -156,6 +156,10 @@ struct Vertex {
     /// Stable identity. Unlike the array index, it survives rebuilds, splits and
     /// merges of unrelated geometry, so selections and groups can refer to it.
     int id = -1;
+    /// Number of half-edges leaving this vertex. The ring that starts at
+    /// `halfEdge` covers one fan only, so a walk that needs every edge at the
+    /// vertex compares its count with this.
+    int incidentHalfEdges = 0;
 };
 
 /// A directed edge. Every undirected edge has two half-edges once both of its

@@ -422,10 +422,9 @@ int Mesh::addFaceImpl(const std::vector<int>& loop, const std::vector<std::vecto
             const int direction = a < b ? 0 : 1;
             const bool primary = slot[direction] == -1;
             if (primary) slot[direction] = halfEdge;
-            if (vertices_[a].halfEdge == -1) {
-                recordVertexBefore(a);
-                vertices_[a].halfEdge = halfEdge;
-            }
+            recordVertexBefore(a);
+            if (vertices_[a].halfEdge == -1) vertices_[a].halfEdge = halfEdge;
+            ++vertices_[a].incidentHalfEdges;
 
             // Sticky geometry: if the neighbour already owns the opposite
             // direction, the two faces are now stitched along this edge. A
@@ -929,7 +928,10 @@ bool Mesh::rebuildFromLoops(const std::vector<std::vector<int>>& loops,
 
     Mesh rebuilt;
     rebuilt.vertices_ = vertices_;
-    for (Vertex& vertex : rebuilt.vertices_) vertex.halfEdge = -1;
+    for (Vertex& vertex : rebuilt.vertices_) {
+        vertex.halfEdge = -1;
+        vertex.incidentHalfEdges = 0;
+    }
     rebuilt.nextVertexId_ = nextVertexId_;
     rebuilt.nextFaceId_ = nextFaceId_;
     rebuilt.nextEdgeId_ = nextEdgeId_;

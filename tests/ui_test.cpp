@@ -1684,8 +1684,23 @@ int main(int argc, char** argv)
         QAction* materialsAction = actionText(QStringLiteral("&Materials"));
         auto* propertiesPanel = window.findChild<PropertiesPanel*>();
         auto* finishPanel = window.findChild<FinishPanel*>();
+        auto* jointsCard = window.findChild<JointsPanel*>();
+        auto* boardsCard = window.findChild<BoardsPanel*>();
+        auto* routerCard = window.findChild<RouterPanel*>();
+        auto* scenesCard = window.findChild<ScenesPanel*>();
+        auto* collectionsCard = window.findChild<CollectionsPanel*>();
         check(propertiesAction != nullptr && materialsAction != nullptr,
               "the side cards have actions");
+        check(propertiesPanel && finishPanel && jointsCard && boardsCard && routerCard &&
+                  scenesCard && collectionsCard &&
+                  propertiesPanel->contextMenuPolicy() == Qt::PreventContextMenu &&
+                  finishPanel->contextMenuPolicy() == Qt::PreventContextMenu &&
+                  jointsCard->contextMenuPolicy() == Qt::PreventContextMenu &&
+                  boardsCard->contextMenuPolicy() == Qt::PreventContextMenu &&
+                  routerCard->contextMenuPolicy() == Qt::PreventContextMenu &&
+                  scenesCard->contextMenuPolicy() == Qt::PreventContextMenu &&
+                  collectionsCard->contextMenuPolicy() == Qt::PreventContextMenu,
+              "a right click inside a card does not fall through to the editor menu");
         if (propertiesAction && materialsAction && propertiesPanel && finishPanel) {
             propertiesAction->setChecked(true);
             check(propertiesPanel->isVisibleTo(&window), "Properties opens");

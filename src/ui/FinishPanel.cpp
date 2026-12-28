@@ -6,6 +6,7 @@
 #include <QColor>
 #include <QComboBox>
 #include <QElapsedTimer>
+#include <QEnterEvent>
 #include <QEvent>
 #include <QFont>
 #include <QFrame>
@@ -205,7 +206,8 @@ QIcon customSwatchIcon(const wb::Vec3* color, const QSize& logical)
 
     QPainter painter(&pixmap);
     painter.setRenderHint(QPainter::Antialiasing, true);
-    const QRectF card(1.0, 1.0, logical.width() - 2.0, logical.height() - 2.0);
+    // Fill the whole icon so the tile and its hover border share one box.
+    const QRectF card(0.5, 0.5, logical.width() - 1.0, logical.height() - 1.0);
     if (color) {
         const QColor surface(static_cast<int>(color->x * 255.0 + 0.5),
                              static_cast<int>(color->y * 255.0 + 0.5),
@@ -551,6 +553,189 @@ int grainCode(const wb::Vec3& direction)
     return 0;
 }
 
+/// Flat sample of a material, rendered once per material and reused by every
+/// button that shows it. Small on purpose: the texture is stretched over the
+/// button, so a Debug build does not stall when the card opens.
+QPixmap materialTilePixmap(const wb::Material& material)
+{
+    static QHash<quint64, QPixmap> cache;
+    quint64 key = static_cast<quint64>(material.kind) << 60;
+    key |= static_cast<quint64>(material.finish) << 52;
+    if (material.kind == wb::Material::Kind::Color) {
+        const auto channel = [](double value) {
+            return static_cast<quint64>(std::clamp<long>(std::lround(value * 255.0), 0L, 255L));
+        };
+        key |= channel(material.color.x) << 32;
+        key |= channel(material.color.y) << 40;
+        key |= channel(material.color.z) << 48;
+    }
+    const auto found = cache.find(key);
+    if (found != cache.end()) return found.value();
+
+    constexpr int width = 96;
+    constexpr int height = 28;
+    std::vector<unsigned char> rgba;
+    wb::renderMaterialTile(material, width, height, rgba);
+    QImage image(rgba.data(), width, height, width * 4, QImage::Format_RGBA8888);
+    const QPixmap pixmap = QPixmap::fromImage(image.copy());
+    cache.insert(key, pixmap);
+    return pixmap;
+}
+
+/// A solid colour chip that fills its whole box: the colour shows up to the
+/// edge, and the hover or checked ring sits right on that edge instead of
+/// around a smaller square with empty space in between.
+class SolidColorButton : public QPushButton {
+public:
+    explicit SolidColorButton(QWidget* parent) : QPushButton(parent) {}
+
+    void setColor(const QColor& color)
+    {
+        color_ = color;
+        update();
+    }
+
+protected:
+    void enterEvent(QEnterEvent* event) override
+    {
+        QPushButton::enterEvent(event);
+        update();
+    }
+    void leaveEvent(QEvent* event) override
+    {
+        QPushButton::leaveEvent(event);
+        update();
+    }
+    void paintEvent(QPaintEvent*) override
+    {
+        QPainter painter(this);
+        painter.setRenderHint(QPainter::Antialiasing, true);
+        const UiColors& colors = uiColors();
+        const double inset = isChecked() ? 1.0 : 0.5;
+        const QRectF box = QRectF(rect()).adjusted(inset, inset, -inset, -inset);
+        painter.setPen(Qt::NoPen);
+        painter.setBrush(color_);
+        painter.drawRoundedRect(box, 4.0, 4.0);
+        if (isChecked())
+            painter.setPen(QPen(colors.accent, 2.0));
+        else if (underMouse())
+            painter.setPen(QPen(colors.accent, 1.0));
+        else
+            painter.setPen(QPen(color_.darker(135), 1.0));
+        painter.setBrush(Qt::NoBrush);
+        painter.drawRoundedRect(box, 4.0, 4.0);
+    }
+
+private:
+    QColor color_{220, 220, 218};
+};
+
+/// A finish button whose background is the finish itself, with the name over
+/// it. Set kTextureBackgrounds to false to go back to the flat tinted buttons
+/// with a small swatch icon.
+constexpr bool kTextureBackgrounds = true;
+
+class MaterialTextureButton : public QPushButton {
+public:
+    MaterialTextureButton(const wb::Material& material, const QString& text,
+                          QWidget* parent)
+        : QPushButton(text, parent), material_(material)
+    {
+        setAttribute(Qt::WA_Hover, true);
+    }
+
+protected:
+    void enterEvent(QEnterEvent* event) override
+    {
+        QPushButton::enterEvent(event);
+        update();
+    }
+    void leaveEvent(QEvent* event) override
+    {
+        QPushButton::leaveEvent(event);
+        update();
+    }
+    void paintEvent(QPaintEvent*) override
+    {
+        QPainter painter(this);
+        painter.setRenderHint(QPainter::Antialiasing, true);
+        painter.setRenderHint(QPainter::SmoothPixmapTransform, true);
+        const QRectF box = QRectF(rect()).adjusted(0.5, 0.5, -0.5, -0.5);
+        QPainterPath clip;
+        clip.addRoundedRect(box, 4.0, 4.0);
+
+        const QPixmap tile = materialTilePixmap(material_);
+        painter.save();
+        painter.setClipPath(clip);
+        if (!tile.isNull()) {
+            // Cover the whole button: keep the aspect and crop the overflow.
+            const double scale =
+                std::max(box.width() / tile.width(), box.height() / tile.height());
+            const QSizeF drawn(tile.width() * scale, tile.height() * scale);
+            const QPointF topLeft(box.center().x() - drawn.width() * 0.5,
+                                  box.center().y() - drawn.height() * 0.5);
+            painter.drawPixmap(QRectF(topLeft, drawn), tile, QRectF(tile.rect()));
+        }
+        if (isChecked())
+            painter.fillRect(rect(), QColor(0, 0, 0, 24));
+        else if (underMouse())
+            painter.fillRect(rect(), QColor(255, 255, 255, 28));
+        painter.restore();
+
+        const UiColors& colors = uiColors();
+        painter.setBrush(Qt::NoBrush);
+        if (isChecked())
+            painter.setPen(QPen(colors.accent, 2.0));
+        else if (underMouse())
+            painter.setPen(QPen(colors.accent, 1.0));
+        else
+            painter.setPen(QPen(colors.softBorder, 1.0));
+        painter.drawPath(clip);
+
+        // The name sits on a small rounded pill that hugs the text, so a mixed
+        // texture (checker, bricks, stripes) cannot leave the letters on a
+        // patch of the same tone. The pill takes the darker or lighter tone
+        // that contrasts with the texture's average brightness.
+        double luminance = 0.5;
+        if (!tile.isNull()) {
+            const QImage image = tile.toImage();
+            double total = 0.0;
+            int samples = 0;
+            for (int y = 0; y < image.height(); y += 4) {
+                for (int x = 0; x < image.width(); x += 4) {
+                    const QColor c = image.pixelColor(x, y);
+                    total += 0.2126 * c.redF() + 0.7152 * c.greenF() + 0.0722 * c.blueF();
+                    ++samples;
+                }
+            }
+            if (samples > 0) luminance = total / samples;
+        }
+        const bool lightText = luminance < 0.5;
+        const QColor ink = lightText ? QColor(250, 247, 240) : QColor(38, 30, 22);
+        const QColor pill = lightText ? QColor(24, 22, 20, 200) : QColor(250, 247, 240, 228);
+        QFont textFont = font();
+        textFont.setPixelSize(12);
+        textFont.setWeight(QFont::DemiBold);
+        const QFontMetricsF metrics(textFont);
+        const QString label = text();
+        const double pillHeight = 18.0;
+        const double pillWidth =
+            std::min(metrics.horizontalAdvance(label) + 12.0, box.width() - 8.0);
+        const QRectF pillBox(box.left() + 5.0, box.center().y() - pillHeight * 0.5,
+                             pillWidth, pillHeight);
+        painter.setPen(Qt::NoPen);
+        painter.setBrush(pill);
+        painter.drawRoundedRect(pillBox, 4.0, 4.0);
+        painter.setFont(textFont);
+        painter.setPen(ink);
+        painter.drawText(pillBox.adjusted(6.0, 0.0, -6.0, 0.0),
+                         Qt::AlignVCenter | Qt::AlignLeft, label);
+    }
+
+private:
+    wb::Material material_;
+};
+
 /// The style key a material choice uses for its tinted background. Colour
 /// swatches have none: they show the colour itself and sit on the card.
 QString toneFor(const wb::Material& material)
@@ -646,11 +831,9 @@ void FinishPanel::applyStyle()
         "QPushButton[tone=\"herringbone\"]:hover { background: #cdb391; color: #3b2816; }"
         "QPushButton[tone=\"herringbone\"]:checked { background: #d2bb9c; color: #3b2816; }"
         "QPushButton[swatch=\"true\"] { background: transparent; border: 1px solid transparent; "
-        "border-radius: 5px; padding: 2px; }"
+        "border-radius: 4px; padding: 0px; }"
         "QPushButton[swatch=\"true\"]:hover { background: transparent;"
         " border: 1px solid @accent; }"
-        "QPushButton[swatch=\"true\"]:checked { background: transparent; padding: 1px;"
-        " border: 2px solid @accent; }"
         "QToolButton { border: none; color: @muted; font-size: 16px; padding: 1px 6px; }"
         "QToolButton:hover { background: @hover; border-radius: 3px; }")));
 }
@@ -751,42 +934,36 @@ FinishPanel::FinishPanel(QWidget* parent)
         auto* button = addSwatch(
             QStringLiteral("materialColor%1").arg(i), QString(),
             wb::Material::colorOf(wb::Vec3(entry.r, entry.g, entry.b)), tr(entry.name));
-        button->setProperty("swatch", true);
         button->setFixedSize(26, 26);
-        button->setIconSize(QSize(22, 22));
         colors->addWidget(button, i / 4, i % 4);
     }
     customButton_ = new QPushButton(this);
     customButton_->setObjectName(QStringLiteral("materialColorCustom"));
-    customButton_->setCheckable(true);
     customButton_->setFocusPolicy(Qt::NoFocus);
     customButton_->setCursor(Qt::PointingHandCursor);
     customButton_->setToolTip(tr("Pick a custom colour."));
     customButton_->setProperty("swatch", true);
-    customButton_->setFixedHeight(56);
-    customButton_->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
-    customButton_->setIconSize(QSize(80, 48));
-    customButton_->setIcon(customSwatchIcon(nullptr, QSize(80, 48)));
+    // The button is as tall as the two colour rows and exactly as wide as the
+    // tile it holds, so the hover ring sits on the tile and not around an
+    // empty box.
+    customButton_->setFixedSize(82, 56);
+    customButton_->setIconSize(QSize(80, 54));
+    customButton_->setIcon(customSwatchIcon(nullptr, QSize(80, 54)));
     customButton_->installEventFilter(this);
     customButton_->setCheckable(false);
-    colors->addWidget(customButton_, 0, 4, 2, 2);
-    colors->setColumnStretch(4, 1);
-    colors->setColumnStretch(5, 1);
+    colors->addWidget(customButton_, 0, 4, 2, 2, Qt::AlignCenter);
 
-    lastColorButton_ = new QPushButton(this);
+    lastColorButton_ = new SolidColorButton(this);
     lastColorButton_->setObjectName(QStringLiteral("materialColorCustomLast"));
     lastColorButton_->setCheckable(true);
     lastColorButton_->setFocusPolicy(Qt::NoFocus);
     lastColorButton_->setCursor(Qt::PointingHandCursor);
     lastColorButton_->setToolTip(tr("Apply the last custom colour."));
-    lastColorButton_->setProperty("swatch", true);
     lastColorButton_->setFixedSize(26, 26);
-    lastColorButton_->setIconSize(QSize(22, 22));
-    lastColorButton_->setIcon(colorSwatch(wb::Vec3(0.24, 0.42, 0.67)));
     lastColorButton_->installEventFilter(this);
     lastColorButton_->setVisible(false);
     choices_->addButton(lastColorButton_);
-    colors->addWidget(lastColorButton_, 0, 6, 2, 1);
+    colors->addWidget(lastColorButton_, 0, 6, 2, 1, Qt::AlignCenter);
     colors->setColumnStretch(6, 0);
 
     layout->addLayout(colors);
@@ -1007,7 +1184,10 @@ void FinishPanel::applyCustomColor(const QColor& color)
     }
     if (!found && lastColorButton_) swatches_.emplace_back(customMaterial_, lastColorButton_);
     if (lastColorButton_) {
-        lastColorButton_->setIcon(colorSwatch(rgb));
+        if (auto* chip = dynamic_cast<SolidColorButton*>(lastColorButton_))
+            chip->setColor(QColor(static_cast<int>(rgb.x * 255.0 + 0.5),
+                                  static_cast<int>(rgb.y * 255.0 + 0.5),
+                                  static_cast<int>(rgb.z * 255.0 + 0.5)));
         lastColorButton_->setVisible(true);
     }
     setActiveMaterial(customMaterial_);
@@ -1017,15 +1197,26 @@ void FinishPanel::applyCustomColor(const QColor& color)
 QPushButton* FinishPanel::addSwatch(const QString& objectName, const QString& text,
                                     const wb::Material& material, const QString& tooltip)
 {
-    auto* button = new QPushButton(swatchFor(material), text, this);
+    QPushButton* button = nullptr;
+    if (material.kind == wb::Material::Kind::Color) {
+        auto* chip = new SolidColorButton(this);
+        chip->setColor(QColor(static_cast<int>(material.color.x * 255.0 + 0.5),
+                              static_cast<int>(material.color.y * 255.0 + 0.5),
+                              static_cast<int>(material.color.z * 255.0 + 0.5)));
+        button = chip;
+    } else if (kTextureBackgrounds) {
+        button = new MaterialTextureButton(material, text, this);
+    } else {
+        button = new QPushButton(swatchFor(material), text, this);
+        const QString tone = toneFor(material);
+        if (!tone.isEmpty()) button->setProperty("tone", tone);
+    }
     button->setObjectName(objectName);
     button->setCheckable(true);
     button->setFocusPolicy(Qt::NoFocus);
     button->setCursor(Qt::PointingHandCursor);
     button->setToolTip(tooltip);
     button->installEventFilter(this);
-    const QString tone = toneFor(material);
-    if (!tone.isEmpty()) button->setProperty("tone", tone);
     choices_->addButton(button);
     swatches_.emplace_back(material, button);
 

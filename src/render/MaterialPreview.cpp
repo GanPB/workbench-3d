@@ -590,4 +590,34 @@ void renderMaterialPreview(const MaterialPreviewCylinder& cylinder, int size,
     }
 }
 
+void renderMaterialTile(const Material& material, int width, int height,
+                        std::vector<unsigned char>& rgba)
+{
+    if (width < 1) width = 1;
+    if (height < 1) height = 1;
+    rgba.assign(static_cast<std::size_t>(width) * static_cast<std::size_t>(height) * 4, 255);
+    const Vec3 normal(0.0, 0.0, 1.0);
+    // Half a metre across the tile and the height it needs for its aspect: the
+    // same scale the shader gives a solid's face, so the sample reads as the
+    // material and not a crop of a single ring.
+    const double spanX = 0.6;
+    const double spanY = spanX * static_cast<double>(height) / static_cast<double>(width);
+    const double pixel = spanX / static_cast<double>(width);
+    for (int y = 0; y < height; ++y) {
+        const double v = 0.5 - (y + 0.5) / height;
+        for (int x = 0; x < width; ++x) {
+            const double u = (x + 0.5) / width - 0.5;
+            const Vec3 p(u * spanX, v * spanY, 0.0);
+            const Vec3 color = finishColorAt(material, p, normal, pixel);
+            const std::size_t offset =
+                (static_cast<std::size_t>(y) * static_cast<std::size_t>(width) +
+                 static_cast<std::size_t>(x)) *
+                4;
+            rgba[offset] = toByte(color.x);
+            rgba[offset + 1] = toByte(color.y);
+            rgba[offset + 2] = toByte(color.z);
+        }
+    }
+}
+
 }  // namespace wb

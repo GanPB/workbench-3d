@@ -789,14 +789,15 @@ std::vector<int> curveEdgeRun(const Mesh& mesh, int halfEdge)
         return next >= 0 ? edges[static_cast<std::size_t>(next)].origin : -1;
     };
 
-    // One entry per undirected edge at `vertex`: the lower half-edge index of
-    // the pair and the other end, with soft edges left out. This matches the
-    // list CurveGraph builds for the same vertex.
+    // Returns false when the half-edge ring does not cover every half-edge
+    // leaving the vertex: a vertex where two separate fans meet (two surfaces
+    // touching at one point, or a non-manifold edge) needs the full graph walk
+    // to match CurveGraph.
     const auto incident = [&](int vertex, std::vector<CurveNeighbour>& list) {
         list.clear();
-        if (vertex < 0 || vertex >= vertexCount) return;
+        if (vertex < 0 || vertex >= vertexCount) return false;
         const int start = vertices[static_cast<std::size_t>(vertex)].halfEdge;
-        if (start < 0 || start >= edgeCount) return;
+        if (start < 0 || start >= edgeCount) return false;
         const auto add = [&](int h) {
             const int other =
                 edges[static_cast<std::size_t>(h)].origin == vertex
@@ -812,10 +813,12 @@ std::vector<int> curveEdgeRun(const Mesh& mesh, int halfEdge)
             list.push_back({h, other});
         };
         int h = start;
+        int outgoing = 0;
         for (int guard = 0; guard <= edgeCount; ++guard) {
             if (h < 0 || h >= edgeCount) break;
             const HalfEdge& edge = edges[static_cast<std::size_t>(h)];
             if (edge.origin != vertex) break;
+            ++outgoing;
             add(h);
             const int prev = edge.prev;
             if (prev >= 0 && prev < edgeCount) add(prev);
@@ -829,6 +832,7 @@ std::vector<int> curveEdgeRun(const Mesh& mesh, int halfEdge)
                 list[keep++] = list[i];
         }
         list.resize(keep);
+        return outgoing == vertices[static_cast<std::size_t>(vertex)].incidentHalfEdges;
     };
 
     const int startU = picked.origin;
@@ -836,7 +840,7 @@ std::vector<int> curveEdgeRun(const Mesh& mesh, int halfEdge)
     if (startU < 0 || startV < 0 || startU >= vertexCount || startV >= vertexCount)
         return {halfEdge};
     std::vector<CurveNeighbour> aroundStart;
-    incident(startU, aroundStart);
+    if (!incident(startU, aroundStart)) return CurveGraph(mesh).run(halfEdge);
     int startEdge = halfEdge;
     bool foundStart = false;
     for (const CurveNeighbour& entry : aroundStart) {
@@ -872,8 +876,12 @@ std::vector<int> curveEdgeRun(const Mesh& mesh, int halfEdge)
         return true;
     };
     std::vector<CurveNeighbour> incidentAt;
+    bool needsGraph = false;
     const auto otherEdgeAt = [&](int at, int current, CurveNeighbour* next) {
-        incident(at, incidentAt);
+        if (!incident(at, incidentAt)) {
+            needsGraph = true;
+            return false;
+        }
         if (incidentAt.size() != 2) return false;
         for (const CurveNeighbour& candidate : incidentAt) {
             if (candidate.edge == current) continue;
@@ -910,6 +918,8 @@ std::vector<int> curveEdgeRun(const Mesh& mesh, int halfEdge)
         }
     }
 
+    if (needsGraph) return CurveGraph(mesh).run(halfEdge);
+
     std::vector<int> backward;
     if (!closed) {
         Vec3 backwardReference(0.0);
@@ -920,6 +930,7 @@ std::vector<int> curveEdgeRun(const Mesh& mesh, int halfEdge)
         for (int guard = 0; guard <= edgeCount; ++guard) {
             CurveNeighbour next;
             if (!otherEdgeAt(at, current, &next)) break;
+            if (needsGraph) return CurveGraph(mesh).run(halfEdge);
             if (!gentle(from, at, next.vertex, backwardReference, haveBackwardReference)) break;
             if (next.edge == startEdge) break;
             backward.push_back(next.edge);
@@ -928,6 +939,7 @@ std::vector<int> curveEdgeRun(const Mesh& mesh, int halfEdge)
             current = next.edge;
         }
     }
+    if (needsGraph) return CurveGraph(mesh).run(halfEdge);
 
     std::vector<int> result;
     result.reserve(backward.size() + forward.size());

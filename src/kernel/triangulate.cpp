@@ -636,21 +636,21 @@ RenderMesh triangulate(const Mesh& mesh, const std::vector<Vec3>& faceGrain)
     // One line per undirected edge. A softened edge is not drawn: the point of
     // the flag is that the surface reads as one piece there.
     {
-    WB_PROFILE_SCOPE("triangulate::edges");
-    for (int h = 0; h < mesh.halfEdgeCount(); ++h) {
-        const HalfEdge& edge = mesh.halfEdges()[h];
-        if (edge.twin >= 0 && edge.origin > mesh.halfEdges()[edge.twin].origin) continue;
-        const int next = edge.next;
-        if (next < 0) continue;
-        if (mesh.isEdgeSmooth(h)) continue;
+        WB_PROFILE_SCOPE("triangulate::edges");
+        for (int h = 0; h < mesh.halfEdgeCount(); ++h) {
+            const HalfEdge& edge = mesh.halfEdges()[h];
+            if (edge.twin >= 0 && edge.origin > mesh.halfEdges()[edge.twin].origin) continue;
+            const int next = edge.next;
+            if (next < 0) continue;
+            if (mesh.isEdgeSmooth(h)) continue;
 
-        const Vec3& from = mesh.vertices()[edge.origin].position;
-        const Vec3& to = mesh.vertices()[mesh.halfEdges()[next].origin].position;
-        out.linePositions.insert(out.linePositions.end(),
-                                 {static_cast<float>(from.x), static_cast<float>(from.y),
-                                  static_cast<float>(from.z), static_cast<float>(to.x),
-                                  static_cast<float>(to.y), static_cast<float>(to.z)});
-    }
+            const Vec3& from = mesh.vertices()[edge.origin].position;
+            const Vec3& to = mesh.vertices()[mesh.halfEdges()[next].origin].position;
+            out.linePositions.insert(out.linePositions.end(),
+                                     {static_cast<float>(from.x), static_cast<float>(from.y),
+                                      static_cast<float>(from.z), static_cast<float>(to.x),
+                                      static_cast<float>(to.y), static_cast<float>(to.z)});
+        }
     }
 
     return out;

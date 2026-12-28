@@ -69,6 +69,7 @@ struct PickCache {
     const Mesh* faceMesh = nullptr;
     const Camera* faceCamera = nullptr;
     unsigned long long faceCameraRevision = 0;
+    int faceCount = -1;
     glm::dvec2 faceScreen{0.0};
     int face = -1;
     bool hasFace = false;
@@ -78,6 +79,8 @@ struct PickCache {
     const Mesh* edgeMesh = nullptr;
     const Camera* edgeCamera = nullptr;
     unsigned long long edgeCameraRevision = 0;
+    int edgeVertexCount = -1;
+    int edgeHalfEdgeCount = -1;
     glm::dvec2 edgeScreen{0.0};
     /// The tolerance the list was built with. A caller asking for a smaller
     /// budget reads the same list and filters by `nearbyEdgeDistances`.
@@ -93,11 +96,14 @@ struct PickCache {
         faceMesh = nullptr;
         faceCamera = nullptr;
         faceCameraRevision = 0;
+        faceCount = -1;
         hasFace = false;
         face = -1;
         edgeMesh = nullptr;
         edgeCamera = nullptr;
         edgeCameraRevision = 0;
+        edgeVertexCount = -1;
+        edgeHalfEdgeCount = -1;
         edgeTolerance = -1.0;
         nearbyEdges.clear();
         nearbyEdgeDistances.clear();

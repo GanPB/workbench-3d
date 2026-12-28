@@ -451,7 +451,7 @@ protected:
         painter.setRenderHint(QPainter::Antialiasing, true);
 
         QPainterPath surface;
-        surface.addRoundedRect(QRectF(rect()).adjusted(0.5, 0.5, -0.5, -0.5), 15.0, 15.0);
+        surface.addRoundedRect(QRectF(rect()).adjusted(0.5, 0.5, -0.5, -0.5), 6.0, 6.0);
 
         // Mostly opaque, so the tools stay readable as a panel, with as much of
         // the grid showing through as the preference asks for. The border keeps
@@ -473,7 +473,7 @@ QString toolPaletteStyleSheet()
 {
     return themedStyleSheet(QStringLiteral("QToolButton {"
                                           "  border: none;"
-                                          "  border-radius: 9px;"
+                                          "  border-radius: 5px;"
                                           "  background: transparent;"
                                           "}"
                                           "QToolButton:hover { background: @hoverStrong; }"
@@ -2109,6 +2109,9 @@ void MainWindow::createBottomBar()
     outer->setContentsMargins(0, 0, 0, 0);
     outer->setSpacing(0);
     propertiesPanel_ = new PropertiesPanel(viewport_);
+    // A right click inside a card does nothing: without this the card ignores
+    // the event and it reaches the viewport's own context menu.
+    propertiesPanel_->setContextMenuPolicy(Qt::PreventContextMenu);
     auto* shadow = new QGraphicsDropShadowEffect(propertiesPanel_);
     shadow->setBlurRadius(22);
     shadow->setOffset(0, 5);
@@ -2144,7 +2147,7 @@ void MainWindow::createSidePanels()
     sidePalette_->setStyleSheet(QStringLiteral(
         "QToolButton {"
         "  border: none;"
-        "  border-radius: 9px;"
+        "  border-radius: 5px;"
         "  background: transparent;"
         "}"
         "QToolButton:hover { background: rgba(58, 96, 168, 32); }"
@@ -2189,6 +2192,7 @@ void MainWindow::createSidePanels()
     addButton(routerAct_, tr("Router"));
 
     collectionsPanel_ = new CollectionsPanel(viewport_);
+    collectionsPanel_->setContextMenuPolicy(Qt::PreventContextMenu);
     auto* panelShadow = new QGraphicsDropShadowEffect(collectionsPanel_);
     panelShadow->setBlurRadius(22);
     panelShadow->setOffset(0, 5);
@@ -2213,6 +2217,7 @@ void MainWindow::createSidePanels()
             });
 
     scenesPanel_ = new ScenesPanel(viewport_);
+    scenesPanel_->setContextMenuPolicy(Qt::PreventContextMenu);
     auto* scenesShadow = new QGraphicsDropShadowEffect(scenesPanel_);
     scenesShadow->setBlurRadius(22);
     scenesShadow->setOffset(0, 5);
@@ -2264,6 +2269,7 @@ void MainWindow::createSidePanels()
     // panels that say what that is. The three side cards are mutually exclusive:
     // calling one open closes the others.
     finishPanel_ = new FinishPanel(viewport_);
+    finishPanel_->setContextMenuPolicy(Qt::PreventContextMenu);
     auto* finishShadow = new QGraphicsDropShadowEffect(finishPanel_);
     finishShadow->setBlurRadius(22);
     finishShadow->setOffset(0, 5);
@@ -2341,6 +2347,7 @@ void MainWindow::createSidePanels()
     });
 
     jointsPanel_ = new JointsPanel(viewport_);
+    jointsPanel_->setContextMenuPolicy(Qt::PreventContextMenu);
     auto* jointsShadow = new QGraphicsDropShadowEffect(jointsPanel_);
     jointsShadow->setBlurRadius(22);
     jointsShadow->setOffset(0, 5);
@@ -2386,6 +2393,7 @@ void MainWindow::createSidePanels()
     syncJointsPanel();
 
     boardsPanel_ = new BoardsPanel(viewport_);
+    boardsPanel_->setContextMenuPolicy(Qt::PreventContextMenu);
     auto* boardsShadow = new QGraphicsDropShadowEffect(boardsPanel_);
     boardsShadow->setBlurRadius(22);
     boardsShadow->setOffset(0, 5);
@@ -2412,6 +2420,7 @@ void MainWindow::createSidePanels()
     });
 
     routerPanel_ = new RouterPanel(viewport_);
+    routerPanel_->setContextMenuPolicy(Qt::PreventContextMenu);
     auto* routerShadow = new QGraphicsDropShadowEffect(routerPanel_);
     routerShadow->setBlurRadius(22);
     routerShadow->setOffset(0, 5);

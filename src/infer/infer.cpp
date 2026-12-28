@@ -179,13 +179,17 @@ const std::vector<int>& nearbyEdges(PickCache& cache, const Mesh& mesh, const Ca
                                     const glm::dvec2& screen, double tolerance)
 {
     if (cache.edgeMesh == &mesh && cache.edgeCamera == &camera &&
-        cache.edgeCameraRevision == camera.revision() && cache.edgeScreen.x == screen.x &&
+        cache.edgeCameraRevision == camera.revision() &&
+        cache.edgeVertexCount == mesh.vertexCount() &&
+        cache.edgeHalfEdgeCount == mesh.halfEdgeCount() && cache.edgeScreen.x == screen.x &&
         cache.edgeScreen.y == screen.y && cache.edgeTolerance >= tolerance &&
         cache.edgeTolerance > 0.0)
         return cache.nearbyEdges;
     cache.edgeMesh = &mesh;
     cache.edgeCamera = &camera;
     cache.edgeCameraRevision = camera.revision();
+    cache.edgeVertexCount = mesh.vertexCount();
+    cache.edgeHalfEdgeCount = mesh.halfEdgeCount();
     cache.edgeScreen = screen;
     cache.edgeTolerance = tolerance;
     collectNearbyEdges(mesh, cache, screen, tolerance, cache.nearbyEdges,
@@ -778,6 +782,8 @@ SnapHit infer(const InferQuery& query)
         WB_PROFILE_SCOPE("infer::edges");
         const std::vector<int>& nearby = *nearbyList;
         const std::vector<HalfEdge>& edges = mesh->halfEdges();
+        // The list can have been built for a wider budget; `considerSnap` drops
+        // every candidate outside this query's tolerance.
         for (std::size_t nearIndex = 0; nearIndex < nearby.size(); ++nearIndex) {
             const int h = nearby[nearIndex];
             const int originIndex = edges[h].origin;
@@ -1348,7 +1354,8 @@ int pickFace(const Mesh& mesh, const Camera& camera, const glm::dvec2& screen,
 {
     WB_PROFILE_SCOPE("pickFace");
     if (cache && cache->hasFace && cache->faceMesh == &mesh && cache->faceCamera == &camera &&
-        cache->faceCameraRevision == camera.revision() && cache->faceScreen.x == screen.x &&
+        cache->faceCameraRevision == camera.revision() &&
+        cache->faceCount == mesh.faceCount() && cache->faceScreen.x == screen.x &&
         cache->faceScreen.y == screen.y)
         return cache->face;
 
@@ -1381,6 +1388,7 @@ int pickFace(const Mesh& mesh, const Camera& camera, const glm::dvec2& screen,
         cache->faceMesh = &mesh;
         cache->faceCamera = &camera;
         cache->faceCameraRevision = camera.revision();
+        cache->faceCount = mesh.faceCount();
         cache->faceScreen = screen;
         cache->face = picked;
         cache->hasFace = true;
