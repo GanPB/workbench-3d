@@ -1888,6 +1888,9 @@ void MainWindow::syncToolPaletteWithCameraMode()
 void MainWindow::updateActivePaletteTool(ToolKind tool)
 {
     if (!activeOverflowButton_) return;
+    // Only an overflow tool moves the slot: leaving it for a main-palette tool
+    // or for camera mode keeps the last overflow tool where it is, so the user
+    // can step back into it without hunting through More tools.
     QAction* chosen = nullptr;
     for (const ToolEntry& entry : kTools) {
         if (entry.kind != tool) continue;
@@ -1896,8 +1899,8 @@ void MainWindow::updateActivePaletteTool(ToolKind tool)
             chosen = action;
         break;
     }
-    if (!chosen && !overflowToolActions_.isEmpty()) chosen = overflowToolActions_.front();
-    if (chosen && activeOverflowButton_->defaultAction() != chosen)
+    if (!chosen) return;
+    if (activeOverflowButton_->defaultAction() != chosen)
         activeOverflowButton_->setDefaultAction(chosen);
 }
 

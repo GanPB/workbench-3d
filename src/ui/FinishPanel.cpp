@@ -731,6 +731,7 @@ FinishPanel::FinishPanel(QWidget* parent)
     previewLabels->addStretch(1);
     previewRow->addLayout(previewLabels, 1);
     layout->addLayout(previewRow);
+    layout->addSpacing(16);
     addDivider();
 
     choices_ = new QButtonGroup(this);
@@ -760,20 +761,47 @@ FinishPanel::FinishPanel(QWidget* parent)
     customButton_->setCheckable(true);
     customButton_->setFocusPolicy(Qt::NoFocus);
     customButton_->setCursor(Qt::PointingHandCursor);
-    customButton_->setToolTip(tr("Pick a custom colour for the selection."));
+    customButton_->setToolTip(tr("Pick a custom colour."));
     customButton_->setProperty("swatch", true);
     customButton_->setFixedHeight(56);
     customButton_->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
     customButton_->setIconSize(QSize(80, 48));
     customButton_->setIcon(customSwatchIcon(nullptr, QSize(80, 48)));
     customButton_->installEventFilter(this);
-    choices_->addButton(customButton_);
-    swatches_.emplace_back(wb::Material::colorOf(wb::Vec3(0.24, 0.42, 0.67)), customButton_);
+    customButton_->setCheckable(false);
     colors->addWidget(customButton_, 0, 4, 2, 2);
     colors->setColumnStretch(4, 1);
     colors->setColumnStretch(5, 1);
+
+    lastColorButton_ = new QPushButton(this);
+    lastColorButton_->setObjectName(QStringLiteral("materialColorCustomLast"));
+    lastColorButton_->setCheckable(true);
+    lastColorButton_->setFocusPolicy(Qt::NoFocus);
+    lastColorButton_->setCursor(Qt::PointingHandCursor);
+    lastColorButton_->setToolTip(tr("Apply the last custom colour."));
+    lastColorButton_->setProperty("swatch", true);
+    lastColorButton_->setFixedSize(26, 26);
+    lastColorButton_->setIconSize(QSize(22, 22));
+    lastColorButton_->setIcon(colorSwatch(wb::Vec3(0.24, 0.42, 0.67)));
+    lastColorButton_->installEventFilter(this);
+    lastColorButton_->setVisible(false);
+    choices_->addButton(lastColorButton_);
+    colors->addWidget(lastColorButton_, 0, 6, 2, 1);
+    colors->setColumnStretch(6, 0);
+
     layout->addLayout(colors);
     connect(customButton_, &QPushButton::clicked, this, [this] {
+        openColorPicker();
+        checkOnly(active_);
+    });
+    connect(lastColorButton_, &QPushButton::clicked, this, [this] {
+        if (!hasCustomColor_) return;
+        setActiveMaterial(customMaterial_);
+        emit materialRequested(customMaterial_);
+        checkOnly(customMaterial_);
+    });
+    customButton_->setContextMenuPolicy(Qt::CustomContextMenu);
+    connect(customButton_, &QWidget::customContextMenuRequested, this, [this](const QPoint&) {
         openColorPicker();
         checkOnly(active_);
     });
@@ -969,10 +997,19 @@ void FinishPanel::applyCustomColor(const QColor& color)
     const wb::Vec3 rgb(color.redF(), color.greenF(), color.blueF());
     customMaterial_ = wb::Material::colorOf(rgb);
     hasCustomColor_ = true;
+    bool found = false;
     for (auto& swatch : swatches_) {
-        if (swatch.second == customButton_) swatch.first = customMaterial_;
+        if (swatch.second == lastColorButton_) {
+            swatch.first = customMaterial_;
+            found = true;
+            break;
+        }
     }
-    customButton_->setIcon(customSwatchIcon(&rgb, QSize(80, 48)));
+    if (!found && lastColorButton_) swatches_.emplace_back(customMaterial_, lastColorButton_);
+    if (lastColorButton_) {
+        lastColorButton_->setIcon(colorSwatch(rgb));
+        lastColorButton_->setVisible(true);
+    }
     setActiveMaterial(customMaterial_);
     emit materialRequested(customMaterial_);
 }

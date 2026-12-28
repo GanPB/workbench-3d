@@ -73,6 +73,7 @@ private:
     QLabel* previewName_ = nullptr;
     QWidget* picker_ = nullptr;
     QPushButton* customButton_ = nullptr;
+    QPushButton* lastColorButton_ = nullptr;
     wb::Material customMaterial_;
     bool hasCustomColor_ = false;
     QComboBox* grainScope_ = nullptr;

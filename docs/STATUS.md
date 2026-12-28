@@ -1,5 +1,37 @@
 # Workbench — Status
 
+## Session 481 — Materials last-colour slot
+
+- **Materials card.** The custom colour tile now always opens the colour picker, so another
+  colour can be picked at any time. A separate "last colour" swatch appears beside it only
+  after a colour is picked; clicking it re-applies that colour without reopening the picker.
+  The new button is `materialColorCustomLast`, hidden until the first pick, and is added to
+  `swatches_`/`choices_` on first use.
+- **Checks.** Debug build clean. `screenshot_check` and `screenshot_check_2x` pass.
+
+## Session 480 — Materials preview divider spacing
+
+- **Materials card.** Added 16 px of vertical space between the preview sphere and the divider
+  below it, so the hairline no longer sits on the sphere's anti-aliased bottom edge. The divider
+  now clears the sphere by about 10 px in both 1x and 2x renders.
+- **Checks.** Debug build clean. `screenshot_check` and `screenshot_check_2x` pass. `ui_test`
+  still aborts on the pre-existing vector assertion from the locally modified
+  `projects/box_joint_router_demo.wb`.
+
+## Session 479 — Materials swatch reuse and sticky overflow tool slot
+
+- **Materials card.** The custom colour swatch now keeps its picked colour: clicking it applies
+  the stored colour again (like the preset swatches) instead of reopening the picker. A right-click
+  on the swatch opens the colour picker to choose or replace the colour. The tooltip explains both.
+  `hasCustomColor_` / `customMaterial_` were already stored; only the click behaviour changed.
+- **Tool palette.** The active overflow slot no longer resets to the first overflow tool when a
+  main-palette tool or camera mode is chosen. It only changes when an overflow tool is selected,
+  so the last overflow tool stays reachable. `updateActivePaletteTool` now returns early when the
+  selected tool is not in the overflow list.
+- **Checks.** Debug build clean. `ui_test`, `screenshot_check` and `screenshot_check_2x` pass;
+  `tools_test` still fails with the same 33 pre-existing failures from the locally modified
+  `projects/box_joint_router_demo.wb`. Other tests not rerun (no kernel/render change).
+
 ## Session 478 — Joints tool actions driven and measured
 
 - **Scope.** Drove the Joints tool on the `dovetail_box.wb` model (158 faces) through the XTEST
