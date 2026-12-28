@@ -17,6 +17,8 @@ before it ships.
 | 10 | Sign the Windows builds (deferred) | distribution | S–M |
 | 12 | Component instancing (adopted; next milestone) | planned feature | L |
 | 22 | Structural load check (exploratory, not committed) | research | L–XL |
+| 23 | Update the deployed landing page | site | S |
+| 24 | Fix the Release-only CI failure (`linux-release` job) | correctness | S–M |
 
 ---
 
@@ -175,6 +177,73 @@ beam cases.
 **Verify (if pursued).** A simply supported shelf and a cantilever beam match analytical
 deflection within tolerance, load placement and supports change the result, a clear "estimate only"
 boundary is shown, and the check leaves geometry/undo untouched.
+
+---
+
+## 23. Update the deployed landing page
+
+**Why.** The published page at `ganpb.github.io/workbench/` is older than the site kept in this
+repository. Its `workbench/index.html` is from 9 December 2026; this repository's page is from
+15 December 2026. The live page still shows the old two-column screenshots (`01.png`, `02.png`),
+and its social preview and structured data still point at `01.png` instead of the furniture
+renders. The new logo icon was copied over on 28 December 2026; the page and the screenshots were
+not.
+
+**What.** Copy the changed `workbench/index.html` and the three missing screenshot files
+(`bed-frame.png`, `chair.png`, `dinner-table.png`) from `site/` into the `GanPB.github.io`
+repository. Keep that repository's own files: the Google Search Console verification file
+`google7c058edf1a22bf5c.html`, `README.md`, `.nojekyll`, and the top-level `index.html`, `robots.txt`
+and `sitemap.xml`. The page there is an older version, not a copy with local edits; check it again
+before replacing it.
+
+**New showcase images (session 494, awaiting the user's review).** Three more app captures are
+ready beside the furniture ones: `dovetail-box.png` and `finger-joint-box.png` (boxes joined
+with through dovetails and box joints at all four corners) and `router-bit-samples.png` (ten
+boards, one per router bit, with labels), in `docs/images/`, `site/images/` and
+`site/workbench/images/`. Their models are `projects/box_dovetail.wb`,
+`projects/box_finger_joint.wb` and `projects/router_samples.wb`; the throwaway generator is
+`build/make_showcase.cpp`. After the user approves them, add them to the page and README
+before copying the site.
+
+**Where.** `site/workbench/index.html`, `site/workbench/images/` here, and the separate
+`GanPB.github.io` repository (`main` branch, pushed to `git@github.com:GanPB/GanPB.github.io.git`;
+the stored remote is HTTPS and needs credentials).
+
+**Verify.** After the push, open <https://ganpb.github.io/workbench/> and check the three furniture
+screenshots and the favicon, and that
+<https://ganpb.github.io/workbench/images/bed-frame.png> resolves. Confirm the Google verification
+file and the repository's `README.md` are still in place, and `git status` in the site repository
+is clean.
+
+---
+
+## 24. Fix the Release-only CI failure — `linux-release` job
+
+**Why.** On 28 December 2026 the GitHub checks for the `dev` push (`8dcc985`) passed 3 of 4
+jobs; the `linux-release` job failed. The same Release configure, build and full `ctest` passed
+12 of 12 locally before the push, and the Debug, sanitizer and Windows jobs passed. A Release-only
+failure matters because release packages are built in Release, and a difference between Debug and
+Release points at `assert` side effects, uninitialised memory or optimizer-dependent behaviour.
+
+**What.** Read the failed job log (the job prints the failing test's output and the
+`shell-screenshots` artifact is kept). Reproduce it locally with a Release build and the same
+`xvfb-run` command the job uses, then fix the cause in the code or the test. Do not skip the test
+or weaken an assertion to get a green run.
+
+**Where.** `.github/workflows/ci.yml` (`linux-release` job); the cause is not known yet — check
+whether the failing test is one of the check binaries (`ctest -V` in a Release build) and whether
+it depends on timing, ordering or an assertion.
+
+**State (session 494).** The failing check is `render_smoke`'s "the joint's depth is not
+  dashed": the annotation's truncated log still shows the error line. It sampled exact pixels
+  along the projected depth line, and on the runner the dashed line hits those pixels while
+  locally it lands beside them. The test now draws the depth edges dashed and solid and
+  compares their inked pixel counts instead. Local Debug and Release and an Ubuntu 26.04
+  container (Release, Mesa 26.2.4 llvmpipe, `xvfb-run`) pass. What remains is the push to `dev`
+  and a look at the GitHub job.
+
+**Verify.** The `linux-release` job passes on GitHub after a push to `dev`, and a local Release
+build passes all 12 checks with the `xvfb-run` command from the workflow.
 
 ---
 

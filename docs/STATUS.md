@@ -1,5 +1,121 @@
 # Workbench — Status
 
+## Session 498 — Release 0.2.0
+
+- **Committed.** The uncommitted fixes from sessions 494–497 are committed on `dev` and pushed
+  there: seam-safe paste, Alt-copy markers, duplicate point loading, brace flaps, the joint
+  depth render check, the trimmed object context menu and Drill first on circles.
+- **Version.** `CMakeLists.txt` is set to `0.2.0`.
+- **Checks.** Debug and Release builds pass all 12 checks locally with the offscreen platform
+  (`QT_QPA_PLATFORM=offscreen LIBGL_ALWAYS_SOFTWARE=1 ctest`); the earlier `ui_test` failure
+  was only the local X screen being smaller than the 1280x800 CI display.
+- **Merge and tag.** `dev` is merged into `main` with the internal paths untracked, then the
+  annotated tag `v0.2.0` is pushed. The new showcase images stay uncommitted until approved.
+
+## Session 497 — Drill leads the menu on a circle
+
+- **Drill first.** In `src/render/Viewport.cpp`, when the right-clicked face is a full circular
+  face, Drill is now the first action in the object menu, above Copy/Paste/Delete, followed by a
+  separator. The old Drill slot in the face block was removed; Fill Opening stays there.
+- **Checks.** Release build clean. Not opened in the running app.
+
+## Session 496 — Object context menu trimmed
+
+- **Removed from the object right-click menu** (`src/render/Viewport.cpp`): Colour…, Clear
+  Colour, Wood Finish, Plain Finish, Move, and Push/Pull, plus the now-unused `QColorDialog`
+  include. Colour and finishes stay in the Materials panel; Move and Push/Pull stay on the left
+  toolbar.
+- **Unhide All kept.** It is a canvas command in every context menu and in the View menu. It
+  brings back linked placements hidden with Hide; `Document::unhideAll` is one undo step.
+- **Checks.** Release build clean. `ui_test` fails on an unrelated card-height check (the chosen
+  card keeps its whole height at the smallest size); no context menu check exists in the suite.
+
+## Session 495 — Copy/paste fixed, Alt-copy point markers fixed, lines_test checked
+
+- **Copy/paste did nothing on real models.** `Document::pasteClipboard` rebuilt each face by
+  matching corners by position, so two distinct source vertices at one position (a seam between
+  parts, common after push/pull and cuts) were welded together on paste. The shared edge then
+  pointed the same way twice and the second face failed to add, so the whole paste returned
+  false. `ClipboardFace` now carries the source vertex indices for its outer loop and holes, and
+  paste maps each source vertex to one new vertex. Verified with `projects/box_dovetail.wb`
+  (158 faces, paste now adds 158) and with `projects/lines_test.wb` (each L shape alone and both).
+- **Alt-copy left dots on edges.** A box selection also selects the faces' vertices, and
+  `MoveTool::commit` copied those vertices as point markers on top of the copied faces/lines.
+  It now skips vertices that belong to copied faces or copied edges. `Document::copyPoints` and
+  `arrayPoints` also skip a position that already holds a point marker, so duplicates cannot be
+  made again.
+- **Old files with duplicate points could not open.** `projects/lines_test.wb` failed with
+  "Line 80: a duplicate point." The loader now keeps the first marker and silently drops a
+  duplicate point line instead of refusing the file; the file opens with 16 markers.
+- **lines_test.wb experiment (needs the user's exact steps).** With the tentative reading (the
+  extra 40x40 side face and 40x40 arm-underside face on the first L, linked corner to corner
+  with 4 lines to the same spots on the second L): the first L gets 4 new faces that close the
+  diagonal bridge; the second L gets only 2 faces (the two side trapezoids). The other two sides
+  need edges along the face interiors that only exist when those two 40x40 faces are present, so
+  the results differ. Checked again on the loaded file: 30 → 34 faces on the first L, 30 → 32 on
+  the second. The new faces do not stitch cleanly to the old faces: open half-edges go 8 → 20 on
+  the first L and 8 → 16 on the second. The user confirmed this is the difference they meant,
+  and chose to keep the rule (a face forms only from real edges) and fix the flaps instead.
+- **Flaps fixed.** In `Document::healLoops`, when both windings of a new face meet an edge that
+  already has a face on each side, the winding is now picked by which conflicting faces are the
+  smaller, non-coplanar patches the strut covers. After the faces are created, any existing
+  face whose every edge is now shared by a new face in the same direction is removed and the
+  mesh is rebuilt, so the new faces stitch to the neighbours. On the loaded `lines_test.wb` the
+  first L's 4 lines now give 30 → 32 faces (two caps replaced by four faces), no duplicate
+  directed edges, open edges stay 8 → 8, and `validate` passes. The second L is unchanged
+  (adds two faces only, as the rule says). A fresh regression check
+  `connectingLinesJoinABraceAsASolid` builds the first L from its face loops and asserts the
+  same. Existing flap cases that are not fully covered still keep their non-manifold flaps; the
+  earlier flap tests still pass. A plain L built as one clean extrusion can still make temporary
+  triangle faces in its front plane from the first connecting lines; that case was not changed.
+- **Checks.** Release build clean. `io_test` and `tools_test` pass, including new checks for the
+  seam paste, the Alt-copy without point markers and the duplicate-point load. The UI copy/paste
+  was not clicked in a running window. Session 494's `render_smoke` change and the showcase files
+  are untouched.
+
+## Session 494 — Release CI failure found; showcase models and images for the site
+
+- **Item 24 cause.** The `linux-release` job fails in `render_smoke` at "the joint's depth is not
+  dashed": the job log's annotation shows the error line after the joint preview coverage line.
+  On the runner the dashed depth line hits the sampled pixels (exact 0.64 against the mouth's
+  0.68); locally and in an Ubuntu 26.04 container the one-pixel line lands beside them (0.01), so
+  the check passed. The exact-pixel compare added with the joint preview fill measures subpixel
+  line placement, not dashing.
+- **Fix.** `tests/render_smoke.cpp` now draws the depth lines twice from the same edges, dashed
+  and solid, and requires the dashed frame to ink fewer pixels (under 90% of the solid copy, at
+  least a third of it) instead of sampling exact pixels along the line. Debug and Release pass
+  locally (dashed 1594 px, solid 1925 px); the Ubuntu 26.04 container (Mesa 26.2.4, llvmpipe,
+  gcc 15.2, `xvfb-run`, also with the offscreen platform's compatibility context) passes 12 of
+  12 in Release. The GitHub `linux-release` job has not been re-run; the fix needs a push to
+  `dev`.
+- **Models.** Built with a throwaway `build/make_showcase.cpp` linked against `wb_model`:
+  `projects/box_dovetail.wb` (through dovetails at all four corners, mahogany walls, pine
+  bottom), `projects/box_finger_joint.wb` (box joints at all four corners, oak walls, walnut
+  bottom) and `projects/router_samples.wb` (ten labelled boards, one per router bit: round-over,
+  chamfer, cove, Roman ogee, rabbeting, dovetail, round nose, 120 V-groove, straight, double
+  Roman). The generator and the capture tool `build/capture_showcase.cpp` stay under the ignored
+  build tree; the temporary CMake targets were removed again and the Release build is clean.
+- **Images.** App captures at 1280 x 800 from the real `MainWindow` on `DISPLAY=:1` with a set
+  camera, the Properties card hidden and the window read back with ImageMagick `import`:
+  `docs/images/dovetail-box.png`, `docs/images/finger-joint-box.png`,
+  `docs/images/router-bit-samples.png`, copied to `site/images/` and `site/workbench/images/`.
+  Viewed: both boxes show their corner joints and the contrasting bottom; the router board
+  shows the ten profiles and their labels. Not yet referenced in `site/workbench/index.html`
+  or `README.md`; they await the user's review.
+- **Not done.** The `GanPB.github.io` copy and push (item 23) waits for that review and a push
+  credential; the site repository was not touched.
+
+## Session 493 — Commits pushed; site update queued
+
+- **Pushed.** `dev` is at `8dcc985` (the test fix and the new logo, two commits). The site
+  repository `GanPB.github.io` is at `7efca79` on `main` with the new icon only.
+- **Roadmap.** Added item 23: copy the newer `site/workbench/index.html` and the three furniture
+  screenshots into the `GanPB.github.io` repository. Nothing changed in the site files here.
+- **Checks.** No source change; the Debug suite passed 12 of 12 before the commits. The new
+  roadmap and status edits are not committed.
+- **GitHub checks.** The user reported that 3 of 4 checks passed on GitHub; the `linux-release`
+  job failed. The cause is not known yet. It is queued as roadmap item 24 and was not worked on.
+
 ## Session 492 — Logo replaced with logo_02.png everywhere
 
 - **Source.** `docs/images/logo_02.png` is the same bear line work as `logo_01.png`, but it
