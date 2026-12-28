@@ -13876,7 +13876,7 @@ void woodworkingDemoWalkthrough()
     wb::Document document;
     std::string error;
     const std::string path =
-        std::string(WORKBENCH_SOURCE_DIR) + "/projects/box_joint_router_demo.wb";
+        std::string(WORKBENCH_SOURCE_DIR) + "/resources/samples/box_joint_router_demo.wb";
     check(wb::loadDocumentFile(document, path, &error),
           "the woodworking demo loads: " + error);
     check(document.groups().size() == 3, "the demo has three named boards");
@@ -17014,8 +17014,8 @@ void dovetailMateAfterNewBoard()
     check(joint.previewPattern(4, 0.008, 0.005, 10.0, 0.010, true),
           "the 4-dovetail settings are taken before adding the mate board");
     const wb::Vec3 primaryPoint(0.1, 0.001, 0.05);
-    const wb::InferQuery primaryQuery =
-        queryAt(sideCamera(wb::Vec3(0.1, 0.005, 0.05), 0.0), document, primaryPoint, 6.0);
+    const Camera primaryCamera = sideCamera(wb::Vec3(0.1, 0.005, 0.05), 0.0);
+    const wb::InferQuery primaryQuery = queryAt(primaryCamera, document, primaryPoint, 6.0);
     joint.hover(primaryQuery);
     check(joint.click(primaryQuery), "the primary dovetails are cut before adding the mate board");
     const double afterPrimary = volume(document);
@@ -17026,8 +17026,8 @@ void dovetailMateAfterNewBoard()
           "a second board is drawn after the primary cut");
     const double beforeMate = volume(document);
     const wb::Vec3 matePoint(0.5, 0.501, 0.05);
-    const wb::InferQuery mateQuery =
-        queryAt(sideCamera(wb::Vec3(0.5, 0.55, 0.05), std::numbers::pi), document, matePoint, 6.0);
+    const Camera mateCamera = sideCamera(wb::Vec3(0.5, 0.55, 0.05), std::numbers::pi);
+    const wb::InferQuery mateQuery = queryAt(mateCamera, document, matePoint, 6.0);
     joint.setMateMode(true);
     check(joint.mateMode(), "mate mode arms for the new board");
     joint.hover(mateQuery);

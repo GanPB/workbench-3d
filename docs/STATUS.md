@@ -1,5 +1,21 @@
 # Workbench — Status
 
+## Session 491 — Checks made to pass after the merge to main
+
+- **Why.** `tools_test` loaded `projects/box_joint_router_demo.wb`, but `projects/` is not tracked
+  on `main`, so the Linux, Release and sanitizer jobs would all fail after the merge. The local
+  working copy also had that file deleted.
+- **Sample moved.** The demo is now `resources/samples/box_joint_router_demo.wb` (same content),
+  which is tracked on both branches. `tests/tools_test.cpp` and `docs/USER_GUIDE.md` point at
+  the new path; the walkthrough test is kept.
+- **Sanitizer bug fixed.** `dovetailMateAfterNewBoard` kept an `InferQuery` whose camera pointer
+  referred to a temporary `Camera`, so the AddressSanitizer job failed with
+  `stack-use-after-scope`. Both cameras are now local variables.
+- **Checks (local, `/tmp` build dirs).** Debug: build and 12/12 `ctest` pass. Release: 12/12
+  pass. Sanitizer Debug: 11/12 pass, then `tools_test` passes after the fix (the rest of that
+  suite was not rerun). One non-fatal warning remains in `Viewport.cpp:4827` (signed/unsigned
+  compare). Changes are not committed.
+
 ## Session 490 — Materials card opens without rendering on the UI thread
 
 - **Cause (measured in a Debug probe).** The first paint of the card rendered every finish tile

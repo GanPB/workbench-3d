@@ -1109,12 +1109,12 @@ edge, is refused with the reason in the status line and leaves the model unchang
 
 ### Woodworking walkthrough: box joint and round-over
 
-The demo project `projects/box_joint_router_demo.wb` holds three oak 1x4 boards with labels:
+The demo project `resources/samples/box_joint_router_demo.wb` holds three oak 1x4 boards with labels:
 two boards end to end across a gap (`Box joint A` and `Box joint B`) and a separate board below
 them (`Round-over board`). Open it with **Open project...** or from a terminal:
 
 ```bash
-./build/workbench projects/box_joint_router_demo.wb
+./build/workbench resources/samples/box_joint_router_demo.wb
 ```
 
 **Cut the box joint.** Press **J** (or choose **Joint** on the command bar) and open the **Joints**
