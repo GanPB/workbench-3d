@@ -1439,9 +1439,8 @@ int main(int argc, char** argv)
                         if (jointInkAt(x + dx, y + dy)) return true;
                 return false;
             };
-            const auto coverage = [&jointCamera, &jointInk, &jointInkAt](const wb::Vec3& a,
-                                                                         const wb::Vec3& b,
-                                                                         bool near) {
+            const auto coverage = [&jointCamera, &jointInk](const wb::Vec3& a,
+                                                           const wb::Vec3& b) {
                 int ax = 0;
                 int ay = 0;
                 int bx = 0;
@@ -1456,20 +1455,17 @@ int main(int argc, char** argv)
                     const int x = static_cast<int>(std::lround(ax + (bx - ax) * t));
                     const int y = static_cast<int>(std::lround(ay + (by - ay) * t));
                     ++samples;
-                    if (near ? jointInk(x, y) : jointInkAt(x, y)) ++drawn;
+                    if (jointInk(x, y)) ++drawn;
                 }
                 return static_cast<double>(drawn) / samples;
             };
 
             const std::vector<wb::Vec3>& mouth = joint.previewLines();
             const std::vector<wb::Vec3>& depth = joint.depthPreviewLines();
-            const double mouthCoverage = coverage(mouth[0], mouth[1], true);
-            const double wallCoverage = coverage(depth[0], depth[1], true);
-            const double mouthExact = coverage(mouth[0], mouth[1], false);
-            const double wallExact = coverage(depth[0], depth[1], false);
-            std::printf("render_smoke: joint preview coverage mouth %.2f wall %.2f "
-                        "(exact %.2f / %.2f)\n",
-                        mouthCoverage, wallCoverage, mouthExact, wallExact);
+            const double mouthCoverage = coverage(mouth[0], mouth[1]);
+            const double wallCoverage = coverage(depth[0], depth[1]);
+            std::printf("render_smoke: joint preview coverage mouth %.2f wall %.2f\n",
+                        mouthCoverage, wallCoverage);
             if (mouthCoverage < 0.85) {
                 std::printf("render_smoke: the joint's footprint is not drawn\n");
                 ok = false;
@@ -1478,10 +1474,52 @@ int main(int argc, char** argv)
                 std::printf("render_smoke: the joint's depth is not drawn\n");
                 ok = false;
             }
+
             // Dashed, because the walls are inside the board: a solid wall would
-            // read as geometry already cut. The exact-pixel samples see the
-            // gaps that a 3x3 neighbourhood fills in.
-            if (wallExact > 0.9 * mouthExact) {
+            // read as geometry already cut. Both the dashed lines and a solid
+            // copy are drawn from the same edges, and the dashed frame has to
+            // ink fewer pixels. Sampling pixels along the projected line cannot
+            // judge this: a one-pixel line lands on either side of the rounded
+            // sample point depending on the driver, and the gaps have to be
+            // seen whatever the rasteriser picks.
+            const auto inkCount = [](const QImage& image) {
+                int inked = 0;
+                for (int y = 0; y < image.height(); ++y) {
+                    const auto* line = reinterpret_cast<const QRgb*>(image.constScanLine(y));
+                    for (int x = 0; x < image.width(); ++x) {
+                        const QRgb pixel = line[x];
+                        if (qRed(pixel) > qBlue(pixel) + 40 && qRed(pixel) > 130) ++inked;
+                    }
+                }
+                return inked;
+            };
+            const auto renderDepthOnly = [&](bool dashed) {
+                std::vector<float> depthLines;
+                for (std::size_t i = 0; i + 1 < depth.size(); i += 2) {
+                    const wb::Vec3& a = depth[i];
+                    const wb::Vec3& b = depth[i + 1];
+                    if (dashed)
+                        wb::overlay::appendDashedLine(
+                            depthLines, wb::Vec3(0.0), a, b,
+                            jointCamera.worldPerPixelAt(0.5 * (a + b)), depthColor, 1.0f,
+                            wb::overlay::kJointDashedStride);
+                    else
+                        wb::overlay::appendLine(depthLines, wb::Vec3(0.0), a, b, depthColor);
+                }
+                meshRenderer.setOverlay(&gl, depthLines);
+                renderFrame(gl, grid, jointCamera, &meshRenderer);
+                const QImage frame = fbo.toImage().convertToFormat(QImage::Format_RGB32);
+                return inkCount(frame);
+            };
+            const int dashedInk = renderDepthOnly(true);
+            const int solidInk = renderDepthOnly(false);
+            meshRenderer.setOverlay(&gl, lines);
+            std::printf("render_smoke: joint depth ink dashed %d px, solid %d px\n", dashedInk,
+                        solidInk);
+            if (solidInk < 100) {
+                std::printf("render_smoke: the joint's depth has no solid reference to compare\n");
+                ok = false;
+            } else if (dashedInk > solidInk * 90 / 100 || dashedInk < solidInk / 3) {
                 std::printf("render_smoke: the joint's depth is not dashed\n");
                 ok = false;
             }
