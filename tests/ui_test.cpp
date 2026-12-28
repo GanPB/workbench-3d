@@ -1,3 +1,4 @@
+#include <QAbstractButton>
 #include <QAbstractItemView>
 #include <QAction>
 #include <QApplication>
@@ -8,7 +9,10 @@
 #include <QComboBox>
 #include <QContextMenuEvent>
 #include <QCoreApplication>
+#include <QDialogButtonBox>
 #include <QDoubleSpinBox>
+#include <QEvent>
+#include <QSpinBox>
 #include <QFile>
 #include <QFileInfo>
 #include <QFont>
@@ -20,6 +24,7 @@
 #include <QLineEdit>
 #include <QListWidget>
 #include <QMenu>
+#include <QMessageBox>
 #include <QMovie>
 #include <QPixmap>
 #include <QPushButton>
@@ -27,30 +32,38 @@
 #include <QMouseEvent>
 #include <QPainter>
 #include <QPalette>
+#include <QScrollArea>
+#include <QScrollBar>
 #include <QSettings>
 #include <QStackedWidget>
 #include <QStatusBar>
 #include <QStyleOptionViewItem>
 #include <QTemporaryDir>
+#include <QTimer>
 #include <QToolBar>
 #include <QToolButton>
 #include <QWidgetAction>
 #include <QWheelEvent>
 
 #include <algorithm>
+#include <cmath>
 #include <cstdio>
 #include <string>
 
 #include "io/document_io.h"
 #include "model/document.h"
 #include "render/JointLabels.h"
+#include "render/MaterialPreview.h"
 #include "render/Viewport.h"
 #include "ui/AppStyle.h"
 #include "ui/CollectionsPanel.h"
+#include "ui/ScenesPanel.h"
 #include "ui/MainWindow.h"
 #include "ui/PreferencesDialog.h"
 #include "ui/FinishPanel.h"
+#include "ui/BoardsPanel.h"
 #include "ui/JointsPanel.h"
+#include "ui/RouterPanel.h"
 #include "ui/ProjectLibrary.h"
 #include "ui/PropertiesPanel.h"
 #include "ui/StartWindow.h"
@@ -95,6 +108,9 @@ int main(int argc, char** argv)
     QSettings::setPath(QSettings::IniFormat, QSettings::UserScope, scratch.path());
     QCoreApplication::setApplicationName(QStringLiteral("Workbench"));
     QCoreApplication::setOrganizationName(QStringLiteral("Workbench"));
+    // Recovery snapshots go to the scratch directory as well, never to the
+    // machine's real per-user data directory.
+    qputenv("WB_RECOVERY_DIR", scratch.filePath(QStringLiteral("recovery")).toUtf8());
 
     // Building the shell is the check that matters: loading the preferences
     // raises a status message, and that once reached a label the constructor had
@@ -125,10 +141,11 @@ int main(int argc, char** argv)
             if (action->icon().isNull()) everyCommandHasAnIcon = false;
         }
         // Save, Save As, Undo, Redo, Zoom Extents, X-ray, Position Camera, Look
-        // Around, Orbit and Walk are commands; View, Joint and Paint share the
-        // bar as tools; the other sixteen tools float over the canvas.
-        check(commands == 10 + 3, "the bar holds its commands, View, Joint and Paint");
-        check(tools == 8, "the display toggle, camera modes and View/Joint/Paint are checkable");
+        // Around, Orbit and Walk are commands; View, Joint, Board and Paint
+        // share the bar as tools; the other sixteen tools float over the canvas.
+        check(commands == 10 + 5, "the bar holds its commands, View, Joint, Board, Router and Paint");
+        check(tools == 10,
+              "the display toggle, camera modes and View/Joint/Board/Router/Paint are checkable");
         check(everyCommandHasAnIcon, "every entry on the bar has an icon");
         auto* xray = window.findChild<QAction*>(QStringLiteral("xrayAction"));
         check(xray != nullptr && bar->actions().contains(xray),
@@ -276,6 +293,9 @@ int main(int argc, char** argv)
             check(chosen(joints) == 1, "the Joints card shows its preset while the tool runs");
             backToSelect->trigger();
             check(chosen(joints) == 0, "choosing another tool leaves no preset chosen");
+            auto* widthField = joints->findChild<QDoubleSpinBox*>(QStringLiteral("jointWidth"));
+            check(widthField != nullptr && widthField->isVisibleTo(joints),
+                  "leaving Joint for Select keeps its fields on the card");
         }
 
         auto* finish = window.findChild<FinishPanel*>();
@@ -365,6 +385,131 @@ int main(int argc, char** argv)
             check(panel->height() <= viewport->height(),
                   "a short window shrinks the card to the room it has");
             collectionsAction->setChecked(false);
+        }
+    }
+
+    // --- Scenes: the card saves the current camera and restores it ---------
+    // The side card's Add button captures the viewport's own camera, and
+    // clicking a saved row puts the camera back where it was, projection and
+    // all.
+    {
+        QAction* scenesAction = nullptr;
+        for (QAction* action : window.findChildren<QAction*>()) {
+            if (action->text() == QStringLiteral("&Scenes")) scenesAction = action;
+        }
+        auto* panel = window.findChild<ScenesPanel*>();
+        auto* list = panel ? panel->findChild<QListWidget*>() : nullptr;
+        auto* add = panel ? panel->findChild<QPushButton*>(QStringLiteral("addScene")) : nullptr;
+        check(scenesAction != nullptr && panel != nullptr && list != nullptr && add != nullptr,
+              "the Scenes card and its menu action are wired into the shell");
+        if (scenesAction && panel && list && add) {
+            scenesAction->setChecked(true);
+            check(!panel->isHidden(), "the Scenes menu action opens the card");
+            panel->setDocument(&viewport->document());
+
+            const std::size_t before = viewport->document().scenes().size();
+            CameraView wanted;
+            wanted.target = wb::Vec3(0.75, -1.25, 0.5);
+            wanted.distance = 5.5;
+            wanted.yaw = 0.35;
+            wanted.pitch = 0.4;
+            wanted.orthoHeight = 2.25;
+            wanted.orthographic = true;
+            check(viewport->camera().setView(wanted), "the viewport takes the scene's view");
+            add->click();
+            check(viewport->document().scenes().size() == before + 1,
+                  "Add scene saves the current camera view");
+            check(list->count() == static_cast<int>(viewport->document().scenes().size()),
+                  "the new scene shows up in the card");
+
+            // Move the camera somewhere else, then click the new row.
+            viewport->camera().reset();
+            const int lastRow = list->count() - 1;
+            if (lastRow >= 0) {
+                QMetaObject::invokeMethod(list, "itemClicked", Qt::DirectConnection,
+                                          Q_ARG(QListWidgetItem*, list->item(lastRow)));
+            }
+            const CameraView restored = viewport->camera().view();
+            check(restored.orthographic && std::abs(restored.distance - wanted.distance) < 1e-9 &&
+                      std::abs(restored.target.x - wanted.target.x) < 1e-9 &&
+                      std::abs(restored.target.y - wanted.target.y) < 1e-9 &&
+                      std::abs(restored.target.z - wanted.target.z) < 1e-9,
+                  "clicking a saved scene restores its camera view");
+
+            // Put the shared camera back in its ordinary perspective state so
+            // the later wheel and gesture checks start from a known view.
+            viewport->camera().reset();
+            viewport->camera().setOrthographic(false);
+            viewport->refreshView();
+            scenesAction->setChecked(false);
+        }
+    }
+
+    // --- Display styles: sketchy edges and sun/shadows toggle the viewport --
+    {
+        QAction* sketchy = nullptr;
+        QAction* sun = nullptr;
+        for (QAction* action : window.findChildren<QAction*>()) {
+            if (action->text() == QStringLiteral("Sketchy &Edges")) sketchy = action;
+            if (action->text() == QStringLiteral("Sun and &Shadows")) sun = action;
+        }
+        check(sketchy != nullptr && sun != nullptr,
+              "the Settings menu offers sketchy edges and sun/shadows");
+        if (sketchy && sun) {
+            const bool sketchyBefore = viewport->sketchyEdges();
+            const bool sunBefore = viewport->sunShadows();
+            sketchy->trigger();
+            sun->trigger();
+            check(viewport->sketchyEdges() != sketchyBefore,
+                  "the sketchy-edges action switches the edge style");
+            check(viewport->sunShadows() != sunBefore,
+                  "the sun-and-shadows action switches shadow rendering");
+            sketchy->trigger();
+            sun->trigger();
+            check(viewport->sketchyEdges() == sketchyBefore &&
+                      viewport->sunShadows() == sunBefore,
+                  "the display style actions toggle back");
+        }
+    }
+
+    // --- Hide rest of model: settings action and edit-scoped render filter ---
+    {
+        QAction* hideRest = nullptr;
+        for (QAction* action : window.findChildren<QAction*>()) {
+            if (action->text() == QStringLiteral("Hide &Rest of Model")) hideRest = action;
+        }
+        check(hideRest != nullptr, "the Settings menu offers hide rest of model");
+        Viewport* canvas = window.viewport();
+        if (hideRest) {
+            hideRest->setChecked(false);
+            check(!canvas->hideRestOfModel(), "hide rest starts off");
+            hideRest->trigger();
+            check(canvas->hideRestOfModel(),
+                  "the hide-rest action switches the viewport setting");
+            check(canvas->hiddenRestComponent() < 0,
+                  "outside a component edit nothing is filtered");
+
+            wb::Document& doc = canvas->document();
+            const int face = doc.mesh().faceCount();
+            check(doc.addFace({wb::Vec3(40.0, 0.0, 0.0), wb::Vec3(42.0, 0.0, 0.0),
+                               wb::Vec3(42.0, 2.0, 0.0), wb::Vec3(40.0, 2.0, 0.0)}),
+                  "a face is there to make a component from");
+            const int component = doc.createComponent({face}, "HiddenRest");
+            check(component >= 0, "the face becomes a component");
+            canvas->beginComponentEdit(component);
+            check(canvas->hiddenRestComponent() == component,
+                  "an open component edit filters the render when hide rest is on");
+            canvas->endComponentEdit();
+            check(canvas->hiddenRestComponent() < 0,
+                  "leaving the edit restores the whole model");
+
+            // Put the document back the way it was so later checks start clean.
+            check(doc.undo(), "the test component is undone");
+            check(doc.eraseFace(face), "the test face is cleared");
+            canvas->selectFaces({});
+
+            hideRest->trigger();
+            check(!canvas->hideRestOfModel(), "the hide-rest action toggles back");
         }
     }
 
@@ -562,32 +707,62 @@ int main(int argc, char** argv)
         viewport->setTool(ToolKind::Select);
     }
 
-    // Auto-save writes a modified document to its own file, with no dialog. The
-    // timer is private and would take minutes, so the slot it fires is called the
-    // way the timer would.
+    // Auto-save writes a recovery snapshot, separate from the user's file, with no
+    // dialog. The timer is private and would take minutes, so the slot it fires is
+    // called the way the timer would.
     check(viewport->document().texts().size() == 1, "the canvas has the label to save");
-    check(QMetaObject::invokeMethod(&window, "autoSave"), "the auto-save runs");
-    wb::Document reloaded;
     std::string reloadError;
-    check(wb::loadDocumentFile(reloaded, path.toStdString(), &reloadError),
-          "the auto-saved file can be read back");
-    check(reloaded.texts().size() == 1 &&
-              !reloaded.texts().empty() && reloaded.texts().front().text == std::string("Sign"),
-          "the auto-save wrote the label that was on the canvas");
+    check(QMetaObject::invokeMethod(&window, "autoSave"), "the auto-save runs");
+    wb::Document originalFile;
+    check(wb::loadDocumentFile(originalFile, path.toStdString(), &reloadError),
+          "the document's own file can still be read after the auto-save");
+    check(originalFile.texts().empty(),
+          "the auto-save leaves the user's document file untouched");
+    const std::vector<wb::RecoverySnapshot> snapshots = window.recoverySnapshots();
+    check(snapshots.size() == 1, "the auto-save writes one recovery snapshot");
+    if (!snapshots.empty()) {
+        check(snapshots.front().originalPath == path.toStdString(),
+              "the snapshot remembers the original document path");
+        check(QFileInfo(QString::fromStdString(snapshots.front().snapshotPath))
+                      .absoluteFilePath() != QFileInfo(path).absoluteFilePath(),
+              "the snapshot is a separate file from the document");
+        wb::Document snapshotDocument;
+        check(wb::loadRecoverySnapshot(snapshots.front(), snapshotDocument, &reloadError),
+              "the recovery snapshot can be read back");
+        check(snapshotDocument.texts().size() == 1 &&
+                  !snapshotDocument.texts().empty() &&
+                  snapshotDocument.texts().front().text == std::string("Sign"),
+              "the recovery snapshot holds the label that was on the canvas");
+    }
+    check(!QFileInfo::exists(path + QStringLiteral(".bak")),
+          "auto-save no longer writes a backup beside the document");
 
-    // The auto-save replaced the document's only copy, so the version it
-    // overwrote is kept beside it. The file was an empty document when it was
-    // written, so the backup must still be that, while the document holds the
-    // label.
-    const QString backup = path + QStringLiteral(".bak");
-    check(QFileInfo::exists(backup), "the auto-save keeps the version it overwrote");
-    wb::Document previous;
-    check(wb::loadDocumentFile(previous, backup.toStdString(), &reloadError),
-          "the copy beside the document can be read back");
-    check(previous.texts().empty(), "the copy is the document as it was before the write");
+    // A timer tick with nothing changed since the last recovery copy writes
+    // nothing and shows no toast.
+    {
+        auto* toastText = window.findChild<QLabel*>(QStringLiteral("saveToastText"));
+        check(toastText != nullptr, "the window has its save toast text");
+        if (toastText) {
+            toastText->setText(QStringLiteral("unchanged"));
+            check(QMetaObject::invokeMethod(&window, "autoSave"),
+                  "the idle auto-save tick runs");
+            check(toastText->text() == QStringLiteral("unchanged"),
+                  "an idle auto-save tick shows no notification");
+            wb::Document& doc = viewport->document();
+            check(doc.addText(wb::Vec3(4.0, 4.0, 0.0), "Changed"),
+                  "the auto-save test changes the document");
+            check(QMetaObject::invokeMethod(&window, "autoSave"),
+                  "the auto-save after a change runs");
+            check(toastText->text().startsWith(QStringLiteral("Auto-saved")),
+                  "an auto-save with a change shows the notification");
+            check(doc.eraseText(static_cast<int>(doc.texts().size()) - 1),
+                  "the auto-save test removes its added label");
+        }
+    }
 
-    // A manual save confirms itself over the canvas: the same toast as the
-    // background write, reading "Saved <file>" rather than "Auto-saved".
+    // A manual save writes the document itself and confirms itself over the
+    // canvas: the same toast as the background write, reading "Saved <file>"
+    // rather than "Auto-saved".
     {
         check(QMetaObject::invokeMethod(&window, "saveDocument"), "the manual save runs");
         auto* toast = window.findChild<QFrame*>(QStringLiteral("saveToast"));
@@ -599,11 +774,114 @@ int main(int argc, char** argv)
                       QStringLiteral("Saved %1").arg(QFileInfo(path).fileName()),
                   "the toast names the file that was saved");
         }
+        wb::Document saved;
+        check(wb::loadDocumentFile(saved, path.toStdString(), &reloadError),
+              "the manually saved file can be read back");
+        check(saved.texts().size() == 1 && !saved.texts().empty() &&
+                  saved.texts().front().text == std::string("Sign"),
+              "the manual save writes the label to the document's file");
+        check(window.recoverySnapshots().empty(),
+              "a successful save removes the recovery snapshot");
+        if (!snapshots.empty())
+            check(!QFileInfo::exists(QString::fromStdString(snapshots.front().snapshotPath)),
+                  "the recovery file is gone after saving");
+    }
+
+    // A crash leaves the recovery snapshot behind: the next window can restore
+    // it as an unsaved document bearing the original path, without touching the
+    // original project file.
+    {
+        wb::Document& doc = viewport->document();
+        check(doc.addText(wb::Vec3(2.0, 2.0, 0.0), "Recovered"),
+              "the crash test adds an unsaved label");
+        check(QMetaObject::invokeMethod(&window, "autoSave"), "the crash test auto-saves");
+        const std::vector<wb::RecoverySnapshot> pending = window.recoverySnapshots();
+        check(pending.size() == 1, "a recovery snapshot is waiting");
+        if (!pending.empty()) {
+            // Work done after the snapshot is lost in a crash; the snapshot wins.
+            check(doc.addText(wb::Vec3(3.0, 3.0, 0.0), "After snapshot"),
+                  "more work is added after the snapshot");
+            QString restoreError;
+            check(window.restoreRecoverySnapshot(pending.front(), &restoreError),
+                  "the waiting recovery snapshot is restored");
+            check(viewport->document().texts().size() == 2 &&
+                      viewport->document().texts().back().text == std::string("Recovered"),
+                  "the restored document holds the snapshot's work");
+            check(window.windowTitle().contains(QStringLiteral("*")),
+                  "recovered work opens marked as unsaved");
+            wb::Document kept;
+            check(wb::loadDocumentFile(kept, path.toStdString(), &reloadError) &&
+                      kept.texts().size() == 1,
+                  "restoring does not touch the original project file");
+            check(window.recoverySnapshots().empty(),
+                  "restoring consumes the recovery snapshot");
+            // Put the document back the way later checks expect it.
+            check(viewport->document().eraseText(1), "the recovered test label is removed");
+            check(QMetaObject::invokeMethod(&window, "saveDocument"),
+                  "the restored document is saved clean again");
+        }
     }
 
     // Auto-save can be switched off, and an off switch must not leave an interval
     // to choose on the page: the row goes with it.
     PreferencesDialog preferences(PreferencesDialog::Settings{}, &window);
+    {
+        // The Camera page sits in a scroll area: it keeps the height its contents
+        // need, and a dialog made shorter scrolls the page instead of pressing
+        // the Speed fields and Direction switches into each other.
+        auto* cameraScroll =
+            preferences.findChild<QScrollArea*>(QStringLiteral("preferencePageScroll"));
+        check(cameraScroll != nullptr && cameraScroll->widgetResizable(),
+              "the Camera page scrolls instead of squeezing its settings");
+    }
+    {
+        // Shown at the smallest size the dialog allows, the page keeps its
+        // height and its groups stay one under the other without overlapping.
+        PreferencesDialog smallest(PreferencesDialog::Settings{}, nullptr);
+        auto* pages = smallest.findChild<QStackedWidget*>(QStringLiteral("preferencePageStack"));
+        auto* pageList = smallest.findChild<QListWidget*>(QStringLiteral("preferencePages"));
+        auto* cameraScroll =
+            smallest.findChild<QScrollArea*>(QStringLiteral("preferencePageScroll"));
+        auto* cameraContent =
+            smallest.findChild<QWidget*>(QStringLiteral("cameraPageContent"));
+        auto* orbit = smallest.findChild<QDoubleSpinBox*>(QStringLiteral("orbitSpeed"));
+        auto* pan = smallest.findChild<QDoubleSpinBox*>(QStringLiteral("panSpeed"));
+        auto* zoom = smallest.findChild<QDoubleSpinBox*>(QStringLiteral("zoomSpeed"));
+        auto* invertOrbit = smallest.findChild<QCheckBox*>(QStringLiteral("invertOrbit"));
+        auto* invertPan = smallest.findChild<QCheckBox*>(QStringLiteral("invertPan"));
+        auto* invertZoom = smallest.findChild<QCheckBox*>(QStringLiteral("invertZoom"));
+        auto* pointer = smallest.findChild<QComboBox*>(QStringLiteral("pointerDevice"));
+        auto* rounding = smallest.findChild<QCheckBox*>(QStringLiteral("lengthRounding"));
+        const bool complete = pages && pageList && cameraScroll && cameraContent && orbit && pan &&
+                              zoom && invertOrbit && invertPan && invertZoom && pointer && rounding;
+        check(complete, "the Camera page carries its speed fields and direction switches");
+        if (complete) {
+            pageList->setCurrentRow(pages->indexOf(cameraScroll->parentWidget()));
+            smallest.resize(smallest.minimumSize());
+            smallest.show();
+            QCoreApplication::processEvents();
+            QCoreApplication::processEvents();
+
+            const bool pageKeepsItsHeight =
+                cameraContent->height() >= cameraContent->minimumSizeHint().height();
+            // A row ends above the next one: the three speed fields, the three
+            // switches, and the four groups that hold them.
+            const auto ordered = [](QWidget* above, QWidget* below) {
+                return above->geometry().bottom() < below->y();
+            };
+            QWidget* speedBox = orbit->parentWidget();
+            QWidget* directionBox = invertOrbit->parentWidget();
+            QWidget* pointerBox = pointer->parentWidget();
+            QWidget* drawingBox = rounding->parentWidget();
+            const bool rowsApart =
+                ordered(orbit, pan) && ordered(pan, zoom) && ordered(invertOrbit, invertPan) &&
+                ordered(invertPan, invertZoom) && ordered(speedBox, directionBox) &&
+                ordered(directionBox, pointerBox) && ordered(pointerBox, drawingBox);
+            check(pageKeepsItsHeight && rowsApart,
+                  "at the smallest size, Speed and Direction keep their height and stay apart");
+            smallest.hide();
+        }
+    }
     auto* autoSaveSwitch = preferences.findChild<QCheckBox*>(QStringLiteral("autoSaveEnabled"));
     auto* autoSaveInterval = preferences.findChild<QComboBox*>(QStringLiteral("autoSaveMinutes"));
     check(autoSaveSwitch != nullptr && autoSaveInterval != nullptr,
@@ -645,18 +923,39 @@ int main(int argc, char** argv)
         PreferencesDialog lightPreferences(PreferencesDialog::Settings{}, &window);
         auto* theme =
             lightPreferences.findChild<QComboBox*>(QStringLiteral("uiTheme"));
-        check(theme != nullptr, "Display offers an interface theme");
-        if (theme) {
+        auto* paletteCombo =
+            lightPreferences.findChild<QComboBox*>(QStringLiteral("uiPalette"));
+        check(theme != nullptr && paletteCombo != nullptr,
+              "Display offers an appearance and a palette");
+        if (theme && paletteCombo) {
             check(theme->currentData().toString() == QStringLiteral("light"),
                   "the interface starts on the light theme");
             check(theme->findData(QStringLiteral("system")) >= 0,
                   "the theme can follow the system");
+            check(theme->count() == 3,
+                  "the appearance list has only Light, Dark and Follow the system");
+            check(paletteCombo->count() == 8,
+                  "the palette list has the classic and seven named palettes");
+            check(paletteCombo->findData(QStringLiteral("classic")) >= 0 &&
+                      paletteCombo->findData(QStringLiteral("rose")) >= 0,
+                  "the palette list carries every palette");
             theme->setCurrentIndex(theme->findData(QStringLiteral("dark")));
             check(lightPreferences.settings().theme == QStringLiteral("dark"),
                   "choosing Dark is what the dialog returns");
             theme->setCurrentIndex(theme->findData(QStringLiteral("system")));
             check(lightPreferences.settings().theme == QStringLiteral("system"),
                   "choosing Follow the system is what the dialog returns");
+            paletteCombo->setCurrentIndex(
+                paletteCombo->findData(QStringLiteral("amber")));
+            check(lightPreferences.settings().theme == QStringLiteral("amber-system"),
+                  "a palette combines with the appearance");
+            theme->setCurrentIndex(theme->findData(QStringLiteral("light")));
+            check(lightPreferences.settings().theme == QStringLiteral("amber-light"),
+                  "a named theme is stored with its palette and appearance");
+            paletteCombo->setCurrentIndex(
+                paletteCombo->findData(QStringLiteral("classic")));
+            check(lightPreferences.settings().theme == QStringLiteral("light"),
+                  "back to the classic light theme");
         }
     }
     check(themeKey(kDefaultThemeChoice) == QStringLiteral("light"),
@@ -671,6 +970,50 @@ int main(int argc, char** argv)
               resolveTheme(ThemeChoice::System) == Theme::Dark,
           "following the system resolves to a real theme");
 
+    // Every named palette has light, dark and follow-the-system keys that
+    // round-trip, and the palette and mode come from the choice.
+    for (const ThemeChoice choice :
+         {ThemeChoice::GraphiteLight, ThemeChoice::GraphiteDark,
+          ThemeChoice::StudioLight, ThemeChoice::StudioDark,
+          ThemeChoice::TealLight, ThemeChoice::TealDark,
+          ThemeChoice::ForestLight, ThemeChoice::ForestDark,
+          ThemeChoice::PlumLight, ThemeChoice::PlumDark,
+          ThemeChoice::AmberLight, ThemeChoice::AmberDark,
+          ThemeChoice::RoseLight, ThemeChoice::RoseDark,
+          ThemeChoice::GraphiteSystem, ThemeChoice::StudioSystem,
+          ThemeChoice::TealSystem, ThemeChoice::ForestSystem,
+          ThemeChoice::PlumSystem, ThemeChoice::AmberSystem,
+          ThemeChoice::RoseSystem}) {
+        check(themeChoiceFromKey(themeKey(choice)) == choice,
+              "a named theme key round-trips");
+    }
+    check(themePaletteOf(ThemeChoice::ForestDark) == ThemePalette::Forest,
+          "a named theme resolves to its own palette");
+    check(themePaletteOf(ThemeChoice::System) == ThemePalette::Classic,
+          "following the system alone uses the classic palette");
+    check(themePaletteOf(ThemeChoice::RoseSystem) == ThemePalette::Rose &&
+              themeModeOf(ThemeChoice::RoseSystem) == ThemeMode::System &&
+              themeChoiceFor(ThemeMode::System, ThemePalette::Rose) ==
+                  ThemeChoice::RoseSystem,
+          "a palette can follow the system too");
+    check(resolveTheme(ThemeChoice::ForestSystem) == Theme::Light ||
+              resolveTheme(ThemeChoice::ForestSystem) == Theme::Dark,
+          "a named palette following the system resolves to a real brightness");
+    check(resolveTheme(ThemeChoice::AmberLight) == Theme::Light &&
+              resolveTheme(ThemeChoice::AmberDark) == Theme::Dark,
+          "a named theme keeps its light or dark brightness");
+    applyAppStyle(app, ThemeChoice::ForestDark);
+    check(app.palette().color(QPalette::Base).lightness() < 100 &&
+              uiColors().accent.green() > uiColors().accent.red(),
+          "a named dark theme draws its own dark palette");
+    applyAppStyle(app, ThemeChoice::RoseLight);
+    check(app.palette().color(QPalette::Base).lightness() > 200 &&
+              uiColors().accent.red() > uiColors().accent.green(),
+          "a named light theme draws its own light palette");
+    applyAppStyle(app, ThemeChoice::ForestSystem);
+    check(uiColors().accent.green() > uiColors().accent.red(),
+          "a named palette following the system keeps its colours");
+
     applyAppStyle(app, ThemeChoice::Dark);
     check(app.palette().color(QPalette::Base).lightness() < 100,
           "the dark theme gives the application a dark palette");
@@ -681,6 +1024,12 @@ int main(int argc, char** argv)
         // instead of recolouring the drawing.
         const QImage mark = logoMark(46, 1.0).toImage();
         check(!mark.isNull(), "the mark is drawn from the bundled artwork");
+        // The mark and the program icon carry no background: an icon sits on the
+        // desktop or taskbar's own surface, so the corners are clear and only
+        // the line work has ink.
+        check(mark.pixelColor(0, 0).alpha() == 0 &&
+                  mark.pixelColor(mark.width() - 1, mark.height() - 1).alpha() == 0,
+              "the mark has no background");
         int darkest = 255;
         for (int y = 0; y < mark.height(); ++y) {
             for (int x = 0; x < mark.width(); ++x) {
@@ -874,6 +1223,282 @@ int main(int argc, char** argv)
         }
     }
 
+    // The woodworking cards: Board opens with every stock size visible and the
+    // choice reaches the tool; Router opens with its bit catalog and fields;
+    // Joints switches between single cuts and repeated patterns, with mate mode
+    // waiting for a primary cut.
+    {
+        const auto actionByText = [&window](const QString& text) -> QAction* {
+            for (QAction* action : window.findChildren<QAction*>())
+                if (action->text() == text) return action;
+            return nullptr;
+        };
+        QAction* boardAction = actionByText(QStringLiteral("Board"));
+        QAction* routerAction = actionByText(QStringLiteral("Router"));
+        auto* boards = window.findChild<BoardsPanel*>();
+        auto* router = window.findChild<RouterPanel*>();
+        check(boardAction != nullptr && routerAction != nullptr,
+              "the command bar offers Board and Router");
+        check(boards != nullptr && router != nullptr,
+              "the window owns its board stock and router bit cards");
+        if (boardAction && routerAction && boards && router) {
+            boardAction->trigger();
+            check(!boards->isHidden() && boards->findChildren<QPushButton*>().size() >= 9,
+                  "choosing Board opens the card with every stock size visible");
+            check(window.viewport()->tool() == ToolKind::Board, "the Board tool runs");
+            auto* oneByTwo = boards->findChild<QPushButton*>(QStringLiteral("boardPreset0"));
+            if (oneByTwo) {
+                oneByTwo->click();
+                check(window.viewport()->boardPreset() == wb::BoardPreset::OneByTwo,
+                      "clicking a stock size arms the Board tool with it");
+                check(oneByTwo->isChecked(), "the chosen stock stays checked");
+            }
+            auto* length = boards->findChild<QDoubleSpinBox*>(QStringLiteral("boardLength"));
+            if (length) {
+                length->setValue(2000.0);
+                check(std::abs(window.viewport()->boardLength() - 2.0) < 1e-6,
+                      "editing the length field updates the board length in metres");
+            }
+
+            routerAction->trigger();
+            check(!router->isHidden() && boards->isHidden(),
+                  "choosing Router switches to the router bit card");
+            check(window.viewport()->tool() == ToolKind::Router, "the Router tool runs");
+            auto* chamfer = router->findChild<QPushButton*>(QStringLiteral("routerBit1"));
+            if (chamfer) {
+                chamfer->click();
+                check(window.viewport()->routerBit().kind == wb::RouterBitKind::Chamfer,
+                      "clicking a bit button switches the router bit");
+            }
+            auto* depth = router->findChild<QDoubleSpinBox*>(QStringLiteral("routerDepth"));
+            if (depth) {
+                depth->setValue(7.0);
+                check(std::abs(window.viewport()->routerBit().depth - 0.007) < 1e-6,
+                      "editing router depth updates the bit in metres");
+            }
+            auto* bearing = router->findChild<QCheckBox*>(QStringLiteral("routerBearing"));
+            if (bearing) {
+                bearing->setChecked(false);
+                check(!window.viewport()->routerBit().bearing,
+                      "the bearing switch reaches the router bit");
+            }
+
+            auto* joints = window.findChild<JointsPanel*>();
+            auto* dovetails = joints
+                                  ? joints->findChild<QToolButton*>(QStringLiteral("jointFamily1"))
+                                  : nullptr;
+            auto* boxJoint = joints
+                                 ? joints->findChild<QToolButton*>(QStringLiteral("jointFamily2"))
+                                 : nullptr;
+            auto* count = joints ? joints->findChild<QSpinBox*>(QStringLiteral("jointCount")) : nullptr;
+            auto* tailWidth =
+                joints ? joints->findChild<QDoubleSpinBox*>(QStringLiteral("jointTailWidth"))
+                       : nullptr;
+            auto* pinWidth =
+                joints ? joints->findChild<QDoubleSpinBox*>(QStringLiteral("jointPinWidth"))
+                       : nullptr;
+            auto* fitEvenly =
+                joints ? joints->findChild<QCheckBox*>(QStringLiteral("jointFitEvenly")) : nullptr;
+            auto* mate = joints ? joints->findChild<QPushButton*>(QStringLiteral("jointMate")) : nullptr;
+            auto* widthField = joints ? joints->findChild<QDoubleSpinBox*>(QStringLiteral("jointWidth")) : nullptr;
+            auto* depthField = joints ? joints->findChild<QDoubleSpinBox*>(QStringLiteral("jointDepth")) : nullptr;
+            auto* angleField = joints ? joints->findChild<QDoubleSpinBox*>(QStringLiteral("jointAngle")) : nullptr;
+            auto* patternDepthField =
+                joints ? joints->findChild<QDoubleSpinBox*>(QStringLiteral("jointPatternDepth")) : nullptr;
+            auto* hint = joints ? joints->findChild<QLabel*>(QStringLiteral("jointsHint")) : nullptr;
+            check(joints != nullptr && dovetails != nullptr && boxJoint != nullptr,
+                  "the Joints card offers the single, dovetail and box-joint families");
+            check(hint != nullptr && hint->text().contains(QChar(0x2190)) &&
+                      !hint->text().contains(QStringLiteral("\\u2190")),
+                  "the Joints card hint shows the turn arrows instead of raw escapes");
+            if (joints && dovetails && boxJoint) {
+                dovetails->click();
+                check(window.viewport()->tool() == ToolKind::Joint &&
+                          window.viewport()->jointFamily() == wb::JointFamily::ThroughDovetail,
+                      "choosing Dovetails arms the Joint tool in that family");
+                boxJoint->click();
+                check(window.viewport()->jointFamily() == wb::JointFamily::BoxJoint,
+                      "choosing Box joint changes the active family");
+                QKeyEvent bracket(QEvent::KeyPress, Qt::Key_BracketRight, Qt::NoModifier);
+                QCoreApplication::sendEvent(window.viewport(), &bracket);
+                check(window.viewport()->jointFamily() == wb::JointFamily::BoxJoint,
+                      "bracket keys do not pull a pattern family back to One joint");
+                check(angleField != nullptr && patternDepthField != nullptr &&
+                          angleField->minimum() >= 5.0 && patternDepthField->minimum() > 0.0 &&
+                          tailWidth != nullptr && pinWidth != nullptr &&
+                          tailWidth->minimum() > 0.0 && pinWidth->minimum() > 0.0,
+                      "the Joints card fields enforce the tool's minimum values");
+                if (count) {
+                    count->setValue(6);
+                    check(window.viewport()->jointPatternCount() == 6,
+                          "the count field reaches the joint pattern");
+                }
+                check(tailWidth != nullptr && pinWidth != nullptr && fitEvenly != nullptr,
+                      "the Joints card exposes its pattern width fields and Fit evenly box");
+                if (tailWidth && pinWidth && fitEvenly) {
+                    check(fitEvenly->isChecked(), "Fit evenly starts checked");
+                    check(!tailWidth->isEnabled() && !pinWidth->isEnabled(),
+                          "the width fields are disabled while Fit evenly sets the spacing");
+                    fitEvenly->setChecked(false);
+                    check(tailWidth->isEnabled() && pinWidth->isEnabled(),
+                          "unchecking Fit evenly enables the custom width fields");
+                    fitEvenly->setChecked(true);
+                    check(!tailWidth->isEnabled() && !pinWidth->isEnabled(),
+                          "rechecking Fit evenly disables the width fields again");
+                }
+                check(mate != nullptr && !mate->isEnabled(),
+                      "mate mode waits until a primary pattern has been cut");
+                check(mate != nullptr && mate->text().contains(QStringLiteral("fingers")),
+                      "the Mate cut button names the fingers a box joint will cut");
+                auto* single = joints->findChild<QToolButton*>(QStringLiteral("jointFamily0"));
+                if (single) {
+                    single->click();
+                    check(window.viewport()->jointFamily() == wb::JointFamily::Single,
+                          "choosing One joint restores the single-cut presets");
+                    if (widthField && depthField) {
+                        widthField->setValue(15.0);
+                        check(std::abs(window.viewport()->jointWidth() - 0.015) < 1e-6,
+                              "the Width field reaches the single joint in metres");
+                        depthField->setValue(0.0);
+                        check(depthField->minimum() > 0.0 &&
+                                  depthField->value() >= depthField->minimum() - 1e-9 &&
+                                  window.viewport()->jointDepth() > 0.0,
+                              "a zero Depth is clamped instead of showing a value the tool refuses");
+                        depthField->setValue(10.0);
+                        check(std::abs(window.viewport()->jointDepth() - 0.010) < 1e-6,
+                              "the Depth field reaches the single joint in metres");
+                        bool foundHalfLap = false;
+                        for (QPushButton* button : joints->findChildren<QPushButton*>()) {
+                            if (button->text() != QStringLiteral("Half lap")) continue;
+                            button->click();
+                            foundHalfLap = true;
+                            break;
+                        }
+                        check(foundHalfLap &&
+                                  window.viewport()->jointPreset() == wb::JointPreset::HalfLap,
+                              "clicking Half lap arms that preset");
+                        check(widthField->minimum() == 0.0 && widthField->value() == 0.0,
+                              "Half lap starts at Half (zero width)");
+                        widthField->setValue(20.0);
+                        check(std::abs(window.viewport()->jointWidth() - 0.020) < 1e-6,
+                              "typing a real width overrides Half");
+                        // Put the card back at Half so later wheel checks start there.
+                        widthField->setValue(0.0);
+                        check(window.viewport()->jointWidth() == 0.0,
+                              "clearing the width returns Half lap to Half");
+                    }
+                    QToolButton* selectButton = nullptr;
+                    for (QToolButton* button : window.findChildren<QToolButton*>()) {
+                        if (button->property("toolName").toString() == QStringLiteral("Select"))
+                            selectButton = button;
+                    }
+                    if (selectButton && selectButton->defaultAction()) {
+                        selectButton->defaultAction()->trigger();
+                        check(!single->isChecked() && !dovetails->isChecked() &&
+                                  !boxJoint->isChecked(),
+                              "leaving the Joint tool clears the card's family choice");
+                        check(widthField != nullptr && widthField->isVisibleTo(joints),
+                              "the Joints card keeps its fields when Select runs");
+                    }
+                }
+            }
+
+            // Leave the shell as the next block expects it: Paint owns the
+            // swatches with Plain active, and its card is minimized again.
+            if (QAction* paintAction = actionByText(QStringLiteral("Paint")))
+                paintAction->trigger();
+            if (auto* finish = window.findChild<QWidget*>(QStringLiteral("finishPanel")))
+                finish->hide();
+        }
+    }
+
+    // A primary pattern cut makes the card's Mate cut available, and an undo
+    // forgets that cut so the checkbox cannot arm a mate for a vanished board.
+    {
+        Viewport* canvas = window.viewport();
+        wb::Document& doc = canvas->document();
+        Camera& camera = canvas->camera();
+        camera.setViewport(800, 600);
+        camera.setTarget(wb::Vec3(100.1, 50.05, 0.02));
+        camera.setDistance(0.6);
+
+        check(doc.addFaceAndExtrude({{100.0, 50.0, 0.0},
+                                     {100.2, 50.0, 0.0},
+                                     {100.2, 50.1, 0.0},
+                                     {100.0, 50.1, 0.0}},
+                                    0.02),
+              "a board is there for a pattern cut");
+        canvas->setTool(ToolKind::Joint);
+        canvas->setJointFamily(wb::JointFamily::BoxJoint);
+        canvas->setJointPatternSettings(4, 0.02, 0.02, 10.0, 0.012, true);
+
+        glm::dvec2 topAt{0.0};
+        check(camera.project(wb::Vec3(100.1, 50.05, 0.02), topAt),
+              "the board's top face projects");
+        const QPointF top(topAt.x, topAt.y);
+        QMouseEvent move(QEvent::MouseMove, top, top, Qt::NoButton, Qt::NoButton,
+                         Qt::NoModifier);
+        QCoreApplication::sendEvent(canvas, &move);
+        QMouseEvent press(QEvent::MouseButtonPress, top, top, Qt::LeftButton, Qt::LeftButton,
+                          Qt::NoModifier);
+        QCoreApplication::sendEvent(canvas, &press);
+        QMouseEvent release(QEvent::MouseButtonRelease, top, top, Qt::LeftButton, Qt::NoButton,
+                            Qt::NoModifier);
+        QCoreApplication::sendEvent(canvas, &release);
+
+        auto* jointsPanel = window.findChild<JointsPanel*>();
+        auto* mateBox = jointsPanel
+                            ? jointsPanel->findChild<QPushButton*>(QStringLiteral("jointMate"))
+                            : nullptr;
+        auto* modeBanner =
+            jointsPanel ? jointsPanel->findChild<QLabel*>(QStringLiteral("jointsMode")) : nullptr;
+        check(canvas->jointMateAvailable(), "a primary pattern cut unlocks Mate cut");
+        check(!canvas->jointMateMode(), "Mate cut waits for the user to arm it");
+        check(mateBox != nullptr && mateBox->isEnabled() && !mateBox->isChecked(),
+              "the card enables Mate cut unchecked after a primary pattern cut");
+        check(modeBanner != nullptr && modeBanner->isHidden(),
+              "the mate banner stays hidden until Mate cut is armed");
+        // The card stays open while Rectangle draws the mating piece. Arming
+        // Mate cut from the card must bring the Joint tool back so the next
+        // click cuts instead of drawing another rectangle.
+        canvas->setTool(ToolKind::Rectangle);
+        check(canvas->tool() == ToolKind::Rectangle,
+              "another tool runs while Mate cut waits");
+        mateBox->click();
+        check(canvas->tool() == ToolKind::Joint,
+              "clicking Mate cut on the card switches to the Joint tool");
+        check(canvas->jointMateMode() && mateBox->isChecked(),
+              "arming Mate cut from the card checks the button and mate mode");
+        check(modeBanner != nullptr && !modeBanner->isHidden() &&
+                  modeBanner->text().contains(QStringLiteral("fingers")),
+              "arming Mate cut shows the banner naming the fingers on a box joint");
+        check(canvas->undo(), "the pattern cut undoes");
+        check(!canvas->jointMateAvailable() && !canvas->jointMateMode(),
+              "undoing the primary cut disarms Mate cut");
+        check(mateBox != nullptr && !mateBox->isEnabled() && !mateBox->isChecked(),
+              "undo disables the card's Mate cut button");
+        check(modeBanner != nullptr && modeBanner->isHidden(),
+              "undo hides the mate banner");
+        canvas->setJointMateMode(true);
+        check(!canvas->jointMateMode(), "Mate cut cannot arm without a primary cut");
+
+        // Remove the test board (its creation is one undo step).
+        check(doc.undo(), "the test board is removed");
+        canvas->setTool(ToolKind::Select);
+        canvas->refreshView();
+        // Leave the shell as the next block expects it: Paint owns the swatches
+        // with Plain active, and its card is minimized again.
+        QAction* paintAction = nullptr;
+        for (QToolButton* button : window.findChildren<QToolButton*>()) {
+            QAction* action = button->defaultAction();
+            if (action && action->text().contains(QStringLiteral("Paint")))
+                paintAction = action;
+        }
+        if (paintAction) paintAction->trigger();
+        if (auto* finish = window.findChild<QWidget*>(QStringLiteral("finishPanel")))
+            finish->hide();
+    }
+
     // The materials card under the side panels: closed until asked for, grouped
     // into colours and textures, and each choice acts on the whole selection as
     // one step when it is used.
@@ -920,6 +1545,43 @@ int main(int argc, char** argv)
                   "clicking Oak finishes the selected face");
             check(oak->isChecked() && !plain->isChecked(),
                   "the panel shows the finish it just applied");
+
+            auto* preview = finish->findChild<QWidget*>(QStringLiteral("materialPreview"));
+            auto* previewName =
+                finish->findChild<QLabel*>(QStringLiteral("finishPreviewName"));
+            check(preview != nullptr && previewName != nullptr,
+                  "the materials panel shows a preview sphere with its material name");
+            if (previewName)
+                check(previewName->text() == QStringLiteral("Oak"),
+                      "the preview names the finish that was chosen");
+            if (preview && previewName) {
+                QEvent enter(QEvent::Enter);
+                QCoreApplication::sendEvent(brick, &enter);
+                check(previewName->text() == QStringLiteral("Brick"),
+                      "hovering a texture swatch previews it on the sphere");
+                QEvent leave(QEvent::Leave);
+                QCoreApplication::sendEvent(brick, &leave);
+                check(previewName->text() == QStringLiteral("Oak"),
+                      "leaving the swatch returns the preview to the active material");
+            }
+
+            // The sphere turns by itself while it is drawn, so every side of a
+            // finish can be seen without moving the pointer.
+            // The sphere turns on its own while it is drawn, so every side of a
+            // finish can be seen without moving the pointer. The widget reports
+            // the pose, and the renderer gives a different picture for each one.
+            if (preview) {
+                check(preview->property("spinAngle").isValid(),
+                      "the preview sphere reports the pose it is showing");
+                const wb::MaterialPreviewCylinder map = wb::buildMaterialPreviewCylinder(
+                    wb::Material::finishOf(wb::FaceFinish::Oak), 64, 32);
+                std::vector<unsigned char> front;
+                std::vector<unsigned char> side;
+                wb::renderMaterialPreview(map, 32, front, 0.0);
+                wb::renderMaterialPreview(map, 32, side, 3.14159265358979323846 / 2.0);
+                check(!front.empty() && front != side,
+                      "a turned sphere shows a different side of the texture");
+            }
             check(window.viewport()->tool() == ToolKind::Paint,
                   "choosing a swatch activates the Paint tool");
             QAction* paintAction = nullptr;
@@ -985,6 +1647,98 @@ int main(int argc, char** argv)
                 grain->setCurrentIndex(0);
                 check(glm::length(model.groups()[0].grain) < 1e-9,
                       "Auto clears the stored direction");
+
+                // The scope row can put a direction on the selected face alone,
+                // leaving the group's own direction in place for its neighbours.
+                auto* scope = finish->findChild<QComboBox*>(QStringLiteral("materialGrainScope"));
+                check(scope != nullptr, "the materials panel offers a grain scope");
+                if (scope) {
+                    check(scope->findText(QStringLiteral("This face")) >= 0,
+                          "the grain scope offers This face");
+                    grain->setCurrentIndex(3);  // Along Z on the object
+                    check(model.groups()[0].grain.z > 0.99,
+                          "the object scope still sets the group's direction");
+                    const int faceScope = scope->findText(QStringLiteral("This face"));
+                    scope->setCurrentIndex(faceScope);
+                    check(grain->isEnabled(), "the face scope can choose a direction");
+                    grain->setCurrentIndex(1);  // Along X on this face
+                    check(model.faceGrainOverride(0).x > 0.99,
+                          "choosing an axis in This face stores a face override");
+                    check(model.groups()[0].grain.z > 0.99,
+                          "the face override leaves the group's direction alone");
+                    std::vector<wb::Vec3> faceAxes = model.faceGrainAxes();
+                    check(faceAxes.size() > 0 && faceAxes[0].x > 0.99,
+                          "the face override reaches the renderer's table");
+
+                    finish->setDocument(model);
+                    check(scope->currentData().toInt() == 1,
+                          "a refresh keeps the face scope");
+                    check(grain->currentIndex() == 1,
+                          "a refresh reads the face override back");
+
+                    grain->setCurrentIndex(0);
+                    check(glm::length(model.faceGrainOverride(0)) < 1e-9,
+                          "Auto in the face scope clears the face override");
+                    faceAxes = model.faceGrainAxes();
+                    check(faceAxes.size() > 0 && faceAxes[0].z > 0.99,
+                          "the cleared face falls back to the group's direction");
+                }
+            }
+
+            // With nothing selected, a swatch arms Paint. A click on a
+            // component then fills all its faces as one undo step.
+            {
+                Viewport* canvas = window.viewport();
+                wb::Document& componentModel = canvas->document();
+                canvas->selectFaces({});
+                const int beforeFaces = componentModel.mesh().faceCount();
+                check(componentModel.addFaceAndExtrude(
+                          {{100.0, 50.0, 0.0}, {100.2, 50.0, 0.0},
+                           {100.2, 50.1, 0.0}, {100.0, 50.1, 0.0}},
+                          0.02),
+                      "a board is drawn for painting a component");
+                std::vector<int> boardFaces;
+                for (int face = beforeFaces; face < componentModel.mesh().faceCount(); ++face)
+                    boardFaces.push_back(face);
+                const int boardComponent =
+                    componentModel.createComponent(boardFaces, "Painted board");
+                check(boardComponent > 0 &&
+                          componentModel.componentFaces(boardComponent).size() ==
+                              boardFaces.size(),
+                      "the board becomes one component");
+                Camera& camera = canvas->camera();
+                camera.setViewport(800, 600);
+                camera.setTarget(wb::Vec3(100.1, 50.05, 0.02));
+                camera.setDistance(0.6);
+                canvas->refreshView();
+                oak->click();
+                check(canvas->tool() == ToolKind::Paint && componentModel.selection().empty(),
+                      "picking Oak with nothing selected arms Paint");
+                glm::dvec2 topAt{0.0};
+                camera.project(wb::Vec3(100.1, 50.05, 0.02), topAt);
+                const QPointF top(topAt.x, topAt.y);
+                QMouseEvent move(QEvent::MouseMove, top, top, Qt::NoButton, Qt::NoButton,
+                                 Qt::NoModifier);
+                QCoreApplication::sendEvent(canvas, &move);
+                QMouseEvent press(QEvent::MouseButtonPress, top, top, Qt::LeftButton,
+                                  Qt::LeftButton, Qt::NoModifier);
+                QCoreApplication::sendEvent(canvas, &press);
+                QMouseEvent release(QEvent::MouseButtonRelease, top, top, Qt::LeftButton,
+                                    Qt::NoButton, Qt::NoModifier);
+                QCoreApplication::sendEvent(canvas, &release);
+                bool everyFaceOak = true;
+                for (int face : componentModel.componentFaces(boardComponent))
+                    if (componentModel.mesh().faceFinish(face) != wb::FaceFinish::Oak)
+                        everyFaceOak = false;
+                check(everyFaceOak,
+                      "clicking a component with Paint fills its whole definition");
+                check(canvas->undo(), "the component paint is one undo step");
+                bool everyFacePlain = true;
+                for (int face : componentModel.componentFaces(boardComponent))
+                    if (componentModel.mesh().faceFinish(face) != wb::FaceFinish::Plain ||
+                        componentModel.mesh().hasFaceColor(face))
+                        everyFacePlain = false;
+                check(everyFacePlain, "undo clears the painted component");
             }
         }
     }
@@ -1001,8 +1755,23 @@ int main(int argc, char** argv)
         QAction* materialsAction = actionText(QStringLiteral("&Materials"));
         auto* propertiesPanel = window.findChild<PropertiesPanel*>();
         auto* finishPanel = window.findChild<FinishPanel*>();
+        auto* jointsCard = window.findChild<JointsPanel*>();
+        auto* boardsCard = window.findChild<BoardsPanel*>();
+        auto* routerCard = window.findChild<RouterPanel*>();
+        auto* scenesCard = window.findChild<ScenesPanel*>();
+        auto* collectionsCard = window.findChild<CollectionsPanel*>();
         check(propertiesAction != nullptr && materialsAction != nullptr,
               "the side cards have actions");
+        check(propertiesPanel && finishPanel && jointsCard && boardsCard && routerCard &&
+                  scenesCard && collectionsCard &&
+                  propertiesPanel->contextMenuPolicy() == Qt::PreventContextMenu &&
+                  finishPanel->contextMenuPolicy() == Qt::PreventContextMenu &&
+                  jointsCard->contextMenuPolicy() == Qt::PreventContextMenu &&
+                  boardsCard->contextMenuPolicy() == Qt::PreventContextMenu &&
+                  routerCard->contextMenuPolicy() == Qt::PreventContextMenu &&
+                  scenesCard->contextMenuPolicy() == Qt::PreventContextMenu &&
+                  collectionsCard->contextMenuPolicy() == Qt::PreventContextMenu,
+              "a right click inside a card does not fall through to the editor menu");
         if (propertiesAction && materialsAction && propertiesPanel && finishPanel) {
             propertiesAction->setChecked(true);
             check(propertiesPanel->isVisibleTo(&window), "Properties opens");
@@ -1168,6 +1937,317 @@ int main(int argc, char** argv)
         }
 
         forgetRecentProject(projectPath);
+        start.close();
+    }
+
+    // Each recent card carries a check box on its thumbnail. Checking one or
+    // more shows the bulk options beneath Open project while leaving the card
+    // surface and thumbnail readable: just the tick and a light veil, never a
+    // blue wash or heavy darkening. Clicking a check box (or any card while
+    // one is checked) toggles it. Remove from List or Delete Files acts on
+    // every checked card after one confirmation. Escape clears the checks
+    // without opening or closing anything, and cancelling keeps them.
+    {
+        const auto writeScratchProject = [&](const QString& name) {
+            const QString projectFile = scratch.filePath(name);
+            QFile file(projectFile);
+            check(file.open(QIODevice::WriteOnly), "a multi-select scratch project can be written");
+            file.write("workbench 1\n");
+            file.close();
+            QImage picture(kPreviewWidth, kPreviewHeight, QImage::Format_RGB32);
+            picture.fill(QColor(200, 210, 220));
+            storeProjectPreview(projectFile, picture);
+            noteRecentProject(projectFile);
+            return projectFile;
+        };
+        const QString removeA = writeScratchProject(QStringLiteral("multi remove a.wb"));
+        const QString removeB = writeScratchProject(QStringLiteral("multi remove b.wb"));
+        const QString deleteA = writeScratchProject(QStringLiteral("multi delete a.wb"));
+        const QString deleteB = writeScratchProject(QStringLiteral("multi delete b.wb"));
+
+        StartWindow start;
+        start.resize(980, 620);
+        start.show();
+        QCoreApplication::processEvents();
+
+        auto* recents = start.findChild<QListWidget*>(QStringLiteral("recentProjects"));
+        auto* openButton = start.findChild<QPushButton*>(QStringLiteral("openProject"));
+        auto* selectionOptions =
+            start.findChild<QWidget*>(QStringLiteral("recentSelectionOptions"));
+        auto* selectionCount = start.findChild<QLabel*>(QStringLiteral("recentSelectionCount"));
+        auto* selectAll = start.findChild<QPushButton*>(QStringLiteral("selectAllRecents"));
+        auto* removeSelected = start.findChild<QPushButton*>(QStringLiteral("removeSelected"));
+        auto* deleteSelected = start.findChild<QPushButton*>(QStringLiteral("deleteSelected"));
+        check(recents && openButton && selectionOptions && selectionCount && selectAll &&
+                  removeSelected && deleteSelected,
+              "the start window offers card check boxes and bulk options");
+        const auto cardFor = [&](const QString& projectPath) -> QListWidgetItem* {
+            for (int row = 0; recents && row < recents->count(); ++row)
+                if (recents->item(row)->data(Qt::UserRole).toString() == projectPath)
+                    return recents->item(row);
+            return nullptr;
+        };
+        QListWidgetItem* cardRemoveA = cardFor(removeA);
+        QListWidgetItem* cardRemoveB = cardFor(removeB);
+        QListWidgetItem* cardDeleteA = cardFor(deleteA);
+        QListWidgetItem* cardDeleteB = cardFor(deleteB);
+        check(cardRemoveA && cardRemoveB && cardDeleteA && cardDeleteB,
+              "every multi-select scratch project has a card");
+
+        if (recents && openButton && selectionOptions && selectionCount && selectAll &&
+            removeSelected && deleteSelected && cardRemoveA && cardRemoveB &&
+            cardDeleteA && cardDeleteB) {
+            check(!selectionOptions->isVisible(),
+                  "the bulk options stay hidden until a card is checked");
+            check(recents->selectionMode() == QAbstractItemView::SingleSelection,
+                  "cards stay single-select while their own check boxes track choices");
+            for (QListWidgetItem* card : {cardRemoveA, cardRemoveB, cardDeleteA, cardDeleteB})
+                check(card->checkState() == Qt::Unchecked, "recent cards start unchecked");
+            check(selectionCount->text() == QStringLiteral("No projects selected") &&
+                      !removeSelected->isEnabled() && !deleteSelected->isEnabled(),
+                  "the hidden bulk bar reports no checked projects");
+
+            // Painting a card shows its check box top left on the thumbnail.
+            recents->scrollToItem(cardRemoveB);
+            QCoreApplication::processEvents();
+            const QRect cardRect = recents->visualItemRect(cardRemoveB);
+            const QColor accent = uiColors().accent;
+            const auto paintCard = [&](QListWidgetItem* card, const QColor& fill,
+                                       bool hovered = false) {
+                QImage shot(cardRect.size() + QSize(4, 4),
+                            QImage::Format_ARGB32_Premultiplied);
+                shot.fill(fill);
+                QPainter painter(&shot);
+                QStyleOptionViewItem option;
+                option.rect = QRect(QPoint(2, 2), cardRect.size());
+                option.font = recents->font();
+                option.state = QStyle::State_Enabled;
+                if (hovered) option.state |= QStyle::State_MouseOver;
+                recents->itemDelegate()->paint(
+                    &painter, option, recents->model()->index(recents->row(card), 0));
+                painter.end();
+                return shot.convertToFormat(QImage::Format_RGB32);
+            };
+            const auto countAccent = [&](const QImage& pixels, const QRect& box) {
+                int accentPixels = 0;
+                for (int y = box.top(); y <= box.bottom(); ++y) {
+                    for (int x = box.left(); x <= box.right(); ++x) {
+                        const QColor c = pixels.pixelColor(x, y);
+                        if (std::abs(c.red() - accent.red()) < 40 &&
+                            std::abs(c.green() - accent.green()) < 40 &&
+                            std::abs(c.blue() - accent.blue()) < 40)
+                            ++accentPixels;
+                    }
+                }
+                return accentPixels;
+            };
+            const QRect checkBoxArea(2 + 15, 2 + 15, 22, 22);
+            const QImage uncheckedShot = paintCard(cardRemoveB, Qt::white);
+            const QImage hoveredShot = paintCard(cardRemoveB, Qt::white, true);
+            // The check box stays hidden on an untouched card and appears on
+            // hover like the delete control: its center turns from the picture
+            // colour into the light box fill.
+            const int checkCenter = 2 + 25;
+            check(uncheckedShot.pixelColor(checkCenter, checkCenter) !=
+                      hoveredShot.pixelColor(checkCenter, checkCenter),
+                  "hovering a card shows its thumbnail check box");
+
+            // Clicking the thumbnail check box selects that card. The point
+            // sits inside the 20 px box at the preview's top-left corner; the
+            // body is anywhere else inside the card.
+            const auto clickCard = [&](QListWidgetItem* card, bool onCheckBox) {
+                recents->scrollToItem(card);
+                QCoreApplication::processEvents();
+                const QRect rect = recents->visualItemRect(card);
+                const QPoint at = rect.topLeft() +
+                                  (onCheckBox ? QPoint(25, 25)
+                                              : rect.center() - rect.topLeft());
+                QMouseEvent press(QEvent::MouseButtonPress, at, at, Qt::LeftButton,
+                                  Qt::LeftButton, Qt::NoModifier);
+                QCoreApplication::sendEvent(recents->viewport(), &press);
+                QMouseEvent release(QEvent::MouseButtonRelease, at, at, Qt::LeftButton,
+                                    Qt::NoButton, Qt::NoModifier);
+                QCoreApplication::sendEvent(recents->viewport(), &release);
+                QCoreApplication::processEvents();
+            };
+            const auto clickCheck = [&](QListWidgetItem* card) { clickCard(card, true); };
+            const auto clickBody = [&](QListWidgetItem* card) { clickCard(card, false); };
+            const auto checkedInList = [&] {
+                int count = 0;
+                for (int row = 0; row < recents->count(); ++row)
+                    if (recents->item(row)->checkState() == Qt::Checked) ++count;
+                return count;
+            };
+            clickCheck(cardRemoveA);
+            check(cardRemoveA->checkState() == Qt::Checked,
+                  "clicking a thumbnail check box checks the card");
+            check(cardRemoveB->checkState() == Qt::Unchecked &&
+                      cardDeleteA->checkState() == Qt::Unchecked,
+                  "checking one card leaves the others unchecked");
+            check(selectionOptions->isVisible() &&
+                      selectionOptions->geometry().top() > openButton->geometry().bottom() + 6,
+                  "checking one card opens the bulk options below Open project");
+            check(removeSelected->isEnabled() && deleteSelected->isEnabled(),
+                  "checking a card enables the bulk actions");
+            check(selectionCount->text() == QStringLiteral("1 selected"),
+                  "the count reports one project");
+
+            // The checked card draws a filled accent tick in the box and only
+            // lightly veils its thumbnail, never dyeing it blue or darkening
+            // the card and picture completely.
+            const QImage checkedShot = paintCard(cardRemoveA, Qt::white);
+            check(countAccent(checkedShot, checkBoxArea) >
+                      countAccent(uncheckedShot, checkBoxArea) + 100,
+                  "a checked card shows an accent tick on its thumbnail");
+            const int previewX = 2 + 8 + 60;
+            const int previewY = 2 + 8 + 60;
+            const QColor before = uncheckedShot.pixelColor(previewX, previewY);
+            const QColor after = checkedShot.pixelColor(previewX, previewY);
+            check(std::abs(after.red() - before.red()) < 90 &&
+                      std::abs(after.green() - before.green()) < 90 &&
+                      std::abs(after.blue() - before.blue()) < 90 &&
+                      after.blue() - after.red() < 60,
+                  "a checked thumbnail is only slightly veiled, not blue or heavily darkened");
+
+            clickCheck(cardRemoveA);
+            check(cardRemoveA->checkState() == Qt::Unchecked && !selectionOptions->isVisible(),
+                  "unchecking the last card hides the bulk options");
+
+            // Clicking the box on another card again starts selection; while
+            // any card is checked, clicking a card body toggles its check.
+            clickCheck(cardRemoveA);
+            clickBody(cardRemoveB);
+            check(cardRemoveA->checkState() == Qt::Checked &&
+                      cardRemoveB->checkState() == Qt::Checked,
+                  "several cards can be checked at once");
+            check(selectionCount->text() == QStringLiteral("2 selected"),
+                  "the count reports both projects");
+            clickBody(cardRemoveB);
+            check(cardRemoveB->checkState() == Qt::Unchecked, "clicking a checked card unchecks it");
+
+            // A double-click while selecting must not open the project.
+            recents->scrollToItem(cardRemoveA);
+            QCoreApplication::processEvents();
+            const QPoint doubleAt = recents->visualItemRect(cardRemoveA).center();
+            QMouseEvent doubleClickEvent(QEvent::MouseButtonDblClick, doubleAt, doubleAt,
+                                         Qt::LeftButton, Qt::LeftButton, Qt::NoModifier);
+            QCoreApplication::sendEvent(recents->viewport(), &doubleClickEvent);
+            QCoreApplication::processEvents();
+            check(start.result() != QDialog::Accepted && start.isVisible(),
+                  "double-clicking while selecting does not open the project");
+
+            // Select all checks everything; the same button clears the checks.
+            selectAll->click();
+            check(checkedInList() == recents->count() &&
+                      selectAll->text() == QStringLiteral("Clear selection"),
+                  "Select all checks every card");
+            selectAll->click();
+            check(checkedInList() == 0 && selectAll->text() == QStringLiteral("Select all") &&
+                      !removeSelected->isEnabled(),
+                  "Clear selection unchecks every card");
+
+            // Escape clears the checks without closing the start window.
+            clickCheck(cardRemoveA);
+            QKeyEvent escape(QEvent::KeyPress, Qt::Key_Escape, Qt::NoModifier);
+            QCoreApplication::sendEvent(&start, &escape);
+            QCoreApplication::processEvents();
+            check(recents->selectionMode() == QAbstractItemView::SingleSelection &&
+                      !selectionOptions->isVisible() && checkedInList() == 0 &&
+                      start.isVisible(),
+                  "Escape clears the checks and keeps the window open");
+
+            // Answer the next confirmation box with `answer`. A watchdog drops
+            // the timer if no box ever opens, so a broken action cannot leak it.
+            const auto answerNext = [](QMessageBox::StandardButton answer) {
+                auto* timer = new QTimer(qApp);
+                timer->setInterval(5);
+                QObject::connect(timer, &QTimer::timeout, timer,
+                                 [timer, answer, tries = 0]() mutable {
+                                     auto* box = qobject_cast<QMessageBox*>(
+                                         QApplication::activeModalWidget());
+                                     if (!box) {
+                                         if (++tries > 400) {
+                                             timer->stop();
+                                             timer->deleteLater();
+                                         }
+                                         return;
+                                     }
+                                     timer->stop();
+                                     timer->deleteLater();
+                                     if (QAbstractButton* button = box->button(answer))
+                                         button->click();
+                                     else
+                                         box->reject();
+                                 });
+                timer->start();
+            };
+
+            // Remove from List: cancelling changes nothing; confirming drops
+            // the checked entries from the list and leaves their files on disk.
+            clickCheck(cardRemoveA);
+            clickCheck(cardRemoveB);
+            answerNext(QMessageBox::Cancel);
+            removeSelected->click();
+            QCoreApplication::processEvents();
+            check(QFileInfo::exists(removeA) && QFileInfo::exists(removeB) &&
+                      recentProjects().contains(removeA) &&
+                      recentProjects().contains(removeB) &&
+                      selectionOptions->isVisible() &&
+                      cardRemoveA->checkState() == Qt::Checked &&
+                      cardRemoveB->checkState() == Qt::Checked,
+                  "cancelling Remove from List keeps the checks and files");
+
+            answerNext(QMessageBox::Yes);
+            removeSelected->click();
+            QCoreApplication::processEvents();
+            check(QFileInfo::exists(removeA) && QFileInfo::exists(removeB),
+                  "Remove from List keeps the project files on disk");
+            check(!recentProjects().contains(removeA) &&
+                      !recentProjects().contains(removeB),
+                  "Remove from List drops the checked entries");
+            check(cardFor(removeA) == nullptr && cardFor(removeB) == nullptr,
+                  "the removed cards leave the start window");
+            check(recents->selectionMode() == QAbstractItemView::SingleSelection &&
+                      !selectionOptions->isVisible() && checkedInList() == 0,
+                  "a bulk action clears the checks");
+
+            // Delete Files: cancelling keeps the files and checks; confirming
+            // deletes each file and drops both cards. Removing the two earlier
+            // cards rebuilt the list, so fetch the remaining cards again.
+            cardDeleteA = cardFor(deleteA);
+            cardDeleteB = cardFor(deleteB);
+            check(cardDeleteA && cardDeleteB,
+                  "the remaining recent cards stay after a removal");
+            clickCheck(cardDeleteA);
+            clickCheck(cardDeleteB);
+            answerNext(QMessageBox::Cancel);
+            deleteSelected->click();
+            QCoreApplication::processEvents();
+            check(QFileInfo::exists(deleteA) && QFileInfo::exists(deleteB) &&
+                      recentProjects().contains(deleteA) &&
+                      recentProjects().contains(deleteB) &&
+                      selectionOptions->isVisible() &&
+                      cardDeleteA->checkState() == Qt::Checked &&
+                      cardDeleteB->checkState() == Qt::Checked,
+                  "cancelling Delete Files keeps the checks and files");
+
+            answerNext(QMessageBox::Yes);
+            deleteSelected->click();
+            QCoreApplication::processEvents();
+            check(!QFileInfo::exists(deleteA) && !QFileInfo::exists(deleteB),
+                  "Delete Files removes every checked project from disk");
+            check(!recentProjects().contains(deleteA) &&
+                      !recentProjects().contains(deleteB),
+                  "Delete Files drops the deleted entries from the recent list");
+            check(cardFor(deleteA) == nullptr && cardFor(deleteB) == nullptr,
+                  "the deleted cards leave the start window");
+            check(recents->selectionMode() == QAbstractItemView::SingleSelection &&
+                      !selectionOptions->isVisible() && checkedInList() == 0,
+                  "deleting files clears the checks");
+        }
+
+        for (const QString& recentPath : {removeA, removeB, deleteA, deleteB})
+            forgetRecentProject(recentPath);
         start.close();
     }
 
@@ -1391,6 +2471,15 @@ int main(int argc, char** argv)
                 check(pointerDialog.settings().lengthRounding,
                       "choosing length rounding is what the dialog returns");
             }
+            auto* boardSnapping =
+                pointerDialog.findChild<QCheckBox*>(QStringLiteral("boardSnapping"));
+            check(boardSnapping != nullptr, "the drawing page offers board snapping");
+            if (boardSnapping) {
+                check(boardSnapping->isChecked(), "board snapping starts on");
+                boardSnapping->setChecked(false);
+                check(!pointerDialog.settings().boardSnapping,
+                      "turning board snapping off is what the dialog returns");
+            }
         }
     }
 
@@ -1548,6 +2637,7 @@ int main(int argc, char** argv)
               "the joint wheel test's face is drawn");
         canvas->setTool(ToolKind::Joint);
         canvas->setJointPreset(wb::JointPreset::Groove);
+        canvas->setPointerDevice(Viewport::PointerDevice::Mouse);
 
         glm::dvec2 centre;
         check(camera.project(wb::Vec3(51.0, 1.0, 0.0), centre),
@@ -1578,6 +2668,19 @@ int main(int argc, char** argv)
         check(std::abs(camera.distance() - 8.0) < 1e-12,
               "sizing the joint does not zoom the camera");
 
+        // On macOS Qt reports the Control key as MetaModifier and a Shift
+        // wheel may arrive on the x axis; both must still size the joint.
+        wheel(QPoint(0, 120), Qt::MetaModifier);
+        check(canvas->jointDepth() > depth + 0.001,
+              "Meta+wheel deepens the joint like Ctrl");
+        const double widthBeforeAxisSwap = canvas->jointWidth();
+        wheel(QPoint(40, 0), Qt::ShiftModifier);
+        check(std::abs(canvas->jointWidth() - widthBeforeAxisSwap) < 1e-12,
+              "a partial Shift wheel on the x axis waits for a whole millimetre");
+        wheel(QPoint(80, 0), Qt::ShiftModifier);
+        check(std::abs(canvas->jointWidth() - (widthBeforeAxisSwap + 0.001)) < 1e-9,
+              "the rest of the Shift wheel on the x axis widens one millimetre");
+
         // A half lap starts at Half (zero width): a scroll up gives a real
         // width, and scrolling below 1 mm returns to Half rather than pinning
         // at the minimum.
@@ -1597,7 +2700,164 @@ int main(int argc, char** argv)
         check(std::abs(canvas->jointWidth() - 0.001) < 1e-9,
               "a groove's width stops at 1 mm");
 
+        // A trackpad's Shift + swipe pans even while the pointer is over a
+        // hovered joint face; it must not be read as the joint's wheel shortcut.
+        canvas->setPointerDevice(Viewport::PointerDevice::Touchpad);
+        canvas->setSwipeAction(Viewport::SwipeAction::Orbit);
+        const double beforeSwipeWidth = canvas->jointWidth();
+        const glm::dvec3 beforeSwipeTarget = camera.target();
+        wheel(QPoint(0, 40), Qt::ShiftModifier);
+        check(std::abs(canvas->jointWidth() - beforeSwipeWidth) < 1e-12,
+              "Shift + trackpad swipe does not resize a hovered joint");
+        check(glm::distance(camera.target(), beforeSwipeTarget) > 1e-9,
+              "Shift + trackpad swipe pans over a hovered joint face");
+
+        // On a touchpad Alt takes over the sizing a wheel gives to Shift and
+        // Ctrl: Alt + swipe changes the width, Alt + Ctrl + swipe the depth,
+        // and the view stays where it is.
+        const double widthBeforeAlt = canvas->jointWidth();
+        const double depthBeforeAlt = canvas->jointDepth();
+        const glm::dvec3 targetBeforeAlt = camera.target();
+        const double distanceBeforeAlt = camera.distance();
+        const auto swipeWith = [canvas, at](const QPoint& pixels,
+                                            Qt::KeyboardModifiers mods) {
+            QWheelEvent event(at, canvas->mapToGlobal(at), pixels, QPoint(0, 0),
+                              Qt::NoButton, mods, Qt::NoScrollPhase, false);
+            QCoreApplication::sendEvent(canvas, &event);
+        };
+        swipeWith(QPoint(0, 40), Qt::AltModifier);
+        check(std::abs(canvas->jointWidth() - (widthBeforeAlt + 0.001)) < 1e-9,
+              "Alt + trackpad swipe widens a hovered joint");
+        check(std::abs(canvas->jointDepth() - depthBeforeAlt) < 1e-12,
+              "Alt + trackpad swipe leaves the depth alone");
+        swipeWith(QPoint(0, 40), Qt::AltModifier | Qt::ControlModifier);
+        check(std::abs(canvas->jointDepth() - (depthBeforeAlt + 0.001)) < 1e-9,
+              "Alt + Ctrl + trackpad swipe deepens a hovered joint");
+        check(std::abs(canvas->jointWidth() - (widthBeforeAlt + 0.001)) < 1e-9,
+              "Alt + Ctrl + trackpad swipe leaves the width as Alt left it");
+        check(glm::distance(camera.target(), targetBeforeAlt) < 1e-12 &&
+                  std::abs(camera.distance() - distanceBeforeAlt) < 1e-12,
+              "sizing a joint with Alt and a trackpad swipe leaves the view alone");
+
+        // On macOS the Control key is MetaModifier: Alt + Meta + swipe must
+        // deepen like Alt + Ctrl + swipe.
+        swipeWith(QPoint(0, 40), Qt::AltModifier | Qt::MetaModifier);
+        check(std::abs(canvas->jointDepth() - (depthBeforeAlt + 0.002)) < 1e-9,
+              "Alt + Meta (Mac Control) + trackpad swipe deepens a hovered joint");
+        check(std::abs(canvas->jointWidth() - (widthBeforeAlt + 0.001)) < 1e-9,
+              "Alt + Meta + trackpad swipe leaves the width alone");
+
+        // Partial swipe events accumulate to whole millimetres. A hidden
+        // fraction under the rounded card value made a gesture-cut depth miss
+        // the exact board thickness the corner snap checks.
+        const double widthBeforePartial = canvas->jointWidth();
+        const double depthBeforePartial = canvas->jointDepth();
+        swipeWith(QPoint(0, 25), Qt::AltModifier);
+        check(std::abs(canvas->jointWidth() - widthBeforePartial) < 1e-12,
+              "a partial Alt swipe does not hide a fraction of a millimetre");
+        swipeWith(QPoint(0, 15), Qt::AltModifier);
+        check(std::abs(canvas->jointWidth() - (widthBeforePartial + 0.001)) < 1e-9,
+              "the rest of the Alt swipe finishes one whole millimetre");
+        swipeWith(QPoint(0, 60), Qt::AltModifier | Qt::ControlModifier);
+        check(std::abs(canvas->jointDepth() - (depthBeforePartial + 0.001)) < 1e-9,
+              "a one-and-a-half notch swipe deepens only a whole millimetre");
+        swipeWith(QPoint(0, 20), Qt::AltModifier | Qt::ControlModifier);
+        check(std::abs(canvas->jointDepth() - (depthBeforePartial + 0.002)) < 1e-9,
+              "the leftover swipe finishes the second millimetre");
+        const double widthBeforeMode = canvas->jointWidth();
+        const double depthBeforeMode = canvas->jointDepth();
+        swipeWith(QPoint(0, 20), Qt::AltModifier);
+        swipeWith(QPoint(0, 20), Qt::AltModifier | Qt::ControlModifier);
+        check(std::abs(canvas->jointWidth() - widthBeforeMode) < 1e-12 &&
+                  std::abs(canvas->jointDepth() - depthBeforeMode) < 1e-12,
+              "a partial width swipe is not spent on the depth");
+        swipeWith(QPoint(0, 20), Qt::AltModifier | Qt::ControlModifier);
+        check(std::abs(canvas->jointDepth() - (depthBeforeMode + 0.001)) < 1e-9 &&
+                  std::abs(canvas->jointWidth() - widthBeforeMode) < 1e-12,
+              "the depth swipe finishes its own whole millimetre");
+        canvas->setPointerDevice(Viewport::PointerDevice::Mouse);
+
         canvas->setTool(ToolKind::Select);
+    }
+
+    // Ctrl+Z while a Move click is holding a piece cancels the uncommitted drag
+    // and undoes the last history step together. The drag snapshot and the
+    // history step must not touch the mesh at the same time.
+    {
+        Viewport* canvas = window.viewport();
+        Camera& camera = canvas->camera();
+        camera.reset();
+        camera.setOrthographic(false);
+        camera.setTarget(glm::dvec3(71.0, 1.0, 1.0));
+        camera.setDistance(8.0);
+        camera.setViewport(canvas->width(), canvas->height());
+
+        wb::Document& doc = canvas->document();
+        while (!doc.texts().empty()) check(doc.eraseText(0), "labels are cleared first");
+        const int facesBefore = doc.mesh().faceCount();
+        check(doc.addFace({wb::Vec3(70.0, 0.0, 0.0), wb::Vec3(72.0, 0.0, 0.0),
+                          wb::Vec3(72.0, 2.0, 0.0), wb::Vec3(70.0, 2.0, 0.0)}),
+              "the undo-drag test board is drawn");
+        const int baseFace = doc.mesh().faceCount() - 1;
+        check(doc.extrudeFace(baseFace, 2.0) >= 0, "the undo-drag test board is built");
+        std::vector<int> solidFaces;
+        for (int face = 0; face < doc.mesh().faceCount(); ++face) {
+            const wb::Vec3 c = doc.mesh().faceCenter(face);
+            if (c.x >= 69.9 && c.x <= 72.1 && c.y >= -0.1 && c.y <= 2.1 &&
+                c.z >= -0.1 && c.z <= 2.1)
+                solidFaces.push_back(face);
+        }
+        check(solidFaces.size() == 6, "the undo-drag board has six faces");
+        canvas->setTool(ToolKind::Select);
+        canvas->selectFaces(solidFaces);
+        canvas->setTool(ToolKind::Move);
+
+        glm::dvec2 baseScreen{0.0};
+        check(camera.project(wb::Vec3(71.0, 1.0, 2.0), baseScreen),
+              "the undo-drag board's top face projects");
+        const QPointF baseAt(baseScreen.x, baseScreen.y);
+        clickAt(baseAt);
+        check(doc.moveInProgress(), "the Move tool holds the clicked board");
+        const auto solidHighX = [&]() {
+            double high = -1e9;
+            for (int face : solidFaces)
+                for (int vertex : doc.mesh().faceLoop(face))
+                    high = std::max(high, doc.mesh().vertices()[vertex].position.x);
+            return high;
+        };
+        const double highBeforeDrag = solidHighX();
+        const QPointF dragAt(baseAt.x() + 80.0, baseAt.y());
+        QMouseEvent move(QEvent::MouseMove, dragAt, dragAt, Qt::NoButton, Qt::NoButton,
+                         Qt::NoModifier);
+        QCoreApplication::sendEvent(canvas, &move);
+        check(solidHighX() > highBeforeDrag + 1e-4,
+              "the held board follows the pointer before the undo");
+
+        check(canvas->undo(), "undo while holding a Move piece cancels the drag and undoes");
+        check(!doc.moveInProgress(), "undo releases the held Move drag");
+        check(doc.mesh().faceCount() == facesBefore + 1,
+              "undo after cancelling the drag removes the last history step");
+        canvas->setTool(ToolKind::Select);
+    }
+
+    // Escape leaves the measurements box: it clears typed numbers and returns
+    // the keyboard to the canvas without clicking outside first.
+    {
+        Viewport* canvas = window.viewport();
+        auto* box = window.findChild<QLineEdit*>(QStringLiteral("measurementsBox"));
+        check(box != nullptr, "the bottom bar names the measurements box");
+        if (box) {
+            canvas->setTool(ToolKind::Line);
+            box->setFocus();
+            box->setText(QStringLiteral("50"));
+            check(window.focusWidget() == box, "the measurements box holds the keyboard while typing");
+            QKeyEvent esc(QEvent::KeyPress, Qt::Key_Escape, Qt::NoModifier);
+            QCoreApplication::sendEvent(box, &esc);
+            check(box->text().isEmpty(), "Escape clears the measurements box");
+            check(window.focusWidget() == canvas,
+                  "Escape returns the keyboard to the canvas");
+            canvas->setTool(ToolKind::Select);
+        }
     }
 
     // The command bar's camera tools are view modes. Position Camera waits for
@@ -2047,6 +3307,282 @@ int main(int argc, char** argv)
         }
     }
 
+    // --- Groups & Components lists individual linked placements ----------
+    {
+        CollectionsPanel placementPanel;
+        wb::Document placementModel;
+        placementModel.addFace({wb::Vec3(0.0, 0.0, 0.0), wb::Vec3(1.0, 0.0, 0.0),
+                                wb::Vec3(1.0, 1.0, 0.0), wb::Vec3(0.0, 1.0, 0.0)});
+        const int component = placementModel.createComponent({0}, "Panel");
+        const int firstCopy = placementModel.addComponentInstance(component, wb::Vec3(2.0, 0.0, 0.0));
+        const int secondCopy = placementModel.addComponentInstance(component, wb::Vec3(4.0, 0.0, 0.0));
+        check(component > 0 && firstCopy > 0 && secondCopy > 0,
+              "a component with two linked placements exists for the panel");
+        placementPanel.setDocument(&placementModel);
+        auto* list = placementPanel.findChild<QListWidget*>();
+        check(list != nullptr, "the Groups & Components panel has its list");
+        if (list) {
+            check(list->count() == 3,
+                  "the panel lists the component and both linked placements");
+            const auto rowText = [list](int row) {
+                QWidget* widget = list->itemWidget(list->item(row));
+                QLabel* label = widget ? widget->findChild<QLabel*>() : nullptr;
+                return label ? label->text() : QString();
+            };
+            const auto rowContaining = [&rowText, list](const QString& text) {
+                for (int row = 0; row < list->count(); ++row)
+                    if (rowText(row).contains(text)) return row;
+                return -1;
+            };
+            const int componentRow = rowContaining(QStringLiteral("Component"));
+            const int copyRow = rowContaining(QStringLiteral("Linked copy 1"));
+            check(placementModel.componentInstanceCount(component) == 3,
+                  "the component reports its total placement count");
+            check(componentRow >= 0, "the component row is listed");
+            check(componentRow >= 0 && rowText(componentRow).contains(QStringLiteral("3 placement")),
+                  "the component row shows its total placement count");
+            check(copyRow >= 0, "the first linked placement has its own row");
+            check(rowContaining(QStringLiteral("Linked copy 2")) >= 0,
+                  "the second linked placement has its own row");
+
+            std::vector<int> chosen;
+            QObject::connect(&placementPanel, &CollectionsPanel::instancesSelected,
+                             [&chosen](const std::vector<int>& instances) { chosen = instances; });
+            if (copyRow >= 0) {
+                QMetaObject::invokeMethod(list, "itemClicked", Qt::DirectConnection,
+                                          Q_ARG(QListWidgetItem*, list->item(copyRow)));
+                check(chosen.size() == 1 && chosen.front() == firstCopy,
+                      "clicking a placement row asks to select that placement id");
+            }
+
+            placementModel.selection().clear();
+            placementModel.selection().instances = {secondCopy};
+            placementPanel.refresh();
+            const int secondRow = rowContaining(QStringLiteral("Linked copy 2"));
+            check(secondRow >= 0 && list->currentRow() == secondRow,
+                  "a placement selected in the viewport highlights its row");
+
+            if (copyRow >= 0) {
+                QWidget* rowWidget = list->itemWidget(list->item(copyRow));
+                QToolButton* remove = nullptr;
+                for (QToolButton* button : rowWidget->findChildren<QToolButton*>())
+                    if (button->text() == QStringLiteral("✕")) remove = button;
+                check(remove != nullptr, "a linked placement row has its own remove control");
+                if (remove) {
+                    remove->click();
+                    check(placementModel.componentInstances().size() == 1,
+                          "removing a placement leaves the other copy alone");
+                    check(placementModel.components().size() == 1 &&
+                              placementModel.mesh().faceCount() == 1,
+                          "removing a placement leaves the definition and its face");
+                    check(list->count() == 2,
+                          "the panel drops the removed placement row");
+                }
+            }
+
+            check(placementModel.renameComponentInstance(secondCopy, "Corner post"),
+                  "the remaining placement can be renamed");
+            placementPanel.refresh();
+            const int namedRow = rowContaining(QStringLiteral("Corner post"));
+            check(namedRow >= 0, "a named placement shows its own name in the panel");
+            if (namedRow >= 0) {
+                QWidget* rowWidget = list->itemWidget(list->item(namedRow));
+                QToolButton* explode = rowWidget
+                                           ? rowWidget->findChild<QToolButton*>(
+                                                 QStringLiteral("explodePlacement"))
+                                           : nullptr;
+                check(explode != nullptr, "a linked placement row has an explode control");
+                if (explode) {
+                    explode->click();
+                    check(placementModel.componentInstances().empty(),
+                          "exploding a placement removes only that copy");
+                    check(placementModel.components().size() == 1 &&
+                              placementModel.mesh().faceCount() == 2,
+                          "exploding leaves the definition and adds the loose face");
+                    check(placementModel.selection().faces.size() == 1,
+                          "the exploded geometry is selected");
+                    check(list->count() == 1, "the panel drops the exploded placement row");
+                }
+            }
+        }
+    }
+
+    // --- Nested component placements in Groups & Components --------------
+    // A definition inside another shows its explicit placements, hides the
+    // structural base occurrence, keeps nested selection sync, and can copy a
+    // face-less assembly using its nested child bounds; the viewport refuses
+    // to select a base occurrence even when asked directly.
+    {
+        CollectionsPanel nestedPanel;
+        wb::Document nestedModel;
+        nestedModel.addFace({wb::Vec3(0.0, 0.0, 0.0), wb::Vec3(1.0, 0.0, 0.0),
+                             wb::Vec3(1.0, 1.0, 0.0), wb::Vec3(0.0, 1.0, 0.0)});
+        nestedModel.addFace({wb::Vec3(4.0, 0.0, 0.0), wb::Vec3(5.0, 0.0, 0.0),
+                             wb::Vec3(5.0, 1.0, 0.0), wb::Vec3(4.0, 1.0, 0.0)});
+        const int bolt = nestedModel.createComponent({0}, "Nested Bolt");
+        const int bracket = nestedModel.createComponent({1}, "Nested Bracket");
+        const int baseOccurrence = nestedModel.addNestedComponentInstance(
+            bracket, bolt, wb::InstanceTransform::identity(), true);
+        const int nestedExtra = nestedModel.addNestedComponentInstance(
+            bracket, bolt, wb::InstanceTransform::translated(wb::Vec3(2.0, 0.0, 0.0)));
+        const int nestedTop = nestedModel.addComponentInstance(
+            bracket, wb::InstanceTransform::translated(wb::Vec3(10.0, 0.0, 0.0)));
+        check(bolt > 0 && bracket > 0 && baseOccurrence > 0 && nestedExtra > 0 &&
+                  nestedTop > 0,
+              "the nested panel model is built");
+        check(nestedModel.renameComponentInstance(nestedExtra, "Spare bolt") &&
+                  nestedModel.renameComponentInstance(nestedTop, "Rack unit"),
+              "the nested placements are named");
+        nestedPanel.setDocument(&nestedModel);
+        auto* list = nestedPanel.findChild<QListWidget*>();
+        check(list != nullptr, "the nested panel has its list");
+        if (list) {
+            const auto rowText = [list](int row) {
+                QWidget* widget = list->itemWidget(list->item(row));
+                QLabel* label = widget ? widget->findChild<QLabel*>() : nullptr;
+                return label ? label->text() : QString();
+            };
+            const auto rowContaining = [&rowText, list](const QString& text) {
+                for (int row = 0; row < list->count(); ++row)
+                    if (rowText(row).contains(text)) return row;
+                return -1;
+            };
+            const std::string nestedRowReport =
+                "the nested panel lists two definitions and two explicit placements, got " +
+                std::to_string(list->count());
+            check(list->count() == 4, nestedRowReport.c_str());
+            const int bracketRow = rowContaining(QStringLiteral("Component · Nested Bracket"));
+            const int boltRow = rowContaining(QStringLiteral("Component · Nested Bolt"));
+            const int spareRow = rowContaining(QStringLiteral("Spare bolt"));
+            const int rackRow = rowContaining(QStringLiteral("Rack unit"));
+            check(bracketRow >= 0 && boltRow >= 0 && spareRow >= 0 && rackRow >= 0,
+                  "both definitions and explicit nested/top-level placements are listed");
+            check(rowContaining(QStringLiteral("Linked copy")) < 0,
+                  "the structural base occurrence gets no placement row");
+            check(boltRow >= 0 && rowText(boltRow).contains(QStringLiteral("2 placement")),
+                  "the child definition counts its base and explicit nested placement");
+            check(bracketRow >= 0 && rowText(bracketRow).contains(QStringLiteral("2 placement")),
+                  "the parent definition counts its base and top-level placement");
+
+            std::vector<int> chosen;
+            QObject::connect(&nestedPanel, &CollectionsPanel::instancesSelected,
+                             [&chosen](const std::vector<int>& instances) {
+                                 chosen = instances;
+                             });
+            if (spareRow >= 0) {
+                QMetaObject::invokeMethod(list, "itemClicked", Qt::DirectConnection,
+                                          Q_ARG(QListWidgetItem*, list->item(spareRow)));
+                check(chosen.size() == 1 && chosen.front() == nestedExtra,
+                      "clicking a nested placement row selects its placement id");
+                QWidget* spareWidget = list->itemWidget(list->item(spareRow));
+                QToolButton* explode =
+                    spareWidget ? spareWidget->findChild<QToolButton*>(
+                                      QStringLiteral("explodePlacement"))
+                                : nullptr;
+                check(explode != nullptr,
+                      "a nested placement row has its own explode control");
+            }
+            if (rackRow >= 0) {
+                QMetaObject::invokeMethod(list, "itemClicked", Qt::DirectConnection,
+                                          Q_ARG(QListWidgetItem*, list->item(rackRow)));
+                check(chosen.size() == 1 && chosen.front() == nestedTop,
+                      "clicking a top-level placement row selects its placement id");
+            }
+
+            nestedModel.selection().clear();
+            nestedModel.selection().instances = {baseOccurrence};
+            nestedPanel.refresh();
+            check(list->currentRow() == -1,
+                  "selecting a base occurrence leaves no placement row highlighted");
+            nestedModel.selection().instances = {nestedExtra};
+            nestedPanel.refresh();
+            const int spareAgain = rowContaining(QStringLiteral("Spare bolt"));
+            check(spareAgain >= 0 && list->currentRow() == spareAgain,
+                  "a nested placement selected in the viewport highlights its row");
+
+            // Clicking the remove control on the nested placement drops only
+            // that row and leaves the base occurrence and top-level copy.
+            if (spareAgain >= 0) {
+                QWidget* spareWidget = list->itemWidget(list->item(spareAgain));
+                QToolButton* remove = nullptr;
+                if (spareWidget) {
+                    for (QToolButton* button : spareWidget->findChildren<QToolButton*>())
+                        if (button->text() == QStringLiteral("✕")) remove = button;
+                }
+                check(remove != nullptr, "a nested placement row has its own remove control");
+                if (remove) {
+                    remove->click();
+                    check(nestedModel.componentInstance(nestedExtra) == nullptr &&
+                              nestedModel.componentInstance(baseOccurrence) != nullptr &&
+                              nestedModel.componentInstance(nestedTop) != nullptr,
+                          "removing a nested placement leaves the base occurrence and root copy");
+                    check(list->count() == 3,
+                          "the panel drops the removed nested placement row");
+                }
+            }
+
+            // A face-less assembly shows its definition row and copies clear
+            // of its nested child bounds.
+            const int assembly = nestedModel.createEmptyComponent("Empty Frame");
+            const int nestedChild = nestedModel.addNestedComponentInstance(
+                assembly, bracket, wb::InstanceTransform::translated(wb::Vec3(0.0, 3.0, 0.0)));
+            check(assembly > 0 && nestedChild > 0,
+                  "the empty assembly and its nested placement are built");
+            nestedPanel.refresh();
+            const int frameRow = rowContaining(QStringLiteral("Component · Empty Frame"));
+            check(frameRow >= 0, "the face-less assembly appears as a definition row");
+            if (frameRow >= 0) {
+                QWidget* frameWidget = list->itemWidget(list->item(frameRow));
+                QToolButton* copy = nullptr;
+                if (frameWidget) {
+                    for (QToolButton* button : frameWidget->findChildren<QToolButton*>())
+                        if (button->text() == QStringLiteral("\u29c9")) copy = button;
+                }
+                check(copy != nullptr, "the face-less assembly row has a copy control");
+                if (copy) {
+                    const int before = static_cast<int>(nestedModel.componentInstances().size());
+                    copy->click();
+                    check(static_cast<int>(nestedModel.componentInstances().size()) == before + 1,
+                          "copying a face-less assembly adds a top-level placement");
+                    const wb::ComponentInstance* copiedAssembly = nullptr;
+                    for (const wb::ComponentInstance& instance : nestedModel.componentInstances())
+                        if (instance.componentId == assembly && instance.parentId == -1)
+                            copiedAssembly = &instance;
+                    check(copiedAssembly != nullptr &&
+                              copiedAssembly->transform.matrix[3] > 1.0,
+                          "the assembly copy is offset from its nested child bounds");
+                }
+            }
+        }
+
+        Viewport* canvas = window.viewport();
+        wb::Document& viewportModel = canvas->document();
+        check(viewportModel.addFace({wb::Vec3(0.0, 300.0, 0.0), wb::Vec3(1.0, 300.0, 0.0),
+                                     wb::Vec3(1.0, 301.0, 0.0), wb::Vec3(0.0, 301.0, 0.0)}),
+              "a viewport face is drawn for the nested selection check");
+        const int firstFace = viewportModel.mesh().faceCount() - 1;
+        check(viewportModel.addFace({wb::Vec3(4.0, 300.0, 0.0), wb::Vec3(5.0, 300.0, 0.0),
+                                     wb::Vec3(5.0, 301.0, 0.0), wb::Vec3(4.0, 301.0, 0.0)}),
+              "a second viewport face is drawn for the nested selection check");
+        const int secondFace = viewportModel.mesh().faceCount() - 1;
+        const int viewportChild = viewportModel.createComponent({firstFace}, "View Child");
+        const int viewportParent = viewportModel.createComponent({secondFace}, "View Parent");
+        const int viewportBase = viewportModel.addNestedComponentInstance(
+            viewportParent, viewportChild, wb::InstanceTransform::identity(), true);
+        const int viewportExtra = viewportModel.addNestedComponentInstance(
+            viewportParent, viewportChild,
+            wb::InstanceTransform::translated(wb::Vec3(2.0, 0.0, 0.0)));
+        check(viewportBase > 0 && viewportExtra > 0,
+              "the viewport model has a nested base and extra placement");
+        canvas->selectInstances({viewportBase, viewportExtra});
+        check(viewportModel.selection().instances.size() == 1 &&
+                  viewportModel.selection().instances.front() == viewportExtra,
+              "the viewport refuses a base occurrence and keeps the explicit placement");
+        canvas->selectInstances({viewportBase});
+        check(viewportModel.selection().instances.empty(),
+              "selecting only a base occurrence leaves the instance selection empty");
+    }
+
     // --- Help -> Tool Guide cards -----------------------------------------
     // The guide is reached from the Help menu, carries a card for every tool
     // and camera mode, and each card pairs a playable animated demo with a
@@ -2073,9 +3609,11 @@ int main(int argc, char** argv)
         if (guide) {
             const QList<QFrame*> cards =
                 guide->findChildren<QFrame*>(QStringLiteral("guideCard"));
-            check(cards.size() == 23, "the guide has a card for every tool and camera mode");
+            check(cards.size() == 36,
+                  "the guide has a card for every tool, camera mode and window");
             bool everyCardComplete = true;
             bool everyDemoPlayable = true;
+            bool compactCards = true;
             bool lineShortcutShown = false;
             bool sawSelect = false;
             bool sawTape = false;
@@ -2097,13 +3635,18 @@ int main(int argc, char** argv)
                 if (!media || !media->movie() || !media->movie()->isValid() ||
                     media->movie()->currentFrameNumber() < 0)
                     everyDemoPlayable = false;
+                if (!media || media->width() > 260 || media->height() > 164)
+                    compactCards = false;
                 QLabel* shortcut = card->findChild<QLabel*>(QStringLiteral("guideShortcut"));
                 if (name == QStringLiteral("Line") && shortcut &&
                     shortcut->property("toolShortcut").toString() == QStringLiteral("L"))
                     lineShortcutShown = true;
             }
             check(everyCardComplete, "every guide card has a title, a description and a demo");
-            check(everyDemoPlayable, "every guide card carries a playable animated demo");
+            check(everyDemoPlayable,
+                  "every tool and window card carries a playable animated demo");
+            check(compactCards && guide->minimumWidth() <= 640,
+                  "the guide keeps its cards and window compact");
             check(sawSelect && sawTape && sawPaint && sawWalk,
                   "the guide covers the core tools and camera modes");
             check(lineShortcutShown, "a guide card shows the tool's current shortcut");
@@ -2112,12 +3655,77 @@ int main(int argc, char** argv)
             // search narrows the icons, and clicking an icon shows its card.
             const QList<QToolButton*> iconButtons =
                 guide->findChildren<QToolButton*>(QStringLiteral("guideToolButton"));
-            check(iconButtons.size() == 23,
-                  "the guide shows an icon button for every tool and camera mode");
+            check(iconButtons.size() == 36,
+                  "the guide shows an icon button for every tool, camera mode and window");
             auto* guideSearch = guide->findChild<QLineEdit*>(QStringLiteral("guideSearch"));
             auto* guideStack = guide->findChild<QStackedWidget*>(QStringLiteral("guideStack"));
             check(guideSearch != nullptr && guideStack != nullptr,
                   "the guide has a search field and a card stack");
+
+            // Shown at the smallest size the guide allows, the chosen card stays
+            // whole and the search field stays clear of the title; the section
+            // list is what gives, by scrolling.
+            if (guideSearch && guideStack && guideStack->currentWidget()) {
+                auto* title = guide->findChild<QLabel*>(QStringLiteral("guideTitle"));
+                const int cardHeight = guideStack->currentWidget()->sizeHint().height();
+                guide->resize(guide->minimumSize());
+                guide->show();
+                QCoreApplication::processEvents();
+                QCoreApplication::processEvents();
+                const bool cardWhole = guideStack->height() >= cardHeight;
+                const bool headerClear = title && title->geometry().right() < guideSearch->x();
+                check(cardWhole, "at the smallest size, the chosen card keeps its whole height");
+                check(headerClear,
+                      "at the smallest size, the search field stays clear of the title");
+                guide->hide();
+                guide->resize(760, 520);
+            }
+
+            // The cards are grouped into sections: Tools opens by default and
+            // each window section opens when its header is clicked.
+            const QList<QToolButton*> sectionButtons =
+                guide->findChildren<QToolButton*>(QStringLiteral("guideSectionButton"));
+            check(sectionButtons.size() >= 6, "the guide groups its cards into sections");
+            QToolButton* jointsHeader = nullptr;
+            for (QToolButton* header : sectionButtons) {
+                if (header->text() == QStringLiteral("Joints")) jointsHeader = header;
+            }
+            QWidget* jointsBody = nullptr;
+            for (QWidget* body : guide->findChildren<QWidget*>(QStringLiteral("guideSectionBody"))) {
+                if (body->property("sectionIndex").toInt() == 1) jointsBody = body;
+            }
+            check(jointsHeader != nullptr && jointsBody != nullptr,
+                  "the Joints window has its own section");
+            check(jointsHeader && !jointsHeader->isChecked() && jointsBody &&
+                      jointsBody->isHidden(),
+                  "the window sections start collapsed");
+            if (jointsHeader && jointsBody) {
+                jointsHeader->click();
+                check(jointsHeader->isChecked() && !jointsBody->isHidden(),
+                      "clicking a section header opens it");
+                QToolButton* jointsButton = nullptr;
+                for (QToolButton* button : iconButtons) {
+                    if (button->property("toolName").toString() ==
+                        QStringLiteral("Rabbet joint"))
+                        jointsButton = button;
+                }
+                check(jointsButton != nullptr && !jointsButton->isHidden(),
+                      "an open section shows its entries");
+                if (jointsButton) {
+                    jointsButton->click();
+                    QFrame* jointsCard = qobject_cast<QFrame*>(guideStack->currentWidget());
+                    check(jointsCard && jointsCard->property("toolName").toString() ==
+                                           QStringLiteral("Rabbet joint"),
+                          "a window entry shows its card");
+                }
+                // Leave the guide as it opens, on the first tool.
+                for (QToolButton* button : iconButtons) {
+                    if (button->property("toolName").toString() == QStringLiteral("View")) {
+                        button->click();
+                        break;
+                    }
+                }
+            }
             if (guideSearch && guideStack) {
                 auto visibleIcons = [&iconButtons]() {
                     int count = 0;
@@ -2126,7 +3734,7 @@ int main(int argc, char** argv)
                     }
                     return count;
                 };
-                check(visibleIcons() == 23, "the guide starts with every tool icon shown");
+                check(visibleIcons() == 36, "the guide starts with every icon shown");
                 QFrame* firstCard = qobject_cast<QFrame*>(guideStack->currentWidget());
                 check(guideStack->isHidden() == false && firstCard &&
                           firstCard->property("toolName").toString() == QStringLiteral("View"),
@@ -2144,7 +3752,7 @@ int main(int argc, char** argv)
                               QStringLiteral("Tape Measure"),
                       "searching by name selects the tool card");
                 guideSearch->clear();
-                check(visibleIcons() == 23, "clearing the search shows every tool icon again");
+                check(visibleIcons() == 36, "clearing the search shows every icon again");
                 QToolButton* selectButton = nullptr;
                 for (QToolButton* button : iconButtons) {
                     if (button->property("toolName").toString() == QStringLiteral("Select"))

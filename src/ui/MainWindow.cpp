@@ -20,6 +20,7 @@
 #include <QGuiApplication>
 #include <QImage>
 #include <QInputDialog>
+#include <QKeyEvent>
 #include <QFileInfo>
 #include <QHBoxLayout>
 #include <QKeySequence>
@@ -37,6 +38,7 @@
 #include <QSettings>
 #include <QScrollArea>
 #include <QShowEvent>
+#include <QStandardPaths>
 #include <QStatusBar>
 #include <QStyleHints>
 #include <QTimer>
@@ -51,9 +53,14 @@
 #include <cmath>
 
 #include "io/document_io.h"
+#include "io/export_skp.h"
+#include "io/import_skp.h"
 #include "render/Viewport.h"
 #include "ui/CollectionsPanel.h"
+#include "ui/ScenesPanel.h"
 #include "ui/JointsPanel.h"
+#include "ui/BoardsPanel.h"
+#include "ui/RouterPanel.h"
 #include "ui/FinishPanel.h"
 #include "ui/LucideIcons.h"
 #include "ui/PreferencesDialog.h"
@@ -95,6 +102,8 @@ const ToolEntry kTools[] = {
     {"Tape Measure", "", true, ToolKind::TapeMeasure, "T"},
     {"Protractor", "", true, ToolKind::Protractor, "D"},
     {"Joint", "", true, ToolKind::Joint, "J"},
+    {"Board", "", true, ToolKind::Board, "K"},
+    {"Router", "", true, ToolKind::Router, "U"},
     {"Offset", "", true, ToolKind::Offset, "F"},
     {"Fillet", "", true, ToolKind::Fillet, "I"},
     {"Text", "", true, ToolKind::Text, "X"},
@@ -189,6 +198,8 @@ QIcon toolIcon(ToolKind kind)
         case ToolKind::TapeMeasure: glyph = wb::LucideGlyph::Ruler; break;
         case ToolKind::Protractor: glyph = wb::LucideGlyph::Protractor; break;
         case ToolKind::Joint: glyph = wb::LucideGlyph::Joint; break;
+        case ToolKind::Board: glyph = wb::LucideGlyph::Board; break;
+        case ToolKind::Router: glyph = wb::LucideGlyph::Router; break;
         case ToolKind::Offset: glyph = wb::LucideGlyph::Copy; break;
         case ToolKind::Fillet: glyph = wb::LucideGlyph::CornerDownRight; break;
         case ToolKind::Text: glyph = wb::LucideGlyph::Type; break;
@@ -240,7 +251,7 @@ QIcon toolIcon(ToolKind kind)
 }
 
 /// Which side panel an icon stands for.
-enum class PanelIcon { Properties, Collections, Finish, Joints };
+enum class PanelIcon { Properties, Collections, Scenes, Finish, Joints, Boards, Router };
 
 /// Icon for a side panel button: a list for properties, stacked cards for the
 /// groups and components, a grained board for the finish.
@@ -285,6 +296,28 @@ QIcon panelIcon(PanelIcon which)
             painter.drawPath(board);
             break;
         }
+        case PanelIcon::Boards:
+            // A stack of three boards seen from the end.
+            painter.drawRoundedRect(QRectF(4.0, 4.0, 16.0, 5.0), 1.2, 1.2);
+            painter.drawRoundedRect(QRectF(2.5, 10.0, 19.0, 5.0), 1.2, 1.2);
+            painter.drawRoundedRect(QRectF(4.0, 16.0, 16.0, 5.0), 1.2, 1.2);
+            break;
+        case PanelIcon::Router:
+            // A router bit: flat base, cutter body and a straight shank.
+            painter.drawLine(QPointF(3.0, 6.0), QPointF(21.0, 6.0));
+            painter.drawRoundedRect(QRectF(8.5, 6.0, 7.0, 7.0), 1.2, 1.2);
+            painter.drawLine(QPointF(12.0, 6.0), QPointF(12.0, 3.0));
+            painter.drawLine(QPointF(8.5, 16.5), QPointF(15.5, 16.5));
+            painter.drawLine(QPointF(12.0, 13.0), QPointF(12.0, 16.5));
+            break;
+        case PanelIcon::Scenes:
+            // A framed view: a small landscape with a sun inside a viewfinder.
+            painter.drawRoundedRect(QRectF(3.0, 5.0, 18.0, 14.0), 2.5, 2.5);
+            painter.drawEllipse(QPointF(8.0, 9.5), 1.6, 1.6);
+            painter.drawLine(QPointF(6.0, 16.0), QPointF(11.0, 11.5));
+            painter.drawLine(QPointF(11.0, 11.5), QPointF(15.0, 15.0));
+            painter.drawLine(QPointF(15.0, 15.0), QPointF(18.0, 12.5));
+            break;
         case PanelIcon::Properties:
             // A properties sheet with three lines of readout.
             painter.drawRoundedRect(QRectF(5.0, 3.0, 14.0, 18.0), 2.5, 2.5);
@@ -418,7 +451,7 @@ protected:
         painter.setRenderHint(QPainter::Antialiasing, true);
 
         QPainterPath surface;
-        surface.addRoundedRect(QRectF(rect()).adjusted(0.5, 0.5, -0.5, -0.5), 15.0, 15.0);
+        surface.addRoundedRect(QRectF(rect()).adjusted(0.5, 0.5, -0.5, -0.5), 6.0, 6.0);
 
         // Mostly opaque, so the tools stay readable as a panel, with as much of
         // the grid showing through as the preference asks for. The border keeps
@@ -440,7 +473,7 @@ QString toolPaletteStyleSheet()
 {
     return themedStyleSheet(QStringLiteral("QToolButton {"
                                           "  border: none;"
-                                          "  border-radius: 9px;"
+                                          "  border-radius: 5px;"
                                           "  background: transparent;"
                                           "}"
                                           "QToolButton:hover { background: @hoverStrong; }"
@@ -593,7 +626,7 @@ MainWindow::MainWindow(QWidget* parent)
     // Following the system means following it while the window is open: the
     // platform says when its scheme changed, and the theme is chosen again.
     connect(QGuiApplication::styleHints(), &QStyleHints::colorSchemeChanged, this, [this] {
-        if (themeChoice_ == ThemeChoice::System) applyInterfaceTheme();
+        if (themeModeOf(themeChoice_) == ThemeMode::System) applyInterfaceTheme();
     });
 #endif
 
@@ -673,7 +706,7 @@ void MainWindow::createActions()
 
     openAct_ = new QAction(tr("&Open…"), this);
     openAct_->setShortcut(QKeySequence::Open);
-    openAct_->setStatusTip(tr("Open a Workbench 3D document."));
+    openAct_->setStatusTip(tr("Open a Workbench 3D document or a SketchUp model."));
     connect(openAct_, &QAction::triggered, this, &MainWindow::openDocument);
 
     saveAct_ = new QAction(tr("&Save"), this);
@@ -822,6 +855,24 @@ void MainWindow::createActions()
     jointsAct_->setStatusTip(tr("Show the joint presets for the Joint tool."));
     connect(jointsAct_, &QAction::toggled, this, &MainWindow::setJointsVisible);
 
+    boardsAct_ = new QAction(tr("&Boards"), this);
+    boardsAct_->setCheckable(true);
+    boardsAct_->setChecked(false);
+    boardsAct_->setStatusTip(tr("Show the board stock sizes for the Board tool."));
+    connect(boardsAct_, &QAction::toggled, this, &MainWindow::setBoardsVisible);
+
+    routerAct_ = new QAction(tr("&Router"), this);
+    routerAct_->setCheckable(true);
+    routerAct_->setChecked(false);
+    routerAct_->setStatusTip(tr("Show the router bits for the Router tool."));
+    connect(routerAct_, &QAction::toggled, this, &MainWindow::setRouterVisible);
+
+    scenesAct_ = new QAction(tr("&Scenes"), this);
+    scenesAct_->setCheckable(true);
+    scenesAct_->setChecked(false);
+    scenesAct_->setStatusTip(tr("Show the document's saved camera views."));
+    connect(scenesAct_, &QAction::toggled, this, &MainWindow::setScenesVisible);
+
     // One key for the whole right-hand column: it hides the card that is open
     // and brings that same card back, rather than opening a particular one.
     sidePanelsAct_ = new QAction(tr("&Side Panels"), this);
@@ -836,10 +887,10 @@ void MainWindow::createActions()
     copyAct_->setShortcut(QKeySequence::Copy);
     copyAct_->setShortcutContext(Qt::WidgetShortcut);
     copyAct_->setEnabled(false);
-    copyAct_->setStatusTip(tr("Copy the selected faces so they can be pasted."));
+    copyAct_->setStatusTip(tr("Copy the selected faces or placements so they can be pasted."));
     connect(copyAct_, &QAction::triggered, this, [this] {
         if (viewport_->document().copySelectionToClipboard() == 0) {
-            showStatusMessage(tr("Select a face to copy first."), 3000, true);
+            showStatusMessage(tr("Select a face or placement to copy first."), 3000, true);
             return;
         }
         showStatusMessage(tr("Copied the selection."), 2000);
@@ -851,7 +902,7 @@ void MainWindow::createActions()
     pasteAct_->setShortcut(QKeySequence::Paste);
     pasteAct_->setShortcutContext(Qt::WidgetShortcut);
     pasteAct_->setEnabled(false);
-    pasteAct_->setStatusTip(tr("Paste the copied faces as a new, selected copy."));
+    pasteAct_->setStatusTip(tr("Paste the copied faces or placements as a new, selected copy."));
     connect(pasteAct_, &QAction::triggered, this, [this] {
         if (!viewport_->pasteClipboard()) {
             showStatusMessage(tr("Nothing to paste."), 3000, true);
@@ -969,12 +1020,21 @@ void MainWindow::createMenus()
     viewMenu->addSeparator();
     viewMenu->addAction(zoomExtentsAct_);
     viewMenu->addAction(resetViewAct_);
+    QAction* unhideAct = viewMenu->addAction(tr("Unhide All"));
+    connect(unhideAct, &QAction::triggered, this, [this] {
+        if (!viewport_->document().unhideAll()) return;
+        viewport_->refreshModel();
+        refreshProperties();
+        updateWindowTitle();
+        showStatusMessage(tr("Showing all hidden placements."), 2000);
+    });
     viewMenu->addSeparator();
     // Materials and Joints are tools on the command bar, and the cards open
     // with them; their panel toggles are not repeated here.
     viewMenu->addAction(sidePanelsAct_);
     viewMenu->addAction(propertiesAct_);
     viewMenu->addAction(collectionsAct_);
+    viewMenu->addAction(scenesAct_);
 
     // Section plane: the half on the chosen side is not drawn, so a solid opens
     // up. Off by default; the bottom bar's slider appears with it.
@@ -1036,6 +1096,39 @@ void MainWindow::createMenus()
         showStatusMessage(on ? tr("Cursor dot on") : tr("Cursor dot off"), 2000);
     });
 
+    sketchyEdgesAct_ = new QAction(tr("Sketchy &Edges"), this);
+    sketchyEdgesAct_->setCheckable(true);
+    sketchyEdgesAct_->setChecked(false);
+    sketchyEdgesAct_->setStatusTip(
+        tr("Draw edges as slightly hand-wobbled strokes instead of straight lines."));
+    connect(sketchyEdgesAct_, &QAction::toggled, this, [this](bool on) {
+        viewport_->setSketchyEdges(on);
+        showStatusMessage(on ? tr("Sketchy edges on") : tr("Sketchy edges off"), 2000);
+    });
+    settingsMenu->addAction(sketchyEdgesAct_);
+
+    sunShadowsAct_ = new QAction(tr("Sun and &Shadows"), this);
+    sunShadowsAct_->setCheckable(true);
+    sunShadowsAct_->setChecked(false);
+    sunShadowsAct_->setStatusTip(tr("Cast shadows from a directional sun across the model."));
+    connect(sunShadowsAct_, &QAction::toggled, this, [this](bool on) {
+        viewport_->setSunShadows(on);
+        showStatusMessage(on ? tr("Sun and shadows on") : tr("Sun and shadows off"), 2000);
+    });
+    settingsMenu->addAction(sunShadowsAct_);
+
+    hideRestAct_ = new QAction(tr("Hide &Rest of Model"), this);
+    hideRestAct_->setCheckable(true);
+    hideRestAct_->setChecked(false);
+    hideRestAct_->setStatusTip(
+        tr("While editing a component, show only its own geometry."));
+    connect(hideRestAct_, &QAction::toggled, this, [this](bool on) {
+        viewport_->setHideRestOfModel(on);
+        showStatusMessage(on ? tr("Hide rest of model on") : tr("Hide rest of model off"),
+                          2000);
+    });
+    settingsMenu->addAction(hideRestAct_);
+
     preferencesAct_ = settingsMenu->addAction(tr("&Preferences..."));
     preferencesAct_->setShortcut(QKeySequence::Preferences);
     preferencesAct_->setStatusTip(
@@ -1058,45 +1151,105 @@ void MainWindow::applyAutoSaveInterval()
     autoSaveTimer_->start(autoSaveMinutes_ * 60 * 1000);
 }
 
+QString MainWindow::recoveryDirectory() const
+{
+    // The environment override keeps tests (and portable runs) away from the
+    // machine's real per-user data directory.
+    const QByteArray override = qgetenv("WB_RECOVERY_DIR");
+    if (!override.isEmpty()) return QString::fromLocal8Bit(override);
+    return QStandardPaths::writableLocation(QStandardPaths::AppDataLocation) +
+           QStringLiteral("/recovery");
+}
+
+std::vector<wb::RecoverySnapshot> MainWindow::recoverySnapshots() const
+{
+    return wb::findRecoverySnapshots(recoveryDirectory().toStdString());
+}
+
+bool MainWindow::restoreRecoverySnapshot(const wb::RecoverySnapshot& snapshot, QString* error)
+{
+    if (!viewport_) return false;
+    std::string message;
+    wb::Document restored;
+    if (!wb::loadRecoverySnapshot(snapshot, restored, &message)) {
+        if (error) *error = QString::fromStdString(message);
+        return false;
+    }
+    setSectionAxis(-1);
+    viewport_->document() = std::move(restored);
+    currentPath_ = QString::fromStdString(snapshot.originalPath);
+    // Recovered work has not been saved by the user yet, so it opens modified:
+    // the title keeps its star and Save writes it to the original path.
+    savedRevision_ = 0;
+    viewport_->reloadDocument();
+    updateWindowTitle();
+    refreshProperties();
+    if (!currentPath_.isEmpty()) noteRecentProject(currentPath_);
+    wb::removeRecoverySnapshot(snapshot);
+    autoSavedRevision_ = 0;
+    return true;
+}
+
+void MainWindow::discardRecoverySnapshot(const wb::RecoverySnapshot& snapshot)
+{
+    wb::removeRecoverySnapshot(snapshot);
+}
+
+void MainWindow::offerRecovery()
+{
+    for (const wb::RecoverySnapshot& snapshot : recoverySnapshots()) {
+        const QString name =
+            snapshot.originalPath.empty()
+                ? tr("Untitled")
+                : QFileInfo(QString::fromStdString(snapshot.originalPath)).fileName();
+        QMessageBox box(QMessageBox::Question, tr("Workbench 3D"),
+                        tr("Workbench 3D found unsaved work for %1 from a previous session. "
+                           "Restore it?")
+                            .arg(name),
+                        QMessageBox::NoButton, this);
+        QAbstractButton* restore = box.addButton(tr("Restore"), QMessageBox::AcceptRole);
+        box.addButton(tr("Discard"), QMessageBox::DestructiveRole);
+        box.setDefaultButton(qobject_cast<QPushButton*>(restore));
+        box.exec();
+        if (box.clickedButton() == restore) {
+            if (restoreRecoverySnapshot(snapshot))
+                showStatusMessage(tr("Restored unsaved changes for %1").arg(name), 4000);
+        } else if (box.clickedButton() != nullptr) {
+            discardRecoverySnapshot(snapshot);
+        } else {
+            break;  // closed without choosing: keep the snapshot for next launch
+        }
+    }
+}
+
 void MainWindow::autoSave()
 {
     // Off means off: a timeout that arrives after the switch was turned off, or a
     // slot called by hand, must not write.
-    if (!autoSaveEnabled_) return;
-    // An untitled document has no file to save to, and Save As is a question only
-    // the user can answer, so both are left to the next manual save.
-    if (currentPath_.isEmpty() || viewport_ == nullptr) return;
+    if (!autoSaveEnabled_ || viewport_ == nullptr) return;
     if (!isModified()) return;
 
-    // The write below replaces the only copy of the work, so the version it is
-    // about to replace is kept first.
-    keepPreviousVersion(currentPath_);
+    // Nothing changed since the last recovery copy: writing the same snapshot
+    // again and showing the toast on every tick is noise. Remembering the
+    // revision the snapshot was written at keeps the timer quiet until the
+    // document changes again.
+    const std::uint64_t revision = viewport_->document().revision();
+    if (revision == autoSavedRevision_) return;
 
-    // Straight to the file rather than through saveDocument: that one asks for a
-    // path and puts a dialog up when the write fails, and a background save must
-    // not take the canvas away. A failure here leaves the document marked
-    // modified, so the next tick tries again and a manual save still reports it.
+    // The snapshot is a separate recovery file: the user's own document is only
+    // ever replaced by an explicit Save or Save As. A failed write leaves the
+    // document modified so the next tick tries again and a manual save still
+    // reports it.
     std::string error;
-    if (!wb::saveDocumentFile(viewport_->document(), currentPath_.toStdString(), &error)) return;
-
-    savedRevision_ = viewport_->document().revision();
-    updateWindowTitle();
-    noteRecentProject(currentPath_);
-    capturePreview();
+    if (!wb::writeRecoverySnapshot(viewport_->document(), recoveryDirectory().toStdString(),
+                                   currentPath_.toStdString(), &error))
+        return;
+    autoSavedRevision_ = revision;
     if (autoSaveNotificationEnabled_)
-        showSaveToast(tr("Auto-saved %1").arg(QFileInfo(currentPath_).fileName()));
-}
-
-void MainWindow::keepPreviousVersion(const QString& path)
-{
-    // One file, replaced on every tick: the state before the last background
-    // write, which is all a recovery copy is for. Manual saves do not go through
-    // here — the user chose those, and a folder of backups beside a document is
-    // not what a Save does.
-    if (path.isEmpty() || !QFileInfo::exists(path)) return;
-    const QString backup = path + QStringLiteral(".bak");
-    if (QFileInfo::exists(backup) && !QFile::remove(backup)) return;
-    QFile::copy(path, backup);
+        showSaveToast(
+            tr("Auto-saved a recovery copy of %1")
+                .arg(currentPath_.isEmpty() ? tr("Untitled")
+                                            : QFileInfo(currentPath_).fileName()));
 }
 
 void MainWindow::applyChromeTranslucency()
@@ -1146,6 +1299,12 @@ void MainWindow::loadPreferences()
         settings.value(QStringLiteral("display/referenceLines"), false).toBool());
     cursorDotAct_->setChecked(
         settings.value(QStringLiteral("display/cursorDot"), false).toBool());
+    sketchyEdgesAct_->setChecked(
+        settings.value(QStringLiteral("display/sketchyEdges"), false).toBool());
+    sunShadowsAct_->setChecked(
+        settings.value(QStringLiteral("display/sunShadows"), false).toBool());
+    hideRestAct_->setChecked(
+        settings.value(QStringLiteral("display/hideRestOfModel"), false).toBool());
     viewport_->setPointerDevice(pointerDeviceFromKey(
         settings.value(QStringLiteral("input/pointerDevice"), QStringLiteral("mouse"))
             .toString()));
@@ -1153,6 +1312,8 @@ void MainWindow::loadPreferences()
         settings.value(QStringLiteral("input/swipeAction"), QStringLiteral("orbit")).toString()));
     viewport_->setLengthRounding(
         settings.value(QStringLiteral("input/lengthRounding"), false).toBool());
+    viewport_->setBoardSnapping(
+        settings.value(QStringLiteral("input/boardSnapping"), true).toBool());
 
     // The two face cues are a pair from the project palette; the inverted pair
     // is for anyone who cannot separate the bright cyan from the model's grey.
@@ -1226,11 +1387,15 @@ void MainWindow::savePreferences() const
     settings.setValue(QStringLiteral("display/xray"), xrayAct_->isChecked());
     settings.setValue(QStringLiteral("display/referenceLines"), referenceLinesAct_->isChecked());
     settings.setValue(QStringLiteral("display/cursorDot"), cursorDotAct_->isChecked());
+    settings.setValue(QStringLiteral("display/sketchyEdges"), sketchyEdgesAct_->isChecked());
+    settings.setValue(QStringLiteral("display/sunShadows"), sunShadowsAct_->isChecked());
+    settings.setValue(QStringLiteral("display/hideRestOfModel"), hideRestAct_->isChecked());
     settings.setValue(QStringLiteral("display/mutedSelection"), viewport_->mutedSelection());
     settings.setValue(QStringLiteral("input/pointerDevice"),
                       pointerDeviceKey(viewport_->pointerDevice()));
     settings.setValue(QStringLiteral("input/swipeAction"), swipeActionKey(viewport_->swipeAction()));
     settings.setValue(QStringLiteral("input/lengthRounding"), viewport_->lengthRounding());
+    settings.setValue(QStringLiteral("input/boardSnapping"), viewport_->boardSnapping());
     settings.setValue(QStringLiteral("display/chromeTranslucency"), chromeTranslucency_);
     settings.setValue(QStringLiteral("display/theme"), themeKey(themeChoice_));
     settings.setValue(QStringLiteral("document/autoSaveEnabled"), autoSaveEnabled_);
@@ -1322,8 +1487,11 @@ void MainWindow::applyInterfaceTheme()
     if (alertLabel_) alertLabel_->setStyleSheet(alertStyleSheet());
     if (propertiesPanel_) propertiesPanel_->restyle();
     if (collectionsPanel_) collectionsPanel_->restyle();
+    if (scenesPanel_) scenesPanel_->restyle();
     if (finishPanel_) finishPanel_->restyle();
     if (jointsPanel_) jointsPanel_->restyle();
+    if (boardsPanel_) boardsPanel_->restyle();
+    if (routerPanel_) routerPanel_->restyle();
     refreshIcons();
 }
 
@@ -1344,8 +1512,11 @@ void MainWindow::refreshIcons()
     if (walkAct_) walkAct_->setIcon(commandIcon(CommandIcon::Walk));
     if (propertiesAct_) propertiesAct_->setIcon(panelIcon(PanelIcon::Properties));
     if (collectionsAct_) collectionsAct_->setIcon(panelIcon(PanelIcon::Collections));
+    if (scenesAct_) scenesAct_->setIcon(panelIcon(PanelIcon::Scenes));
     if (finishAct_) finishAct_->setIcon(panelIcon(PanelIcon::Finish));
     if (jointsAct_) jointsAct_->setIcon(panelIcon(PanelIcon::Joints));
+    if (boardsAct_) boardsAct_->setIcon(panelIcon(PanelIcon::Boards));
+    if (routerAct_) routerAct_->setIcon(panelIcon(PanelIcon::Router));
 
     for (const ToolEntry& entry : kTools) {
         QAction* action = toolActions_.value(QString::fromUtf8(entry.name), nullptr);
@@ -1376,6 +1547,7 @@ void MainWindow::editPreferences()
     current.pointer = pointerDeviceKey(viewport_->pointerDevice());
     current.swipe = swipeActionKey(viewport_->swipeAction());
     current.lengthRounding = viewport_->lengthRounding();
+    current.boardSnapping = viewport_->boardSnapping();
     current.shortcuts = currentToolShortcuts();
     current.defaultShortcuts = defaultToolShortcuts();
 
@@ -1399,6 +1571,7 @@ void MainWindow::editPreferences()
     viewport_->setPointerDevice(pointerDeviceFromKey(chosen.pointer));
     viewport_->setSwipeAction(swipeActionFromKey(chosen.swipe));
     viewport_->setLengthRounding(chosen.lengthRounding);
+    viewport_->setBoardSnapping(chosen.boardSnapping);
     chromeTranslucency_ = chosen.chromeTranslucency;
     applyChromeTranslucency();
     autoSaveEnabled_ = chosen.autoSaveEnabled;
@@ -1491,9 +1664,9 @@ void MainWindow::createMainToolBar()
 
 void MainWindow::createToolActions()
 {
-    // View sits with the camera modes on the command bar; Joint and Paint stay
-    // beside the document commands; the everyday tools remain on the floating
-    // palette over the canvas.
+    // View sits with the camera modes on the command bar; Joint, Board and Paint
+    // stay beside the document commands; the everyday tools remain on the
+    // floating palette over the canvas.
     QToolBar* bar = mainToolBar_;
     if (!bar) return;
 
@@ -1534,7 +1707,8 @@ void MainWindow::createToolActions()
                                    .arg(QCoreApplication::translate("MainWindow", entry.name),
                                         QCoreApplication::translate("MainWindow", entry.milestone)));
         }
-        if (kind == ToolKind::None || kind == ToolKind::Joint || kind == ToolKind::Paint) {
+        if (kind == ToolKind::None || kind == ToolKind::Joint || kind == ToolKind::Board ||
+            kind == ToolKind::Router || kind == ToolKind::Paint) {
             if (kind == ToolKind::None)
                 bar->insertAction(toolSeparator, action);
             else
@@ -1714,6 +1888,9 @@ void MainWindow::syncToolPaletteWithCameraMode()
 void MainWindow::updateActivePaletteTool(ToolKind tool)
 {
     if (!activeOverflowButton_) return;
+    // Only an overflow tool moves the slot: leaving it for a main-palette tool
+    // or for camera mode keeps the last overflow tool where it is, so the user
+    // can step back into it without hunting through More tools.
     QAction* chosen = nullptr;
     for (const ToolEntry& entry : kTools) {
         if (entry.kind != tool) continue;
@@ -1722,8 +1899,8 @@ void MainWindow::updateActivePaletteTool(ToolKind tool)
             chosen = action;
         break;
     }
-    if (!chosen && !overflowToolActions_.isEmpty()) chosen = overflowToolActions_.front();
-    if (chosen && activeOverflowButton_->defaultAction() != chosen)
+    if (!chosen) return;
+    if (activeOverflowButton_->defaultAction() != chosen)
         activeOverflowButton_->setDefaultAction(chosen);
 }
 
@@ -1733,6 +1910,18 @@ bool MainWindow::eventFilter(QObject* watched, QEvent* event)
         layoutToolPalette();
         layoutSidePanels();
         layoutSaveToast();
+    }
+    if (watched == measurements_ && event->type() == QEvent::KeyPress) {
+        auto* key = static_cast<QKeyEvent*>(event);
+        if (key->key() == Qt::Key_Escape) {
+            // Escape leaves the measurements box: clears typed numbers, drops
+            // the live preview and gives the keyboard back to the canvas, so
+            // tool shortcuts work without clicking outside first.
+            measurements_->clear();
+            viewport_->setFocus();
+            key->accept();
+            return true;
+        }
     }
     return QMainWindow::eventFilter(watched, event);
 }
@@ -1769,6 +1958,8 @@ void MainWindow::activateTool(ToolKind tool)
     // tool and its window cannot get out of step — including after the user
     // minimized the card while the tool stayed active.
     if (tool == ToolKind::Joint) setJointsVisible(true);
+    else if (tool == ToolKind::Board) setBoardsVisible(true);
+    else if (tool == ToolKind::Router) setRouterVisible(true);
     else if (tool == ToolKind::Paint) setFinishVisible(true);
 
     // The Paint tool always starts with the swatch shown as chosen, even if the
@@ -1780,10 +1971,26 @@ void MainWindow::activateTool(ToolKind tool)
     // tool or the Paint tool for Select left one button lit on the right. The
     // choice is remembered either way, so arming the tool again picks it up.
     if (jointsPanel_) {
-        if (tool == ToolKind::Joint)
-            jointsPanel_->setPreset(jointsPanel_->preset());
-        else
+        if (tool == ToolKind::Joint) {
+            syncJointsPanel();
+        } else {
             jointsPanel_->clearPreset();
+            jointsPanel_->clearFamily();
+        }
+    }
+    if (boardsPanel_) {
+        if (tool == ToolKind::Board) {
+            boardsPanel_->setPreset(viewport_->boardPreset());
+            boardsPanel_->setLength(viewport_->boardLength());
+        } else {
+            boardsPanel_->clearPreset();
+        }
+    }
+    if (routerPanel_) {
+        if (tool == ToolKind::Router)
+            routerPanel_->setBit(viewport_->routerBit());
+        else
+            routerPanel_->clearBit();
     }
     if (finishPanel_) {
         if (tool == ToolKind::Paint)
@@ -1863,6 +2070,8 @@ void MainWindow::createBottomBar()
     auto* label = new QLabel(tr("Measurements:"), bar);
 
     measurements_ = new QLineEdit(bar);
+    measurements_->setObjectName(QStringLiteral("measurementsBox"));
+    measurements_->installEventFilter(this);
     measurements_->setFixedWidth(170);
     measurements_->setAlignment(Qt::AlignRight);
     measurements_->setPlaceholderText(tr("type 20,20"));
@@ -1900,6 +2109,9 @@ void MainWindow::createBottomBar()
     outer->setContentsMargins(0, 0, 0, 0);
     outer->setSpacing(0);
     propertiesPanel_ = new PropertiesPanel(viewport_);
+    // A right click inside a card does nothing: without this the card ignores
+    // the event and it reaches the viewport's own context menu.
+    propertiesPanel_->setContextMenuPolicy(Qt::PreventContextMenu);
     auto* shadow = new QGraphicsDropShadowEffect(propertiesPanel_);
     shadow->setBlurRadius(22);
     shadow->setOffset(0, 5);
@@ -1935,7 +2147,7 @@ void MainWindow::createSidePanels()
     sidePalette_->setStyleSheet(QStringLiteral(
         "QToolButton {"
         "  border: none;"
-        "  border-radius: 9px;"
+        "  border-radius: 5px;"
         "  background: transparent;"
         "}"
         "QToolButton:hover { background: rgba(58, 96, 168, 32); }"
@@ -1954,8 +2166,11 @@ void MainWindow::createSidePanels()
 
     propertiesAct_->setIcon(panelIcon(PanelIcon::Properties));
     collectionsAct_->setIcon(panelIcon(PanelIcon::Collections));
+    scenesAct_->setIcon(panelIcon(PanelIcon::Scenes));
     finishAct_->setIcon(panelIcon(PanelIcon::Finish));
     jointsAct_->setIcon(panelIcon(PanelIcon::Joints));
+    boardsAct_->setIcon(panelIcon(PanelIcon::Boards));
+    routerAct_->setIcon(panelIcon(PanelIcon::Router));
 
     const auto addButton = [this, rail](QAction* action, const QString& tooltip) {
         auto* button = new QToolButton(sidePalette_);
@@ -1970,10 +2185,14 @@ void MainWindow::createSidePanels()
     };
     addButton(propertiesAct_, tr("Properties"));
     addButton(collectionsAct_, tr("Groups & Components"));
+    addButton(scenesAct_, tr("Scenes"));
     addButton(finishAct_, tr("Materials"));
     addButton(jointsAct_, tr("Joints"));
+    addButton(boardsAct_, tr("Boards"));
+    addButton(routerAct_, tr("Router"));
 
     collectionsPanel_ = new CollectionsPanel(viewport_);
+    collectionsPanel_->setContextMenuPolicy(Qt::PreventContextMenu);
     auto* panelShadow = new QGraphicsDropShadowEffect(collectionsPanel_);
     panelShadow->setBlurRadius(22);
     panelShadow->setOffset(0, 5);
@@ -1992,11 +2211,65 @@ void MainWindow::createSidePanels()
     });
     connect(collectionsPanel_, &CollectionsPanel::facesSelected, this,
             [this](const std::vector<int>& faces) { viewport_->selectFaces(faces); });
+    connect(collectionsPanel_, &CollectionsPanel::instancesSelected, this,
+            [this](const std::vector<int>& instances) {
+                viewport_->selectInstances(instances);
+            });
+
+    scenesPanel_ = new ScenesPanel(viewport_);
+    scenesPanel_->setContextMenuPolicy(Qt::PreventContextMenu);
+    auto* scenesShadow = new QGraphicsDropShadowEffect(scenesPanel_);
+    scenesShadow->setBlurRadius(22);
+    scenesShadow->setOffset(0, 5);
+    scenesShadow->setColor(QColor(28, 38, 58, 80));
+    scenesPanel_->setGraphicsEffect(scenesShadow);
+    scenesPanel_->setVisible(false);
+    scenesPanel_->setDocument(&viewport_->document());
+
+    connect(scenesPanel_, &ScenesPanel::collapseRequested, this, [this] {
+        setScenesVisible(false);
+    });
+    connect(scenesPanel_, &ScenesPanel::addSceneRequested, this, [this] {
+        wb::Document& document = viewport_->document();
+        if (document.addScene(std::string(), viewport_->camera().view()) < 0) return;
+        scenesPanel_->refresh();
+        refreshProperties();
+        updateWindowTitle();
+        showStatusMessage(tr("Scene added."), 2000);
+    });
+    connect(scenesPanel_, &ScenesPanel::sceneChosen, this, [this](int id) {
+        wb::Document& document = viewport_->document();
+        const wb::Scene* scene = document.scene(id);
+        if (!scene) return;
+        const CameraView view = scene->view;
+        const std::vector<int> hidden = scene->hiddenInstances;
+        const std::string name = scene->name;
+        if (!viewport_->camera().setView(view)) return;
+        if (parallelAct_ && perspectiveAct_) {
+            if (view.orthographic)
+                parallelAct_->setChecked(true);
+            else
+                perspectiveAct_->setChecked(true);
+        }
+        if (document.setHiddenInstances(hidden)) {
+            viewport_->refreshModel();
+            updateWindowTitle();
+        } else {
+            viewport_->refreshView();
+        }
+        refreshStatus();
+        showStatusMessage(tr("Restored scene “%1”.").arg(QString::fromStdString(name)), 2000);
+    });
+    connect(scenesPanel_, &ScenesPanel::documentEdited, this, [this] {
+        refreshProperties();
+        updateWindowTitle();
+    });
 
     // The materials card fills whatever is being held, so it belongs beside the
     // panels that say what that is. The three side cards are mutually exclusive:
     // calling one open closes the others.
     finishPanel_ = new FinishPanel(viewport_);
+    finishPanel_->setContextMenuPolicy(Qt::PreventContextMenu);
     auto* finishShadow = new QGraphicsDropShadowEffect(finishPanel_);
     finishShadow->setBlurRadius(22);
     finishShadow->setOffset(0, 5);
@@ -2058,8 +2331,23 @@ void MainWindow::createSidePanels()
                                                     : tr("Grain direction set."),
                           2000);
     });
+    connect(finishPanel_, &FinishPanel::faceGrainRequested, this, [this](wb::Vec3 direction) {
+        // A per-face direction is stored on the selected faces' stable ids and
+        // wins over the object's direction until cleared. One undo step.
+        wb::Document& document = viewport_->document();
+        const std::vector<int>& faces = document.selection().faces;
+        if (faces.empty() || !document.setFaceGrains(faces, direction)) return;
+
+        viewport_->refreshView();
+        refreshProperties();
+        updateWindowTitle();
+        showStatusMessage(direction == wb::Vec3(0.0) ? tr("Grain follows the shape again.")
+                                                    : tr("Grain direction set."),
+                          2000);
+    });
 
     jointsPanel_ = new JointsPanel(viewport_);
+    jointsPanel_->setContextMenuPolicy(Qt::PreventContextMenu);
     auto* jointsShadow = new QGraphicsDropShadowEffect(jointsPanel_);
     jointsShadow->setBlurRadius(22);
     jointsShadow->setOffset(0, 5);
@@ -2083,10 +2371,80 @@ void MainWindow::createSidePanels()
             [this](double width, double depth) {
                 viewport_->setJointDimensions(width, depth);
             });
-    connect(viewport_, &Viewport::jointSettingsChanged, this, [this] {
-        jointsPanel_->setUnit(viewport_->unit());
-        jointsPanel_->setPreset(viewport_->jointPreset());
-        jointsPanel_->setDimensions(viewport_->jointWidth(), viewport_->jointDepth());
+    connect(jointsPanel_, &JointsPanel::familyChosen, this, [this](wb::JointFamily family) {
+        viewport_->setJointFamily(family);
+        jointsPanel_->setFamily(viewport_->jointFamily());
+        activateTool(ToolKind::Joint);
+    });
+    connect(jointsPanel_, &JointsPanel::patternChanged, this,
+            [this](int count, double tailWidth, double pinWidth, double angleDegrees,
+                   double depth, bool fitEvenly) {
+                viewport_->setJointPatternSettings(count, tailWidth, pinWidth, angleDegrees,
+                                                   depth, fitEvenly);
+            });
+    connect(jointsPanel_, &JointsPanel::mateModeChanged, this, [this](bool on) {
+        viewport_->setJointMateMode(on);
+        // The card can stay open while another tool is running (for example
+        // Rectangle while drawing the mating board). Arming Mate cut from the
+        // card must switch to Joint so the next click actually cuts.
+        if (on) activateTool(ToolKind::Joint);
+    });
+    connect(viewport_, &Viewport::jointSettingsChanged, this, [this] { syncJointsPanel(); });
+    syncJointsPanel();
+
+    boardsPanel_ = new BoardsPanel(viewport_);
+    boardsPanel_->setContextMenuPolicy(Qt::PreventContextMenu);
+    auto* boardsShadow = new QGraphicsDropShadowEffect(boardsPanel_);
+    boardsShadow->setBlurRadius(22);
+    boardsShadow->setOffset(0, 5);
+    boardsShadow->setColor(QColor(28, 38, 58, 80));
+    boardsPanel_->setGraphicsEffect(boardsShadow);
+    boardsPanel_->setVisible(false);
+    boardsPanel_->setUnit(viewport_->unit());
+    boardsPanel_->setPreset(viewport_->boardPreset());
+    boardsPanel_->setLength(viewport_->boardLength());
+    connect(boardsPanel_, &BoardsPanel::collapseRequested, this,
+            [this] { setBoardsVisible(false); });
+    connect(boardsPanel_, &BoardsPanel::presetChosen, this, [this](wb::BoardPreset preset) {
+        viewport_->setBoardPreset(preset);
+        boardsPanel_->setPreset(preset);
+        boardsPanel_->setLength(viewport_->boardLength());
+        activateTool(ToolKind::Board);
+    });
+    connect(boardsPanel_, &BoardsPanel::lengthChanged, this,
+            [this](double length) { viewport_->setBoardLength(length); });
+    connect(viewport_, &Viewport::boardSettingsChanged, this, [this] {
+        boardsPanel_->setUnit(viewport_->unit());
+        boardsPanel_->setPreset(viewport_->boardPreset());
+        boardsPanel_->setLength(viewport_->boardLength());
+    });
+
+    routerPanel_ = new RouterPanel(viewport_);
+    routerPanel_->setContextMenuPolicy(Qt::PreventContextMenu);
+    auto* routerShadow = new QGraphicsDropShadowEffect(routerPanel_);
+    routerShadow->setBlurRadius(22);
+    routerShadow->setOffset(0, 5);
+    routerShadow->setColor(QColor(28, 38, 58, 80));
+    routerPanel_->setGraphicsEffect(routerShadow);
+    routerPanel_->setVisible(false);
+    routerPanel_->setUnit(viewport_->unit());
+    routerPanel_->setBit(viewport_->routerBit());
+    connect(routerPanel_, &RouterPanel::collapseRequested, this,
+            [this] { setRouterVisible(false); });
+    connect(routerPanel_, &RouterPanel::bitKindChosen, this, [this](wb::RouterBitKind kind) {
+        if (viewport_->tool() != ToolKind::Router) activateTool(ToolKind::Router);
+        viewport_->setRouterBitKind(kind);
+        routerPanel_->setBit(viewport_->routerBit());
+    });
+    connect(routerPanel_, &RouterPanel::bitChanged, this,
+            [this](double size, double depth, double angleDegrees, bool bearing, double inset) {
+                viewport_->setRouterBitDimensions(size, depth, angleDegrees);
+                viewport_->setRouterBitBearing(bearing);
+                viewport_->setRouterBitInset(inset);
+            });
+    connect(viewport_, &Viewport::routerSettingsChanged, this, [this] {
+        routerPanel_->setUnit(viewport_->unit());
+        routerPanel_->setBit(viewport_->routerBit());
     });
 
     viewport_->setPaintMaterial(activeMaterial_);
@@ -2098,7 +2456,8 @@ void MainWindow::toggleSidePanels()
 
     const auto open = [](QWidget* panel) { return panel && !panel->isHidden(); };
     const bool anyOpen = open(propertiesPanel_) || open(collectionsPanel_) ||
-                         open(finishPanel_) || open(jointsPanel_);
+                         open(scenesPanel_) || open(finishPanel_) || open(jointsPanel_) ||
+                         open(boardsPanel_) || open(routerPanel_);
 
     if (anyOpen) {
         // Remember which card to bring back, then close it. The cards are
@@ -2108,10 +2467,16 @@ void MainWindow::toggleSidePanels()
         else if (open(collectionsPanel_)) lastSidePanel_ = 1;
         else if (open(finishPanel_)) lastSidePanel_ = 2;
         else if (open(jointsPanel_)) lastSidePanel_ = 3;
+        else if (open(scenesPanel_)) lastSidePanel_ = 4;
+        else if (open(boardsPanel_)) lastSidePanel_ = 5;
+        else if (open(routerPanel_)) lastSidePanel_ = 6;
         if (open(propertiesPanel_)) setPropertiesVisible(false);
         if (open(collectionsPanel_)) setCollectionsVisible(false);
+        if (open(scenesPanel_)) setScenesVisible(false);
         if (open(finishPanel_)) setFinishVisible(false);
         if (open(jointsPanel_)) setJointsVisible(false);
+        if (open(boardsPanel_)) setBoardsVisible(false);
+        if (open(routerPanel_)) setRouterVisible(false);
         return;
     }
 
@@ -2119,6 +2484,9 @@ void MainWindow::toggleSidePanels()
         case 1: setCollectionsVisible(true); break;
         case 2: setFinishVisible(true); break;
         case 3: setJointsVisible(true); break;
+        case 4: setScenesVisible(true); break;
+        case 5: setBoardsVisible(true); break;
+        case 6: setRouterVisible(true); break;
         default: setPropertiesVisible(true); break;
     }
 }
@@ -2132,8 +2500,11 @@ void MainWindow::setPropertiesVisible(bool visible)
         // `isHidden` rather than `isVisible`: a card whose window is not on
         // screen yet is still logically open, and opening another must close it.
         if (collectionsPanel_ && !collectionsPanel_->isHidden()) setCollectionsVisible(false);
+        if (scenesPanel_ && !scenesPanel_->isHidden()) setScenesVisible(false);
         if (finishPanel_ && !finishPanel_->isHidden()) setFinishVisible(false);
         if (jointsPanel_ && !jointsPanel_->isHidden()) setJointsVisible(false);
+        if (boardsPanel_ && !boardsPanel_->isHidden()) setBoardsVisible(false);
+        if (routerPanel_ && !routerPanel_->isHidden()) setRouterVisible(false);
     }
     propertiesPanel_->setVisible(visible);
     if (visible) {
@@ -2152,8 +2523,11 @@ void MainWindow::setCollectionsVisible(bool visible)
     if (!collectionsPanel_) return;
     if (visible) {
         if (propertiesPanel_ && !propertiesPanel_->isHidden()) setPropertiesVisible(false);
+        if (scenesPanel_ && !scenesPanel_->isHidden()) setScenesVisible(false);
         if (finishPanel_ && !finishPanel_->isHidden()) setFinishVisible(false);
         if (jointsPanel_ && !jointsPanel_->isHidden()) setJointsVisible(false);
+        if (boardsPanel_ && !boardsPanel_->isHidden()) setBoardsVisible(false);
+        if (routerPanel_ && !routerPanel_->isHidden()) setRouterVisible(false);
     }
     collectionsPanel_->setVisible(visible);
     if (visible) refreshCollections();
@@ -2163,13 +2537,34 @@ void MainWindow::setCollectionsVisible(bool visible)
         collectionsAct_->setChecked(visible);
 }
 
+void MainWindow::setScenesVisible(bool visible)
+{
+    if (!scenesPanel_) return;
+    if (visible) {
+        if (propertiesPanel_ && !propertiesPanel_->isHidden()) setPropertiesVisible(false);
+        if (collectionsPanel_ && !collectionsPanel_->isHidden()) setCollectionsVisible(false);
+        if (finishPanel_ && !finishPanel_->isHidden()) setFinishVisible(false);
+        if (jointsPanel_ && !jointsPanel_->isHidden()) setJointsVisible(false);
+        if (boardsPanel_ && !boardsPanel_->isHidden()) setBoardsVisible(false);
+        if (routerPanel_ && !routerPanel_->isHidden()) setRouterVisible(false);
+    }
+    scenesPanel_->setVisible(visible);
+    if (visible) scenesPanel_->setDocument(&viewport_->document());
+    layoutSidePanels();
+
+    if (scenesAct_ && scenesAct_->isChecked() != visible) scenesAct_->setChecked(visible);
+}
+
 void MainWindow::setFinishVisible(bool visible)
 {
     if (!finishPanel_) return;
     if (visible) {
         if (propertiesPanel_ && !propertiesPanel_->isHidden()) setPropertiesVisible(false);
         if (collectionsPanel_ && !collectionsPanel_->isHidden()) setCollectionsVisible(false);
+        if (scenesPanel_ && !scenesPanel_->isHidden()) setScenesVisible(false);
         if (jointsPanel_ && !jointsPanel_->isHidden()) setJointsVisible(false);
+        if (boardsPanel_ && !boardsPanel_->isHidden()) setBoardsVisible(false);
+        if (routerPanel_ && !routerPanel_->isHidden()) setRouterVisible(false);
     }
     finishPanel_->setVisible(visible);
     if (visible) finishPanel_->setDocument(viewport_->document());
@@ -2178,21 +2573,76 @@ void MainWindow::setFinishVisible(bool visible)
     if (finishAct_ && finishAct_->isChecked() != visible) finishAct_->setChecked(visible);
 }
 
+void MainWindow::syncJointsPanel()
+{
+    if (!jointsPanel_ || !viewport_) return;
+    jointsPanel_->setUnit(viewport_->unit());
+    jointsPanel_->setFamily(viewport_->jointFamily());
+    jointsPanel_->setPreset(viewport_->jointPreset());
+    jointsPanel_->setDimensions(viewport_->jointWidth(), viewport_->jointDepth());
+    jointsPanel_->setPattern(viewport_->jointPatternCount(), viewport_->jointTailWidth(),
+                             viewport_->jointPinWidth(), viewport_->jointAngleDegrees(),
+                             viewport_->jointDepth(), viewport_->jointFitEvenly());
+    // Availability first: setMateAvailable unchecks a box it would disable.
+    jointsPanel_->setMateAvailable(viewport_->jointMateAvailable());
+    jointsPanel_->setMateMode(viewport_->jointMateMode());
+}
+
 void MainWindow::setJointsVisible(bool visible)
 {
     if (!jointsPanel_) return;
     if (visible) {
         if (propertiesPanel_ && !propertiesPanel_->isHidden()) setPropertiesVisible(false);
         if (collectionsPanel_ && !collectionsPanel_->isHidden()) setCollectionsVisible(false);
+        if (scenesPanel_ && !scenesPanel_->isHidden()) setScenesVisible(false);
         if (finishPanel_ && !finishPanel_->isHidden()) setFinishVisible(false);
-        jointsPanel_->setUnit(viewport_->unit());
-        jointsPanel_->setPreset(viewport_->jointPreset());
-        jointsPanel_->setDimensions(viewport_->jointWidth(), viewport_->jointDepth());
+        if (boardsPanel_ && !boardsPanel_->isHidden()) setBoardsVisible(false);
+        if (routerPanel_ && !routerPanel_->isHidden()) setRouterVisible(false);
+        syncJointsPanel();
     }
     jointsPanel_->setVisible(visible);
     layoutSidePanels();
 
     if (jointsAct_ && jointsAct_->isChecked() != visible) jointsAct_->setChecked(visible);
+}
+
+void MainWindow::setBoardsVisible(bool visible)
+{
+    if (!boardsPanel_) return;
+    if (visible) {
+        if (propertiesPanel_ && !propertiesPanel_->isHidden()) setPropertiesVisible(false);
+        if (collectionsPanel_ && !collectionsPanel_->isHidden()) setCollectionsVisible(false);
+        if (scenesPanel_ && !scenesPanel_->isHidden()) setScenesVisible(false);
+        if (finishPanel_ && !finishPanel_->isHidden()) setFinishVisible(false);
+        if (jointsPanel_ && !jointsPanel_->isHidden()) setJointsVisible(false);
+        if (routerPanel_ && !routerPanel_->isHidden()) setRouterVisible(false);
+        boardsPanel_->setUnit(viewport_->unit());
+        boardsPanel_->setPreset(viewport_->boardPreset());
+        boardsPanel_->setLength(viewport_->boardLength());
+    }
+    boardsPanel_->setVisible(visible);
+    layoutSidePanels();
+
+    if (boardsAct_ && boardsAct_->isChecked() != visible) boardsAct_->setChecked(visible);
+}
+
+void MainWindow::setRouterVisible(bool visible)
+{
+    if (!routerPanel_) return;
+    if (visible) {
+        if (propertiesPanel_ && !propertiesPanel_->isHidden()) setPropertiesVisible(false);
+        if (collectionsPanel_ && !collectionsPanel_->isHidden()) setCollectionsVisible(false);
+        if (scenesPanel_ && !scenesPanel_->isHidden()) setScenesVisible(false);
+        if (finishPanel_ && !finishPanel_->isHidden()) setFinishVisible(false);
+        if (jointsPanel_ && !jointsPanel_->isHidden()) setJointsVisible(false);
+        if (boardsPanel_ && !boardsPanel_->isHidden()) setBoardsVisible(false);
+        routerPanel_->setUnit(viewport_->unit());
+        routerPanel_->setBit(viewport_->routerBit());
+    }
+    routerPanel_->setVisible(visible);
+    layoutSidePanels();
+
+    if (routerAct_ && routerAct_->isChecked() != visible) routerAct_->setChecked(visible);
 }
 
 void MainWindow::layoutSidePanels()
@@ -2228,8 +2678,11 @@ void MainWindow::layoutSidePanels()
     Card cards[] = {
         {propertiesPanel_, 190, 0},
         {collectionsPanel_, 220, 0},
+        {scenesPanel_, 220, 0},
         {finishPanel_, 170, 0},
         {jointsPanel_, 220, 0},
+        {boardsPanel_, 250, 0},
+        {routerPanel_, 230, 0},
     };
 
     int open = 0;
@@ -2276,6 +2729,7 @@ void MainWindow::refreshProperties()
     if (propertiesPanel_ && viewport_)
         propertiesPanel_->setDocument(viewport_->document(), viewport_->unit());
     if (collectionsPanel_ && !collectionsPanel_->isHidden()) collectionsPanel_->refresh();
+    if (scenesPanel_ && !scenesPanel_->isHidden()) scenesPanel_->refresh();
     if (finishPanel_) finishPanel_->setDocument(viewport_->document());
     updateEditActions();
 }
@@ -2283,8 +2737,10 @@ void MainWindow::refreshProperties()
 void MainWindow::updateEditActions()
 {
     if (!viewport_) return;
-    if (copyAct_)
-        copyAct_->setEnabled(!viewport_->document().selection().faces.empty());
+    if (copyAct_) {
+        const wb::Selection& selection = viewport_->document().selection();
+        copyAct_->setEnabled(!selection.faces.empty() || !selection.instances.empty());
+    }
     if (pasteAct_) pasteAct_->setEnabled(!viewport_->document().clipboardEmpty());
 }
 
@@ -2339,6 +2795,8 @@ void MainWindow::makeComponent()
 void MainWindow::newDocument()
 {
     if (!maybeSave()) return;
+    wb::clearRecoverySnapshot(recoveryDirectory().toStdString(), currentPath_.toStdString());
+    autoSavedRevision_ = 0;
 
     viewport_->document().clear();
     viewport_->document().clearHistory();
@@ -2349,14 +2807,22 @@ void MainWindow::newDocument()
     savedRevision_ = viewport_->document().revision();
     updateWindowTitle();
     viewport_->reloadDocument();
+    refreshProperties();
 }
 
 bool MainWindow::openProject(const QString& path)
 {
     if (path.isEmpty() || !maybeSave()) return false;
+    wb::clearRecoverySnapshot(recoveryDirectory().toStdString(), currentPath_.toStdString());
+    autoSavedRevision_ = 0;
 
+    const QFileInfo info(path);
+    const bool sketchUp = info.suffix().compare(QLatin1String("skp"), Qt::CaseInsensitive) == 0;
     std::string error;
-    if (!wb::loadDocumentFile(viewport_->document(), path.toStdString(), &error)) {
+    const bool loaded = sketchUp ? wb::loadSkpFile(viewport_->document(), path.toStdString(), &error)
+                                 : wb::loadDocumentFile(viewport_->document(),
+                                                        path.toStdString(), &error);
+    if (!loaded) {
         QMessageBox::warning(this, tr("Workbench 3D"),
                              tr("Could not open that document.\n\n%1")
                                  .arg(QString::fromStdString(error)));
@@ -2364,11 +2830,13 @@ bool MainWindow::openProject(const QString& path)
     }
 
     setSectionAxis(-1);
-    currentPath_ = QFileInfo(path).absoluteFilePath();
+    // A SketchUp import has no Workbench path yet: saving asks for a `.wb`
+    // name instead of overwriting the original `.skp` file with text.
+    currentPath_ = sketchUp ? QString() : info.absoluteFilePath();
     savedRevision_ = viewport_->document().revision();
     updateWindowTitle();
     viewport_->reloadDocument();
-    noteRecentProject(currentPath_);
+    if (!currentPath_.isEmpty()) noteRecentProject(currentPath_);
     refreshProperties();
     return true;
 }
@@ -2376,6 +2844,8 @@ bool MainWindow::openProject(const QString& path)
 bool MainWindow::createProject(const QString& path)
 {
     if (path.isEmpty() || !maybeSave()) return false;
+    wb::clearRecoverySnapshot(recoveryDirectory().toStdString(), currentPath_.toStdString());
+    autoSavedRevision_ = 0;
 
     viewport_->document().clear();
     viewport_->document().clearHistory();
@@ -2404,8 +2874,8 @@ void MainWindow::openDocument()
     const QString folder = paths.isEmpty() ? QString()
                                            : QFileInfo(paths.first()).absolutePath();
     const QString path = QFileDialog::getOpenFileName(
-        this, tr("Open Workbench 3D Document"), folder,
-        tr("Workbench 3D documents (*.wb);;All files (*)"));
+        this, tr("Open Workbench 3D or SketchUp Document"), folder,
+        tr("Workbench & SketchUp (*.wb *.skp);;Workbench 3D documents (*.wb);;SketchUp models (*.skp);;All files (*)"));
     if (path.isEmpty()) return;
 
     openProject(path);
@@ -2423,6 +2893,8 @@ bool MainWindow::saveDocument()
         return false;
     }
     savedRevision_ = viewport_->document().revision();
+    autoSavedRevision_ = 0;
+    wb::clearRecoverySnapshot(recoveryDirectory().toStdString(), currentPath_.toStdString());
     updateWindowTitle();
     noteRecentProject(currentPath_);
     capturePreview();
@@ -2440,6 +2912,7 @@ bool MainWindow::saveDocumentAs()
 
     // Only remember the new path once the file is really on disk, so a failed
     // write does not leave the window claiming a file that is not there.
+    const QString previousPath = currentPath_;
     std::string error;
     if (!wb::saveDocumentFile(viewport_->document(), path.toStdString(), &error)) {
         QMessageBox::warning(this, tr("Workbench 3D"),
@@ -2448,6 +2921,10 @@ bool MainWindow::saveDocumentAs()
         return false;
     }
 
+    if (previousPath != path)
+        wb::clearRecoverySnapshot(recoveryDirectory().toStdString(), previousPath.toStdString());
+    wb::clearRecoverySnapshot(recoveryDirectory().toStdString(), path.toStdString());
+    autoSavedRevision_ = 0;
     currentPath_ = path;
     savedRevision_ = viewport_->document().revision();
     updateWindowTitle();
@@ -2459,7 +2936,8 @@ bool MainWindow::saveDocumentAs()
 
 void MainWindow::exportGeometry()
 {
-    const QString filters = tr("STL, binary (*.stl);;Wavefront OBJ (*.obj)");
+    const QString filters =
+        tr("STL, binary (*.stl);;Wavefront OBJ (*.obj);;SketchUp model (*.skp)");
     QString selectedFilter;
     QString path = QFileDialog::getSaveFileName(
         this, tr("Export Model"),
@@ -2471,16 +2949,26 @@ void MainWindow::exportGeometry()
     // the STL filter still writes OBJ; the filter only answers an unnamed file.
     const QString suffix = QFileInfo(path).suffix().toLower();
     QString chosen = suffix;
-    if (chosen.isEmpty())
-        chosen = selectedFilter.contains(QStringLiteral("OBJ")) ? QStringLiteral("obj")
-                                                                : QStringLiteral("stl");
+    if (chosen.isEmpty()) {
+        if (selectedFilter.contains(QStringLiteral("OBJ")))
+            chosen = QStringLiteral("obj");
+        else if (selectedFilter.contains(QStringLiteral("SKP")))
+            chosen = QStringLiteral("skp");
+        else
+            chosen = QStringLiteral("stl");
+    }
     if (suffix.isEmpty()) path += QLatin1Char('.') + chosen;
 
-    const bool obj = chosen == QLatin1String("obj");
     std::string error;
-    if (!wb::exportDocumentFile(viewport_->document(),
-                                obj ? wb::ExportFormat::Obj : wb::ExportFormat::Stl,
-                                path.toStdString(), &error)) {
+    const bool exported = chosen == QLatin1String("skp")
+                              ? wb::exportSkpFile(viewport_->document(),
+                                                  path.toStdString(), &error)
+                              : wb::exportDocumentFile(
+                                    viewport_->document(),
+                                    chosen == QLatin1String("obj") ? wb::ExportFormat::Obj
+                                                                   : wb::ExportFormat::Stl,
+                                    path.toStdString(), &error);
+    if (!exported) {
         QMessageBox::warning(this, tr("Workbench 3D"),
                              tr("Could not export the model.\n\n%1")
                                  .arg(QString::fromStdString(error)));
@@ -2538,6 +3026,10 @@ void MainWindow::closeEvent(QCloseEvent* event)
 
     // A discarded edit must not replace the preview of what is still on disk.
     if (!isModified()) capturePreview();
+    // Saved, discarded or never modified: no recovery copy should outlive the
+    // window for this document.
+    wb::clearRecoverySnapshot(recoveryDirectory().toStdString(), currentPath_.toStdString());
+    autoSavedRevision_ = 0;
     event->accept();
 }
 
@@ -2568,6 +3060,8 @@ void MainWindow::onUnitsChanged(int index)
     const auto unit = static_cast<wb::Unit>(units_->itemData(index).toInt());
     viewport_->setUnit(unit);
     if (jointsPanel_) jointsPanel_->setUnit(unit);
+    if (boardsPanel_) boardsPanel_->setUnit(unit);
+    if (routerPanel_) routerPanel_->setUnit(unit);
     if (measurements_) {
         measurements_->setToolTip(tr("Exact dimensions in %1. Enter applies them to the "
                                      "active tool.")
@@ -2758,7 +3252,7 @@ QDialog* MainWindow::createAboutDialog()
     // it carries the light theme's surface behind it: identical in either theme
     // and visible on the dark dialog, where bare black would vanish.
     mark->setStyleSheet(QStringLiteral(
-        "background: #f7f9fc; border: 1px solid #d7dfea; border-radius: 16px;"));
+        "background: #f7f9fc; border: 1px solid #d7dfea; border-radius: 8px;"));
     mark->setContentsMargins(10, 10, 10, 10);
     mark->setFixedSize(106, 106);
     const QPixmap image = logoMark(84, devicePixelRatioF());

@@ -8,6 +8,22 @@ namespace wb {
 /// are narrowed to float.
 using Vec3 = glm::dvec3;
 
+/// Which group or component definition an annotation belongs to. `None` is a
+/// document-level annotation; a group or component annotation is stored in the
+/// document's world frame and written into that object's SketchUp definition on
+/// export.
+struct AnnotationOwner {
+    enum class Kind { None, Group, Component };
+    Kind kind = Kind::None;
+    int id = -1;
+
+    bool operator==(const AnnotationOwner& other) const
+    {
+        return kind == other.kind && (kind == Kind::None || id == other.id);
+    }
+    bool operator!=(const AnnotationOwner& other) const { return !(*this == other); }
+};
+
 /// A straight edge between two points. Geometry that is not part of a face yet
 /// (a line drawn in empty space) is stored as segments until a loop closes.
 struct Segment {
@@ -17,13 +33,27 @@ struct Segment {
     /// measured angle reads as reference instead of drawn geometry; every other
     /// segment leaves it false.
     bool dotted = false;
+    /// The group or component definition this guide belongs to; only guides use
+    /// it, loose edges leave it at the default.
+    AnnotationOwner owner{};
+
+    Segment() = default;
+    Segment(const Vec3& start, const Vec3& finish, bool dashed = false,
+            const AnnotationOwner& belongsTo = {})
+        : a(start), b(finish), dotted(dashed), owner(belongsTo)
+    {
+    }
 };
+
+/// The kind of annotation an owner can be attached to.
+enum class AnnotationKind { Guide, Point, Text, Dimension };
 
 /// A point drawn on its own: a marker the user can select, move and erase. It
 /// is not part of a mesh, so it never splits, cuts or pushes anything; it exists
 /// to hold a location the user cares about, and other geometry can snap to it.
 struct PointMarker {
     Vec3 position{0.0};
+    AnnotationOwner owner;
 };
 
 /// A measured annotation: the span between two model points, plus the offset
@@ -39,6 +69,7 @@ struct Dimension {
     Vec3 a{0.0};
     Vec3 b{0.0};
     Vec3 offset{0.0};
+    AnnotationOwner owner;
 
     double length() const { return glm::length(b - a); }
 };

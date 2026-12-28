@@ -11,6 +11,8 @@
 #include <QOpenGLContext>
 #include <QOpenGLFramebufferObject>
 #include <QOpenGLFunctions_3_3_Core>
+#include <QPainter>
+#include <QPolygonF>
 #include <QSurfaceFormat>
 
 #include <algorithm>
@@ -23,10 +25,12 @@
 #include "kernel/shapes.h"
 #include "kernel/triangulate.h"
 #include "model/document.h"
-#include "render/Camera.h"
+#include "model/document_render.h"
+#include "model/camera.h"
 #include "render/Grid.h"
 #include "render/MeshRenderer.h"
 #include "render/Overlay.h"
+#include "render/RouterCues.h"
 #include "tools/tools.h"
 
 namespace {
@@ -143,6 +147,57 @@ int darkestLuminanceNear(const QImage& image, int px, int py, int radius = 1)
     return darkest;
 }
 
+/// Largest perpendicular offset, in pixels, between the darkest ink along a
+/// projected segment and the straight line itself, sampled between the
+/// segment parameters `from` and `to`. A ruler-straight edge stays within a
+/// pixel of the line; a hand-kinked one departs from it.
+int maxEdgeDeviation(const QImage& image, const glm::mat4& viewProjection,
+                     const glm::dvec3& a, const glm::dvec3& b, double from, double to,
+                     int searchRadius = 24)
+{
+    // Endpoints may sit outside the viewport while the sampled middle does
+    // not, so project without the on-screen rejection.
+    const auto project = [&viewProjection](const glm::dvec3& world, double& ox, double& oy) {
+        const glm::vec4 clip = viewProjection * glm::vec4(world, 1.0);
+        if (clip.w <= 0.0) return false;
+        const glm::vec3 ndc = glm::vec3(clip) / clip.w;
+        ox = (ndc.x * 0.5 + 0.5) * static_cast<double>(kWidth);
+        oy = (1.0 - (ndc.y * 0.5 + 0.5)) * static_cast<double>(kHeight);
+        return true;
+    };
+    double ax = 0.0;
+    double ay = 0.0;
+    double bx = 0.0;
+    double by = 0.0;
+    if (!project(a, ax, ay) || !project(b, bx, by)) return -1;
+    const double dx = bx - ax;
+    const double dy = by - ay;
+    const double length = std::sqrt(dx * dx + dy * dy);
+    if (length < 4.0) return -1;
+    const double nx = -dy / length;
+    const double ny = dx / length;
+    int worst = 0;
+    for (int i = 0; i <= 24; ++i) {
+        const double t = from + (to - from) * static_cast<double>(i) / 24.0;
+        const int px = static_cast<int>(std::lround(ax + dx * t));
+        const int py = static_cast<int>(std::lround(ay + dy * t));
+        int best = 256;
+        int offsetAtBest = 0;
+        for (int offset = -searchRadius; offset <= searchRadius; ++offset) {
+            const int qx = px + static_cast<int>(std::lround(nx * offset));
+            const int qy = py + static_cast<int>(std::lround(ny * offset));
+            if (qx < 0 || qy < 0 || qx >= image.width() || qy >= image.height()) continue;
+            const int lum = luminance(image.pixel(qx, qy));
+            if (lum < best) {
+                best = lum;
+                offsetAtBest = offset;
+            }
+        }
+        if (best < 170) worst = std::max(worst, std::abs(offsetAtBest));
+    }
+    return worst;
+}
+
 /// `reference` must match the one the mesh buffers were packed around: the
 /// frame is drawn with `Camera::viewProjectionRelative(reference)`.
 void renderFrame(QOpenGLFunctions_3_3_Core& gl, Grid& grid, const Camera& camera,
@@ -244,8 +299,118 @@ bool spacingStaysUsable()
 
 }  // namespace
 
+/// Router face cues: the reference and bearing faces are painted as distinct
+/// tinted polygons, swap cleanly when the reference face changes, and the
+/// bearing tint disappears for a bit without a bearing.
+bool routerFaceCuesRenderOffscreen()
+{
+    constexpr int width = 800;
+    constexpr int height = 600;
+    const QRgb clear = qRgb(236, 241, 245);
+    wb::Mesh box = wb::makeBox(0.5);
+    Camera camera;
+    camera.setViewport(width, height);
+    camera.setTarget(glm::dvec3(0.25, 0.25, 0.25));
+    camera.setDistance(1.5);
+
+    struct Probe {
+        int face = -1;
+        QPointF point;
+    };
+    const auto probeFace = [&](int face) {
+        Probe probe;
+        const std::vector<int> loop = box.faceLoop(face);
+        if (loop.size() < 3) return probe;
+        QPolygonF polygon;
+        for (int vertex : loop) {
+            glm::dvec2 projected;
+            if (!camera.project(box.vertices()[vertex].position, projected)) return probe;
+            polygon << QPointF(projected.x, projected.y);
+        }
+        double area = 0.0;
+        QPointF centroid(0.0, 0.0);
+        for (int i = 0; i < polygon.size(); ++i) {
+            const QPointF& a = polygon[i];
+            const QPointF& b = polygon[(i + 1) % polygon.size()];
+            area += a.x() * b.y() - b.x() * a.y();
+            centroid += a;
+        }
+        if (std::abs(area) * 0.5 < 1500.0) return probe;
+        centroid /= static_cast<double>(polygon.size());
+        // Pick a point well inside the face but away from the centre label:
+        // move partway toward the corner farthest from the centre.
+        QPointF far = polygon.front();
+        double best = 0.0;
+        for (const QPointF& corner : polygon) {
+            const double distance = std::hypot(corner.x() - centroid.x(), corner.y() - centroid.y());
+            if (distance > best) {
+                best = distance;
+                far = corner;
+            }
+        }
+        const QPointF sample = centroid + (far - centroid) * 0.45;
+        if (!polygon.containsPoint(sample, Qt::OddEvenFill)) return probe;
+        probe.face = face;
+        probe.point = sample;
+        return probe;
+    };
+
+    std::vector<Probe> probes;
+    for (int face = 0; face < box.faceCount() && probes.size() < 2; ++face) {
+        const Probe probe = probeFace(face);
+        if (probe.face >= 0) probes.push_back(probe);
+    }
+    if (probes.size() < 2) return false;
+
+    const auto pixel = [&](const QImage& image, const QPointF& at) {
+        const int x = std::clamp(static_cast<int>(std::lround(at.x())), 0, width - 1);
+        const int y = std::clamp(static_cast<int>(std::lround(at.y())), 0, height - 1);
+        return image.pixel(x, y);
+    };
+    const auto blueish = [](QRgb p) { return qBlue(p) - qRed(p) >= 15; };
+    const auto warm = [](QRgb p) { return qRed(p) - qBlue(p) >= 15; };
+    const auto nearClear = [clear](QRgb p) {
+        return std::abs(qRed(p) - qRed(clear)) < 12 && std::abs(qGreen(p) - qGreen(clear)) < 12 &&
+               std::abs(qBlue(p) - qBlue(clear)) < 12;
+    };
+
+    const Probe& first = probes[0];
+    const Probe& second = probes[1];
+
+    QImage image(width, height, QImage::Format_ARGB32_Premultiplied);
+    image.fill(clear);
+    QPainter painter(&image);
+    painter.setRenderHint(QPainter::Antialiasing, true);
+    wb::drawRouterFaceCues(painter, box, camera, width, height, first.face, second.face,
+                           QStringLiteral("Reference face"), QStringLiteral("Bearing face"));
+    painter.end();
+    image.save(QStringLiteral("render_router_cues.png"));
+
+    const QRgb firstRef = pixel(image, first.point);
+    const QRgb secondBearing = pixel(image, second.point);
+    if (!blueish(firstRef) || !warm(secondBearing)) return false;
+
+    image.fill(clear);
+    painter.begin(&image);
+    painter.setRenderHint(QPainter::Antialiasing, true);
+    wb::drawRouterFaceCues(painter, box, camera, width, height, second.face, first.face,
+                           QStringLiteral("Reference face"), QStringLiteral("Bearing face"));
+    painter.end();
+    if (!warm(pixel(image, first.point)) || !blueish(pixel(image, second.point))) return false;
+
+    image.fill(clear);
+    painter.begin(&image);
+    painter.setRenderHint(QPainter::Antialiasing, true);
+    wb::drawRouterFaceCues(painter, box, camera, width, height, first.face, -1,
+                           QStringLiteral("Reference face"), QStringLiteral("Bearing face"));
+    painter.end();
+    if (!blueish(pixel(image, first.point)) || !nearClear(pixel(image, second.point))) return false;
+    return true;
+}
+
 int main(int argc, char** argv)
 {
+
     QSurfaceFormat format;
     format.setRenderableType(QSurfaceFormat::OpenGL);
     format.setVersion(3, 3);
@@ -256,6 +421,8 @@ int main(int argc, char** argv)
     QGuiApplication app(argc, argv);
 
     if (!spacingStaysUsable()) return fail("grid spacing left the usable range");
+    if (!routerFaceCuesRenderOffscreen())
+        return fail("router reference/bearing face cues did not render as distinct tints");
 
     QOffscreenSurface surface;
     surface.setFormat(format);
@@ -974,7 +1141,7 @@ int main(int argc, char** argv)
             ok = false;
         }
 
-        const glm::vec3 amber(0.88f, 0.44f, 0.08f);
+        const glm::vec3 amber = wb::overlay::kPreviewAmber;
         std::vector<float> boxLines;
         const std::vector<wb::Vec3>& outline = boxTool.previewLines();
         for (std::size_t i = 0; i + 1 < outline.size(); i += 2)
@@ -1006,10 +1173,10 @@ int main(int argc, char** argv)
 
         int footX = 0, footY = 0, topX = 0, topY = 0;
         const glm::mat4 boxProjection = drawCamera.viewProjection();
-        const bool probes =
+        const bool boxProbes =
             projectToPixel(boxProjection, {2.0, 1.5, 0.0}, footX, footY) &&
             projectToPixel(boxProjection, {2.0, 1.5, 1.0}, topX, topY);
-        if (!probes) {
+        if (!boxProbes) {
             std::printf("render_smoke: the box preview probes project off-screen\n");
             ok = false;
         } else {
@@ -1218,14 +1385,14 @@ int main(int argc, char** argv)
             std::printf("render_smoke: the joint preview point projects off-screen\n");
             ok = false;
         } else {
-            wb::InferQuery query;
-            query.mesh = &jointDocument.mesh();
-            query.segments = &jointDocument.looseEdges();
-            query.guides = &jointDocument.guides();
-            query.points = &jointDocument.points();
-            query.camera = &jointCamera;
-            query.screen = screen;
-            joint.hover(query);
+            wb::InferQuery jointQuery;
+            jointQuery.mesh = &jointDocument.mesh();
+            jointQuery.segments = &jointDocument.looseEdges();
+            jointQuery.guides = &jointDocument.guides();
+            jointQuery.points = &jointDocument.points();
+            jointQuery.camera = &jointCamera;
+            jointQuery.screen = screen;
+            joint.hover(jointQuery);
         }
 
         if (!joint.hasFace() || joint.previewLines().empty() ||
@@ -1234,8 +1401,8 @@ int main(int argc, char** argv)
             ok = false;
         } else {
             std::vector<float> lines;
-            const glm::vec3 mouthColor(0.88f, 0.44f, 0.08f);
-            const glm::vec3 depthColor(0.88f, 0.62f, 0.34f);
+            const glm::vec3 mouthColor = wb::overlay::kPreviewAmber;
+            const glm::vec3 depthColor = wb::overlay::kJointDepthColor;
             for (std::size_t i = 0; i + 1 < joint.previewLines().size(); i += 2)
                 wb::overlay::appendLine(lines, wb::Vec3(0.0), joint.previewLines()[i],
                                         joint.previewLines()[i + 1], mouthColor);
@@ -1246,7 +1413,7 @@ int main(int argc, char** argv)
                 const wb::Vec3& b = joint.depthPreviewLines()[i + 1];
                 wb::overlay::appendDashedLine(lines, wb::Vec3(0.0), a, b,
                                               jointCamera.worldPerPixelAt(0.5 * (a + b)),
-                                              depthColor);
+                                              depthColor, 1.0f, wb::overlay::kJointDashedStride);
             }
 
             meshRenderer.setMesh(&gl, wb::triangulate(jointDocument.mesh()));
@@ -1260,22 +1427,20 @@ int main(int argc, char** argv)
             // The preview's ink is warm — red well above blue — unlike the pale
             // cool background and the grey grid, so a grid line cannot pass for
             // a drawn joint.
-            const auto jointInk = [&jointFrame](int x, int y) {
-                for (int dy = -1; dy <= 1; ++dy) {
-                    for (int dx = -1; dx <= 1; ++dx) {
-                        const int px = x + dx;
-                        const int py = y + dy;
-                        if (px < 0 || py < 0 || px >= jointFrame.width() ||
-                            py >= jointFrame.height())
-                            continue;
-                        const QRgb pixel = jointFrame.pixel(px, py);
-                        if (qRed(pixel) > qBlue(pixel) + 40 && qRed(pixel) > 130) return true;
-                    }
-                }
+            const auto jointInkAt = [&jointFrame](int x, int y) {
+                if (x < 0 || y < 0 || x >= jointFrame.width() || y >= jointFrame.height())
+                    return false;
+                const QRgb pixel = jointFrame.pixel(x, y);
+                return qRed(pixel) > qBlue(pixel) + 40 && qRed(pixel) > 130;
+            };
+            const auto jointInk = [&jointInkAt](int x, int y) {
+                for (int dy = -1; dy <= 1; ++dy)
+                    for (int dx = -1; dx <= 1; ++dx)
+                        if (jointInkAt(x + dx, y + dy)) return true;
                 return false;
             };
             const auto coverage = [&jointCamera, &jointInk](const wb::Vec3& a,
-                                                            const wb::Vec3& b) {
+                                                           const wb::Vec3& b) {
                 int ax = 0;
                 int ay = 0;
                 int bx = 0;
@@ -1309,14 +1474,102 @@ int main(int argc, char** argv)
                 std::printf("render_smoke: the joint's depth is not drawn\n");
                 ok = false;
             }
+
             // Dashed, because the walls are inside the board: a solid wall would
-            // read as geometry already cut.
-            if (wallCoverage > 0.9 * mouthCoverage) {
+            // read as geometry already cut. Both the dashed lines and a solid
+            // copy are drawn from the same edges, and the dashed frame has to
+            // ink fewer pixels. Sampling pixels along the projected line cannot
+            // judge this: a one-pixel line lands on either side of the rounded
+            // sample point depending on the driver, and the gaps have to be
+            // seen whatever the rasteriser picks.
+            const auto inkCount = [](const QImage& image) {
+                int inked = 0;
+                for (int y = 0; y < image.height(); ++y) {
+                    const auto* line = reinterpret_cast<const QRgb*>(image.constScanLine(y));
+                    for (int x = 0; x < image.width(); ++x) {
+                        const QRgb pixel = line[x];
+                        if (qRed(pixel) > qBlue(pixel) + 40 && qRed(pixel) > 130) ++inked;
+                    }
+                }
+                return inked;
+            };
+            const auto renderDepthOnly = [&](bool dashed) {
+                std::vector<float> depthLines;
+                for (std::size_t i = 0; i + 1 < depth.size(); i += 2) {
+                    const wb::Vec3& a = depth[i];
+                    const wb::Vec3& b = depth[i + 1];
+                    if (dashed)
+                        wb::overlay::appendDashedLine(
+                            depthLines, wb::Vec3(0.0), a, b,
+                            jointCamera.worldPerPixelAt(0.5 * (a + b)), depthColor, 1.0f,
+                            wb::overlay::kJointDashedStride);
+                    else
+                        wb::overlay::appendLine(depthLines, wb::Vec3(0.0), a, b, depthColor);
+                }
+                meshRenderer.setOverlay(&gl, depthLines);
+                renderFrame(gl, grid, jointCamera, &meshRenderer);
+                const QImage frame = fbo.toImage().convertToFormat(QImage::Format_RGB32);
+                return inkCount(frame);
+            };
+            const int dashedInk = renderDepthOnly(true);
+            const int solidInk = renderDepthOnly(false);
+            meshRenderer.setOverlay(&gl, lines);
+            std::printf("render_smoke: joint depth ink dashed %d px, solid %d px\n", dashedInk,
+                        solidInk);
+            if (solidInk < 100) {
+                std::printf("render_smoke: the joint's depth has no solid reference to compare\n");
+                ok = false;
+            } else if (dashedInk > solidInk * 90 / 100 || dashedInk < solidInk / 3) {
                 std::printf("render_smoke: the joint's depth is not dashed\n");
+                ok = false;
+            }
+
+            // The hidden walls and floor carry a translucent fill so the cavity
+            // reads as a volume on the board's finish. Fill the same triangles
+            // the viewport uses and check the footprint's centre warms up.
+            const std::vector<wb::Vec3>& faces = joint.depthPreviewFaces();
+            std::vector<float> fill;
+            for (std::size_t i = 0; i + 2 < faces.size(); i += 3)
+                wb::overlay::appendTriangle(fill, wb::Vec3(0.0), faces[i], faces[i + 1],
+                                            faces[i + 2], wb::overlay::kJointDepthFillColor,
+                                            wb::overlay::kJointDepthFillAlpha);
+            wb::Vec3 centre(0.0);
+            for (const wb::Vec3& point : mouth) centre += point;
+            if (!mouth.empty()) centre /= static_cast<double>(mouth.size());
+            int cx = 0;
+            int cy = 0;
+            const bool centreOnScreen =
+                projectToPixel(jointCamera.viewProjection(), centre, cx, cy);
+            const auto warmthAround = [](const QImage& image, int x, int y) {
+                int warmth = 0;
+                for (int dy = -1; dy <= 1; ++dy)
+                    for (int dx = -1; dx <= 1; ++dx) {
+                        const QRgb pixel = image.pixel(x + dx, y + dy);
+                        warmth = std::max(warmth, qRed(pixel) - qBlue(pixel));
+                    }
+                return warmth;
+            };
+            const bool centreInFrame = centreOnScreen && cx >= 1 && cx < kWidth - 1 &&
+                                       cy >= 1 && cy < kHeight - 1;
+            const int warmthBefore = centreInFrame ? warmthAround(jointFrame, cx, cy) : 0;
+            meshRenderer.setOverlayFill(&gl, fill);
+            renderFrame(gl, grid, jointCamera, &meshRenderer);
+            const QImage jointFillFrame = fbo.toImage().convertToFormat(QImage::Format_RGB32);
+            jointFillFrame.save(QStringLiteral("render_joint_preview_fill.png"));
+            const int warmthAfter = centreInFrame ? warmthAround(jointFillFrame, cx, cy) : 0;
+            if (faces.empty() || faces.size() % 3 != 0) {
+                std::printf("render_smoke: the joint preview produced no fill triangles\n");
+                ok = false;
+            }
+            if (!centreInFrame || warmthAfter < warmthBefore + 20) {
+                std::printf("render_smoke: the joint preview fill did not warm the cavity "
+                            "(%d -> %d)\n",
+                            warmthBefore, warmthAfter);
                 ok = false;
             }
         }
         meshRenderer.setOverlay(&gl, {});
+        meshRenderer.setOverlayFill(&gl, {});
     }
 
     // --- A face with an opening must not be filled across it ----------------
@@ -1532,6 +1785,51 @@ int main(int argc, char** argv)
                 ok = false;
             }
         }
+    }
+
+    // --- An erase-marked linked placement tints that copy, not the base ------
+    {
+        wb::Document placed;
+        placed.addFace({wb::Vec3(0.0, 0.0, 0.0), wb::Vec3(2.0, 0.0, 0.0),
+                        wb::Vec3(2.0, 2.0, 0.0), wb::Vec3(0.0, 2.0, 0.0)});
+        const int component = placed.createComponent({0}, "Panel");
+        const int copy = placed.addComponentInstance(component, wb::Vec3(4.0, 0.0, 0.0));
+
+        Camera placedCamera;
+        placedCamera.setViewport(kWidth, kHeight);
+        placedCamera.setTarget({3.0, 1.0, 0.0});
+        placedCamera.setDistance(12.0);
+
+        meshRenderer.setMesh(&gl, wb::renderDocument(placed));
+        meshRenderer.setFaceMarks(&gl, {}, {}, {}, {}, {}, {copy});
+        meshRenderer.setOverlay(&gl, {});
+        renderFrame(gl, grid, placedCamera, &meshRenderer);
+        const QImage placedFrame = fbo.toImage().convertToFormat(QImage::Format_RGB32);
+        placedFrame.save(QStringLiteral("render_erase_placement.png"));
+
+        int copyX = 0;
+        int copyY = 0;
+        int baseX = 0;
+        int baseY = 0;
+        const glm::mat4 placedViewProjection = placedCamera.viewProjection();
+        if (component <= 0 || copy <= 0 ||
+            !projectToPixel(placedViewProjection, {5.0, 1.0, 0.0}, copyX, copyY) ||
+            !projectToPixel(placedViewProjection, {1.0, 1.0, 0.0}, baseX, baseY)) {
+            std::printf("render_smoke: placement probes failed\n");
+            ok = false;
+        } else {
+            const QRgb copyPixel = placedFrame.pixel(copyX, copyY);
+            const QRgb basePixel = placedFrame.pixel(baseX, baseY);
+            const int copyBias = qRed(copyPixel) - qBlue(copyPixel);
+            const int baseBias = qRed(basePixel) - qBlue(basePixel);
+            std::printf("render_smoke: erase-marked placement red bias %d, base %d\n", copyBias,
+                        baseBias);
+            if (copyBias < baseBias + 20 || copyBias < 20) {
+                std::printf("render_smoke: the erase-marked placement is not tinted crimson\n");
+                ok = false;
+            }
+        }
+        meshRenderer.setFaceMarks(&gl, {}, {}, {});
     }
 
     // --- A wood finish: warm, and a figure rather than a flat colour --------
@@ -1987,6 +2285,141 @@ int main(int argc, char** argv)
                     lo, hi);
         if (warm < 20000 || hi - lo < 25) {
             std::printf("render_smoke: elongated oak plank has no grain\n");
+            ok = false;
+        }
+    }
+
+    // --- Display styles: sketchy edges and sun shadows ----------------------
+    // Sketchy edges redraw a straight edge as two hand-wobbled segments; sun
+    // shadows darken ground a wall stands in front of. Both are display-only,
+    // so the geometry frame is compared pixel for pixel with the style on and
+    // off.
+    {
+        // A long rectangle whose near edge crosses a close orthographic view.
+        // The kink is deterministic and its midpoint lands at the view centre.
+        wb::Document sketchDoc;
+        sketchDoc.addFace(
+            {{-4.0, -2.0, 0.0}, {4.0, -2.0, 0.0}, {4.0, 2.0, 0.0}, {-4.0, 2.0, 0.0}});
+
+        Camera sketchCamera;
+        sketchCamera.setViewport(kWidth, kHeight);
+        CameraView sketchView;
+        sketchView.target = {0.0, -2.0, 0.0};
+        sketchView.distance = 10.0;
+        sketchView.yaw = -0.7853981633974483;
+        sketchView.pitch = 0.5235987755982988;
+        sketchView.orthoHeight = 0.65;
+        sketchView.orthographic = true;
+        if (!sketchCamera.setView(sketchView)) {
+            std::printf("render_smoke: the sketchy-edge view was refused\n");
+            ok = false;
+        }
+        const glm::mat4 sketchViewProjection = sketchCamera.viewProjection();
+        const glm::dvec3 edgeA(-4.0, -2.0, 0.0);
+        const glm::dvec3 edgeB(4.0, -2.0, 0.0);
+
+        meshRenderer.setOverlay(&gl, {});
+        meshRenderer.setSketchyEdges(false);
+        meshRenderer.setMesh(&gl, wb::triangulate(sketchDoc.mesh()));
+        renderFrame(gl, grid, sketchCamera, &meshRenderer, glm::dvec3(0.0), false);
+        const QImage plainEdges = fbo.toImage().convertToFormat(QImage::Format_RGB32);
+        plainEdges.save(QStringLiteral("render_edges_plain.png"));
+
+        meshRenderer.setSketchyEdges(true);
+        meshRenderer.setMesh(&gl, wb::triangulate(sketchDoc.mesh()));
+        renderFrame(gl, grid, sketchCamera, &meshRenderer, glm::dvec3(0.0), false);
+        const QImage sketchyEdges = fbo.toImage().convertToFormat(QImage::Format_RGB32);
+        sketchyEdges.save(QStringLiteral("render_sketchy_edges.png"));
+        meshRenderer.setSketchyEdges(false);
+
+        const int plainDeviation =
+            maxEdgeDeviation(plainEdges, sketchViewProjection, edgeA, edgeB, 0.44, 0.56);
+        const int sketchyDeviation =
+            maxEdgeDeviation(sketchyEdges, sketchViewProjection, edgeA, edgeB, 0.44, 0.56);
+        std::printf("render_smoke: edge deviation plain %d px, sketchy %d px\n", plainDeviation,
+                    sketchyDeviation);
+        if (plainDeviation < 0 || plainDeviation > 2) {
+            std::printf("render_smoke: the plain edge is not ruler straight\n");
+            ok = false;
+        }
+        if (sketchyDeviation < plainDeviation + 6) {
+            std::printf("render_smoke: sketchy edges did not kink the edge\n");
+            ok = false;
+        }
+    }
+
+    {
+        // A wall standing on the ground: the sun sits on the +x side, so the
+        // wall casts its shadow across the ground on the -x side. Both probes
+        // lie on the ground and clear of the wall in the near top-down view.
+        wb::Document shadowDoc;
+        shadowDoc.addFace(
+            {{-3.0, -3.0, 0.0}, {3.0, -3.0, 0.0}, {3.0, 3.0, 0.0}, {-3.0, 3.0, 0.0}});
+        shadowDoc.addFace(
+            {{0.0, -1.0, 0.0}, {0.0, 1.0, 0.0}, {0.0, 1.0, 2.0}, {0.0, -1.0, 2.0}});
+        const wb::RenderMesh shadowMesh = wb::triangulate(shadowDoc.mesh());
+
+        Camera shadowCamera;
+        shadowCamera.setViewport(kWidth, kHeight);
+        CameraView shadowView;
+        shadowView.target = {0.0, 0.0, 0.0};
+        shadowView.distance = 10.0;
+        shadowView.yaw = 0.0;
+        shadowView.pitch = 1.45;
+        shadowView.orthoHeight = 7.0;
+        shadowView.orthographic = true;
+        if (!shadowCamera.setView(shadowView)) {
+            std::printf("render_smoke: the shadow view was refused\n");
+            ok = false;
+        }
+        const glm::mat4 shadowViewProjection = shadowCamera.viewProjection();
+        int shadedX = 0;
+        int shadedY = 0;
+        int litX = 0;
+        int litY = 0;
+        const bool probesOnScreen =
+            projectToPixel(shadowViewProjection, {-0.45, 0.5, 0.0}, shadedX, shadedY) &&
+            projectToPixel(shadowViewProjection, {1.5, 0.5, 0.0}, litX, litY);
+
+        meshRenderer.setOverlay(&gl, {});
+        meshRenderer.setSketchyEdges(false);
+        meshRenderer.setSunShadows(false);
+        meshRenderer.setMesh(&gl, shadowMesh);
+        renderFrame(gl, grid, shadowCamera, &meshRenderer, glm::dvec3(0.0), false);
+        const QImage noShadows = fbo.toImage().convertToFormat(QImage::Format_RGB32);
+        noShadows.save(QStringLiteral("render_shadows_off.png"));
+
+        meshRenderer.setSunShadows(true);
+        renderFrame(gl, grid, shadowCamera, &meshRenderer, glm::dvec3(0.0), false);
+        const QImage withShadows = fbo.toImage().convertToFormat(QImage::Format_RGB32);
+        withShadows.save(QStringLiteral("render_sun_shadows.png"));
+        meshRenderer.setSunShadows(false);
+
+        if (!probesOnScreen) {
+            std::printf("render_smoke: the shadow probes project off-screen\n");
+            ok = false;
+        } else {
+            const int offShaded = luminance(noShadows.pixel(shadedX, shadedY));
+            const int onShaded = luminance(withShadows.pixel(shadedX, shadedY));
+            const int offLit = luminance(noShadows.pixel(litX, litY));
+            const int onLit = luminance(withShadows.pixel(litX, litY));
+            std::printf("render_smoke: shadow probe %d -> %d, lit probe %d -> %d\n", offShaded,
+                        onShaded, offLit, onLit);
+            if (onShaded >= offShaded * 4 / 5) {
+                std::printf("render_smoke: the wall cast no shadow on the ground\n");
+                ok = false;
+            }
+            if (std::abs(onLit - offLit) > 3) {
+                std::printf("render_smoke: sun shadows changed the lit ground\n");
+                ok = false;
+            }
+        }
+
+        // Turning the style off again has to bring back the plain frame.
+        renderFrame(gl, grid, shadowCamera, &meshRenderer, glm::dvec3(0.0), false);
+        const QImage restoredShadows = fbo.toImage().convertToFormat(QImage::Format_RGB32);
+        if (restoredShadows != noShadows) {
+            std::printf("render_smoke: disabling sun shadows did not restore the frame\n");
             ok = false;
         }
     }

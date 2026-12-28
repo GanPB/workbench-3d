@@ -19,21 +19,74 @@ inline constexpr int kDefaultChromeTranslucency = 20;
 /// theme never reaches the editor.
 enum class Theme { Light, Dark };
 
+/// The colour family a choice comes from. `Classic` is the original blue-slate
+/// theme; each named family is one of the alternative palettes, and every one
+/// has a light and a dark version.
+enum class ThemePalette { Classic, Graphite, Studio, Teal, Forest, Plum, Amber, Rose };
+
 /// What the user picked. It is separate from `Theme` because one of the choices
 /// is not a palette: following the system means asking the platform which of the
-/// two to draw, now and whenever it changes.
-enum class ThemeChoice { Light, Dark, System };
+/// two to draw, now and whenever it changes. The named choices pick one family
+/// and one brightness for it.
+enum class ThemeChoice {
+    Light,
+    Dark,
+    System,
+    GraphiteLight,
+    GraphiteDark,
+    StudioLight,
+    StudioDark,
+    TealLight,
+    TealDark,
+    ForestLight,
+    ForestDark,
+    PlumLight,
+    PlumDark,
+    AmberLight,
+    AmberDark,
+    RoseLight,
+    RoseDark,
+    GraphiteSystem,
+    StudioSystem,
+    TealSystem,
+    ForestSystem,
+    PlumSystem,
+    AmberSystem,
+    RoseSystem,
+};
 
 inline constexpr ThemeChoice kDefaultThemeChoice = ThemeChoice::Light;
 
-/// The recorded key for a choice ("light", "dark", "system") and back. An
+/// The two independent parts of a theme choice: how the brightness is chosen
+/// (fixed light, fixed dark, or the system's own setting) and which palette
+/// supplies the colours. The Preferences dialog offers them as two lists.
+enum class ThemeMode { Light, Dark, System };
+
+/// The recorded key for a choice ("light", "dark", "system", or a palette
+/// and mode such as "graphite-light" or "graphite-system") and back. An
 /// unknown or empty key reads as the default, so a settings file from another
 /// version still starts on something it can draw.
 QString themeKey(ThemeChoice choice);
 ThemeChoice themeChoiceFromKey(const QString& key);
 
-/// The palette a choice names right now. `System` asks the platform's colour
-/// scheme, which is the only choice whose answer can change while the app runs.
+/// The brightness mode and palette a choice is made of, and the choice that
+/// combines them. `themeChoiceFor` is the reverse of `themeModeOf` and
+/// `themePaletteOf`.
+ThemeMode themeModeOf(ThemeChoice choice);
+ThemeChoice themeChoiceFor(ThemeMode mode, ThemePalette palette);
+QString themeModeKey(ThemeMode mode);
+ThemeMode themeModeFromKey(const QString& key);
+
+/// Which colour family a choice belongs to, and the recorded key for a family
+/// ("classic", "graphite", ...) and back. Every palette can pair with every
+/// brightness mode, including Follow the system.
+ThemePalette themePaletteOf(ThemeChoice choice);
+QString themePaletteKey(ThemePalette palette);
+ThemePalette themePaletteFromKey(const QString& key);
+
+/// The brightness a choice names right now. `System` asks the platform's
+/// colour scheme, which is the only choice whose answer can change while the
+/// app runs.
 Theme resolveTheme(ThemeChoice choice);
 
 /// The interface's colours, gathered by role. One table per theme, used by the
@@ -95,7 +148,7 @@ QPixmap logoMark(int pixels, qreal devicePixelRatio);
 /// stylesheet cannot reach those parts (a spin box's field and arrows, a check
 /// box's indicator, a combo box's closed field), so every theme carries its own
 /// palette rather than leaving them to the platform.
-QPalette appPalette(Theme theme);
+QPalette appPalette(ThemeChoice choice);
 
 /// Applies a theme to the whole application: its stylesheet, its palette, and
 /// the filter that puts the palette back when the platform replaces it. Safe to

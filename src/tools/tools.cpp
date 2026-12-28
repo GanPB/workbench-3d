@@ -1,8 +1,13 @@
 #include "tools.h"
+#include "profile/Profile.h"
+
+#include "model/component_geometry.h"
+#include "kernel/joint_pattern.h"
 
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <cstdlib>
 #include <limits>
 #include <numbers>
 #include <unordered_map>
@@ -536,13 +541,14 @@ void collectSelection(const Document& document, const std::vector<int>& faces,
 /// is left alone.
 void mirrorSelection(Document& document, const std::vector<int>& faces,
                      const std::vector<int>& edges, const std::vector<int>& vertices,
-                     const std::vector<int>& points, const std::vector<int>& segments)
+                     const std::vector<int>& points, const std::vector<int>& segments,
+                     const std::vector<int>& instances = {})
 {
     // Switching to a transform tool copies whatever the pointer held. A point
     // or a label alone is not a transform target, so an empty transform
     // selection must leave that selection as it was.
     if (faces.empty() && edges.empty() && vertices.empty() && points.empty() &&
-        segments.empty())
+        segments.empty() && instances.empty())
         return;
 
     Selection& current = document.selection();
@@ -551,6 +557,7 @@ void mirrorSelection(Document& document, const std::vector<int>& faces,
     current.vertices = vertices;
     current.points = points;
     current.segments = segments;
+    current.instances = instances;
 }
 
 /// Whether `face` is inside the component being edited. While one is open a
@@ -559,19 +566,6 @@ bool faceIsInOpenComponent(const Document& document, int face)
 {
     return document.activeComponent() >= 0 &&
            document.componentIdForFace(face) == document.activeComponent();
-}
-
-/// The faces a pick with Move, Rotate or Scale takes. A grouped face selects
-/// its whole group, and a component face its whole component, exactly as the
-/// selection tool does: grouping is how the user says "these faces are one
-/// object". A plain face is taken on its own.
-std::vector<int> pickedFaces(const Document& document, int face)
-{
-    if (faceIsInOpenComponent(document, face)) return {face};
-
-    std::vector<int> members = document.groupFacesForFace(face);
-    if (!members.empty()) return members;
-    return {face};
 }
 
 /// The group or component a mesh edge belongs to, as current face indices, or
@@ -604,8 +598,8 @@ std::vector<int> groupFacesForVertex(const Document& document, int vertex)
 }
 
 /// The whole object an entity belongs to, unless it is inside the open
-/// component: there the entity is the target, exactly as `pickedFaces` takes a
-/// face on its own. An empty list means the entity is not grouped.
+/// component: there the entity is the target, exactly as an ungrouped face is
+/// taken on its own. An empty list means the entity is not grouped.
 std::vector<int> pickedGroupFacesForEdge(const Document& document, int halfEdge)
 {
     std::vector<int> members = groupFacesForEdge(document, halfEdge);
@@ -618,6 +612,306 @@ std::vector<int> pickedGroupFacesForVertex(const Document& document, int vertex)
     std::vector<int> members = groupFacesForVertex(document, vertex);
     if (!members.empty() && faceIsInOpenComponent(document, members.front())) return {};
     return members;
+}
+
+/// The faces of an ungrouped, untemplated closed board-like solid around
+/// `face`, or an empty list when the face is not part of one. Clicking such a
+/// piece with Move takes the whole board instead of dragging a single face
+/// out of it. Inside an open component the face stays the edit target.
+std::vector<int> ungroupedBoardFacesAt(const Document& document, int face)
+{
+    if (faceIsInOpenComponent(document, face)) return {};
+    if (document.groupIdForFace(face) >= 0 || document.componentIdForFace(face) >= 0) return {};
+    const Mesh& mesh = document.mesh();
+    if (face < 0 || face >= mesh.faceCount()) return {};
+    std::vector<int> solid = closedSolidFacesAt(mesh, face);
+    if (solid.empty() || !boardShapeForClosedSolid(document, solid).valid) return {};
+    return solid;
+}
+
+/// Move's pick on a face: a group or component takes the whole object, an
+/// ungrouped closed board-like solid is also taken as one piece, and any other
+/// plain face stays on its own.
+std::vector<int> pickedMoveFaces(const Document& document, int face)
+{
+    if (faceIsInOpenComponent(document, face)) return {face};
+    std::vector<int> members = document.groupFacesForFace(face);
+    if (!members.empty()) return members;
+    std::vector<int> solid = ungroupedBoardFacesAt(document, face);
+    if (!solid.empty()) return solid;
+    return {face};
+}
+
+std::vector<int> pickedMoveFacesForEdge(const Document& document, int halfEdge)
+{
+    std::vector<int> members = pickedGroupFacesForEdge(document, halfEdge);
+    if (!members.empty()) return members;
+    const Mesh& mesh = document.mesh();
+    if (halfEdge < 0 || halfEdge >= mesh.halfEdgeCount()) return {};
+    return ungroupedBoardFacesAt(document, mesh.halfEdges()[halfEdge].face);
+}
+
+std::vector<int> pickedMoveFacesForVertex(const Document& document, int vertex)
+{
+    std::vector<int> members = pickedGroupFacesForVertex(document, vertex);
+    if (!members.empty()) return members;
+    const Mesh& mesh = document.mesh();
+    if (vertex < 0 || vertex >= mesh.vertexCount()) return {};
+    for (const HalfEdge& edge : mesh.halfEdges()) {
+        if (edge.origin != vertex) continue;
+        std::vector<int> solid = ungroupedBoardFacesAt(document, edge.face);
+        if (!solid.empty()) return solid;
+    }
+    return {};
+}
+
+/// Whether an explicit selection already targets geometry of `solid`. Move
+/// keeps such a selection (for example one face the user selected on purpose)
+/// instead of widening it to the whole ungrouped board.
+bool selectionTouchesSolid(const Document& document, const std::vector<int>& faces,
+                           const std::vector<int>& edges,
+                           const std::vector<int>& vertices,
+                           const std::vector<int>& solid)
+{
+    if (solid.empty()) return false;
+    const auto inSolid = [&solid](int face) {
+        return face >= 0 && std::find(solid.begin(), solid.end(), face) != solid.end();
+    };
+    for (int face : faces)
+        if (inSolid(face)) return true;
+    const Mesh& mesh = document.mesh();
+    for (int edge : edges) {
+        if (edge < 0 || edge >= mesh.halfEdgeCount()) continue;
+        const HalfEdge& halfEdge = mesh.halfEdges()[edge];
+        if (inSolid(halfEdge.face)) return true;
+        if (halfEdge.twin >= 0 && inSolid(mesh.halfEdges()[halfEdge.twin].face)) return true;
+    }
+    for (int vertex : vertices) {
+        for (int face : solid) {
+            for (int loopVertex : mesh.faceLoop(face)) {
+                if (loopVertex == vertex) return true;
+            }
+        }
+    }
+    return false;
+}
+
+/// Nearest edge within `tolerancePixels` that a face does not cover. With
+/// X-ray on nothing is hidden, the same rule the selection, move and eraser
+/// tools apply; without it an edge behind a surface is skipped.
+int pickVisibleEdge(const InferQuery& query, double tolerancePixels)
+{
+    if (!query.mesh || !query.camera) return -1;
+    const int edge =
+        pickEdge(*query.mesh, *query.camera, query.screen, tolerancePixels, query.cache);
+    if (edge < 0) return -1;
+    if (!query.seeThrough &&
+        hiddenBehindFaces(*query.mesh, *query.camera,
+                          closestPointOnHalfEdge(*query.mesh, *query.camera, edge,
+                                                 query.screen)))
+        return -1;
+    return edge;
+}
+
+/// Nearest vertex within `tolerancePixels` that a face does not cover.
+int pickVisibleVertex(const InferQuery& query, double tolerancePixels)
+{
+    if (!query.mesh || !query.camera) return -1;
+    const int vertex =
+        pickVertex(*query.mesh, *query.camera, query.screen, tolerancePixels, query.cache);
+    if (vertex < 0) return -1;
+    if (!query.seeThrough &&
+        hiddenBehindFaces(*query.mesh, *query.camera,
+                          query.mesh->vertices()[static_cast<std::size_t>(vertex)].position))
+        return -1;
+    return vertex;
+}
+
+const Component* findComponentById(const Document& document, int componentId)
+{
+    for (const Component& component : document.components())
+        if (component.id == componentId) return &component;
+    return nullptr;
+}
+
+const ComponentInstance* findInstanceById(const Document& document, int instanceId)
+{
+    for (const ComponentInstance& instance : document.componentInstances())
+        if (instance.id == instanceId) return &instance;
+    return nullptr;
+}
+
+/// Adds the transformed outline of each named placement to `boundary`, as
+/// paired endpoints, and optionally every transformed corner to `points`.
+/// Nested component placements expand with their parent, so the outline is the
+/// one the user sees rather than just the definition's own faces.
+void appendInstanceBoundary(const Document& document, const std::vector<int>& instanceIds,
+                            std::vector<Vec3>* boundary, std::vector<Vec3>* points = nullptr)
+{
+    const Mesh& mesh = document.mesh();
+    for (int instanceId : instanceIds) {
+        const ComponentInstance* instance = findInstanceById(document, instanceId);
+        if (!instance || instance->baseOccurrence) continue;
+        if (!findComponentById(document, instance->componentId)) continue;
+        forEachComponentOccurrence(
+            document, instance->componentId, instance->transform,
+            [&](const Component& component, const InstanceTransform& world) {
+                for (int faceId : component.faceIds) {
+                    const int face = mesh.faceIndexById(faceId);
+                    if (face < 0) continue;
+                    for (const std::vector<int>& loop : mesh.faceLoops(face)) {
+                        for (std::size_t i = 0; i < loop.size(); ++i) {
+                            const Vec3 from =
+                                world.applyPoint(mesh.vertices()[loop[i]].position);
+                            const Vec3 to = world.applyPoint(
+                                mesh.vertices()[loop[(i + 1) % loop.size()]].position);
+                            if (boundary) {
+                                boundary->push_back(from);
+                                boundary->push_back(to);
+                            }
+                            if (points) points->push_back(from);
+                        }
+                    }
+                }
+            });
+    }
+}
+
+bool pointInScreenPolygon(const std::vector<glm::dvec2>& polygon, const glm::dvec2& point)
+{
+    if (polygon.size() < 3) return false;
+    bool inside = false;
+    for (std::size_t i = 0, j = polygon.size() - 1; i < polygon.size(); j = i++) {
+        const glm::dvec2& a = polygon[i];
+        const glm::dvec2& b = polygon[j];
+        if ((a.y > point.y) == (b.y > point.y)) continue;
+        const double crossing = (b.x - a.x) * (point.y - a.y) / (b.y - a.y) + a.x;
+        if (point.x < crossing) inside = !inside;
+    }
+    return inside;
+}
+
+/// What a click on a linked placement found: the placement id, the world point
+/// on its surface under the cursor, and the face of the definition it hit (for
+/// choosing a rotation axis). A negative id means no placement was nearer than
+/// the base mesh.
+struct InstancePick {
+    int instanceId = -1;
+    int face = -1;
+    Vec3 point{0.0};
+};
+
+InstancePick pickComponentInstance(const Document& document, const Mesh& mesh,
+                                   const Camera& camera, const glm::dvec2& screen,
+                                   int baseFace)
+{
+    InstancePick result;
+    if (document.componentInstances().empty()) return result;
+
+    const Ray ray = camera.rayThrough(screen);
+    double baseT = std::numeric_limits<double>::infinity();
+    if (baseFace >= 0 && baseFace < mesh.faceCount()) {
+        const std::vector<int> loop = mesh.faceLoop(baseFace);
+        if (!loop.empty()) {
+            const Vec3 normal = mesh.faceNormal(baseFace);
+            const double denominator = glm::dot(ray.dir, normal);
+            if (std::abs(denominator) > 1e-12) {
+                const double t = glm::dot(mesh.vertices()[loop.front()].position - ray.origin,
+                                          normal) / denominator;
+                if (t > 0.0) baseT = t;
+            }
+        }
+    }
+
+    // A placement is only picked when it is the surface the ray reaches
+    // first: a copy hidden behind a face, or behind another nearer copy, must
+    // not steal the click from what is visibly in front. Rendered occurrences
+    // expand nested component trees under the placement that owns them, and
+    // skip base occurrences whose faces are already in the base mesh.
+    double bestT = baseT;
+    forEachRenderedComponentOccurrence(
+        document,
+        [&](const Component& component, int instanceId, const InstanceTransform& world) {
+            if (document.isInstanceHidden(instanceId)) return;
+            for (int faceId : component.faceIds) {
+                const int face = mesh.faceIndexById(faceId);
+                if (face < 0) continue;
+                const std::vector<std::vector<int>>& loops = mesh.faceLoops(face);
+                if (loops.empty() || loops.front().size() < 3) continue;
+
+                std::vector<glm::dvec2> projected;
+                projected.reserve(loops.front().size());
+                bool visible = true;
+                for (int vertex : loops.front()) {
+                    glm::dvec2 point;
+                    const Vec3 worldPoint =
+                        world.applyPoint(mesh.vertices()[vertex].position);
+                    if (!camera.project(worldPoint, point)) {
+                        visible = false;
+                        break;
+                    }
+                    projected.push_back(point);
+                }
+                if (!visible || !pointInScreenPolygon(projected, screen)) continue;
+
+                const Vec3 normal =
+                    glm::normalize(world.applyDirection(mesh.faceNormal(face)));
+                const Vec3 origin = world.applyPoint(
+                    mesh.vertices()[loops.front().front()].position);
+                const double denominator = glm::dot(ray.dir, normal);
+                if (std::abs(denominator) <= 1e-12) continue;
+                const double t = glm::dot(origin - ray.origin, normal) / denominator;
+                if (!(t > 1e-9) || t >= bestT - 1e-9) continue;
+                bestT = t;
+                result.instanceId = instanceId;
+                result.face = face;
+                result.point = ray.origin + ray.dir * t;
+            }
+        });
+    return result;
+}
+
+InstanceTransform rotationAbout(const Vec3& pivot, const Vec3& axis, double radians)
+{
+    const Vec3 normal = glm::normalize(axis);
+    const double cosine = std::cos(radians);
+    const double sine = std::sin(radians);
+    const double oneMinus = 1.0 - cosine;
+    InstanceTransform result;
+    result.matrix = {cosine + normal.x * normal.x * oneMinus,
+                     normal.x * normal.y * oneMinus - normal.z * sine,
+                     normal.x * normal.z * oneMinus + normal.y * sine,
+                     0.0,
+                     normal.y * normal.x * oneMinus + normal.z * sine,
+                     cosine + normal.y * normal.y * oneMinus,
+                     normal.y * normal.z * oneMinus - normal.x * sine,
+                     0.0,
+                     normal.z * normal.x * oneMinus - normal.y * sine,
+                     normal.z * normal.y * oneMinus + normal.x * sine,
+                     cosine + normal.z * normal.z * oneMinus,
+                     0.0};
+    const Vec3 translated = pivot - Vec3(result.matrix[0] * pivot.x +
+                                             result.matrix[1] * pivot.y +
+                                             result.matrix[2] * pivot.z,
+                                         result.matrix[4] * pivot.x +
+                                             result.matrix[5] * pivot.y +
+                                             result.matrix[6] * pivot.z,
+                                         result.matrix[8] * pivot.x +
+                                             result.matrix[9] * pivot.y +
+                                             result.matrix[10] * pivot.z);
+    result.matrix[3] = translated.x;
+    result.matrix[7] = translated.y;
+    result.matrix[11] = translated.z;
+    return result;
+}
+
+InstanceTransform scalingAbout(const Vec3& pivot, const Vec3& factors)
+{
+    InstanceTransform result;
+    result.matrix = {factors.x, 0.0, 0.0, pivot.x * (1.0 - factors.x),
+                     0.0, factors.y, 0.0, pivot.y * (1.0 - factors.y),
+                     0.0, 0.0, factors.z, pivot.z * (1.0 - factors.z)};
+    return result;
 }
 
 /// The point marker nearest the cursor, or -1. Points are picked by their own
@@ -732,6 +1026,13 @@ bool findRightAngleCorner(const Document& document, const Vec3& a, const Vec3& b
 }
 
 }  // namespace
+
+int pickLinkedInstanceAt(const Document& document, const Mesh& mesh, const Camera& camera,
+                         const glm::dvec2& screen, int baseFace)
+{
+    if (baseFace < 0) baseFace = pickFace(mesh, camera, screen);
+    return pickComponentInstance(document, mesh, camera, screen, baseFace).instanceId;
+}
 
 // ---------------------------------------------------------------------------
 // Line
@@ -1388,6 +1689,11 @@ void RectangleTool::hover(const InferQuery& query)
         snap_ = SnapHit{};
         return;
     }
+    // Moving on after a refused click asks for a new corner, so the refused
+    // sentence belongs to that click rather than staying on screen while the
+    // pointer moves. A failed typed height keeps its own sentence until the
+    // next click or a typed flat size replaces it.
+    if (hasCorner_) refused_ = false;
 
     // The plane is not frozen by the first click: a cursor that moves onto
     // another surface takes the rectangle with it.
@@ -1504,6 +1810,7 @@ bool RectangleTool::place(double width, double depth)
 {
     if (!hasCorner_ || !plane_.valid) return false;
     refused_ = false;
+    sizeRefusal_ = PushPullRefusal::None;
     const std::uint64_t revision = document_.revision();
     if (!document_.addFace(corners(width, depth))) {
         refused_ = true;
@@ -1596,6 +1903,8 @@ bool RectangleTool::resizeLast(double width, double depth)
     // The rectangle's own step must still be the last edit, or undoing it would
     // throw away something else.
     if (document_.revision() != lastRevision_) return false;
+    refused_ = false;
+    sizeRefusal_ = PushPullRefusal::None;
 
     const std::vector<Vec3> points =
         rectangleCorners(lastPlane_, lastCorner_, lastCursor_, width, depth);
@@ -1909,6 +2218,7 @@ void SelectTool::activate()
     hoveredPoint_ = -1;
     hoveredSegment_ = -1;
     hoveredGuide_ = -1;
+    hoveredInstance_ = -1;
     hoveredKind_ = SelectionKind::None;
 }
 
@@ -1960,6 +2270,7 @@ bool SelectTool::isSelected(SelectionKind kind, int index) const
         case SelectionKind::Point: values = &document_.selection().points; break;
         case SelectionKind::Segment: values = &document_.selection().segments; break;
         case SelectionKind::Guide: values = &document_.selection().guides; break;
+        case SelectionKind::Instance: values = &document_.selection().instances; break;
         case SelectionKind::None: return false;
     }
     return std::find(values->begin(), values->end(), index) != values->end();
@@ -1969,7 +2280,8 @@ bool SelectTool::sameSelection(const std::vector<int>& faces, const std::vector<
                                const std::vector<int>& vertices,
                                const std::vector<int>& points,
                                const std::vector<int>& segments,
-                               const std::vector<int>& guides) const
+                               const std::vector<int>& guides,
+                               const std::vector<int>& instances) const
 {
     const auto same = [](const std::vector<int>& a, const std::vector<int>& b) {
         if (a.size() != b.size()) return false;
@@ -1981,7 +2293,8 @@ bool SelectTool::sameSelection(const std::vector<int>& faces, const std::vector<
     const Selection& current = document_.selection();
     return same(current.faces, faces) && same(current.edges, edges) &&
            same(current.vertices, vertices) && same(current.points, points) &&
-           same(current.segments, segments) && same(current.guides, guides);
+           same(current.segments, segments) && same(current.guides, guides) &&
+           same(current.instances, instances);
 }
 
 void SelectTool::setHovered(SelectionKind kind, int index)
@@ -1993,10 +2306,12 @@ void SelectTool::setHovered(SelectionKind kind, int index)
     hoveredPoint_ = kind == SelectionKind::Point ? index : -1;
     hoveredSegment_ = kind == SelectionKind::Segment ? index : -1;
     hoveredGuide_ = kind == SelectionKind::Guide ? index : -1;
+    hoveredInstance_ = kind == SelectionKind::Instance ? index : -1;
 }
 
 void SelectTool::hover(const InferQuery& query)
 {
+    WB_PROFILE_SCOPE("SelectTool::hover");
     setHovered(SelectionKind::None, -1);
     if (!query.camera || !query.mesh) return;
 
@@ -2024,6 +2339,21 @@ void SelectTool::hover(const InferQuery& query)
     // for it. The reach also shrinks with the face, because on a thin strip a
     // fixed one covers the whole surface and the middle is still an edge.
     const int faceUnder = pickFace(*query.mesh, *query.camera, query.screen, query.cache);
+
+    // A linked placement is one object, so a click anywhere on it takes the
+    // placement rather than one of its definition faces. It only wins when it
+    // is the surface nearest the eye: the base model and nearer copies still
+    // hide it.
+    if (!scoped()) {
+        const InstancePick instance =
+            pickComponentInstance(document_, *query.mesh, *query.camera, query.screen,
+                                  faceUnder);
+        if (instance.instanceId >= 0) {
+            setHovered(SelectionKind::Instance, instance.instanceId);
+            return;
+        }
+    }
+
     const double thinTolerance =
         faceUnder >= 0 ? inFaceReach(*query.mesh, faceUnder, *query.camera, query.screen)
                        : query.tolerancePixels;
@@ -2140,14 +2470,62 @@ bool SelectTool::selectDimension(int index, bool additive)
     return true;
 }
 
+bool SelectTool::selectGuide(int index, bool additive)
+{
+    Selection& current = document_.selection();
+    if (index < 0 || index >= static_cast<int>(document_.guides().size())) {
+        if (current.guides.empty()) return false;
+        current.guides.clear();
+        return true;
+    }
+    if (!additive) {
+        const bool unchanged = current.faces.empty() && current.edges.empty() &&
+                               current.vertices.empty() && current.points.empty() &&
+                               current.segments.empty() && current.texts.empty() &&
+                               current.dimensions.empty() && current.instances.empty() &&
+                               current.guides.size() == 1 && current.guides.front() == index;
+        if (unchanged) return false;
+        current.clear();
+        current.guides = {index};
+        return true;
+    }
+    const auto found = std::find(current.guides.begin(), current.guides.end(), index);
+    if (found != current.guides.end())
+        current.guides.erase(found);
+    else
+        current.guides.push_back(index);
+    return true;
+}
+
 bool SelectTool::click(const InferQuery& query, bool additive)
 {
+    WB_PROFILE_SCOPE("SelectTool::click");
     hover(query);
     Selection& current = document_.selection();
     if (hoveredKind_ == SelectionKind::None) {
         const bool changed = !current.empty();
         clearSelection();
         return changed;
+    }
+
+    if (hoveredKind_ == SelectionKind::Instance) {
+        if (!additive) {
+            if (current.faces.empty() && current.edges.empty() && current.vertices.empty() &&
+                current.points.empty() && current.segments.empty() && current.texts.empty() &&
+                current.guides.empty() && current.dimensions.empty() &&
+                current.instances.size() == 1 && current.instances.front() == hoveredInstance_)
+                return false;
+            current.clear();
+            current.instances = {hoveredInstance_};
+            return true;
+        }
+        const auto found = std::find(current.instances.begin(), current.instances.end(),
+                                     hoveredInstance_);
+        if (found != current.instances.end())
+            current.instances.erase(found);
+        else
+            current.instances.push_back(hoveredInstance_);
+        return true;
     }
 
     // A grouped face, edge or vertex selects its whole group: grouping is how
@@ -2159,6 +2537,8 @@ bool SelectTool::click(const InferQuery& query, bool additive)
         switch (hoveredKind_) {
             case SelectionKind::Face:
                 groupFaces = document_.groupFacesForFace(hoveredFace_);
+                if (groupFaces.empty())
+                    groupFaces = query.mesh->smoothSurfaceFaces(hoveredFace_);
                 break;
             case SelectionKind::Edge:
                 groupFaces = groupFacesForEdge(document_, hoveredEdge_);
@@ -2177,7 +2557,7 @@ bool SelectTool::click(const InferQuery& query, bool additive)
                                                  ? std::vector<int>{hoveredFace_}
                                                  : std::vector<int>{};
         const std::vector<int> edges = hoveredKind_ == SelectionKind::Edge
-                                           ? std::vector<int>{hoveredEdge_}
+                                           ? curveEdgeRun(document_.mesh(), hoveredEdge_)
                                            : std::vector<int>{};
         const std::vector<int> vertices = hoveredKind_ == SelectionKind::Vertex
                                               ? std::vector<int>{hoveredVertex_}
@@ -2196,7 +2576,7 @@ bool SelectTool::click(const InferQuery& query, bool additive)
         if (current.texts.empty() && current.dimensions.empty() &&
             sameSelection(faces, edges, vertices, points, segments, guides))
             return false;
-        current = Selection{faces, edges, vertices, points, segments, {}, guides, {}};
+        current = Selection{faces, edges, vertices, points, segments, {}, guides, {}, {}};
         return true;
     }
 
@@ -2215,6 +2595,24 @@ bool SelectTool::click(const InferQuery& query, bool additive)
         return true;
     }
 
+    // An edge of a curve toggles the whole curve on or off, matching what a
+    // plain click selects.
+    if (hoveredKind_ == SelectionKind::Edge) {
+        const std::vector<int> run = curveEdgeRun(document_.mesh(), hoveredEdge_);
+        const bool allSelected = std::all_of(run.begin(), run.end(), [&current](int edge) {
+            return std::find(current.edges.begin(), current.edges.end(), edge) !=
+                   current.edges.end();
+        });
+        for (int edge : run) {
+            const auto found = std::find(current.edges.begin(), current.edges.end(), edge);
+            if (allSelected && found != current.edges.end())
+                current.edges.erase(found);
+            else if (!allSelected && found == current.edges.end())
+                current.edges.push_back(edge);
+        }
+        return true;
+    }
+
     std::vector<int>* values = nullptr;
     int index = -1;
     switch (hoveredKind_) {
@@ -2224,6 +2622,7 @@ bool SelectTool::click(const InferQuery& query, bool additive)
         case SelectionKind::Point: values = &current.points; index = hoveredPoint_; break;
         case SelectionKind::Segment: values = &current.segments; index = hoveredSegment_; break;
         case SelectionKind::Guide: values = &current.guides; index = hoveredGuide_; break;
+        case SelectionKind::Instance: return false;
         case SelectionKind::None: return false;
     }
     const auto found = std::find(values->begin(), values->end(), index);
@@ -2236,6 +2635,7 @@ bool SelectTool::click(const InferQuery& query, bool additive)
 
 bool SelectTool::boxSelect(const InferQuery& query, const glm::dvec2& other, bool additive)
 {
+    WB_PROFILE_SCOPE("SelectTool::boxSelect");
     if (!query.camera || !query.mesh) return false;
 
     const glm::dvec2 low(std::min(query.screen.x, other.x), std::min(query.screen.y, other.y));
@@ -2375,6 +2775,29 @@ bool SelectTool::boxSelect(const InferQuery& query, const glm::dvec2& other, boo
         }
     }
 
+    // Touching any part of a curve catches the whole curve, the same way a
+    // click takes the whole unbroken circle rather than one of its segments.
+    {
+        const std::vector<int> parts = curveEdgeRunParts(*query.mesh, edgeHits);
+        for (int part : parts) {
+            if (part < 0 || part >= halfEdgeCount || edgeHit[part]) continue;
+            if (!edgeInScope(part)) continue;
+            edgeHit[part] = 1;
+            edgeHits.push_back(part);
+        }
+    }
+
+    // Vertices are points too: the box catches the ones whose projected
+    // corner lies inside it, within the component being edited when scoped.
+    std::vector<int> vertexHits;
+    for (int vertex = 0; vertex < vertexCount; ++vertex) {
+        if (!projectedOk[vertex] || !vertexInScope(vertex)) continue;
+        const glm::dvec2 point = projected[vertex];
+        if (point.x < low.x || point.x > high.x) continue;
+        if (point.y < low.y || point.y > high.y) continue;
+        vertexHits.push_back(vertex);
+    }
+
     // Points sit on their own, so a box catches one whose dot is inside it.
     std::vector<int> pointHits;
     if (!scoped()) {
@@ -2407,6 +2830,88 @@ bool SelectTool::boxSelect(const InferQuery& query, const glm::dvec2& other, boo
             }
             segmentHits.push_back(static_cast<int>(i));
         }
+    }
+
+    // Reference guides and measured dimensions are drawn lines too, so a box
+    // that touches the line or its measurement text takes it along with the
+    // geometry.
+    std::vector<int> guideHits;
+    if (!scoped() && query.guides) {
+        for (std::size_t i = 0; i < query.guides->size(); ++i) {
+            const Segment& guide = (*query.guides)[i];
+            glm::dvec2 a{0.0};
+            glm::dvec2 b{0.0};
+            const bool whole =
+                query.camera->project(guide.a, a) && query.camera->project(guide.b, b);
+            if (whole) {
+                if (!segmentMeetsBox(a, b, low, high)) continue;
+            } else {
+                glm::dvec2 centre;
+                if (!query.camera->project(0.5 * (guide.a + guide.b), centre)) continue;
+                if (centre.x < low.x || centre.x > high.x || centre.y < low.y ||
+                    centre.y > high.y)
+                    continue;
+            }
+            guideHits.push_back(static_cast<int>(i));
+        }
+    }
+    std::vector<int> dimensionHits;
+    if (!scoped()) {
+        for (std::size_t i = 0; i < document_.dimensions().size(); ++i) {
+            const Dimension& dimension = document_.dimensions()[i];
+            const Vec3 liftedA = dimension.a + dimension.offset;
+            const Vec3 liftedB = dimension.b + dimension.offset;
+            glm::dvec2 a{0.0};
+            glm::dvec2 b{0.0};
+            const bool whole =
+                query.camera->project(liftedA, a) && query.camera->project(liftedB, b);
+            bool hit = false;
+            if (whole) {
+                hit = segmentMeetsBox(a, b, low, high);
+                const glm::dvec2 mid = (a + b) * 0.5;
+                hit = hit || (mid.x >= low.x && mid.x <= high.x && mid.y >= low.y &&
+                              mid.y <= high.y);
+            } else {
+                glm::dvec2 centre;
+                if (query.camera->project(0.5 * (liftedA + liftedB), centre))
+                    hit = centre.x >= low.x && centre.x <= high.x && centre.y >= low.y &&
+                          centre.y <= high.y;
+            }
+            if (hit) dimensionHits.push_back(static_cast<int>(i));
+        }
+    }
+
+    // A linked placement is caught when any of its projected corners lies in
+    // the box; its whole placement becomes the selection target. Nested
+    // component trees render under their owning placement, so the same
+    // occurrence walk that renders and picks them drives the box test.
+    std::vector<int> instanceHits;
+    if (!scoped() && !document_.componentInstances().empty()) {
+        forEachRenderedComponentOccurrence(
+            document_,
+            [&](const Component& component, int instanceId, const InstanceTransform& world) {
+                if (std::find(instanceHits.begin(), instanceHits.end(), instanceId) !=
+                    instanceHits.end())
+                    return;
+                bool caught = false;
+                for (int faceId : component.faceIds) {
+                    const int face = query.mesh->faceIndexById(faceId);
+                    if (face < 0) continue;
+                    for (int vertex : query.mesh->faceLoop(face)) {
+                        glm::dvec2 projectedPoint;
+                        const Vec3 point = world.applyPoint(
+                            query.mesh->vertices()[vertex].position);
+                        if (!query.camera->project(point, projectedPoint)) continue;
+                        if (projectedPoint.x < low.x || projectedPoint.x > high.x ||
+                            projectedPoint.y < low.y || projectedPoint.y > high.y)
+                            continue;
+                        caught = true;
+                        break;
+                    }
+                    if (caught) break;
+                }
+                if (caught) instanceHits.push_back(instanceId);
+            });
     }
 
     Selection& current = document_.selection();
@@ -2449,17 +2954,53 @@ bool SelectTool::boxSelect(const InferQuery& query, const glm::dvec2& other, boo
             inSegments[segment] = 1;
             mergedSegments.push_back(segment);
         }
-        if (sameSelection(merged, mergedEdges, current.vertices, mergedPoints, mergedSegments))
+        std::vector<int> mergedVertices = current.vertices;
+        std::vector<char> inVertices(static_cast<std::size_t>(vertexCount), 0);
+        for (int vertex : mergedVertices)
+            if (vertex >= 0 && vertex < vertexCount) inVertices[vertex] = 1;
+        for (int vertex : vertexHits) {
+            if (vertex < 0 || vertex >= vertexCount || inVertices[vertex]) continue;
+            inVertices[vertex] = 1;
+            mergedVertices.push_back(vertex);
+        }
+        std::vector<int> mergedInstances = current.instances;
+        for (int instance : instanceHits) {
+            if (std::find(mergedInstances.begin(), mergedInstances.end(), instance) ==
+                mergedInstances.end())
+                mergedInstances.push_back(instance);
+        }
+        std::vector<int> mergedGuides = current.guides;
+        for (int guide : guideHits) {
+            if (std::find(mergedGuides.begin(), mergedGuides.end(), guide) ==
+                mergedGuides.end())
+                mergedGuides.push_back(guide);
+        }
+        std::vector<int> mergedDimensions = current.dimensions;
+        for (int dimension : dimensionHits) {
+            if (std::find(mergedDimensions.begin(), mergedDimensions.end(), dimension) ==
+                mergedDimensions.end())
+                mergedDimensions.push_back(dimension);
+        }
+        if (mergedGuides == current.guides && mergedDimensions == current.dimensions &&
+            sameSelection(merged, mergedEdges, mergedVertices, mergedPoints, mergedSegments,
+                          current.guides, mergedInstances))
             return false;
         current.faces = merged;
         current.edges = mergedEdges;
+        current.vertices = mergedVertices;
         current.points = mergedPoints;
         current.segments = mergedSegments;
+        current.guides = mergedGuides;
+        current.dimensions = mergedDimensions;
+        current.instances = mergedInstances;
         return true;
     }
 
-    if (sameSelection(hits, edgeHits, {}, pointHits, segmentHits)) return false;
-    current = Selection{hits, edgeHits, {}, pointHits, segmentHits, {}, {}, {}};
+    if (guideHits.empty() && dimensionHits.empty() &&
+        sameSelection(hits, edgeHits, vertexHits, pointHits, segmentHits, {}, instanceHits))
+        return false;
+    current = Selection{hits, edgeHits, vertexHits, pointHits, segmentHits, {}, guideHits,
+                        dimensionHits, instanceHits};
     return true;
 }
 
@@ -2469,14 +3010,15 @@ Prompt SelectTool::prompt() const
     const std::size_t count = current.faces.size() + current.edges.size() +
                               current.vertices.size() + current.points.size() +
                               current.segments.size() + current.guides.size() +
-                              current.dimensions.size();
+                              current.dimensions.size() + current.instances.size();
     if (count == 0)
         return {"Select: click a face, edge, vertex, point, drawn line, guide or dimension, or "
                 "drag a box"};
 
     // The next step after picking is usually moving what is held, so the line
-    // names the way there; copying is only a face gesture.
-    if (!current.faces.empty())
+    // names the way there; copying applies to everything Move can duplicate.
+    if (!current.faces.empty() || !current.instances.empty() || !current.edges.empty() ||
+        !current.vertices.empty() || !current.points.empty() || !current.segments.empty())
         return {"Select: %n entity selected - Shift-click to add or remove, M to move (Alt to "
                 "copy)",
                 nullptr, {}, {}, static_cast<int>(count)};
@@ -2496,11 +3038,13 @@ void MoveTool::activate()
     hasBase_ = false;
     allowBelowGround_ = false;
     copyModifier_ = false;
+    suspendBoardSnap_ = false;
     snap_ = SnapHit{};
     hoveredFace_ = -1;
     hoveredEdge_ = -1;
     hoveredVertex_ = -1;
     hoveredPoint_ = -1;
+    hoveredInstance_ = -1;
     hoveredKind_ = SelectionKind::None;
     preview_.clear();
     boundary_.clear();
@@ -2508,20 +3052,40 @@ void MoveTool::activate()
     edges_.clear();
     vertexIndices_.clear();
     pointIndices_.clear();
+    segmentIndices_.clear();
+    instanceIds_.clear();
     movingVertexIndices_.clear();
     preDragValid_ = false;
     selectionLowestZ_ = 0.0;
+    movingBoard_ = BoardShape{};
+    movingBoardGroup_ = -1;
+    boardSnap_ = BoardSnapCandidate{};
+    boardSnapPreview_.clear();
+    clearArrayState();
+}
+
+void MoveTool::clearArrayState()
+{
+    arrayAvailable_ = false;
+    arrayPreviewCount_ = 0;
+    arrayFaces_.clear();
+    arrayInstances_.clear();
+    arraySegments_.clear();
+    arrayPoints_.clear();
+    arrayDelta_ = Vec3(0.0);
 }
 
 void MoveTool::setSelection(const std::vector<int>& faces, const std::vector<int>& edges,
                             const std::vector<int>& vertices, const std::vector<int>& points,
-                            const std::vector<int>& segments)
+                            const std::vector<int>& segments, const std::vector<int>& instances)
 {
+    clearArrayState();
     faces_ = faces;
     edges_ = edges;
     vertexIndices_ = vertices;
     pointIndices_ = points;
     segmentIndices_ = segments;
+    instanceIds_ = instances;
     movingVertexIndices_.clear();
     boundary_.clear();
 
@@ -2584,9 +3148,71 @@ void MoveTool::setSelection(const std::vector<int>& faces, const std::vector<int
         if (!haveLowest || low < selectionLowestZ_) selectionLowestZ_ = low;
         haveLowest = true;
     }
+    if (!instanceIds_.empty()) {
+        std::vector<Vec3> corners;
+        appendInstanceBoundary(document_, instanceIds_, &boundary_, &corners);
+        for (const Vec3& corner : corners) {
+            if (!haveLowest || corner.z < selectionLowestZ_) selectionLowestZ_ = corner.z;
+            haveLowest = true;
+        }
+    }
 
-    mirrorSelection(document_, faces_, edges_, vertexIndices_, pointIndices_, segmentIndices_);
+    mirrorSelection(document_, faces_, edges_, vertexIndices_, pointIndices_, segmentIndices_,
+                    instanceIds_);
+    updateMovingBoard();
     preview_.clear();
+}
+
+void MoveTool::updateMovingBoard()
+{
+    movingBoard_ = BoardShape{};
+    boardSnapPrep_ = BoardSnapPrep{};
+    movingBoardGroup_ = -1;
+    if (faces_.empty()) return;
+    // An area selection catches a board's faces along with its border edges and
+    // vertices. Those extra picks belong to the same board, so they must not
+    // stop board snapping; unrelated lines, points or placements still do.
+    if (!pointIndices_.empty() || !segmentIndices_.empty() || !instanceIds_.empty()) return;
+    movingBoard_ = boardShapeForSelection(document_, faces_);
+    if (!movingBoard_.valid) return;
+    const Mesh& mesh = document_.mesh();
+    std::vector<char> selectedFace(static_cast<std::size_t>(mesh.faceCount()), 0);
+    for (int face : faces_) {
+        if (face >= 0 && face < mesh.faceCount()) selectedFace[static_cast<std::size_t>(face)] = 1;
+    }
+    std::vector<char> selectedVertex(static_cast<std::size_t>(mesh.vertexCount()), 0);
+    for (int face = 0; face < mesh.faceCount(); ++face) {
+        if (!selectedFace[static_cast<std::size_t>(face)]) continue;
+        for (int vertex : mesh.faceLoop(face)) {
+            if (vertex >= 0 && vertex < mesh.vertexCount())
+                selectedVertex[static_cast<std::size_t>(vertex)] = 1;
+        }
+    }
+    for (int edgeIndex : edges_) {
+        if (edgeIndex < 0 || edgeIndex >= mesh.halfEdgeCount()) return;
+        const HalfEdge& edge = mesh.halfEdges()[static_cast<std::size_t>(edgeIndex)];
+        const bool onFace = edge.face >= 0 && edge.face < mesh.faceCount() &&
+                            selectedFace[static_cast<std::size_t>(edge.face)];
+        const int twin = edge.twin;
+        const bool onTwin = twin >= 0 && twin < mesh.halfEdgeCount() &&
+                            mesh.halfEdges()[static_cast<std::size_t>(twin)].face >= 0 &&
+                            mesh.halfEdges()[static_cast<std::size_t>(twin)].face < mesh.faceCount() &&
+                            selectedFace[static_cast<std::size_t>(
+                                mesh.halfEdges()[static_cast<std::size_t>(twin)].face)];
+        if (!onFace && !onTwin) {
+            movingBoard_ = BoardShape{};
+            return;
+        }
+    }
+    for (int vertex : vertexIndices_) {
+        if (vertex < 0 || vertex >= mesh.vertexCount() ||
+            !selectedVertex[static_cast<std::size_t>(vertex)]) {
+            movingBoard_ = BoardShape{};
+            return;
+        }
+    }
+    movingBoardGroup_ = movingBoard_.groupId;
+    boardSnapPrep_ = prepareBoardSnap(document_, movingBoard_);
 }
 
 bool MoveTool::hitIsMovingGeometry(const SnapHit& snap) const
@@ -2699,6 +3325,28 @@ void MoveTool::hover(const InferQuery& query)
         }
     }
 
+    boardSnap_ = BoardSnapCandidate{};
+    boardSnapPreview_.clear();
+    if (hasBase_ && boardSnapping_ && !suspendBoardSnap_ && movingBoard_.valid &&
+        query.lockedAxis < 0) {
+        const Vec3 rawTarget = hit.point;
+        const Vec3 rawDelta = rawTarget - base_;
+        BoardSnapCandidate candidate = findBoardSnap(document_, movingBoard_, boardSnapPrep_,
+                                                     rawTarget, rawDelta, *query.camera,
+                                                     query.screen);
+        if (candidate.valid) {
+            const double floorZ = std::min(selectionLowestZ_, 0.0);
+            if (allowBelowGround_ || selectionLowestZ_ + candidate.translation.z >= floorZ - 1e-9) {
+                boardSnap_ = std::move(candidate);
+                boardSnapPreview_ = boardSnap_.preview;
+                hit.point = base_ + boardSnap_.translation;
+                hit.kind = SnapKind::None;
+                hit.valid = true;
+                hit.hasReference = false;
+            }
+        }
+    }
+
     snap_ = hit;
     target_ = hit.point;
 
@@ -2733,12 +3381,31 @@ void MoveTool::hover(const InferQuery& query)
             hidden(closestPointOnSegment((*query.segments)[hoveredSegment_], *query.camera,
                                          query.screen)))
             hoveredSegment_ = -1;
+        hoveredInstance_ = -1;
         hoveredKind_ = hoveredPoint_ >= 0      ? SelectionKind::Point
                        : hoveredVertex_ >= 0   ? SelectionKind::Vertex
                        : hoveredEdge_ >= 0     ? SelectionKind::Edge
                        : hoveredSegment_ >= 0  ? SelectionKind::Segment
                        : hoveredFace_ >= 0     ? SelectionKind::Face
                                                : SelectionKind::None;
+        if (document_.activeComponent() < 0) {
+            const InstancePick instance =
+                pickComponentInstance(document_, *query.mesh, *query.camera, query.screen,
+                                      hoveredFace_);
+            if (instance.instanceId >= 0) {
+                hoveredFace_ = -1;
+                hoveredEdge_ = -1;
+                hoveredVertex_ = -1;
+                hoveredPoint_ = -1;
+                hoveredSegment_ = -1;
+                hoveredInstance_ = instance.instanceId;
+                hoveredKind_ = SelectionKind::Instance;
+                target_ = instance.point;
+                snap_ = SnapHit{};
+                snap_.valid = true;
+                snap_.point = instance.point;
+            }
+        }
     }
 
     updatePreview();
@@ -2764,15 +3431,26 @@ void MoveTool::beginDrag()
 {
     // Inference reads the model as it stood when the drag began, so it is
     // captured before the first step.
+    updateMovingBoard();
     preDrag_ = document_.mesh();
     preDragValid_ = true;
-    document_.beginMove(movingVertexIndices_, segmentIndices_, pointIndices_);
+    document_.beginMove(movingVertexIndices_, segmentIndices_, pointIndices_, instanceIds_);
 }
 
 void MoveTool::updatePreview()
 {
     preview_.clear();
-    if (!hasBase_) return;
+    if (!hasBase_) {
+        if (!arrayAvailable_ || arrayPreviewCount_ < 2 || boundary_.empty()) return;
+        for (int copy = 1; copy < arrayPreviewCount_; ++copy) {
+            const Vec3 shift = arrayDelta_ * static_cast<double>(copy);
+            for (std::size_t i = 0; i + 1 < boundary_.size(); i += 2) {
+                preview_.push_back(boundary_[i] + shift);
+                preview_.push_back(boundary_[i + 1] + shift);
+            }
+        }
+        return;
+    }
 
     const Vec3 delta = target_ - base_;
     if (copying()) {
@@ -2783,32 +3461,62 @@ void MoveTool::updatePreview()
         return;
     }
 
-    // A move takes the geometry with it, so the wireframe is left at the
-    // starting position: on the object it would only be drawn twice.
-    preview_ = boundary_;
+    // A move takes the geometry with it, so no outline is left behind: the
+    // moving object is its own feedback and an old-position wireframe only
+    // clutters small corrections. Copies still ghost at their target above.
     document_.updateMove(delta);
 }
 
 bool MoveTool::click(const InferQuery& query)
 {
+    WB_PROFILE_SCOPE("MoveTool::click");
     hover(query);
 
     if (!hasBase_) {
         const bool hasSelection = !faces_.empty() || !edges_.empty() ||
                                   !vertexIndices_.empty() || !pointIndices_.empty() ||
-                                  !segmentIndices_.empty();
+                                  !segmentIndices_.empty() || !instanceIds_.empty();
         // Pressing a component that is not the one being moved picks it up
         // instead of dragging the old selection: a row of components can be
         // placed without a trip through the select tool between each one.
         if (hasSelection) {
             std::vector<int> pressed;
             if (hoveredKind_ == SelectionKind::Face &&
-                !faceIsInOpenComponent(document_, hoveredFace_))
+                !faceIsInOpenComponent(document_, hoveredFace_)) {
                 pressed = document_.groupFacesForFace(hoveredFace_);
-            else if (hoveredKind_ == SelectionKind::Edge)
+                if (pressed.empty()) {
+                    const std::vector<int> solid =
+                        ungroupedBoardFacesAt(document_, hoveredFace_);
+                    if (!solid.empty() &&
+                        !selectionTouchesSolid(document_, faces_, edges_, vertexIndices_,
+                                               solid))
+                        pressed = solid;
+                }
+            } else if (hoveredKind_ == SelectionKind::Edge) {
                 pressed = pickedGroupFacesForEdge(document_, hoveredEdge_);
-            else if (hoveredKind_ == SelectionKind::Vertex)
+                if (pressed.empty() && hoveredEdge_ >= 0 &&
+                    hoveredEdge_ < document_.mesh().halfEdgeCount()) {
+                    const std::vector<int> solid = ungroupedBoardFacesAt(
+                        document_, document_.mesh().halfEdges()[hoveredEdge_].face);
+                    if (!solid.empty() &&
+                        !selectionTouchesSolid(document_, faces_, edges_, vertexIndices_,
+                                               solid))
+                        pressed = solid;
+                }
+            } else if (hoveredKind_ == SelectionKind::Vertex) {
                 pressed = pickedGroupFacesForVertex(document_, hoveredVertex_);
+                if (pressed.empty()) {
+                    const std::vector<int> solid =
+                        pickedMoveFacesForVertex(document_, hoveredVertex_);
+                    if (!solid.empty() &&
+                        !selectionTouchesSolid(document_, faces_, edges_, vertexIndices_,
+                                               solid))
+                        pressed = solid;
+                }
+            } else if (hoveredKind_ == SelectionKind::Instance &&
+                     std::find(instanceIds_.begin(), instanceIds_.end(), hoveredInstance_) ==
+                         instanceIds_.end())
+                setSelection({}, {}, {}, {}, {}, {hoveredInstance_});
 
             if (!pressed.empty() &&
                 !std::all_of(pressed.begin(), pressed.end(), [this](int face) {
@@ -2818,19 +3526,19 @@ bool MoveTool::click(const InferQuery& query)
         }
 
         if (faces_.empty() && edges_.empty() && vertexIndices_.empty() &&
-            pointIndices_.empty() && segmentIndices_.empty()) {
+            pointIndices_.empty() && segmentIndices_.empty() && instanceIds_.empty()) {
             if (hoveredKind_ == SelectionKind::Face)
-                setSelection(pickedFaces(document_, hoveredFace_), {}, {});
+                setSelection(pickedMoveFaces(document_, hoveredFace_), {}, {});
             else if (hoveredKind_ == SelectionKind::Edge) {
                 const std::vector<int> members =
-                    pickedGroupFacesForEdge(document_, hoveredEdge_);
+                    pickedMoveFacesForEdge(document_, hoveredEdge_);
                 if (members.empty())
-                    setSelection({}, {hoveredEdge_}, {});
+                    setSelection({}, curveEdgeRun(document_.mesh(), hoveredEdge_), {});
                 else
                     setSelection(members, {}, {});
             } else if (hoveredKind_ == SelectionKind::Vertex) {
                 const std::vector<int> members =
-                    pickedGroupFacesForVertex(document_, hoveredVertex_);
+                    pickedMoveFacesForVertex(document_, hoveredVertex_);
                 if (members.empty())
                     setSelection({}, {}, {hoveredVertex_});
                 else
@@ -2839,12 +3547,16 @@ bool MoveTool::click(const InferQuery& query)
                 setSelection({}, {}, {}, {hoveredPoint_});
             else if (hoveredKind_ == SelectionKind::Segment)
                 setSelection({}, {}, {}, {}, {hoveredSegment_});
+            else if (hoveredKind_ == SelectionKind::Instance)
+                setSelection({}, {}, {}, {}, {}, {hoveredInstance_});
             else
                 return false;
         }
         base_ = target_;
         hasBase_ = true;
+        clearArrayState();
         preview_.clear();
+        updateMovingBoard();
         // A move drags the real geometry from here, so the drag itself is the
         // preview; a copy leaves it alone and travels as a ghost.
         if (!copying()) beginDrag();
@@ -2852,14 +3564,27 @@ bool MoveTool::click(const InferQuery& query)
     }
 
     const Vec3 delta = target_ - base_;
-    if (glm::length(delta) <= kWeldTolerance) return false;
+    if (glm::length(delta) <= kWeldTolerance) {
+        // A click back at the base point accepts the move where it stands:
+        // end the gesture and let the geometry go instead of leaving the
+        // object attached to the pointer. A drag is cancelled back to its
+        // start (no undo step); a copy gesture creates nothing.
+        if (document_.moveInProgress()) document_.cancelMove();
+        hasBase_ = false;
+        preDragValid_ = false;
+        boardSnap_ = BoardSnapCandidate{};
+        boardSnapPreview_.clear();
+        preview_.clear();
+        return false;
+    }
     return commit(delta);
 }
 
 bool MoveTool::applyDistance(double distance)
 {
     if (!hasBase_ ||
-        (movingVertexIndices_.empty() && pointIndices_.empty() && segmentIndices_.empty()) ||
+        (movingVertexIndices_.empty() && pointIndices_.empty() && segmentIndices_.empty() &&
+         instanceIds_.empty()) ||
         !(distance > 0.0))
         return false;
 
@@ -2874,11 +3599,93 @@ bool MoveTool::applyDistance(double distance)
 bool MoveTool::commit(const Vec3& delta)
 {
     bool changed = false;
-    if (copying()) {
+    const bool wasCopy = copying();
+    std::vector<int> copiedFaces;
+    std::vector<int> copiedInstances;
+    std::vector<int> copiedSegments;
+    std::vector<int> copiedPoints;
+    clearArrayState();
+    if (wasCopy) {
         document_.cancelMove();
-        changed = document_.copyFaces(faces_, delta);
-        if (!pointIndices_.empty())
-            changed = document_.movePoints(pointIndices_, delta) || changed;
+        const wb::Mesh& mesh = document_.mesh();
+        // A box selection holds a face's vertices and edges together. The faces
+        // and lines bring their corners with them, so those vertices must not
+        // also become point markers (the dots left on every edge).
+        std::vector<char> vertexOnCopy(static_cast<std::size_t>(mesh.vertexCount()), 0);
+        for (int face : faces_) {
+            if (face < 0 || face >= mesh.faceCount()) continue;
+            for (const std::vector<int>& loop : mesh.faceLoops(face))
+                for (int vertex : loop)
+                    if (vertex >= 0 && vertex < mesh.vertexCount()) vertexOnCopy[vertex] = 1;
+        }
+        for (int edgeIndex : edges_) {
+            if (edgeIndex < 0 || edgeIndex >= mesh.halfEdgeCount()) continue;
+            const wb::HalfEdge& edge = mesh.halfEdges()[edgeIndex];
+            if (edge.origin >= 0 && edge.origin < mesh.vertexCount())
+                vertexOnCopy[edge.origin] = 1;
+            if (edge.next >= 0) {
+                const int destination = mesh.halfEdges()[edge.next].origin;
+                if (destination >= 0 && destination < mesh.vertexCount())
+                    vertexOnCopy[destination] = 1;
+            }
+        }
+        if (!faces_.empty()) {
+            changed = document_.copyFaces(faces_, delta);
+            if (changed) copiedFaces = document_.selection().faces;
+        }
+        if (!instanceIds_.empty()) {
+            const bool copied = document_.copyComponentInstances(instanceIds_, delta);
+            if (copied) {
+                copiedInstances = document_.selection().instances;
+                changed = true;
+            }
+        }
+        std::vector<wb::Segment> lineSources;
+        const auto onCopiedFace = [this, &mesh](int edgeIndex) {
+            if (faces_.empty()) return false;
+            const auto copied = [this](int face) {
+                return face >= 0 &&
+                       std::find(faces_.begin(), faces_.end(), face) != faces_.end();
+            };
+            const wb::HalfEdge& edge = mesh.halfEdges()[edgeIndex];
+            if (copied(edge.face)) return true;
+            return edge.twin >= 0 && copied(mesh.halfEdges()[edge.twin].face);
+        };
+        for (int edgeIndex : edges_) {
+            if (edgeIndex < 0 || edgeIndex >= mesh.halfEdgeCount()) continue;
+            // A box selection holds a face and its border edges together; the
+            // copied face brings its own edges, so do not also drop loose lines
+            // over them.
+            if (onCopiedFace(edgeIndex)) continue;
+            const wb::HalfEdge& edge = mesh.halfEdges()[edgeIndex];
+            if (edge.origin < 0 || edge.next < 0) continue;
+            const int destination = mesh.halfEdges()[edge.next].origin;
+            if (destination < 0) continue;
+            lineSources.push_back(wb::Segment{mesh.vertices()[edge.origin].position,
+                                              mesh.vertices()[destination].position});
+        }
+        for (int index : segmentIndices_) {
+            if (index < 0 || index >= static_cast<int>(document_.looseEdges().size())) continue;
+            lineSources.push_back(document_.looseEdges()[index]);
+        }
+        if (!lineSources.empty() && document_.copySegments(lineSources, delta)) {
+            copiedSegments = document_.selection().segments;
+            changed = true;
+        }
+        std::vector<wb::Vec3> pointSources;
+        for (int vertex : vertexIndices_) {
+            if (vertex < 0 || vertex >= mesh.vertexCount()) continue;
+            if (vertexOnCopy[static_cast<std::size_t>(vertex)]) continue;
+            pointSources.push_back(mesh.vertices()[vertex].position);
+        }
+        for (int index : pointIndices_) {
+            if (index < 0 || index >= static_cast<int>(document_.points().size())) continue;
+            pointSources.push_back(document_.points()[index].position);
+        }
+        if (!pointSources.empty() && document_.copyPoints(pointSources, delta)) {
+            copiedPoints = document_.selection().points;
+            changed = true;
+        }
     } else if (document_.moveInProgress()) {
         // The geometry is already at the target; this closes the drag as the one
         // undo step that covers it.
@@ -2892,14 +3699,80 @@ bool MoveTool::commit(const Vec3& delta)
     }
     hasBase_ = false;
     preDragValid_ = false;
+    boardSnap_ = BoardSnapCandidate{};
+    boardSnapPreview_.clear();
     preview_.clear();
     if (changed) {
-        if (copying())
-            setSelection(document_.selection().faces);
-        else
-            setSelection(faces_, edges_, vertexIndices_, pointIndices_, segmentIndices_);
+        if (wasCopy) {
+            setSelection(copiedFaces, {}, {}, copiedPoints, copiedSegments, copiedInstances);
+            if ((!copiedFaces.empty() || !copiedInstances.empty() || !copiedSegments.empty() ||
+                 !copiedPoints.empty()) &&
+                glm::length(delta) > kWeldTolerance) {
+                arrayFaces_ = copiedFaces;
+                arrayInstances_ = copiedInstances;
+                arraySegments_ = copiedSegments;
+                arrayPoints_ = copiedPoints;
+                arrayDelta_ = delta;
+                arrayAvailable_ = true;
+            }
+        } else {
+            setSelection(faces_, edges_, vertexIndices_, pointIndices_, segmentIndices_,
+                         instanceIds_);
+        }
     }
     return changed;
+}
+
+bool MoveTool::applyArray(int totalCount)
+{
+    if (!arrayAvailable_ || totalCount < 2 || totalCount > kMaxArrayCount) return false;
+    std::vector<int> selectedFaces;
+    std::vector<int> selectedInstances;
+    std::vector<int> selectedSegments;
+    std::vector<int> selectedPoints;
+    bool changed = false;
+    if (!arrayFaces_.empty() && document_.arrayFaces(arrayFaces_, arrayDelta_, totalCount)) {
+        selectedFaces = document_.selection().faces;
+        changed = true;
+    }
+    if (!arrayInstances_.empty() &&
+        document_.arrayComponentInstances(arrayInstances_, arrayDelta_, totalCount)) {
+        selectedInstances = document_.selection().instances;
+        changed = true;
+    }
+    if (!arraySegments_.empty() &&
+        document_.arraySegments(arraySegments_, arrayDelta_, totalCount)) {
+        selectedSegments = document_.selection().segments;
+        changed = true;
+    }
+    if (!arrayPoints_.empty() &&
+        document_.arrayPoints(arrayPoints_, arrayDelta_, totalCount)) {
+        selectedPoints = document_.selection().points;
+        changed = true;
+    }
+    if (!changed) return false;
+    clearArrayState();
+    setSelection(selectedFaces, {}, {}, selectedPoints, selectedSegments, selectedInstances);
+    return true;
+}
+
+bool MoveTool::previewArray(int totalCount)
+{
+    if (!arrayAvailable_ || totalCount < 2 || totalCount > kMaxArrayCount) {
+        arrayPreviewCount_ = 0;
+        updatePreview();
+        return false;
+    }
+    arrayPreviewCount_ = totalCount;
+    updatePreview();
+    return true;
+}
+
+void MoveTool::clearArrayPreview()
+{
+    if (arrayPreviewCount_ == 0) return;
+    arrayPreviewCount_ = 0;
+    updatePreview();
 }
 
 bool MoveTool::previewDistance(double distance)
@@ -2918,15 +3791,27 @@ bool MoveTool::previewDistance(double distance)
 Prompt MoveTool::prompt(Unit unit) const
 {
     const std::size_t count = faces_.size() + edges_.size() + vertexIndices_.size() +
-                              pointIndices_.size() + segmentIndices_.size();
+                              pointIndices_.size() + segmentIndices_.size() +
+                              instanceIds_.size();
     if (count == 0 && !hasBase_)
         return {"Move: click a face, edge, vertex, point, or drawn line"};
+    if (!hasBase_ && arrayAvailable_)
+        return {"Array: type *N to repeat the last copy (for example *5), or click a base point "
+                "to move"};
     if (!hasBase_)
         return copying() ? Prompt{"Copy: click a base point"} : Prompt{"Move: click a base point"};
 
     // The verb is part of the sentence: a language cannot glue "Move" onto a
     // translated amount, so each state has one entry per verb.
     const std::string amount = formatLength(distance(), unit);
+    // Shift is the temporary override: the drag follows the pointer exactly,
+    // even over another board, and release puts the snaps back.
+    if (suspendBoardSnap_ && boardSnapping_)
+        return copying()
+                   ? Prompt{"Copy %1 freely - board snaps are off while Shift is held", nullptr,
+                            amount}
+                   : Prompt{"Move %1 freely - board snaps are off while Shift is held", nullptr,
+                            amount};
     if (allowBelowGround_)
         return copying()
                    ? Prompt{"Copy %1 freely, below the ground included - click the target point, or "
@@ -2964,6 +3849,7 @@ void EraserTool::activate()
     hoveredText_ = -1;
     hoveredDimension_ = -1;
     hoveredPoint_ = -1;
+    hoveredInstance_ = -1;
     stroking_ = false;
     hasStrokeScreen_ = false;
     clearMarks();
@@ -2982,7 +3868,14 @@ void EraserTool::clearMarks()
     markedTexts_.clear();
     markedDimensions_.clear();
     markedPoints_.clear();
+    markedInstances_.clear();
     markedPreview_.clear();
+}
+
+bool EraserTool::instanceMarked(int instance) const
+{
+    return std::find(markedInstances_.begin(), markedInstances_.end(), instance) !=
+           markedInstances_.end();
 }
 
 bool EraserTool::faceMarked(int face) const
@@ -3024,6 +3917,7 @@ void EraserTool::findTarget(const InferQuery& query)
     hoveredGuide_ = -1;
     hoveredText_ = -1;
     hoveredPoint_ = -1;
+    hoveredInstance_ = -1;
     hoverPreview_.clear();
     if (!query.camera || !query.mesh) return;
 
@@ -3033,6 +3927,21 @@ void EraserTool::findTarget(const InferQuery& query)
     // click next to it takes the edge underneath instead.
     hoveredPoint_ = pickPointMarker(document_, query, query.tolerancePixels);
     if (hoveredPoint_ >= 0) return;
+
+    const int baseFace = pickFace(*query.mesh, *query.camera, query.screen, query.cache);
+    // A linked placement is one object, so the eraser removes that copy whole
+    // rather than editing the definition every copy shares. Placements are not
+    // targets while a component is open for editing, the same rule picking and
+    // the transform tools follow.
+    if (document_.activeComponent() < 0) {
+        const InstancePick instance =
+            pickComponentInstance(document_, *query.mesh, *query.camera, query.screen, baseFace);
+        if (instance.instanceId >= 0) {
+            hoveredInstance_ = instance.instanceId;
+            appendInstanceBoundary(document_, {hoveredInstance_}, &hoverPreview_);
+            return;
+        }
+    }
 
     // Edges are picked before the faces they bound. Without that, the only way
     // to remove the line that split a face would be to erase the whole face, so
@@ -3125,11 +4034,19 @@ void EraserTool::findTarget(const InferQuery& query)
     }
     if (hoveredLooseEdge_ >= 0) return;
 
-    hoveredFace_ = pickFace(*query.mesh, *query.camera, query.screen, query.cache);
+    hoveredFace_ = baseFace;
 }
 
 void EraserTool::markCurrent()
 {
+    if (hoveredInstance_ >= 0) {
+        if (!instanceMarked(hoveredInstance_)) {
+            markedInstances_.push_back(hoveredInstance_);
+            markedPreview_.insert(markedPreview_.end(), hoverPreview_.begin(),
+                                  hoverPreview_.end());
+        }
+        return;
+    }
     if (hoveredFace_ >= 0) {
         if (!faceMarked(hoveredFace_)) markedFaces_.push_back(hoveredFace_);
         return;
@@ -3244,6 +4161,7 @@ bool EraserTool::endStroke()
     ids.texts = markedTexts_;
     ids.guides = markedGuides_;
     ids.dimensions = markedDimensions_;
+    ids.instances = markedInstances_;
 
     stroking_ = false;
     hasStrokeScreen_ = false;
@@ -3295,15 +4213,35 @@ void PaintTool::hover(const InferQuery& query) { findFace(query); }
 bool PaintTool::click(const InferQuery& query)
 {
     findFace(query);
-    // Plain is not a coat of paint: the panel clears a face itself, and a click
-    // of the bucket with nothing chosen must not spend an undo step on nothing.
-    if (hoveredFace_ < 0 || material_.kind == Material::Kind::None) return false;
+    if (!query.mesh || !query.camera) return false;
+    // A linked placement is painted whole through its component definition,
+    // the same as a click on the definition's own base faces. Inside an open
+    // component the click stays on the single face being edited.
+    if (document_.activeComponent() < 0) {
+        const InstancePick instance =
+            pickComponentInstance(document_, *query.mesh, *query.camera, query.screen,
+                                  hoveredFace_);
+        if (instance.instanceId >= 0) {
+            const ComponentInstance* linked = document_.componentInstance(instance.instanceId);
+            if (linked) {
+                return document_.applyMaterial(document_.componentFaces(linked->componentId),
+                                               material_);
+            }
+        }
+    }
+    if (hoveredFace_ < 0) return false;
+    if (document_.activeComponent() < 0) {
+        const int component = document_.componentIdForFace(hoveredFace_);
+        if (component >= 0) {
+            return document_.applyMaterial(document_.componentFaces(component), material_);
+        }
+    }
     return document_.applyMaterial({hoveredFace_}, material_);
 }
 
 Prompt PaintTool::prompt() const
 {
-    return {"Paint: click a face to fill it with the chosen colour or texture"};
+    return {"Paint: click a face or a component to fill it with the chosen colour or texture"};
 }
 
 // ---------------------------------------------------------------------------
@@ -3406,7 +4344,7 @@ bool CircleTool::resizeLast(double radius)
 
     const std::vector<Vec3> points = circleLoop(lastPlane_, lastCentre_, radius, lastSegments_);
     if (!document_.undo()) return false;
-    if (!document_.addFace(points, true)) {
+    if (!document_.addFace(points, false)) {
         document_.redo();  // put the circle we replaced back
         return false;
     }
@@ -3448,9 +4386,10 @@ bool CircleTool::commit(double radius)
 {
     if (!hasCentre_ || radius <= kWeldTolerance) return false;
 
-    // The circle's own segments are born soft, so it shades as one curve from the
-    // moment it is drawn rather than after softening 24 edges by hand.
-    const bool changed = document_.addFace(circleLoop(plane_, centre_, radius, segments_), true);
+    // The shape's edges stay hard so the circle or polygon is visible on the
+    // face it is drawn on and can be selected and pushed. Softening the flat
+    // segments hid the outline completely against the coplanar face.
+    const bool changed = document_.addFace(circleLoop(plane_, centre_, radius, segments_), false);
     hasCentre_ = false;
     preview_.clear();
     if (changed) {
@@ -3695,7 +4634,9 @@ bool ArcTool::commit(const Vec3& bulge)
     std::vector<Vec3> points = sampleArc(start_, end_, bulge);
     if (points.size() < 2) return false;
 
-    const bool changed = document_.addPolyline(points, true);
+    // Keep the arc's segments hard: soft segments are not drawn, and an arc
+    // drawn across a face was invisible until it was softened by hand.
+    const bool changed = document_.addPolyline(points, false);
     hasStart_ = false;
     hasEnd_ = false;
     preview_.clear();
@@ -3748,10 +4689,13 @@ void PushPullTool::activate()
     activeFace_ = -1;
     targetFace_ = -1;
     boundary_.clear();
+    cursorOffset_ = 0.0;
     offset_ = 0.0;
+    cursorOrigin_ = origin_;
     createNew_ = false;
     hasScreen_ = false;
     lastScreen_ = {0.0, 0.0};
+    typedDistance_ = false;
     hasLast_ = false;
     lastFace_ = -1;
     lastBoundary_.clear();
@@ -3773,8 +4717,26 @@ void PushPullTool::hover(const InferQuery& query)
     if (!query.camera || !query.mesh) return;
 
     if (activeFace_ < 0) {
-        hoveredFace_ = pickFace(*query.mesh, *query.camera, query.screen, query.cache);
+        const int picked = pickFace(*query.mesh, *query.camera, query.screen, query.cache);
+        if (picked != hoveredFace_) {
+            hoveredFace_ = picked;
+            // The refusal belongs to the face it was given on; moving to
+            // another face clears it for the next click.
+            refusal_ = PushPullRefusal::None;
+        }
         preview_.clear();
+        return;
+    }
+
+    // A pan or orbit drag moves the pointer across the view as well as moving
+    // the camera. That pointer motion belongs to the camera gesture, not to
+    // the pull: remember where the pointer ended so the next real move resumes
+    // from there, but leave the distance and snap alone.
+    if (query.cameraGesture) {
+        lastScreen_ = query.screen;
+        hasScreen_ = true;
+        if (!typedDistance_ && anchorOriginAtCursor(query, cursorOffset_, &origin_))
+            cursorOrigin_ = origin_;
         return;
     }
 
@@ -3795,17 +4757,72 @@ void PushPullTool::hover(const InferQuery& query)
     // refusal no longer describes what this pull would do.
     refusal_ = PushPullRefusal::None;
 
-    // Pointing at another face snaps the push/pull onto that face's plane, the
-    // "push/pull to here" behaviour. Typed distances still win when entered.
+    // Keep the free cursor distance following the pointer every time it moves,
+    // even while a snap holds the preview. Otherwise leaving a snap resumed from
+    // the snapped distance instead of the pointer's, and the preview stayed
+    // permanently offset from the cursor. The measurement is absolute unless a
+    // typed distance is in charge, so an orbit, zoom or pan during the drag is
+    // corrected on the next real pointer move instead of leaving a permanent
+    // gap between the preview and the cursor.
+    measure(query, from, !typedDistance_);
+
+    // Pointing at another face parallel to this one snaps the push/pull onto
+    // that face's plane, the "push/pull to here" behaviour. Perpendicular or
+    // tilted faces have no meaningful landing plane along the normal, so they
+    // never capture the drag.
     double toFace = 0.0;
     if (measureToFace(query, &toFace)) {
         offset_ = toFace;
     } else {
         targetFace_ = -1;
-        measure(query, from);
         snapToParallelPlane(query);
     }
     updatePreview();
+    if (!typedDistance_) anchorOriginAtCursor(query, cursorOffset_, &cursorOrigin_);
+}
+
+bool PushPullTool::screenDerivative(const InferQuery& query, double offset,
+                                    glm::dvec2* derivative) const
+{
+    if (!query.camera) return false;
+    const Camera& camera = *query.camera;
+    const Vec3 point = origin_ + normal_ * offset;
+    // One pixel of this depth gives a local difference small enough to be the
+    // true derivative, but large enough not to lose precision in screen space.
+    const double probe = std::max(camera.worldPerPixelAt(point), 1e-9);
+    glm::dvec2 centre{0.0};
+    if (!camera.project(point, centre)) return false;
+    glm::dvec2 lifted{0.0};
+    if (camera.project(point + normal_ * probe, lifted)) {
+        *derivative = (lifted - centre) / probe;
+        return glm::dot(*derivative, *derivative) > 1e-12;
+    }
+    // Near the eye the forward probe can cross behind the camera; the backward
+    // difference has the same derivative with the opposite sign.
+    if (camera.project(point - normal_ * probe, lifted)) {
+        *derivative = (centre - lifted) / probe;
+        return glm::dot(*derivative, *derivative) > 1e-12;
+    }
+    return false;
+}
+
+bool PushPullTool::anchorOriginAtCursor(const InferQuery& query, double offset,
+                                           Vec3* origin) const
+{
+    if (!query.camera || boundary_.empty() || origin == nullptr) return false;
+    const Ray ray = query.camera->rayThrough(query.screen);
+    const double denominator = glm::dot(ray.dir, normal_);
+    if (std::abs(denominator) <= 1e-6) return false;
+
+    // Intersect the cursor ray with the plane the face would occupy at
+    // `offset`, then subtract that offset to put the point back on the face's
+    // original plane. The boundary vertex is a stable plane origin, so repeated
+    // anchoring does not accumulate a normal-direction drift.
+    const Vec3 planeOrigin = boundary_.front() + normal_ * offset;
+    const double t = glm::dot(planeOrigin - ray.origin, normal_) / denominator;
+    if (!(t > 0.0) || !std::isfinite(t)) return false;
+    *origin = ray.origin + ray.dir * t - normal_ * offset;
+    return true;
 }
 
 void PushPullTool::snapToParallelPlane(const InferQuery& query)
@@ -3814,20 +4831,16 @@ void PushPullTool::snapToParallelPlane(const InferQuery& query)
 
     // The snap works in screen space: a few pixels of motion along the normal,
     // the same scale measure() uses, so it feels the same at every zoom level.
-    const double probe = std::max(query.camera->worldPerPixelAt(origin_) * 16.0, 1e-7);
-    glm::dvec2 centre;
-    glm::dvec2 lifted;
-    if (!query.camera->project(origin_, centre) ||
-        !query.camera->project(origin_ + normal_ * probe, lifted)) {
-        return;
-    }
-    const double pixelsPerMetre = glm::length(lifted - centre) / probe;
+    offset_ = cursorOffset_;
+    glm::dvec2 derivative{0.0};
+    if (!screenDerivative(query, cursorOffset_, &derivative)) return;
+    const double pixelsPerMetre = glm::length(derivative);
     if (!(pixelsPerMetre > 1e-9)) return;
     const double tolerance = kPushPullSnapPixels / pixelsPerMetre;
 
     const Mesh& mesh = *query.mesh;
     double bestDifference = tolerance;
-    double snapped = offset_;
+    double snapped = cursorOffset_;
     int bestFace = -1;
 
     for (int face = 0; face < mesh.faceCount(); ++face) {
@@ -3841,7 +4854,7 @@ void PushPullTool::snapToParallelPlane(const InferQuery& query)
         const double along = glm::dot(point - origin_, normal_);
         if (std::abs(along) <= kWeldTolerance) continue;  // this face's own plane
 
-        const double difference = std::abs(along - offset_);
+        const double difference = std::abs(along - cursorOffset_);
         if (difference >= bestDifference) continue;
         bestDifference = difference;
         snapped = along;
@@ -3859,6 +4872,10 @@ bool PushPullTool::measureToFace(const InferQuery& query, double* distance)
     if (targetFace_ < 0 || targetFace_ == activeFace_) return false;
 
     const Vec3 targetNormal = query.mesh->faceNormal(targetFace_);
+    // Only a parallel face is a landing plane for a face moving along its
+    // normal. A tilted or perpendicular face would give a meaningless
+    // intersection distance and yank the preview far away from the pointer.
+    if (std::abs(glm::dot(normal_, targetNormal)) < 1.0 - 1e-6) return false;
     const double denominator = glm::dot(normal_, targetNormal);
     if (std::abs(denominator) <= 1e-9) return false;
 
@@ -3876,6 +4893,13 @@ bool PushPullTool::measureToFace(const InferQuery& query, double* distance)
 void PushPullTool::selectFace(const InferQuery& query)
 {
     if (!query.mesh || hoveredFace_ < 0) return;
+
+    // A smoothed surface is one curved face: it cannot be pushed as a whole,
+    // so do not pick one facet out of the curve or start a preview of it.
+    if (query.mesh->smoothSurfaceFaces(hoveredFace_).size() > 1) {
+        refusal_ = PushPullRefusal::CurvedSurface;
+        return;
+    }
 
     activeFace_ = hoveredFace_;
     normal_ = query.mesh->faceNormal(activeFace_);
@@ -3900,6 +4924,10 @@ void PushPullTool::selectFace(const InferQuery& query)
         if (t > 0.0) origin_ = ray.origin + ray.dir * t;
     }
 
+    // The measurement origin and the cursor anchor both start at the point
+    // actually clicked, so a click near a corner does not jump to the centroid.
+    cursorOrigin_ = origin_;
+    cursorOffset_ = 0.0;
     offset_ = 0.0;
     refusal_ = PushPullRefusal::None;
     // The click pixel is where measuring starts, so the first mouse move pulls
@@ -3910,35 +4938,63 @@ void PushPullTool::selectFace(const InferQuery& query)
     updatePreview();
 }
 
-void PushPullTool::measure(const InferQuery& query, const glm::dvec2& from)
+void PushPullTool::measure(const InferQuery& query, const glm::dvec2& from, bool absolute)
 {
-    // The normal's screen length is the scale: projecting the cursor offset onto
-    // it gives a distance that tracks the mouse in both projections, and stays
-    // stable when the view is looking straight down the normal.
-    //
-    // Probe only a few pixels' worth of the normal, not a full world unit. At
-    // the close-up floor a one-unit normal ends behind the camera, project()
-    // fails, and push/pull silently stays at zero. A view-sized probe keeps
-    // both endpoints in front of the eye and makes the pixels-per-metre scale
-    // meaningful at every zoom level.
-    const double probe = std::max(query.camera->worldPerPixelAt(origin_) * 16.0, 1e-7);
-    glm::dvec2 centre;
-    glm::dvec2 lifted;
-    if (!query.camera->project(origin_, centre) ||
-        !query.camera->project(origin_ + normal_ * probe, lifted)) {
-        return;
+    // Put the preview on the normal's projected line at the pointer's position
+    // along that line. The derivative at the current depth gives the line's
+    // screen direction and pixels-per-metre; solving the screen projection
+    // itself (rather than assuming a constant scale) keeps the preview under the
+    // pointer through perspective, however fast the mouse moves or how many
+    // events the platform coalesces. Working from where the preview already is
+    // rather than accumulating steps from the click means a camera gesture that
+    // moved the preview off the pointer is corrected on the next pointer move
+    // instead of leaving the gap in place for the rest of the drag.
+    if (!query.camera) return;
+
+    glm::dvec2 derivative{0.0};
+    if (!screenDerivative(query, cursorOffset_, &derivative)) return;
+    const double speed = glm::length(derivative);
+    if (!(speed > 1e-9)) return;
+    const glm::dvec2 direction = derivative / speed;
+
+    const Camera& camera = *query.camera;
+    glm::dvec2 base{0.0};
+    if (!camera.project(origin_ + normal_ * cursorOffset_, base)) return;
+
+    double step = 0.0;
+    if (absolute) {
+        // The cursor may sit off the normal's screen line; use its projection
+        // onto the line so a sideways drag leaves the pull on the axis.
+        step = glm::dot(query.screen - base, direction);
+    } else {
+        const glm::dvec2 delta = query.screen - from;
+        if (!(glm::length(delta) > 0.0)) return;
+        step = glm::dot(delta, direction);
+    }
+    if (std::abs(step) < 1e-12) return;
+
+    // Newton on the projected position along the normal line. The linear guess
+    // is already close; perspective makes the true mapping converge in a few
+    // steps and a residual check keeps a bad solve from moving the preview.
+    double offset = cursorOffset_ + step / speed;
+    for (int iteration = 0; iteration < 12; ++iteration) {
+        glm::dvec2 projected{0.0};
+        if (!camera.project(origin_ + normal_ * offset, projected)) return;
+        const double error = glm::dot(projected - base, direction) - step;
+        if (std::abs(error) < 1e-10) break;
+        glm::dvec2 localDerivative{0.0};
+        if (!screenDerivative(query, offset, &localDerivative)) return;
+        const double localSpeed = glm::dot(localDerivative, direction);
+        if (!(std::abs(localSpeed) > 1e-9)) return;
+        offset -= error / localSpeed;
+        if (!std::isfinite(offset)) return;
     }
 
-    const glm::dvec2 axis = lifted - centre;
-    const double lengthSquared = glm::dot(axis, axis);
-    if (lengthSquared < 1e-12) return;
-
-    // Project the step the cursor took since the last hover onto the normal's
-    // screen direction and add it. Taking steps rather than re-deriving the
-    // whole distance keeps the pull where the camera left it - a zoom only
-    // changes what the next pixel is worth - so dragging on from there is a
-    // continuation of the gesture, not a jump.
-    offset_ += glm::dot(query.screen - from, axis) / lengthSquared * probe;
+    glm::dvec2 checkProjected{0.0};
+    if (!camera.project(origin_ + normal_ * offset, checkProjected)) return;
+    const double residual = std::abs(glm::dot(checkProjected - base, direction) - step);
+    if (!(residual <= std::max(1e-4, std::abs(step) * 1e-4))) return;
+    cursorOffset_ = offset;
 }
 
 void PushPullTool::updatePreview()
@@ -3952,6 +5008,7 @@ void PushPullTool::updatePreview()
 
 bool PushPullTool::click(const InferQuery& query)
 {
+    WB_PROFILE_SCOPE("PushPullTool::click");
     hover(query);
 
     if (activeFace_ < 0) {
@@ -3961,6 +5018,13 @@ bool PushPullTool::click(const InferQuery& query)
     }
 
     return applyDistance(offset_);
+}
+
+bool PushPullTool::previewPoint(Vec3* point) const
+{
+    if (activeFace_ < 0 || point == nullptr) return false;
+    *point = cursorOrigin_ + normal_ * offset_;
+    return true;
 }
 
 bool PushPullTool::applyDistance(double distance)
@@ -4026,7 +5090,9 @@ bool PushPullTool::previewDistance(double distance)
     if (std::abs(distance) <= kWeldTolerance) return false;
 
     if (activeFace_ >= 0) {
+        cursorOffset_ = distance;
         offset_ = distance;
+        typedDistance_ = true;
         updatePreview();
         return true;
     }
@@ -4299,6 +5365,8 @@ static const char* pushPullRefusalText(PushPullRefusal refusal)
                    "floor";
         case PushPullRefusal::FaceHasOpening:
             return "Push/Pull: refused - a face with an opening cannot be stepped yet";
+        case PushPullRefusal::CurvedSurface:
+            return "Push/Pull: refused - a curved or smoothed surface cannot be pushed or pulled";
         case PushPullRefusal::RebuildFailed:
             return "Push/Pull: refused - the new faces could not be joined to the ones already "
                    "there";
@@ -4348,7 +5416,7 @@ void FilletTool::activate()
 void FilletTool::selectEdge(const InferQuery& query)
 {
     if (!query.camera || !query.mesh) return;
-    const int picked = pickEdge(*query.mesh, *query.camera, query.screen, 8.0, query.cache);
+    const int picked = pickVisibleEdge(query, 8.0);
     if (picked < 0) return;
 
     const HalfEdge& edge = query.mesh->halfEdges()[picked];
@@ -4386,7 +5454,7 @@ void FilletTool::hover(const InferQuery& query)
     preview_.clear();
     if (!query.camera || !query.mesh) return;
 
-    hoveredEdge_ = pickEdge(*query.mesh, *query.camera, query.screen, 8.0, query.cache);
+    hoveredEdge_ = pickVisibleEdge(query, 8.0);
     if (hoveredEdge_ < 0) return;
 
     const HalfEdge& edge = query.mesh->halfEdges()[hoveredEdge_];
@@ -4580,6 +5648,432 @@ Prompt FilletTool::prompt(Unit unit) const
 }
 
 // ---------------------------------------------------------------------------
+// Router
+// ---------------------------------------------------------------------------
+
+const char* routerBitName(RouterBitKind kind)
+{
+    switch (kind) {
+        case RouterBitKind::RoundOver: return "Round-over";
+        case RouterBitKind::Chamfer: return "Chamfer";
+        case RouterBitKind::Rabbet: return "Rabbeting";
+        case RouterBitKind::Dovetail: return "Dovetail";
+        case RouterBitKind::RoundNose: return "Round nose";
+        case RouterBitKind::VGroove: return "120 V-groove";
+        case RouterBitKind::Cove: return "Cove";
+        case RouterBitKind::Straight: return "Straight";
+        case RouterBitKind::RomanOgee: return "Roman ogee";
+        case RouterBitKind::DoubleRoman: return "Double Roman";
+        case RouterBitKind::Mortise: return "Mortising";
+    }
+    return "";
+}
+
+bool routerBitHasBearing(RouterBitKind kind)
+{
+    return kind == RouterBitKind::RoundOver || kind == RouterBitKind::Chamfer ||
+           kind == RouterBitKind::Rabbet || kind == RouterBitKind::RomanOgee ||
+           kind == RouterBitKind::DoubleRoman;
+}
+
+bool routerBitCanInset(RouterBitKind kind)
+{
+    return kind == RouterBitKind::RoundNose || kind == RouterBitKind::VGroove;
+}
+
+RouterBit defaultRouterBit(RouterBitKind kind)
+{
+    RouterBit bit;
+    bit.kind = kind;
+    switch (kind) {
+        case RouterBitKind::RoundOver:
+            bit.size = 0.006;
+            bit.depth = 0.006;
+            bit.angleDegrees = 45.0;
+            bit.bearing = true;
+            break;
+        case RouterBitKind::Chamfer:
+            bit.size = 0.008;
+            bit.depth = 0.008;
+            bit.angleDegrees = 45.0;
+            bit.bearing = true;
+            break;
+        case RouterBitKind::Rabbet:
+            bit.size = 0.012;
+            bit.depth = 0.010;
+            bit.angleDegrees = 45.0;
+            bit.bearing = true;
+            break;
+        case RouterBitKind::Dovetail:
+            bit.size = 0.012;
+            bit.depth = 0.012;
+            bit.angleDegrees = 10.0;
+            bit.bearing = false;
+            break;
+        case RouterBitKind::RoundNose:
+            bit.size = 0.012;
+            bit.depth = 0.006;
+            bit.angleDegrees = 45.0;
+            bit.bearing = false;
+            break;
+        case RouterBitKind::VGroove:
+            bit.size = 0.012;
+            bit.depth = 0.003;
+            bit.angleDegrees = 30.0;
+            bit.bearing = false;
+            break;
+        case RouterBitKind::Cove:
+            bit.size = 0.012;
+            bit.depth = 0.006;
+            bit.angleDegrees = 45.0;
+            bit.bearing = false;
+            break;
+        case RouterBitKind::Straight:
+            bit.size = 0.012;
+            bit.depth = 0.010;
+            bit.angleDegrees = 45.0;
+            bit.bearing = false;
+            break;
+        case RouterBitKind::RomanOgee:
+            bit.size = 0.010;
+            bit.depth = 0.010;
+            bit.angleDegrees = 45.0;
+            bit.bearing = true;
+            break;
+        case RouterBitKind::DoubleRoman:
+            bit.size = 0.012;
+            bit.depth = 0.012;
+            bit.angleDegrees = 45.0;
+            bit.bearing = true;
+            break;
+        case RouterBitKind::Mortise:
+            bit.size = 0.012;
+            bit.depth = 0.025;
+            bit.angleDegrees = 45.0;
+            bit.bearing = false;
+            break;
+    }
+    return bit;
+}
+
+namespace {
+
+const char* routerRefusalText(RouterRefusal refusal)
+{
+    switch (refusal) {
+        case RouterRefusal::None:
+            return "";
+        case RouterRefusal::InvalidEdge:
+            return "Router: refused - that edge cannot take a router profile";
+        case RouterRefusal::BorderEdge:
+            return "Router: refused - an open edge has no second face to guide the cut";
+        case RouterRefusal::CoplanarFaces:
+            return "Router: refused - the faces beside that edge are coplanar";
+        case RouterRefusal::ConcaveEdge:
+            return "Router: refused - only a convex edge can be routed";
+        case RouterRefusal::CurvedEdge:
+            return "Router: refused - a curved edge or face cannot be routed";
+        case RouterRefusal::TooShort:
+            return "Router: refused - that edge is too short for the bit";
+        case RouterRefusal::RadiusTooLarge:
+            return "Router: refused - the bit or depth is too large for the faces beside the edge";
+        case RouterRefusal::OpeningBoundary:
+            return "Router: refused - an edge on an opening cannot be routed";
+        case RouterRefusal::RoundedCorner:
+            return "Router: refused - the edge ends at a rounded corner";
+        case RouterRefusal::RebuildFailed:
+            return "Router: refused - the profiled faces could not be built";
+    }
+    return "Router: refused - the profile could not be cut";
+}
+
+const char* faceSideName(const Vec3& normal)
+{
+    const double ax = std::abs(normal.x);
+    const double ay = std::abs(normal.y);
+    const double az = std::abs(normal.z);
+    if (ax >= ay && ax >= az) return normal.x >= 0.0 ? "right" : "left";
+    if (ay >= ax && ay >= az) return normal.y >= 0.0 ? "back" : "front";
+    return normal.z >= 0.0 ? "top" : "bottom";
+}
+
+}  // namespace
+
+void RouterTool::clearHover()
+{
+    hoveredEdge_ = -1;
+    referenceFace_ = -1;
+    otherFace_ = -1;
+    refusal_ = RouterRefusal::None;
+    preview_.clear();
+}
+
+void RouterTool::activate()
+{
+    bit_ = defaultRouterBit(RouterBitKind::RoundOver);
+    clearHover();
+    hasScreen_ = false;
+    lastScreen_ = glm::dvec2(0.0);
+}
+
+void RouterTool::setBitKind(RouterBitKind kind)
+{
+    bit_ = defaultRouterBit(kind);
+    updatePreview();
+}
+
+void RouterTool::cycleBitKind(int step)
+{
+    int index = static_cast<int>(bit_.kind) + (step < 0 ? -1 : 1);
+    index = (index % kRouterBitKindCount + kRouterBitKindCount) % kRouterBitKindCount;
+    setBitKind(static_cast<RouterBitKind>(index));
+}
+
+void RouterTool::setBearing(bool bearing)
+{
+    bit_.bearing = bearing && routerBitHasBearing(bit_.kind);
+    updatePreview();
+}
+
+void RouterTool::setInset(double inset)
+{
+    bit_.inset = routerBitCanInset(bit_.kind) ? std::max(0.0, inset) : 0.0;
+    updatePreview();
+}
+
+bool RouterTool::previewDimensions(double size, double depth, double angleDegrees)
+{
+    if (!(size > kGeometryEpsilon) || !(depth > kGeometryEpsilon) ||
+        !(angleDegrees > 0.0 && angleDegrees < 90.0))
+        return false;
+    bit_.size = size;
+    bit_.depth = depth;
+    bit_.angleDegrees = angleDegrees;
+    updatePreview();
+    return true;
+}
+
+void RouterTool::toggleReferenceFace()
+{
+    if (hoveredEdge_ < 0 || referenceFace_ < 0 || otherFace_ < 0) return;
+    std::swap(referenceFace_, otherFace_);
+    updatePreview();
+}
+
+void RouterTool::pick(const InferQuery& query)
+{
+    if (!query.camera || !query.mesh) {
+        clearHover();
+        return;
+    }
+    const Mesh& mesh = document_.mesh();
+    const int picked = pickVisibleEdge(query, 8.0);
+    if (picked < 0) {
+        clearHover();
+        return;
+    }
+    if (picked >= mesh.halfEdgeCount()) {
+        clearHover();
+        return;
+    }
+    const HalfEdge& hA = mesh.halfEdges()[picked];
+    if (hA.twin < 0) {
+        clearHover();
+        refusal_ = RouterRefusal::BorderEdge;
+        return;
+    }
+    const HalfEdge& hB = mesh.halfEdges()[hA.twin];
+    const int faceA = hA.face;
+    const int faceB = hB.face;
+    if (faceA < 0 || faceB < 0 || faceA == faceB) {
+        clearHover();
+        refusal_ = RouterRefusal::InvalidEdge;
+        return;
+    }
+
+    // Keep a reference face the user already chose for this edge; otherwise
+    // prefer the more upward face, which is the one a router base usually
+    // rides on.
+    int reference = referenceFace_;
+    if (reference != faceA && reference != faceB) {
+        const Vec3 normalA = mesh.faceNormal(faceA);
+        const Vec3 normalB = mesh.faceNormal(faceB);
+        reference = normalA.z >= normalB.z ? faceA : faceB;
+    }
+    hoveredEdge_ = picked;
+    referenceFace_ = reference;
+    otherFace_ = reference == faceA ? faceB : faceA;
+    hasBaseAnchor_ = query.camera != nullptr;
+    if (hasBaseAnchor_) {
+        baseAnchor_ = closestPointOnHalfEdge(mesh, *query.camera, picked, query.screen);
+    }
+    updatePreview();
+}
+
+void RouterTool::hover(const InferQuery& query)
+{
+    pick(query);
+    if (query.camera && query.mesh) {
+        hasScreen_ = true;
+        lastScreen_ = query.screen;
+    }
+    updatePreview();
+}
+
+bool RouterTool::canPreview() const
+{
+    return hoveredEdge_ >= 0 && hoveredEdge_ < document_.mesh().halfEdgeCount() &&
+           referenceFace_ >= 0 && otherFace_ >= 0;
+}
+
+void RouterTool::updatePreview()
+{
+    preview_.clear();
+    if (hoveredEdge_ < 0) return;
+    if (!canPreview()) {
+        hoveredEdge_ = -1;
+        return;
+    }
+    const Mesh& mesh = document_.mesh();
+    const HalfEdge& hA = mesh.halfEdges()[hoveredEdge_];
+    if (hA.twin < 0) {
+        hoveredEdge_ = -1;
+        return;
+    }
+    const int refHalf = hA.face == referenceFace_ ? hoveredEdge_ : hA.twin;
+    refusal_ = mesh.routerEdgeRefusal(refHalf, bit_);
+    if (refusal_ != RouterRefusal::None) return;
+
+    const std::vector<glm::dvec2> profile = routerProfile(bit_);
+    if (profile.size() < 2) return;
+
+    const HalfEdge& hRef = mesh.halfEdges()[refHalf];
+    const HalfEdge& hOther = mesh.halfEdges()[hRef.twin];
+    const Vec3 posA = mesh.vertices()[hRef.origin].position;
+    const Vec3 posB = mesh.vertices()[hOther.origin].position;
+    const Vec3 normalA = mesh.faceNormal(referenceFace_);
+    const Vec3 normalB = mesh.faceNormal(otherFace_);
+    const Vec3 edgeVec = posB - posA;
+    const double length = glm::length(edgeVec);
+    if (length <= kGeometryEpsilon) return;
+    const Vec3 E = edgeVec / length;
+    const Vec3 TA = glm::normalize(glm::cross(normalA, E));
+    const Vec3 TB = glm::normalize(glm::cross(E, normalB));
+
+    std::vector<Vec3> endA;
+    std::vector<Vec3> endB;
+    endA.reserve(profile.size());
+    endB.reserve(profile.size());
+    for (const glm::dvec2& point : profile) {
+        const Vec3 offset = TA * point.x + TB * point.y;
+        endA.push_back(posA + offset);
+        endB.push_back(posB + offset);
+    }
+    for (std::size_t k = 0; k + 1 < profile.size(); ++k) {
+        preview_.push_back(endA[k]);
+        preview_.push_back(endA[k + 1]);
+        preview_.push_back(endB[k]);
+        preview_.push_back(endB[k + 1]);
+    }
+    for (std::size_t k = 0; k < profile.size(); ++k) {
+        preview_.push_back(endA[k]);
+        preview_.push_back(endB[k]);
+    }
+    // The router base, so its position on the material is visible. It straddles
+    // the edge: 110 mm along it and 90 mm across, with the bit at the anchor.
+    if (hasBaseAnchor_) {
+        constexpr double kHalfAlong = 0.055;
+        constexpr double kHalfAcross = 0.045;
+        const Vec3 along = E * kHalfAlong;
+        const Vec3 across = TA * kHalfAcross;
+        const Vec3 corners[4] = {baseAnchor_ - along - across, baseAnchor_ + along - across,
+                                 baseAnchor_ + along + across, baseAnchor_ - along + across};
+        for (int i = 0; i < 4; ++i) {
+            preview_.push_back(corners[i]);
+            preview_.push_back(corners[(i + 1) % 4]);
+        }
+        const Vec3 bitAlong = E * 0.008;
+        const Vec3 bitAcross = TA * 0.008;
+        const Vec3 bitCorners[4] = {baseAnchor_ - bitAlong, baseAnchor_ + bitAlong,
+                                    baseAnchor_ + bitAlong + bitAcross,
+                                    baseAnchor_ - bitAlong + bitAcross};
+        for (int i = 0; i < 4; ++i) {
+            preview_.push_back(bitCorners[i]);
+            preview_.push_back(bitCorners[(i + 1) % 4]);
+        }
+    }
+}
+
+bool RouterTool::click(const InferQuery& query)
+{
+    if (!query.camera || !query.mesh) return false;
+    const Mesh& mesh = document_.mesh();
+
+    // Clicking the adjacent face away from the edge swaps which face the base
+    // rides on instead of cutting; a key (Tab) does the same thing.
+    if (hoveredEdge_ >= 0 && hoveredEdge_ < mesh.halfEdgeCount()) {
+        const int edgeAt = pickVisibleEdge(query, 8.0);
+        if (edgeAt < 0) {
+            const int faceAt = pickFace(mesh, *query.camera, query.screen, query.cache);
+            if (faceAt == referenceFace_ || faceAt == otherFace_) {
+                if (faceAt != referenceFace_) toggleReferenceFace();
+                else updatePreview();
+                return false;
+            }
+        }
+    }
+
+    hover(query);
+    if (hoveredEdge_ < 0) return false;
+    if (refusal_ != RouterRefusal::None) return false;
+    if (!canPreview()) return false;
+
+    const Mesh& current = document_.mesh();
+    if (hoveredEdge_ >= current.halfEdgeCount()) return false;
+    const HalfEdge& hA = current.halfEdges()[hoveredEdge_];
+    if (hA.twin < 0) return false;
+    const int refHalf = hA.face == referenceFace_ ? hoveredEdge_ : hA.twin;
+    RouterRefusal refusal = RouterRefusal::None;
+    const int first = document_.routerEdge(refHalf, bit_, &refusal);
+    if (first < 0) {
+        refusal_ = refusal;
+        preview_.clear();
+        return false;
+    }
+    const RouterBit kept = bit_;
+    activate();
+    bit_ = kept;
+    return true;
+}
+
+Prompt RouterTool::prompt(Unit unit) const
+{
+    if (refusal_ != RouterRefusal::None) {
+        Prompt refusal;
+        refusal.text = routerRefusalText(refusal_);
+        refusal.alert = true;
+        return refusal;
+    }
+    if (hoveredEdge_ < 0 || referenceFace_ < 0 || otherFace_ < 0)
+        return {"Router: hover a straight edge to preview a %1 cut - [ ] changes bit",
+                routerBitName(bit_.kind)};
+
+    const Mesh& mesh = document_.mesh();
+    const std::string reference =
+        std::string("base on the ") + faceSideName(mesh.faceNormal(referenceFace_)) + " face";
+    const std::string bearing =
+        bit_.bearing ? std::string(", bearing on the ") + faceSideName(mesh.faceNormal(otherFace_)) +
+                           " face"
+                     : std::string(", no bearing face");
+    Prompt result;
+    result.text = "Router: %1 at %2 - %3; click to cut, Tab swaps face, [ ] changes bit";
+    result.name = routerBitName(bit_.kind);
+    result.first = formatLength(bit_.depth, unit);
+    result.second = reference + bearing;
+    return result;
+}
+
+// ---------------------------------------------------------------------------
 // Rotate
 // ---------------------------------------------------------------------------
 
@@ -4591,28 +6085,50 @@ void RotateTool::activate()
     hoveredFace_ = -1;
     hoveredEdge_ = -1;
     hoveredVertex_ = -1;
+    hoveredInstance_ = -1;
     hoveredKind_ = SelectionKind::None;
     preview_.clear();
     boundary_.clear();
     faces_.clear();
     edges_.clear();
     vertexIndices_.clear();
+    segmentIndices_.clear();
+    instanceIds_.clear();
     movingVertexIndices_.clear();
+    copyModifier_ = false;
+    clearArrayState();
+}
+
+void RotateTool::clearArrayState()
+{
+    arrayAvailable_ = false;
+    arrayPreviewCount_ = 0;
+    arrayFaces_.clear();
+    arrayInstances_.clear();
+    arraySegments_.clear();
+    arrayPivot_ = Vec3(0.0);
+    arrayAxis_ = Vec3(0.0, 0.0, 1.0);
+    arrayStep_ = 0.0;
 }
 
 void RotateTool::setSelection(const std::vector<int>& faces, const std::vector<int>& edges,
                               const std::vector<int>& vertices,
-                              const std::vector<int>& segments)
+                              const std::vector<int>& segments,
+                              const std::vector<int>& instances)
 {
+    clearArrayState();
     faces_ = faces;
     edges_ = edges;
     vertexIndices_ = vertices;
     segmentIndices_ = segments;
+    instanceIds_ = instances;
     movingVertexIndices_.clear();
     boundary_.clear();
     collectSelection(document_, faces_, edges_, vertexIndices_, segmentIndices_,
                      &movingVertexIndices_, &boundary_);
-    mirrorSelection(document_, faces_, edges_, vertexIndices_, {}, segmentIndices_);
+    if (!instanceIds_.empty()) appendInstanceBoundary(document_, instanceIds_, &boundary_);
+    mirrorSelection(document_, faces_, edges_, vertexIndices_, {}, segmentIndices_,
+                    instanceIds_);
     preview_.clear();
 }
 
@@ -4629,12 +6145,8 @@ void RotateTool::hover(const InferQuery& query)
     cursor_ = hit.point;
 
     if (!hasPivot_) {
-        hoveredVertex_ = pickVertex(*query.mesh, *query.camera, query.screen,
-                                    query.tolerancePixels, query.cache);
-        hoveredEdge_ = hoveredVertex_ < 0
-                           ? pickEdge(*query.mesh, *query.camera, query.screen,
-                                      query.tolerancePixels, query.cache)
-                           : -1;
+        hoveredVertex_ = pickVisibleVertex(query, query.tolerancePixels);
+        hoveredEdge_ = hoveredVertex_ < 0 ? pickVisibleEdge(query, query.tolerancePixels) : -1;
         hoveredSegment_ = hoveredEdge_ < 0 && query.segments
                               ? pickSegment(*query.segments, *query.camera, query.screen,
                                             query.tolerancePixels)
@@ -4645,11 +6157,26 @@ void RotateTool::hover(const InferQuery& query)
                                                     *query.camera, query.screen)))
             hoveredSegment_ = -1;
         hoveredFace_ = pickFace(*query.mesh, *query.camera, query.screen, query.cache);
+        hoveredInstance_ = -1;
         hoveredKind_ = hoveredVertex_ >= 0      ? SelectionKind::Vertex
                        : hoveredEdge_ >= 0      ? SelectionKind::Edge
                        : hoveredSegment_ >= 0   ? SelectionKind::Segment
                        : hoveredFace_ >= 0      ? SelectionKind::Face
                                                 : SelectionKind::None;
+        if (document_.activeComponent() < 0) {
+            const InstancePick instance =
+                pickComponentInstance(document_, *query.mesh, *query.camera, query.screen,
+                                      hoveredFace_);
+            if (instance.instanceId >= 0) {
+                hoveredFace_ = -1;
+                hoveredEdge_ = -1;
+                hoveredVertex_ = -1;
+                hoveredSegment_ = -1;
+                hoveredInstance_ = instance.instanceId;
+                hoveredKind_ = SelectionKind::Instance;
+                cursor_ = instance.point;
+            }
+        }
 
         // The pivot click also chooses the axis: the edge under the cursor, or
         // the face's normal, or the vertical axis in empty space. This is how
@@ -4706,20 +6233,30 @@ void RotateTool::hover(const InferQuery& query)
 void RotateTool::updatePreview()
 {
     preview_.clear();
-    if (!hasPivot_ || boundary_.empty()) return;
+    if (boundary_.empty()) return;
 
-    const double cosine = std::cos(angle_);
-    const double sine = std::sin(angle_);
-    const auto rotated = [this, cosine, sine](const Vec3& point) {
-        const Vec3 relative = point - pivot_;
-        return pivot_ + relative * cosine + glm::cross(axis_, relative) * sine +
-               axis_ * (glm::dot(axis_, relative) * (1.0 - cosine));
+    const auto appendRotated = [this](const Vec3& pivot, const Vec3& axis, double radians) {
+        const Vec3 normal = glm::normalize(axis);
+        const double cosine = std::cos(radians);
+        const double sine = std::sin(radians);
+        const auto rotated = [pivot, normal, cosine, sine](const Vec3& point) {
+            const Vec3 relative = point - pivot;
+            return pivot + relative * cosine + glm::cross(normal, relative) * sine +
+                   normal * (glm::dot(normal, relative) * (1.0 - cosine));
+        };
+        for (std::size_t i = 0; i + 1 < boundary_.size(); i += 2) {
+            preview_.push_back(rotated(boundary_[i]));
+            preview_.push_back(rotated(boundary_[i + 1]));
+        }
     };
 
-    for (std::size_t i = 0; i + 1 < boundary_.size(); i += 2) {
-        preview_.push_back(rotated(boundary_[i]));
-        preview_.push_back(rotated(boundary_[i + 1]));
+    if (!hasPivot_) {
+        if (!arrayAvailable_ || arrayPreviewCount_ < 2) return;
+        for (int copy = 1; copy < arrayPreviewCount_; ++copy)
+            appendRotated(arrayPivot_, arrayAxis_, arrayStep_ * static_cast<double>(copy));
+        return;
     }
+    appendRotated(pivot_, axis_, angle_);
 }
 
 bool RotateTool::click(const InferQuery& query)
@@ -4728,19 +6265,49 @@ bool RotateTool::click(const InferQuery& query)
 
     if (!hasPivot_) {
         const bool hasSelection = !faces_.empty() || !edges_.empty() ||
-                                  !vertexIndices_.empty() || !segmentIndices_.empty();
+                                  !vertexIndices_.empty() || !segmentIndices_.empty() ||
+                                  !instanceIds_.empty();
         // Pressing a component that is not the one being transformed picks it
         // up instead, the same way Move does, so a run of them can be turned
         // or scaled without returning to the pointer tool.
         if (hasSelection) {
             std::vector<int> pressed;
             if (hoveredKind_ == SelectionKind::Face &&
-                !faceIsInOpenComponent(document_, hoveredFace_))
+                !faceIsInOpenComponent(document_, hoveredFace_)) {
                 pressed = document_.groupFacesForFace(hoveredFace_);
-            else if (hoveredKind_ == SelectionKind::Edge)
+                if (pressed.empty()) {
+                    const std::vector<int> solid =
+                        ungroupedBoardFacesAt(document_, hoveredFace_);
+                    if (!solid.empty() &&
+                        !selectionTouchesSolid(document_, faces_, edges_, vertexIndices_,
+                                               solid))
+                        pressed = solid;
+                }
+            } else if (hoveredKind_ == SelectionKind::Edge) {
                 pressed = pickedGroupFacesForEdge(document_, hoveredEdge_);
-            else if (hoveredKind_ == SelectionKind::Vertex)
+                if (pressed.empty() && hoveredEdge_ >= 0 &&
+                    hoveredEdge_ < document_.mesh().halfEdgeCount()) {
+                    const std::vector<int> solid = ungroupedBoardFacesAt(
+                        document_, document_.mesh().halfEdges()[hoveredEdge_].face);
+                    if (!solid.empty() &&
+                        !selectionTouchesSolid(document_, faces_, edges_, vertexIndices_,
+                                               solid))
+                        pressed = solid;
+                }
+            } else if (hoveredKind_ == SelectionKind::Vertex) {
                 pressed = pickedGroupFacesForVertex(document_, hoveredVertex_);
+                if (pressed.empty()) {
+                    const std::vector<int> solid =
+                        pickedMoveFacesForVertex(document_, hoveredVertex_);
+                    if (!solid.empty() &&
+                        !selectionTouchesSolid(document_, faces_, edges_, vertexIndices_,
+                                               solid))
+                        pressed = solid;
+                }
+            } else if (hoveredKind_ == SelectionKind::Instance &&
+                     std::find(instanceIds_.begin(), instanceIds_.end(), hoveredInstance_) ==
+                         instanceIds_.end())
+                setSelection({}, {}, {}, {}, {hoveredInstance_});
 
             if (!pressed.empty() &&
                 !std::all_of(pressed.begin(), pressed.end(), [this](int face) {
@@ -4750,34 +6317,38 @@ bool RotateTool::click(const InferQuery& query)
         }
 
         if (faces_.empty() && edges_.empty() && vertexIndices_.empty() &&
-            segmentIndices_.empty()) {
+            segmentIndices_.empty() && instanceIds_.empty()) {
             if (hoveredKind_ == SelectionKind::Face)
-                setSelection(pickedFaces(document_, hoveredFace_), {}, {});
+                setSelection(pickedMoveFaces(document_, hoveredFace_), {}, {});
             else if (hoveredKind_ == SelectionKind::Edge) {
                 const std::vector<int> members =
-                    pickedGroupFacesForEdge(document_, hoveredEdge_);
+                    pickedMoveFacesForEdge(document_, hoveredEdge_);
                 if (members.empty())
-                    setSelection({}, {hoveredEdge_}, {});
+                    setSelection({}, curveEdgeRun(document_.mesh(), hoveredEdge_), {});
                 else
                     setSelection(members, {}, {});
             } else if (hoveredKind_ == SelectionKind::Vertex) {
                 const std::vector<int> members =
-                    pickedGroupFacesForVertex(document_, hoveredVertex_);
+                    pickedMoveFacesForVertex(document_, hoveredVertex_);
                 if (members.empty())
                     setSelection({}, {}, {hoveredVertex_});
                 else
                     setSelection(members, {}, {});
             } else if (hoveredKind_ == SelectionKind::Segment)
                 setSelection({}, {}, {}, {hoveredSegment_});
+            else if (hoveredKind_ == SelectionKind::Instance)
+                setSelection({}, {}, {}, {}, {hoveredInstance_});
             else
                 return false;
         }
-        if (movingVertexIndices_.empty() && segmentIndices_.empty()) return false;
+        if (movingVertexIndices_.empty() && segmentIndices_.empty() && instanceIds_.empty())
+            return false;
         pivot_ = cursor_;
         hasPivot_ = true;
         hasScreen_ = true;
         lastScreen_ = query.screen;
         angle_ = 0.0;
+        clearArrayState();
         preview_.clear();
         return false;
     }
@@ -4789,18 +6360,142 @@ bool RotateTool::click(const InferQuery& query)
 bool RotateTool::applyAngle(double radians)
 {
     if (!hasPivot_ ||
-        (movingVertexIndices_.empty() && segmentIndices_.empty()) ||
+        (movingVertexIndices_.empty() && segmentIndices_.empty() && instanceIds_.empty()) ||
         !std::isfinite(radians) || std::abs(radians) <= kGeometryEpsilon)
         return false;
 
-    const bool changed = document_.rotateVertices(movingVertexIndices_, pivot_, axis_, radians,
-                                                  segmentIndices_);
+    const bool wasCopy = copying();
+    const Vec3 pivot = pivot_;
+    const Vec3 axis = axis_;
+    clearArrayState();
+    bool changed = false;
+    std::vector<int> copiedFaces;
+    std::vector<int> copiedInstances;
+    std::vector<int> copiedSegments;
+    if (wasCopy) {
+        if (!faces_.empty()) {
+            changed = document_.copyFacesRotated(faces_, pivot, axis, radians);
+            if (changed) copiedFaces = document_.selection().faces;
+        }
+        if (!instanceIds_.empty()) {
+            const bool copied =
+                document_.copyComponentInstancesRotated(instanceIds_, pivot, axis, radians);
+            if (copied) {
+                copiedInstances = document_.selection().instances;
+                changed = true;
+            }
+        }
+        std::vector<wb::Segment> lineSources;
+        const wb::Mesh& mesh = document_.mesh();
+        const auto onCopiedFace = [this, &mesh](int edgeIndex) {
+            if (faces_.empty()) return false;
+            const auto copied = [this](int face) {
+                return face >= 0 &&
+                       std::find(faces_.begin(), faces_.end(), face) != faces_.end();
+            };
+            const wb::HalfEdge& edge = mesh.halfEdges()[edgeIndex];
+            if (copied(edge.face)) return true;
+            return edge.twin >= 0 && copied(mesh.halfEdges()[edge.twin].face);
+        };
+        for (int edgeIndex : edges_) {
+            if (edgeIndex < 0 || edgeIndex >= mesh.halfEdgeCount()) continue;
+            // A box selection holds a face and its border edges together; the
+            // rotated face brings its own edges, so do not also drop loose lines
+            // over them.
+            if (onCopiedFace(edgeIndex)) continue;
+            const wb::HalfEdge& edge = mesh.halfEdges()[edgeIndex];
+            if (edge.origin < 0 || edge.next < 0) continue;
+            const int destination = mesh.halfEdges()[edge.next].origin;
+            if (destination < 0) continue;
+            lineSources.push_back(wb::Segment{mesh.vertices()[edge.origin].position,
+                                              mesh.vertices()[destination].position});
+        }
+        for (int index : segmentIndices_) {
+            if (index < 0 || index >= static_cast<int>(document_.looseEdges().size())) continue;
+            lineSources.push_back(document_.looseEdges()[index]);
+        }
+        if (!lineSources.empty() &&
+            document_.copySegmentsRotated(lineSources, pivot, axis, radians)) {
+            copiedSegments = document_.selection().segments;
+            changed = true;
+        }
+    } else if (!instanceIds_.empty()) {
+        changed = document_.transformComponentInstances(instanceIds_,
+                                                        rotationAbout(pivot, axis, radians));
+    } else {
+        changed = document_.rotateVertices(movingVertexIndices_, pivot, axis, radians,
+                                           segmentIndices_);
+    }
     hasPivot_ = false;
     hasScreen_ = false;
     angle_ = 0.0;
     preview_.clear();
-    if (changed) setSelection(faces_, edges_, vertexIndices_, segmentIndices_);
+    if (changed) {
+        if (wasCopy) {
+            setSelection(copiedFaces, {}, {}, copiedSegments, copiedInstances);
+            if (!copiedFaces.empty() || !copiedInstances.empty() || !copiedSegments.empty()) {
+                arrayFaces_ = copiedFaces;
+                arrayInstances_ = copiedInstances;
+                arraySegments_ = copiedSegments;
+                arrayPivot_ = pivot;
+                arrayAxis_ = axis;
+                arrayStep_ = radians;
+                arrayAvailable_ = true;
+            }
+        } else {
+            setSelection(faces_, edges_, vertexIndices_, segmentIndices_, instanceIds_);
+        }
+    }
     return changed;
+}
+
+bool RotateTool::applyArray(int totalCount)
+{
+    if (!arrayAvailable_ || totalCount < 2 || totalCount > kMaxArrayCount) return false;
+    std::vector<int> selectedFaces;
+    std::vector<int> selectedInstances;
+    std::vector<int> selectedSegments;
+    bool changed = false;
+    if (!arrayFaces_.empty() &&
+        document_.arrayFacesRotated(arrayFaces_, arrayPivot_, arrayAxis_, arrayStep_, totalCount)) {
+        selectedFaces = document_.selection().faces;
+        changed = true;
+    }
+    if (!arrayInstances_.empty() &&
+        document_.arrayComponentInstancesRotated(arrayInstances_, arrayPivot_, arrayAxis_,
+                                                 arrayStep_, totalCount)) {
+        selectedInstances = document_.selection().instances;
+        changed = true;
+    }
+    if (!arraySegments_.empty() &&
+        document_.arraySegmentsRotated(arraySegments_, arrayPivot_, arrayAxis_, arrayStep_,
+                                       totalCount)) {
+        selectedSegments = document_.selection().segments;
+        changed = true;
+    }
+    if (!changed) return false;
+    clearArrayState();
+    setSelection(selectedFaces, {}, {}, selectedSegments, selectedInstances);
+    return true;
+}
+
+bool RotateTool::previewArray(int totalCount)
+{
+    if (!arrayAvailable_ || totalCount < 2 || totalCount > kMaxArrayCount) {
+        arrayPreviewCount_ = 0;
+        updatePreview();
+        return false;
+    }
+    arrayPreviewCount_ = totalCount;
+    updatePreview();
+    return true;
+}
+
+void RotateTool::clearArrayPreview()
+{
+    if (arrayPreviewCount_ == 0) return;
+    arrayPreviewCount_ = 0;
+    updatePreview();
 }
 
 bool RotateTool::previewAngle(double radians)
@@ -4814,11 +6509,20 @@ bool RotateTool::previewAngle(double radians)
 Prompt RotateTool::prompt(Unit) const
 {
     const std::size_t count =
-        faces_.size() + edges_.size() + vertexIndices_.size() + segmentIndices_.size();
+        faces_.size() + edges_.size() + vertexIndices_.size() + segmentIndices_.size() +
+        instanceIds_.size();
+    if (!hasPivot_ && arrayAvailable_)
+        return {"Array: type *N to repeat the last rotated copy (for example *5), or click a "
+                "pivot to rotate"};
     if (count == 0 && !hasPivot_) return {"Rotate: select something, then click the pivot"};
-    if (!hasPivot_) return {"Rotate: click the pivot (an edge or face sets the axis)"};
-    return {"Rotate: %1 - click a point to set the angle, or type degrees", nullptr,
-            degreesText(angle_)};
+    if (!hasPivot_)
+        return copying() ? Prompt{"Rotate copy: click the pivot (an edge or face sets the axis)"}
+                         : Prompt{"Rotate: click the pivot (an edge or face sets the axis)"};
+    return copying()
+               ? Prompt{"Rotate copy: %1 - click a point to set the angle, or type degrees",
+                        nullptr, degreesText(angle_)}
+               : Prompt{"Rotate: %1 - click a point to set the angle, or type degrees", nullptr,
+                        degreesText(angle_)};
 }
 
 // ---------------------------------------------------------------------------
@@ -4835,29 +6539,119 @@ void ScaleTool::activate()
     hoveredFace_ = -1;
     hoveredEdge_ = -1;
     hoveredVertex_ = -1;
+    hoveredInstance_ = -1;
     hoveredKind_ = SelectionKind::None;
     preview_.clear();
     boundary_.clear();
     faces_.clear();
     edges_.clear();
     vertexIndices_.clear();
+    segmentIndices_.clear();
+    instanceIds_.clear();
     movingVertexIndices_.clear();
+    snap_ = SnapHit{};
+    handleActive_ = false;
+    handleAxis_ = -1;
+    handleSpan_ = 0.0;
+    refusal_ = ScaleRefusal::None;
 }
 
 void ScaleTool::setSelection(const std::vector<int>& faces, const std::vector<int>& edges,
                              const std::vector<int>& vertices,
-                             const std::vector<int>& segments)
+                             const std::vector<int>& segments,
+                             const std::vector<int>& instances)
 {
     faces_ = faces;
     edges_ = edges;
     vertexIndices_ = vertices;
     segmentIndices_ = segments;
+    instanceIds_ = instances;
     movingVertexIndices_.clear();
     boundary_.clear();
     collectSelection(document_, faces_, edges_, vertexIndices_, segmentIndices_,
                      &movingVertexIndices_, &boundary_);
-    mirrorSelection(document_, faces_, edges_, vertexIndices_, {}, segmentIndices_);
+    if (!instanceIds_.empty()) appendInstanceBoundary(document_, instanceIds_, &boundary_);
+    mirrorSelection(document_, faces_, edges_, vertexIndices_, {}, segmentIndices_,
+                    instanceIds_);
     preview_.clear();
+    handleActive_ = false;
+    handleAxis_ = -1;
+    handleSpan_ = 0.0;
+}
+
+void ScaleTool::resetTransformState()
+{
+    hasPivot_ = false;
+    hasReference_ = false;
+    hasScreen_ = false;
+    referenceDistance_ = 0.0;
+    factors_ = Vec3(1.0, 1.0, 1.0);
+    preview_.clear();
+    handleActive_ = false;
+    handleAxis_ = -1;
+    handleSpan_ = 0.0;
+}
+
+double ScaleTool::handleSpanFromBoundary(int axis) const
+{
+    if (axis < 0 || axis > 2) return 0.0;
+    double span = 0.0;
+    for (const Vec3& point : boundary_)
+        span = std::max(span, std::abs(point[axis] - pivot_[axis]));
+    if (span > kGeometryEpsilon) return span;
+    for (int vertex : movingVertexIndices_) {
+        if (vertex < 0 || vertex >= document_.mesh().vertexCount()) continue;
+        span = std::max(
+            span, std::abs(document_.mesh().vertices()[static_cast<std::size_t>(vertex)].position[axis] -
+                           pivot_[axis]));
+    }
+    return span;
+}
+
+double ScaleTool::currentSize() const
+{
+    if (handleActive_ && handleAxis_ >= 0 && handleAxis_ <= 2) {
+        const double span = handleSpan_ > kGeometryEpsilon ? handleSpan_
+                                                           : handleSpanFromBoundary(handleAxis_);
+        return span * std::abs(factors_[handleAxis_]);
+    }
+    if (hasReference_) return referenceDistance_ * std::abs(factors_.x);
+    return 0.0;
+}
+
+bool ScaleTool::parseHandleTyped(const std::string& text, Unit unit, bool* isLength,
+                                 double* value)
+{
+    const auto trim = [](const std::string& raw) {
+        const std::size_t first = raw.find_first_not_of(" \t\r\n");
+        if (first == std::string::npos) return std::string();
+        const std::size_t last = raw.find_last_not_of(" \t\r\n");
+        return raw.substr(first, last - first + 1);
+    };
+    const std::string trimmed = trim(text);
+    if (trimmed.empty()) return false;
+
+    if (trimmed.size() >= 2 && (trimmed.back() == 'x' || trimmed.back() == 'X')) {
+        const std::string number = trim(trimmed.substr(0, trimmed.size() - 1));
+        if (number.empty()) return false;
+        char* end = nullptr;
+        const double factor = std::strtod(number.c_str(), &end);
+        if (end == number.c_str() || *end != '\0' || !std::isfinite(factor) ||
+            std::abs(factor) <= kGeometryEpsilon)
+            return false;
+        if (isLength) *isLength = false;
+        if (value) *value = factor;
+        return true;
+    }
+
+    const std::vector<std::string> parts = splitMeasurement(trimmed);
+    if (parts.size() != 1) return false;
+    double metres = 0.0;
+    if (!parseLength(parts.front(), unit, false, &metres) || metres <= kGeometryEpsilon)
+        return false;
+    if (isLength) *isLength = true;
+    if (value) *value = metres;
+    return true;
 }
 
 void ScaleTool::hover(const InferQuery& query)
@@ -4870,15 +6664,18 @@ void ScaleTool::hover(const InferQuery& query)
     SnapHit hit = infer(local);
     if (hasPivot_) hit = planeFallback(local, cameraPlaneAt(local, pivot_), hit);
     if (!hit.valid) return;
+    // A point not on geometry or a face lies on the grid; quantising its ground
+    // coordinates to the grid step gives the same whole-cell snap the handles get.
+    if (hit.kind == SnapKind::None && gridStep_ > kGeometryEpsilon) {
+        hit.point.x = std::round(hit.point.x / gridStep_) * gridStep_;
+        hit.point.y = std::round(hit.point.y / gridStep_) * gridStep_;
+    }
+    snap_ = hit;
     cursor_ = hit.point;
 
     if (!hasPivot_) {
-        hoveredVertex_ = pickVertex(*query.mesh, *query.camera, query.screen,
-                                    query.tolerancePixels, query.cache);
-        hoveredEdge_ = hoveredVertex_ < 0
-                           ? pickEdge(*query.mesh, *query.camera, query.screen,
-                                      query.tolerancePixels, query.cache)
-                           : -1;
+        hoveredVertex_ = pickVisibleVertex(query, query.tolerancePixels);
+        hoveredEdge_ = hoveredVertex_ < 0 ? pickVisibleEdge(query, query.tolerancePixels) : -1;
         hoveredSegment_ = hoveredEdge_ < 0 && query.segments
                               ? pickSegment(*query.segments, *query.camera, query.screen,
                                             query.tolerancePixels)
@@ -4889,11 +6686,26 @@ void ScaleTool::hover(const InferQuery& query)
                                                     *query.camera, query.screen)))
             hoveredSegment_ = -1;
         hoveredFace_ = pickFace(*query.mesh, *query.camera, query.screen, query.cache);
+        hoveredInstance_ = -1;
         hoveredKind_ = hoveredVertex_ >= 0      ? SelectionKind::Vertex
                        : hoveredEdge_ >= 0      ? SelectionKind::Edge
                        : hoveredSegment_ >= 0   ? SelectionKind::Segment
                        : hoveredFace_ >= 0      ? SelectionKind::Face
                                                 : SelectionKind::None;
+        if (document_.activeComponent() < 0) {
+            const InstancePick instance =
+                pickComponentInstance(document_, *query.mesh, *query.camera, query.screen,
+                                      hoveredFace_);
+            if (instance.instanceId >= 0) {
+                hoveredFace_ = -1;
+                hoveredEdge_ = -1;
+                hoveredVertex_ = -1;
+                hoveredSegment_ = -1;
+                hoveredInstance_ = instance.instanceId;
+                hoveredKind_ = SelectionKind::Instance;
+                cursor_ = instance.point;
+            }
+        }
         return;
     }
 
@@ -4924,23 +6736,54 @@ void ScaleTool::updatePreview()
 
 bool ScaleTool::click(const InferQuery& query)
 {
+    refusal_ = ScaleRefusal::None;
     hover(query);
 
     if (!hasPivot_) {
         const bool hasSelection = !faces_.empty() || !edges_.empty() ||
-                                  !vertexIndices_.empty() || !segmentIndices_.empty();
+                                  !vertexIndices_.empty() || !segmentIndices_.empty() ||
+                                  !instanceIds_.empty();
         // Pressing a component that is not the one being transformed picks it
         // up instead, the same way Move does, so a run of them can be turned
         // or scaled without returning to the pointer tool.
         if (hasSelection) {
             std::vector<int> pressed;
             if (hoveredKind_ == SelectionKind::Face &&
-                !faceIsInOpenComponent(document_, hoveredFace_))
+                !faceIsInOpenComponent(document_, hoveredFace_)) {
                 pressed = document_.groupFacesForFace(hoveredFace_);
-            else if (hoveredKind_ == SelectionKind::Edge)
+                if (pressed.empty()) {
+                    const std::vector<int> solid =
+                        ungroupedBoardFacesAt(document_, hoveredFace_);
+                    if (!solid.empty() &&
+                        !selectionTouchesSolid(document_, faces_, edges_, vertexIndices_,
+                                               solid))
+                        pressed = solid;
+                }
+            } else if (hoveredKind_ == SelectionKind::Edge) {
                 pressed = pickedGroupFacesForEdge(document_, hoveredEdge_);
-            else if (hoveredKind_ == SelectionKind::Vertex)
+                if (pressed.empty() && hoveredEdge_ >= 0 &&
+                    hoveredEdge_ < document_.mesh().halfEdgeCount()) {
+                    const std::vector<int> solid = ungroupedBoardFacesAt(
+                        document_, document_.mesh().halfEdges()[hoveredEdge_].face);
+                    if (!solid.empty() &&
+                        !selectionTouchesSolid(document_, faces_, edges_, vertexIndices_,
+                                               solid))
+                        pressed = solid;
+                }
+            } else if (hoveredKind_ == SelectionKind::Vertex) {
                 pressed = pickedGroupFacesForVertex(document_, hoveredVertex_);
+                if (pressed.empty()) {
+                    const std::vector<int> solid =
+                        pickedMoveFacesForVertex(document_, hoveredVertex_);
+                    if (!solid.empty() &&
+                        !selectionTouchesSolid(document_, faces_, edges_, vertexIndices_,
+                                               solid))
+                        pressed = solid;
+                }
+            } else if (hoveredKind_ == SelectionKind::Instance &&
+                     std::find(instanceIds_.begin(), instanceIds_.end(), hoveredInstance_) ==
+                         instanceIds_.end())
+                setSelection({}, {}, {}, {}, {hoveredInstance_});
 
             if (!pressed.empty() &&
                 !std::all_of(pressed.begin(), pressed.end(), [this](int face) {
@@ -4950,29 +6793,32 @@ bool ScaleTool::click(const InferQuery& query)
         }
 
         if (faces_.empty() && edges_.empty() && vertexIndices_.empty() &&
-            segmentIndices_.empty()) {
+            segmentIndices_.empty() && instanceIds_.empty()) {
             if (hoveredKind_ == SelectionKind::Face)
-                setSelection(pickedFaces(document_, hoveredFace_), {}, {});
+                setSelection(pickedMoveFaces(document_, hoveredFace_), {}, {});
             else if (hoveredKind_ == SelectionKind::Edge) {
                 const std::vector<int> members =
-                    pickedGroupFacesForEdge(document_, hoveredEdge_);
+                    pickedMoveFacesForEdge(document_, hoveredEdge_);
                 if (members.empty())
-                    setSelection({}, {hoveredEdge_}, {});
+                    setSelection({}, curveEdgeRun(document_.mesh(), hoveredEdge_), {});
                 else
                     setSelection(members, {}, {});
             } else if (hoveredKind_ == SelectionKind::Vertex) {
                 const std::vector<int> members =
-                    pickedGroupFacesForVertex(document_, hoveredVertex_);
+                    pickedMoveFacesForVertex(document_, hoveredVertex_);
                 if (members.empty())
                     setSelection({}, {}, {hoveredVertex_});
                 else
                     setSelection(members, {}, {});
             } else if (hoveredKind_ == SelectionKind::Segment)
                 setSelection({}, {}, {}, {hoveredSegment_});
+            else if (hoveredKind_ == SelectionKind::Instance)
+                setSelection({}, {}, {}, {}, {hoveredInstance_});
             else
                 return false;
         }
-        if (movingVertexIndices_.empty() && segmentIndices_.empty()) return false;
+        if (movingVertexIndices_.empty() && segmentIndices_.empty() && instanceIds_.empty())
+            return false;
         pivot_ = cursor_;
         hasPivot_ = true;
         hasScreen_ = true;
@@ -5008,12 +6854,18 @@ bool ScaleTool::previewFactor(double factor)
 bool ScaleTool::applyFactors(const Vec3& factors)
 {
     if (!hasPivot_ ||
-        (movingVertexIndices_.empty() && segmentIndices_.empty()))
+        (movingVertexIndices_.empty() && segmentIndices_.empty() && instanceIds_.empty())) {
+        refusal_ = ScaleRefusal::NoSelection;
+        resetTransformState();
         return false;
+    }
     for (int axis = 0; axis < 3; ++axis) {
         if (!std::isfinite(factors[axis]) ||
-            std::abs(factors[axis]) <= kGeometryEpsilon)
+            std::abs(factors[axis]) <= kGeometryEpsilon) {
+            refusal_ = ScaleRefusal::InvalidFactor;
+            resetTransformState();
             return false;
+        }
     }
 
     // A mirrored scale rebuilds the mesh, so half-edge indices can move. Keep
@@ -5022,15 +6874,25 @@ bool ScaleTool::applyFactors(const Vec3& factors)
     edgeIds.reserve(edges_.size());
     for (int edge : edges_) edgeIds.push_back(document_.mesh().edgeId(edge));
 
-    const bool changed = document_.scaleVertices(movingVertexIndices_, pivot_, factors,
-                                                 segmentIndices_);
-    hasPivot_ = false;
-    hasReference_ = false;
-    hasScreen_ = false;
-    referenceDistance_ = 0.0;
-    factors_ = Vec3(1.0, 1.0, 1.0);
-    preview_.clear();
-    if (changed) {
+    bool changed = false;
+    if (!instanceIds_.empty())
+        changed = document_.transformComponentInstances(
+            instanceIds_, scalingAbout(pivot_, factors));
+    else
+        changed = document_.scaleVertices(movingVertexIndices_, pivot_, factors,
+                                          segmentIndices_);
+    if (!changed) {
+        const bool identity = std::abs(factors.x - 1.0) <= kGeometryEpsilon &&
+                              std::abs(factors.y - 1.0) <= kGeometryEpsilon &&
+                              std::abs(factors.z - 1.0) <= kGeometryEpsilon;
+        refusal_ = identity ? ScaleRefusal::NoChange : ScaleRefusal::NonPlanar;
+        resetTransformState();
+        return false;
+    }
+    resetTransformState();
+    if (!instanceIds_.empty()) {
+        setSelection(faces_, edges_, vertexIndices_, segmentIndices_, instanceIds_);
+    } else {
         std::vector<int> edges;
         for (int id : edgeIds) {
             const int edge = document_.mesh().halfEdgeByEdgeId(id);
@@ -5038,7 +6900,7 @@ bool ScaleTool::applyFactors(const Vec3& factors)
         }
         setSelection(faces_, edges, vertexIndices_, segmentIndices_);
     }
-    return changed;
+    return true;
 }
 
 bool ScaleTool::previewFactors(const Vec3& factors)
@@ -5049,20 +6911,28 @@ bool ScaleTool::previewFactors(const Vec3& factors)
             std::abs(factors[axis]) <= kGeometryEpsilon)
             return false;
     }
+    refusal_ = ScaleRefusal::None;
     factors_ = factors;
     updatePreview();
     return true;
 }
 
-bool ScaleTool::beginHandle(const Vec3& pivot)
+bool ScaleTool::beginHandle(const Vec3& pivot, int axis, double span)
 {
-    if (movingVertexIndices_.empty() && segmentIndices_.empty()) return false;
+    if (movingVertexIndices_.empty() && segmentIndices_.empty() && instanceIds_.empty())
+        return false;
     pivot_ = pivot;
     hasPivot_ = true;
     hasReference_ = false;
     hasScreen_ = false;
     referenceDistance_ = 0.0;
     factors_ = Vec3(1.0, 1.0, 1.0);
+    refusal_ = ScaleRefusal::None;
+    handleActive_ = true;
+    handleAxis_ = axis >= 0 && axis <= 2 ? axis : -1;
+    handleSpan_ = span > kGeometryEpsilon
+                      ? span
+                      : (handleAxis_ >= 0 ? handleSpanFromBoundary(handleAxis_) : 0.0);
     updatePreview();
     return true;
 }
@@ -5070,30 +6940,99 @@ bool ScaleTool::beginHandle(const Vec3& pivot)
 bool ScaleTool::previewHandleFactor(int axis, double factor)
 {
     if (axis < 0 || axis > 2 || !hasPivot_) return false;
+    handleActive_ = true;
+    handleAxis_ = axis;
+    if (handleSpan_ <= kGeometryEpsilon) handleSpan_ = handleSpanFromBoundary(axis);
     Vec3 factors(1.0);
     factors[axis] = factor;
+    return previewFactors(factors);
+}
+
+bool ScaleTool::previewHandleLength(double targetLength)
+{
+    if (!handleActive_ || handleAxis_ < 0 || handleAxis_ > 2 || !hasPivot_) return false;
+    if (!std::isfinite(targetLength) || targetLength <= kGeometryEpsilon) return false;
+    const double span = handleSpan_ > kGeometryEpsilon ? handleSpan_
+                                                       : handleSpanFromBoundary(handleAxis_);
+    if (span <= kGeometryEpsilon) {
+        refusal_ = ScaleRefusal::NoAxis;
+        return false;
+    }
+    handleSpan_ = span;
+    Vec3 factors(1.0);
+    factors[handleAxis_] = targetLength / span;
     return previewFactors(factors);
 }
 
 bool ScaleTool::commitHandle()
 {
     if (!hasPivot_) return false;
-    return applyFactors(factors_);
+    const bool changed = applyFactors(factors_);
+    handleActive_ = false;
+    return changed;
 }
 
-Prompt ScaleTool::prompt(Unit) const
+bool ScaleTool::applyHandleLength(double targetLength)
 {
+    if (!previewHandleLength(targetLength)) {
+        if (refusal_ == ScaleRefusal::None) refusal_ = ScaleRefusal::InvalidFactor;
+        resetTransformState();
+        return false;
+    }
+    return commitHandle();
+}
+
+Prompt ScaleTool::prompt(Unit unit) const
+{
+    if (refusal_ != ScaleRefusal::None) {
+        Prompt refused;
+        refused.alert = true;
+        switch (refusal_) {
+        case ScaleRefusal::NoSelection:
+            refused.text = "Scale refused: select something to scale first.";
+            break;
+        case ScaleRefusal::InvalidFactor:
+            refused.text = "Scale refused: a factor must be finite and not zero.";
+            break;
+        case ScaleRefusal::NoChange:
+            refused.text = "Scale refused: that scale would not change the size.";
+            break;
+        case ScaleRefusal::NonPlanar:
+            refused.text = "Scale refused: that scale would bend a face out of its plane. "
+                           "Scale along the face's own axes or uniformly.";
+            break;
+        case ScaleRefusal::NoAxis:
+            refused.text = "Scale refused: the handle has no length along that axis.";
+            break;
+        case ScaleRefusal::None:
+            break;
+        }
+        return refused;
+    }
     const std::size_t count =
-        faces_.size() + edges_.size() + vertexIndices_.size() + segmentIndices_.size();
+        faces_.size() + edges_.size() + vertexIndices_.size() + segmentIndices_.size() +
+        instanceIds_.size();
     if (count == 0 && !hasPivot_) return {"Scale: select something, then click the pivot"};
     // The axis handles are on screen as soon as there is a selection, so the
     // prompt points at both ways in rather than only the click-pivot flow.
     if (!hasPivot_) return {"Scale: click the pivot point, or drag a coloured handle"};
+    if (handleActive_ && handleAxis_ >= 0 && handleAxis_ <= 2) {
+        Prompt sizing;
+        sizing.text =
+            "Scale %1: %2 (%3x) — drag, or type a target size like 900 mm or a factor like 1.5x";
+        sizing.name = handleAxis_ == 0 ? "X" : (handleAxis_ == 1 ? "Y" : "Z");
+        sizing.first = formatLength(currentSize(), unit);
+        sizing.second = formatNumber(std::abs(factors_[handleAxis_]), Unit::Meter);
+        return sizing;
+    }
     if (!hasReference_)
         return {"Scale: click a reference point to set the original size, or type a factor"};
-    return {"Scale: %1x - click a point to set the size, or type a factor (x,y,z for "
-            "per-axis)",
-            nullptr, formatNumber(factors_.x, Unit::Meter)};
+    Prompt sizing;
+    sizing.text = "Scale: %1x, size %2 — click a point to set the size, or type a factor "
+                  "(x,y,z for per-axis)";
+    sizing.first = formatNumber(factors_.x, Unit::Meter);
+    sizing.second = formatLength(currentSize(), unit);
+    return sizing;
 }
 
 // ---------------------------------------------------------------------------
@@ -5544,6 +7483,8 @@ const char* jointPresetName(JointPreset preset)
         case JointPreset::Dado: return "Dado";
         case JointPreset::HalfLap: return "Half lap";
         case JointPreset::Dovetail: return "Dovetail";
+        case JointPreset::Mortise: return "Mortise";
+        case JointPreset::Tenon: return "Tenon";
     }
     return "";
 }
@@ -5556,6 +7497,7 @@ double jointDefaultWidth(JointPreset preset)
         case JointPreset::Dado: return 0.012;
         case JointPreset::HalfLap: return 0.0;
         case JointPreset::Dovetail: return 0.012;
+        case JointPreset::Tenon: return 0.012;
     }
     return 0.012;
 }
@@ -5568,8 +7510,20 @@ double jointDefaultDepth(JointPreset preset)
         case JointPreset::Dado: return 0.008;
         case JointPreset::HalfLap: return 0.025;
         case JointPreset::Dovetail: return 0.025;
+        case JointPreset::Mortise: return 0.025;
+        case JointPreset::Tenon: return 0.025;
     }
     return 0.012;
+}
+
+const char* jointFamilyName(JointFamily family)
+{
+    switch (family) {
+        case JointFamily::Single: return "Single";
+        case JointFamily::ThroughDovetail: return "Through dovetail";
+        case JointFamily::BoxJoint: return "Box/finger";
+    }
+    return "";
 }
 
 namespace {
@@ -5631,6 +7585,8 @@ const char* jointRefusalText(PushPullRefusal refusal)
             return "Joint: refused - the cut would pass through the board and leave no floor";
         case PushPullRefusal::FaceHasOpening:
             return "Joint: refused - a face with an opening cannot carry this joint";
+        case PushPullRefusal::CurvedSurface:
+            break;
         case PushPullRefusal::RebuildFailed:
             return "Joint: refused - the new faces could not be joined to the board";
         case PushPullRefusal::SweepsIntoNeighbour:
@@ -5646,6 +7602,23 @@ const char* jointRefusalText(PushPullRefusal refusal)
             break;
     }
     return "Joint: refused - the joint could not be cut";
+}
+
+const char* jointPatternRefusalText(JointPatternRefusal refusal)
+{
+    switch (refusal) {
+        case JointPatternRefusal::None:
+            return "";
+        case JointPatternRefusal::InvalidSettings:
+            return "Joint: refused - the pattern needs a positive count and widths";
+        case JointPatternRefusal::DoesNotFit:
+            return "Joint: refused - that pattern does not fit across this face - use fewer "
+                   "sockets or smaller widths";
+        case JointPatternRefusal::Overlap:
+            return "Joint: refused - the sockets would overlap at the far side - reduce the "
+                   "angle or count";
+    }
+    return "Joint: refused - the pattern could not be laid out";
 }
 
 }  // namespace
@@ -5676,7 +7649,12 @@ void JointTool::activate()
     resolvedEdge_ = -1;
     preview_.clear();
     depthPreview_.clear();
+    depthPreviewFaces_.clear();
     gaps_.clear();
+    patternPolygons_.clear();
+    patternFace_ = -1;
+    patternRefusal_ = JointPatternRefusal::None;
+    patternMismatch_ = false;
 }
 
 void JointTool::rememberDimensions()
@@ -5692,9 +7670,16 @@ void JointTool::setPreset(JointPreset preset)
     // The preset being left keeps the size it was last given, so stepping away
     // with [ ] and back returns to it rather than to the shipped default.
     if (preset != preset_) rememberDimensions();
+    const bool wasSingle = family_ == JointFamily::Single;
+    family_ = JointFamily::Single;
+    mateMode_ = false;
+    patternPolygons_.clear();
     preset_ = preset;
-    // A half lap's zero width asks footprint() for half the face, which is what
-    // it removes; a typed width overrides it.
+    // Returning to single cuts restores the width and depth they had, not the
+    // dimensions the repeated pattern last used. A half lap's zero width asks
+    // footprint() for half the face, which is what it removes; a typed width
+    // overrides it.
+    (void)wasSingle;
     const int index = static_cast<int>(preset);
     width_ = index >= 0 && index < kJointPresetCount ? presetWidth_[index]
                                                     : jointDefaultWidth(preset);
@@ -5708,9 +7693,574 @@ void JointTool::setPreset(JointPreset preset)
 
 void JointTool::cyclePreset(int step)
 {
+    // Presets are single cuts; the bracket keys must not pull a pattern family
+    // back to One joint behind the user's back.
+    if (family_ != JointFamily::Single) return;
     int index = static_cast<int>(preset_) + (step < 0 ? -1 : 1);
     index = (index % kJointPresetCount + kJointPresetCount) % kJointPresetCount;
     setPreset(static_cast<JointPreset>(index));
+}
+
+void JointTool::setFamily(JointFamily family)
+{
+    if (family == family_) return;
+    if (family_ == JointFamily::Single) rememberDimensions();
+    family_ = family;
+    if (family_ != primaryFamily_) mateMode_ = false;
+    if (family_ == JointFamily::Single) {
+        const int index = static_cast<int>(preset_);
+        width_ = index >= 0 && index < kJointPresetCount ? presetWidth_[index]
+                                                        : jointDefaultWidth(preset_);
+        depth_ = index >= 0 && index < kJointPresetCount ? presetDepth_[index]
+                                                        : jointDefaultDepth(preset_);
+    } else if (depth_ <= kGeometryEpsilon) {
+        depth_ = 0.012;
+    }
+    refusal_ = PushPullRefusal::None;
+    tooBig_ = false;
+    centered_ = false;
+    patternRefusal_ = JointPatternRefusal::None;
+    patternMismatch_ = false;
+    patternPolygons_.clear();
+    patternFace_ = -1;
+    updatePreview();
+}
+
+void JointTool::setPatternCount(int count)
+{
+    count_ = std::clamp(count, 1, 40);
+    updatePreview();
+}
+
+void JointTool::setFitEvenly(bool fitEvenly)
+{
+    fitEvenly_ = fitEvenly;
+    updatePreview();
+}
+
+bool JointTool::previewPattern(int count, double tailWidth, double pinWidth,
+                               double angleDegrees, double depth, bool fitEvenly)
+{
+    if (count < 1 || count > 40 || !(depth > kGeometryEpsilon) ||
+        !(angleDegrees > 0.0 && angleDegrees < 60.0))
+        return false;
+    if (!fitEvenly && (!(tailWidth > kGeometryEpsilon) || !(pinWidth > kGeometryEpsilon)))
+        return false;
+    count_ = count;
+    if (tailWidth > kGeometryEpsilon) tailWidth_ = tailWidth;
+    if (pinWidth > kGeometryEpsilon) pinWidth_ = pinWidth;
+    angleDegrees_ = angleDegrees;
+    depth_ = depth;
+    fitEvenly_ = fitEvenly;
+    updatePreview();
+    return true;
+}
+
+void JointTool::setMateMode(bool on)
+{
+    mateMode_ = on && mateAvailable();
+    updatePreview();
+}
+
+void JointTool::forgetPrimaryCut()
+{
+    hasPrimaryCut_ = false;
+    mateMode_ = false;
+    primaryPieces_.clear();
+    patternPieces_.clear();
+    primaryFamily_ = JointFamily::ThroughDovetail;
+    primaryWidth_ = 0.0;
+    primaryHeight_ = 0.0;
+    primaryCount_ = 4;
+    primaryTailWidth_ = 0.012;
+    primaryPinWidth_ = 0.012;
+    primaryAngle_ = 10.0;
+    primaryFitEvenly_ = true;
+    primaryStart_ = 0.0;
+    primaryAlong3_ = Vec3(0.0);
+    primaryInward3_ = Vec3(0.0);
+    primaryNormal3_ = Vec3(0.0);
+    primaryAnchor3_ = Vec3(0.0);
+    primaryFaceId_ = -1;
+    primaryGroup_ = -1;
+    patternThrough_ = false;
+    patternExtendsPrimary_ = false;
+    patternRefusal_ = JointPatternRefusal::None;
+    patternMismatch_ = false;
+    updatePreview();
+}
+
+bool JointTool::detectPrimaryCut()
+{
+    const Mesh& mesh = document_.mesh();
+    const int faceCount = mesh.faceCount();
+    if (faceCount <= 0) return false;
+
+    const auto faceArea = [&mesh](int face) {
+        const std::vector<int> loop = mesh.faceLoop(face);
+        if (loop.size() < 3) return 0.0;
+        const Vec3 anchor = mesh.vertices()[loop.front()].position;
+        double area = 0.0;
+        for (std::size_t i = 1; i + 1 < loop.size(); ++i) {
+            const Vec3& b = mesh.vertices()[loop[i]].position;
+            const Vec3& c = mesh.vertices()[loop[i + 1]].position;
+            area += 0.5 * glm::length(glm::cross(b - anchor, c - anchor));
+        }
+        return area;
+    };
+
+    // Face components, so a cut is matched to its own board even when boards
+    // are not grouped.
+    std::vector<std::vector<int>> adjacency(static_cast<std::size_t>(faceCount));
+    for (const HalfEdge& edge : mesh.halfEdges()) {
+        if (edge.face < 0 || edge.twin < 0) continue;
+        const int other = mesh.halfEdges()[edge.twin].face;
+        if (other < 0 || other == edge.face) continue;
+        adjacency[static_cast<std::size_t>(edge.face)].push_back(other);
+    }
+    std::vector<char> assigned(static_cast<std::size_t>(faceCount), 0);
+
+    struct DetectedCut {
+        bool valid = false;
+        JointFamily family = JointFamily::BoxJoint;
+        bool matchesCurrent = false;
+        double score = 0.0;
+        double width = 0.0;
+        double height = 0.0;
+        double depth = 0.0;
+        double maxNormal = 0.0;
+        double minAlong = 0.0;
+        double minInward = 0.0;
+        Vec3 normal{0.0};
+        Vec3 along{0.0};
+        Vec3 inward{0.0};
+        int faceIndex = -1;
+        std::vector<JointPatternPiece> pieces;
+    };
+    DetectedCut best;
+
+    for (int seed = 0; seed < faceCount; ++seed) {
+        if (assigned[static_cast<std::size_t>(seed)]) continue;
+        std::vector<int> faces;
+        std::vector<int> stack{seed};
+        assigned[static_cast<std::size_t>(seed)] = 1;
+        while (!stack.empty()) {
+            const int face = stack.back();
+            stack.pop_back();
+            faces.push_back(face);
+            for (int next : adjacency[static_cast<std::size_t>(face)]) {
+                if (assigned[static_cast<std::size_t>(next)]) continue;
+                assigned[static_cast<std::size_t>(next)] = 1;
+                stack.push_back(next);
+            }
+        }
+
+        std::vector<int> vertices;
+        std::vector<char> seen(mesh.vertexCount(), 0);
+        for (int face : faces) {
+            for (int vertex : mesh.faceLoop(face)) {
+                if (vertex < 0 || vertex >= mesh.vertexCount() || seen[vertex]) continue;
+                seen[vertex] = 1;
+                vertices.push_back(vertex);
+            }
+        }
+        if (vertices.size() < 8) continue;
+
+        const auto projectRange = [&](const Vec3& axis, double& low, double& high) {
+            low = std::numeric_limits<double>::infinity();
+            high = -low;
+            for (int vertex : vertices) {
+                const double value =
+                    glm::dot(mesh.vertices()[vertex].position, axis);
+                low = std::min(low, value);
+                high = std::max(high, value);
+            }
+        };
+
+        // Group coplanar four-corner faces with one normal: a pattern cut's
+        // socket floors are such a group, offset inside the board from the
+        // face they were cut into.
+        for (int seedFace : faces) {
+            if (mesh.faceLoop(seedFace).size() != 4) continue;
+            const Vec3 rawNormal = mesh.faceNormal(seedFace);
+            const double normalLength = glm::length(rawNormal);
+            if (normalLength <= kGeometryEpsilon) continue;
+            const Vec3 normal = rawNormal / normalLength;
+            const double plane = glm::dot(mesh.faceCenter(seedFace), normal);
+
+            std::vector<int> group;
+            bool isFirst = true;
+            for (int candidate : faces) {
+                if (mesh.faceLoop(candidate).size() != 4) continue;
+                const Vec3 rawCandidate = mesh.faceNormal(candidate);
+                const double candidateLength = glm::length(rawCandidate);
+                if (candidateLength <= kGeometryEpsilon) continue;
+                if (glm::dot(rawCandidate / candidateLength, normal) < 0.999) continue;
+                if (std::abs(glm::dot(mesh.faceCenter(candidate), normal) - plane) > 1e-6)
+                    continue;
+                if (candidate < seedFace) isFirst = false;
+                group.push_back(candidate);
+            }
+            if (!isFirst || group.empty()) continue;
+
+            double maxProjection = 0.0;
+            double minProjection = 0.0;
+            projectRange(normal, minProjection, maxProjection);
+            const double depth = maxProjection - plane;
+            const double thickness = maxProjection - minProjection;
+            if (!(depth > 1e-6) || !(depth < thickness - 1e-6)) continue;
+
+            // The face the pattern was cut into is still present around the
+            // sockets; it lies on the board's outer plane facing the same way.
+            bool hasMouthFace = false;
+            for (int candidate : faces) {
+                const Vec3 rawCandidate = mesh.faceNormal(candidate);
+                const double candidateLength = glm::length(rawCandidate);
+                if (candidateLength <= kGeometryEpsilon) continue;
+                if (glm::dot(rawCandidate / candidateLength, normal) < 0.999) continue;
+                if (std::abs(glm::dot(mesh.faceCenter(candidate), normal) - maxProjection) >
+                    1e-6)
+                    continue;
+                bool onPlane = true;
+                for (int vertex : mesh.faceLoop(candidate)) {
+                    if (std::abs(glm::dot(mesh.vertices()[vertex].position, normal) -
+                                 maxProjection) > 1e-6) {
+                        onPlane = false;
+                        break;
+                    }
+                }
+                if (onPlane) {
+                    hasMouthFace = true;
+                    break;
+                }
+            }
+            if (!hasMouthFace) continue;
+
+            // The board's two in-plane axes are the dominant side-face normals
+            // perpendicular to the cut face.
+            struct AxisCandidate {
+                Vec3 direction{0.0};
+                double area = 0.0;
+            };
+            std::vector<AxisCandidate> axes;
+            for (int candidate : faces) {
+                const double area = faceArea(candidate);
+                if (!(area > 0.0)) continue;
+                const Vec3 rawCandidate = mesh.faceNormal(candidate);
+                const double candidateLength = glm::length(rawCandidate);
+                if (candidateLength <= kGeometryEpsilon) continue;
+                const Vec3 unit = rawCandidate / candidateLength;
+                if (std::abs(glm::dot(unit, normal)) > 1e-3) continue;
+                bool found = false;
+                for (AxisCandidate& axis : axes) {
+                    if (std::abs(glm::dot(axis.direction, unit)) > 0.999) {
+                        axis.area += area;
+                        found = true;
+                        break;
+                    }
+                }
+                if (!found) axes.push_back({unit, area});
+            }
+            std::sort(axes.begin(), axes.end(), [](const AxisCandidate& a,
+                                                   const AxisCandidate& b) {
+                return a.area > b.area;
+            });
+            if (axes.size() < 2) continue;
+            const int second = [&]() {
+                for (std::size_t i = 1; i < axes.size(); ++i)
+                    if (std::abs(glm::dot(axes.front().direction, axes[i].direction)) < 1e-2)
+                        return static_cast<int>(i);
+                return -1;
+            }();
+            if (second < 0) continue;
+            const Vec3 axis1 = axes.front().direction;
+            Vec3 axis2 = axes[static_cast<std::size_t>(second)].direction;
+            axis2 -= axis1 * glm::dot(axis2, axis1);
+            const double axis2Length = glm::length(axis2);
+            if (axis2Length < 0.9) continue;
+            axis2 /= axis2Length;
+
+            const auto facesSpanAxis = [&](const Vec3& axis, double low, double high) {
+                const double span = high - low;
+                const double tolerance = 1e-4 * span + 1e-7;
+                for (int candidate : group) {
+                    double faceLow = std::numeric_limits<double>::infinity();
+                    double faceHigh = -faceLow;
+                    for (int vertex : mesh.faceLoop(candidate)) {
+                        const double value =
+                            glm::dot(mesh.vertices()[vertex].position, axis);
+                        faceLow = std::min(faceLow, value);
+                        faceHigh = std::max(faceHigh, value);
+                    }
+                    if (std::abs((faceHigh - faceLow) - span) > tolerance) return false;
+                }
+                return true;
+            };
+            double axis1Low = 0.0;
+            double axis1High = 0.0;
+            double axis2Low = 0.0;
+            double axis2High = 0.0;
+            projectRange(axis1, axis1Low, axis1High);
+            projectRange(axis2, axis2Low, axis2High);
+            const bool full1 = facesSpanAxis(axis1, axis1Low, axis1High);
+            const bool full2 = facesSpanAxis(axis2, axis2Low, axis2High);
+            if (full1 == full2) continue;
+            Vec3 inward = full1 ? axis1 : axis2;
+            Vec3 along = full1 ? axis2 : axis1;
+
+            double minInward = 0.0;
+            double maxInward = 0.0;
+            double minAlong = 0.0;
+            double maxAlong = 0.0;
+            projectRange(inward, minInward, maxInward);
+            projectRange(along, minAlong, maxAlong);
+            const double width = maxAlong - minAlong;
+            double height = maxInward - minInward;
+            if (!(width > kGeometryEpsilon) || !(height > kGeometryEpsilon)) continue;
+            const double toleranceV = 1e-4 * height + 1e-7;
+
+            // Dovetail sockets widen away from the reference edge; orient the
+            // inward axis from the narrower mouth side to the wider far side.
+            double lowWidth = 0.0;
+            double highWidth = 0.0;
+            for (int candidate : group) {
+                double lowMin = std::numeric_limits<double>::infinity();
+                double lowMax = -lowMin;
+                double highMin = lowMin;
+                double highMax = -lowMin;
+                int lowCount = 0;
+                int highCount = 0;
+                for (int vertex : mesh.faceLoop(candidate)) {
+                    const Vec3& p = mesh.vertices()[vertex].position;
+                    const double v = glm::dot(p, inward);
+                    const double u = glm::dot(p, along);
+                    if (std::abs(v - minInward) <= toleranceV) {
+                        lowMin = std::min(lowMin, u);
+                        lowMax = std::max(lowMax, u);
+                        ++lowCount;
+                    } else if (std::abs(v - maxInward) <= toleranceV) {
+                        highMin = std::min(highMin, u);
+                        highMax = std::max(highMax, u);
+                        ++highCount;
+                    }
+                }
+                if (lowCount == 2 && highCount == 2) {
+                    lowWidth += lowMax - lowMin;
+                    highWidth += highMax - highMin;
+                }
+            }
+            if (highWidth < lowWidth - 1e-7) {
+                inward = -inward;
+                projectRange(inward, minInward, maxInward);
+                height = maxInward - minInward;
+                if (!(height > kGeometryEpsilon)) continue;
+            }
+            const double finalToleranceV = 1e-4 * height + 1e-7;
+
+            std::vector<JointPatternPiece> pieces;
+            bool valid = true;
+            for (int candidate : group) {
+                JointPatternPiece piece;
+                double mouthLow = std::numeric_limits<double>::infinity();
+                double mouthHigh = -mouthLow;
+                double farLow = mouthLow;
+                double farHigh = -mouthLow;
+                int mouthCount = 0;
+                int farCount = 0;
+                for (int vertex : mesh.faceLoop(candidate)) {
+                    const Vec3& p = mesh.vertices()[vertex].position;
+                    const double v = glm::dot(p, inward);
+                    const double u = glm::dot(p, along) - minAlong;
+                    if (std::abs(v - minInward) <= finalToleranceV) {
+                        mouthLow = std::min(mouthLow, u);
+                        mouthHigh = std::max(mouthHigh, u);
+                        ++mouthCount;
+                    } else if (std::abs(v - maxInward) <= finalToleranceV) {
+                        farLow = std::min(farLow, u);
+                        farHigh = std::max(farHigh, u);
+                        ++farCount;
+                    } else {
+                        valid = false;
+                        break;
+                    }
+                }
+                if (!valid || mouthCount != 2 || farCount != 2) {
+                    valid = false;
+                    break;
+                }
+                const double edgeTolerance = 1e-4 * width + 1e-7;
+                if (mouthLow < -edgeTolerance || farHigh > width + edgeTolerance) {
+                    valid = false;
+                    break;
+                }
+                piece.mouthLow = std::clamp(mouthLow, 0.0, width);
+                piece.mouthHigh = std::clamp(mouthHigh, 0.0, width);
+                piece.farLow = std::clamp(farLow, 0.0, width);
+                piece.farHigh = std::clamp(farHigh, 0.0, width);
+                pieces.push_back(piece);
+            }
+            if (!valid || pieces.empty()) continue;
+            std::sort(pieces.begin(), pieces.end(),
+                      [](const JointPatternPiece& a, const JointPatternPiece& b) {
+                          return a.mouthLow < b.mouthLow;
+                      });
+            bool overlap = false;
+            for (std::size_t i = 1; i < pieces.size(); ++i) {
+                if (pieces[i].farLow < pieces[i - 1].farHigh - 1e-7 ||
+                    pieces[i].mouthLow < pieces[i - 1].mouthHigh - 1e-7)
+                    overlap = true;
+            }
+            if (overlap) continue;
+
+            double flareSum = 0.0;
+            for (const JointPatternPiece& piece : pieces)
+                flareSum += (piece.farHigh - piece.farLow) -
+                            (piece.mouthHigh - piece.mouthLow);
+            const JointFamily family =
+                flareSum > 1e-5 ? JointFamily::ThroughDovetail : JointFamily::BoxJoint;
+            double groupArea = 0.0;
+            for (int candidate : group) groupArea += faceArea(candidate);
+            const bool matches = family_ != JointFamily::Single && family == family_;
+
+            if (best.valid && (best.matchesCurrent && !matches)) continue;
+            if (best.valid && (!best.matchesCurrent && matches)) {
+                // Prefer the active family.
+            } else if (best.valid && groupArea <= best.score) {
+                continue;
+            }
+
+            int chosenFace = -1;
+            double chosenArea = -1.0;
+            for (int candidate : faces) {
+                const Vec3 rawCandidate = mesh.faceNormal(candidate);
+                const double candidateLength = glm::length(rawCandidate);
+                if (candidateLength <= kGeometryEpsilon) continue;
+                if (glm::dot(rawCandidate / candidateLength, normal) < 0.999) continue;
+                if (std::abs(glm::dot(mesh.faceCenter(candidate), normal) - maxProjection) >
+                    1e-6)
+                    continue;
+                const double area = faceArea(candidate);
+                if (area > chosenArea) {
+                    chosenArea = area;
+                    chosenFace = candidate;
+                }
+            }
+            if (chosenFace < 0) chosenFace = faces.front();
+
+            best.valid = true;
+            best.family = family;
+            best.matchesCurrent = matches;
+            best.score = groupArea;
+            best.width = width;
+            best.height = height;
+            best.depth = depth;
+            best.maxNormal = maxProjection;
+            best.minAlong = minAlong;
+            best.minInward = minInward;
+            best.normal = normal;
+            best.along = along;
+            best.inward = inward;
+            best.faceIndex = chosenFace;
+            best.pieces = std::move(pieces);
+        }
+    }
+
+    if (!best.valid) return false;
+
+    const int pieceCount = static_cast<int>(best.pieces.size());
+    const double flare =
+        [&best, pieceCount]() {
+            double total = 0.0;
+            for (const JointPatternPiece& piece : best.pieces)
+                total += ((piece.farHigh - piece.farLow) -
+                          (piece.mouthHigh - piece.mouthLow)) *
+                         0.5;
+            return pieceCount > 0 ? total / pieceCount : 0.0;
+        }();
+    double angle = angleDegrees_;
+    if (best.family == JointFamily::ThroughDovetail) {
+        angle = std::atan2(std::max(flare, 1e-6), std::max(best.height, 1e-9)) * 180.0 /
+                std::numbers::pi;
+        angle = std::clamp(angle, 1.0, 60.0);
+    }
+
+    bool fitEvenly = true;
+    double mouthWidthAverage = 0.0;
+    for (const JointPatternPiece& piece : best.pieces)
+        mouthWidthAverage += piece.mouthHigh - piece.mouthLow;
+    if (pieceCount > 0) mouthWidthAverage /= pieceCount;
+    double pinWidthAverage = 0.0;
+    if (pieceCount > 1) {
+        for (int i = 1; i < pieceCount; ++i)
+            pinWidthAverage += best.pieces[static_cast<std::size_t>(i)].mouthLow -
+                               best.pieces[static_cast<std::size_t>(i - 1)].mouthHigh;
+        pinWidthAverage /= static_cast<double>(pieceCount - 1);
+    } else {
+        pinWidthAverage = std::max(best.width - mouthWidthAverage, 1e-4);
+    }
+    const double layoutTolerance = 1e-5;
+    if (best.family == JointFamily::ThroughDovetail) {
+        const double pitch = best.width / static_cast<double>(pieceCount);
+        const double farWidth = pitch * 0.65;
+        const double mouthWidth = farWidth - 2.0 * flare;
+        if (!(mouthWidth > kGeometryEpsilon)) {
+            fitEvenly = false;
+        } else {
+            for (int i = 0; i < pieceCount && fitEvenly; ++i) {
+                const JointPatternPiece& piece = best.pieces[static_cast<std::size_t>(i)];
+                const double centre = (static_cast<double>(i) + 0.5) * pitch;
+                if (std::abs((piece.mouthLow + piece.mouthHigh) * 0.5 - centre) >
+                        layoutTolerance ||
+                    std::abs((piece.farLow + piece.farHigh) * 0.5 - centre) >
+                        layoutTolerance ||
+                    std::abs((piece.mouthHigh - piece.mouthLow) - mouthWidth) >
+                        layoutTolerance ||
+                    std::abs((piece.farHigh - piece.farLow) - farWidth) > layoutTolerance)
+                    fitEvenly = false;
+            }
+        }
+    } else {
+        const double unit = best.width / (2.0 * static_cast<double>(pieceCount));
+        for (int i = 0; i < pieceCount && fitEvenly; ++i) {
+            const JointPatternPiece& piece = best.pieces[static_cast<std::size_t>(i)];
+            const double low = 2.0 * static_cast<double>(i) * unit;
+            const double high = (2.0 * static_cast<double>(i) + 1.0) * unit;
+            if (std::abs(piece.mouthLow - low) > layoutTolerance ||
+                std::abs(piece.mouthHigh - high) > layoutTolerance)
+                fitEvenly = false;
+        }
+    }
+
+    hasPrimaryCut_ = true;
+    mateMode_ = false;
+    family_ = best.family;
+    primaryFamily_ = best.family;
+    primaryWidth_ = best.width;
+    primaryHeight_ = best.height;
+    primaryCount_ = pieceCount;
+    primaryTailWidth_ = mouthWidthAverage;
+    primaryPinWidth_ = pinWidthAverage;
+    primaryAngle_ = angle;
+    primaryFitEvenly_ = fitEvenly;
+    primaryStart_ = fitEvenly ? 0.0 : best.pieces.front().mouthLow;
+    primaryPieces_ = best.pieces;
+    primaryAlong3_ = best.along;
+    primaryInward3_ = best.inward;
+    primaryNormal3_ = best.normal;
+    primaryAnchor3_ = best.normal * best.maxNormal + best.along * best.minAlong +
+                      best.inward * best.minInward;
+    primaryFaceId_ = mesh.faceId(best.faceIndex);
+    primaryGroup_ = document_.groupIdForFace(best.faceIndex);
+
+    // Mirror the recovered cut's settings onto the live controls so the card
+    // shows them and a mate uses the same depth.
+    count_ = pieceCount;
+    tailWidth_ = mouthWidthAverage;
+    pinWidth_ = pinWidthAverage;
+    angleDegrees_ = best.family == JointFamily::ThroughDovetail ? angle : angleDegrees_;
+    depth_ = best.depth;
+    fitEvenly_ = fitEvenly;
+    return true;
 }
 
 void JointTool::hover(const InferQuery& query)
@@ -5733,6 +8283,10 @@ void JointTool::hover(const InferQuery& query)
     }
     refusal_ = PushPullRefusal::None;
     tooBig_ = false;
+    patternRefusal_ = JointPatternRefusal::None;
+    patternMismatch_ = false;
+    patternPolygons_.clear();
+    patternFace_ = -1;
 
     centered_ = false;
     // A face with no loop has no plane to build a footprint on; `faceLoop`
@@ -5751,8 +8305,9 @@ void JointTool::hover(const InferQuery& query)
         // Dado, groove and dovetail are placed by where along the face they
         // sit, so the middle is a useful stop. The edge-flush joints span the
         // whole edge and gain nothing from it.
-        if (preset_ == JointPreset::Groove || preset_ == JointPreset::Dado ||
-            preset_ == JointPreset::Dovetail) {
+        if (family_ == JointFamily::Single &&
+            (preset_ == JointPreset::Groove || preset_ == JointPreset::Dado ||
+             preset_ == JointPreset::Dovetail)) {
             const Vec3 centre = query.mesh->faceCenter(face_);
             Vec3 toCentre = centre - point_;
             toCentre -= normal * glm::dot(toCentre, normal);
@@ -5807,6 +8362,7 @@ void JointTool::turnReference(int step)
 
 bool JointTool::click(const InferQuery& query)
 {
+    WB_PROFILE_SCOPE("JointTool::click");
     hover(query);
     if (face_ < 0) return false;
     return cut(point_);
@@ -5831,6 +8387,7 @@ bool JointTool::applyDimensions()
 
 bool JointTool::cut(const Vec3& point)
 {
+    if (patternMode()) return cutPattern(point);
     const std::vector<Vec3> loop = footprint(face_, point);
     if (loop.size() < 3) {
         tooBig_ = true;
@@ -5838,7 +8395,9 @@ bool JointTool::cut(const Vec3& point)
         return false;
     }
 
-    const int floor = document_.cutJoint(face_, loop, depth_, &refusal_);
+    const int floor = preset_ == JointPreset::Tenon
+                          ? document_.cutTenon(face_, loop, depth_, &refusal_)
+                          : document_.cutJoint(face_, loop, depth_, &refusal_);
     if (floor < 0) {
         updatePreview();
         return false;
@@ -5854,19 +8413,74 @@ bool JointTool::cut(const Vec3& point)
     refusal_ = PushPullRefusal::None;
     tooBig_ = false;
     centered_ = false;
-    resolvedEdge_ = -1;
+        resolvedEdge_ = -1;
     preview_.clear();
     depthPreview_.clear();
+    depthPreviewFaces_.clear();
     gaps_.clear();
     return true;
+
 }
 
 void JointTool::updatePreview()
 {
     preview_.clear();
     depthPreview_.clear();
+    depthPreviewFaces_.clear();
     gaps_.clear();
+    patternPolygons_.clear();
     if (face_ < 0) return;
+
+    // The walls and the floor as triangles, for the translucent fill that
+    // makes the hidden cavity read as a volume inside the board. Every joint
+    // footprint is a convex polygon, so the floor fans from its first corner.
+    const auto appendDepthFaces = [this](const std::vector<Vec3>& loop, const Vec3& intoBoard) {
+        if (loop.size() < 3) return;
+        for (std::size_t i = 0; i < loop.size(); ++i) {
+            const Vec3& a = loop[i];
+            const Vec3& b = loop[(i + 1) % loop.size()];
+            const Vec3 aDeep = a + intoBoard;
+            const Vec3 bDeep = b + intoBoard;
+            depthPreviewFaces_.push_back(a);
+            depthPreviewFaces_.push_back(b);
+            depthPreviewFaces_.push_back(bDeep);
+            depthPreviewFaces_.push_back(a);
+            depthPreviewFaces_.push_back(bDeep);
+            depthPreviewFaces_.push_back(aDeep);
+        }
+        const Vec3 firstDeep = loop.front() + intoBoard;
+        for (std::size_t i = 1; i + 1 < loop.size(); ++i) {
+            depthPreviewFaces_.push_back(firstDeep);
+            depthPreviewFaces_.push_back(loop[i] + intoBoard);
+            depthPreviewFaces_.push_back(loop[i + 1] + intoBoard);
+        }
+    };
+
+    if (patternMode()) {
+        patternPolygons_ = patternAt(face_, point_);
+        if (patternPolygons_.empty()) return;
+        const Mesh& mesh = document_.mesh();
+        const int previewFace = patternFace_ >= 0 ? patternFace_ : face_;
+        if (previewFace < 0 || previewFace >= mesh.faceCount()) return;
+        const Vec3 intoBoard = mesh.faceNormal(previewFace) * -depth_;
+        for (const std::vector<Vec3>& loop : patternPolygons_) {
+            if (loop.size() < 3) continue;
+            for (std::size_t i = 0; i < loop.size(); ++i) {
+                preview_.push_back(loop[i]);
+                preview_.push_back(loop[(i + 1) % loop.size()]);
+            }
+            for (const Vec3& corner : loop) {
+                depthPreview_.push_back(corner);
+                depthPreview_.push_back(corner + intoBoard);
+            }
+            for (std::size_t i = 0; i < loop.size(); ++i) {
+                depthPreview_.push_back(loop[i] + intoBoard);
+                depthPreview_.push_back(loop[(i + 1) % loop.size()] + intoBoard);
+            }
+            appendDepthFaces(loop, intoBoard);
+        }
+        return;
+    }
 
     const std::vector<Vec3> loop = footprint(face_, point_, &gaps_);
     if (loop.size() < 3) {
@@ -5890,6 +8504,7 @@ void JointTool::updatePreview()
         depthPreview_.push_back(loop[i] + intoBoard);
         depthPreview_.push_back(loop[(i + 1) % loop.size()] + intoBoard);
     }
+    appendDepthFaces(loop, intoBoard);
 }
 
 std::vector<Vec3> JointTool::footprint(int face, const Vec3& point,
@@ -5923,12 +8538,34 @@ std::vector<Vec3> JointTool::footprint(int face, const Vec3& point,
     points.reserve(loop.size());
     for (int vertex : loop) points.push_back(to2D(mesh.vertices()[vertex].position));
 
+    // A stopped groove needs room for its end stops along the edge's own
+    // direction. A board's narrow side has no such room across the thickness,
+    // so a short end edge there cannot carry a groove: skip it instead of
+    // letting the nearest-edge rule pick it and make the preview vanish near
+    // the ends.
+    const auto edgeFitsGroove = [&](std::size_t i) {
+        const glm::dvec2 a = points[i];
+        const glm::dvec2 d = points[(i + 1) % points.size()] - a;
+        const double length = glm::length(d);
+        if (length <= kGeometryEpsilon) return false;
+        const glm::dvec2 dir = d / length;
+        double low = std::numeric_limits<double>::infinity();
+        double high = -low;
+        for (const glm::dvec2& p : points) {
+            const double along = glm::dot(p - a, dir);
+            low = std::min(low, along);
+            high = std::max(high, along);
+        }
+        return high - low > 2.0 * kJointEndMargin + kGeometryEpsilon;
+    };
+
     // The nearest boundary edge is the joint's reference: a rabbet is flush
     // with it, a dado runs in from it, and a groove runs parallel to it.
     const glm::dvec2 cursor = to2D(point);
     std::size_t edge = 0;
     double best = std::numeric_limits<double>::infinity();
     for (std::size_t i = 0; i < points.size(); ++i) {
+        if (preset_ == JointPreset::Groove && !edgeFitsGroove(i)) continue;
         const glm::dvec2 a = points[i];
         const glm::dvec2 b = points[(i + 1) % points.size()];
         const glm::dvec2 ab = b - a;
@@ -6017,6 +8654,7 @@ std::vector<Vec3> JointTool::footprint(int face, const Vec3& point,
         double safeBest = std::numeric_limits<double>::infinity();
         for (std::size_t i = 0; i < points.size(); ++i) {
             if (edgeIsOpen(i)) continue;
+            if (preset_ == JointPreset::Groove && !edgeFitsGroove(i)) continue;
             const std::size_t far = farEdge(i);
             if (far >= points.size() || edgeIsOpen(far)) continue;
             const double distance = distanceTo(i);
@@ -6130,7 +8768,8 @@ std::vector<Vec3> JointTool::footprint(int face, const Vec3& point,
     // the face, so the board's thickness must not cap it. A dado is capped by
     // the edge's span: an unclamped width made `maxAlong - width` smaller than
     // `minAlong`, which is an inverted range and aborts std::clamp.
-    if (preset_ == JointPreset::Dado) {
+    if (preset_ == JointPreset::Dado || preset_ == JointPreset::Mortise ||
+        preset_ == JointPreset::Tenon) {
         width = std::min(width, spanAlong);
     } else if (preset_ != JointPreset::Dovetail) {
         // These joints start at the edge and run inward, so their width is
@@ -6159,22 +8798,28 @@ std::vector<Vec3> JointTool::footprint(int face, const Vec3& point,
 
     std::vector<Vec3> corners;
     if (preset_ == JointPreset::Dovetail) {
-        // A socket, narrow at the mouth and flared toward the far side, so the
+        // A socket, narrow at the mouth and flared toward the floor, so the
         // matching tail cannot pull straight out. The flare is in the face:
-        // push/pull extrudes straight, which is what makes the undercut.
-        constexpr double kFlare = 0.002;
+        // push/pull extrudes straight, which is what makes the undercut. The
+        // socket runs inward by the cut depth instead of across the whole
+        // face: spanning a 400 mm face with a fixed 2 mm flare made the walls
+        // 0.3 degrees apart, which read as a straight slot. At the fix the
+        // sides taper 4.6 degrees (the documented 12 -> 16 mm over 25 mm).
+        const double socketReach = std::min(maxInward, std::max(depth_, 2.0 * width));
+        if (socketReach <= kGeometryEpsilon) return {};
+        const double flare = socketReach * 0.08;
         const double mouth0 = std::clamp(cursorAlong - width * 0.5, minAlong, maxAlong);
         const double mouth1 = std::clamp(cursorAlong + width * 0.5, minAlong, maxAlong);
         if (mouth1 - mouth0 <= kGeometryEpsilon) return {};
-        const double far0 = std::max(minAlong, mouth0 - kFlare);
-        const double far1 = std::min(maxAlong, mouth1 + kFlare);
+        const double far0 = std::max(minAlong, mouth0 - flare);
+        const double far1 = std::min(maxAlong, mouth1 + flare);
         addGap(minAlong, mouth0, 0.0, 0.0, mouth0 - minAlong);
         addGap(mouth1, maxAlong, 0.0, 0.0, maxAlong - mouth1);
         corners = {
             edgeStart3 + along3 * mouth0,
             edgeStart3 + along3 * mouth1,
-            edgeStart3 + along3 * far1 + inward3 * maxInward,
-            edgeStart3 + along3 * far0 + inward3 * maxInward,
+            edgeStart3 + along3 * far1 + inward3 * socketReach,
+            edgeStart3 + along3 * far0 + inward3 * socketReach,
         };
     } else {
         double a0 = 0.0;
@@ -6224,6 +8869,40 @@ std::vector<Vec3> JointTool::footprint(int face, const Vec3& point,
                 if (!std::isfinite(reach) || reach <= kGeometryEpsilon) return {};
                 b1 = std::min(maxInward, reach);
                 if (b1 - b0 <= kGeometryEpsilon) return {};
+                break;
+            }
+            case JointPreset::Mortise: {
+                // A stopped pocket for a mortise: the cutter's width across the
+                // face and four cutter widths along it, centred under the
+                // pointer so the position on the material is chosen.
+                const double halfLength = 2.0 * width;
+                a0 = std::clamp(cursorAlong - halfLength, minAlong, maxAlong);
+                a1 = std::clamp(cursorAlong + halfLength, minAlong, maxAlong);
+                if (a1 - a0 <= kGeometryEpsilon) return {};
+                const double reach = spanReach(a0, a1);
+                if (!std::isfinite(reach) || reach <= kGeometryEpsilon) return {};
+                b0 = std::clamp(cursorInward - width * 0.5, 0.0,
+                                std::max(0.0, reach - width));
+                b1 = std::min(reach, b0 + width);
+                if (b1 - b0 <= kGeometryEpsilon) return {};
+                break;
+            }
+            case JointPreset::Tenon: {
+                // A centered tongue matching the mortise footprint: four cutter
+                // widths along the reference edge and one cutter width across
+                // it, left standing when the face is cut back by the depth.
+                const double halfLength = 2.0 * width;
+                const double midAlong = (minAlong + maxAlong) * 0.5;
+                const double midInward = (minInward + maxInward) * 0.5;
+                a0 = midAlong - halfLength;
+                a1 = midAlong + halfLength;
+                b0 = midInward - width * 0.5;
+                b1 = midInward + width * 0.5;
+                if (a0 <= minAlong + kGeometryEpsilon || a1 >= maxAlong - kGeometryEpsilon ||
+                    b0 <= minInward + kGeometryEpsilon || b1 >= maxInward - kGeometryEpsilon)
+                    return {};
+                const double reach = spanReach(a0, a1);
+                if (!std::isfinite(reach) || reach <= kGeometryEpsilon) return {};
                 break;
             }
             case JointPreset::Dovetail:
@@ -6304,6 +8983,896 @@ std::vector<Vec3> JointTool::footprint(int face, const Vec3& point,
     return corners;
 }
 
+std::vector<std::vector<Vec3>> JointTool::patternAt(int face, const Vec3& point)
+{
+    patternRefusal_ = JointPatternRefusal::None;
+    patternMismatch_ = false;
+    patternThrough_ = false;
+    patternExtendsPrimary_ = false;
+    patternWidth_ = 0.0;
+    patternHeight_ = 0.0;
+    patternStart_ = 0.0;
+    resolvedEdge_ = -1;
+    const Mesh& mesh = document_.mesh();
+    if (face < 0 || face >= mesh.faceCount()) return {};
+    const std::vector<std::vector<int>> loops = mesh.faceLoops(face);
+    if (loops.empty()) return {};
+    const std::vector<int> loop = loops.front();
+    if (loop.size() < 3) return {};
+
+    const Vec3 normal = mesh.faceNormal(face);
+    const Vec3 origin = mesh.vertices()[loop.front()].position;
+    Vec3 u = mesh.vertices()[loop[1]].position - origin;
+    const double uLength = glm::length(u);
+    if (uLength <= kGeometryEpsilon) return {};
+    u /= uLength;
+    const Vec3 v = glm::normalize(glm::cross(normal, u));
+    const auto to2D = [&](const Vec3& p) {
+        const Vec3 d = p - origin;
+        return glm::dvec2(glm::dot(d, u), glm::dot(d, v));
+    };
+
+    std::vector<glm::dvec2> points;
+    points.reserve(loop.size());
+    for (int vertex : loop) points.push_back(to2D(mesh.vertices()[vertex].position));
+    const glm::dvec2 cursor = to2D(point);
+
+    std::size_t edge = 0;
+    double best = std::numeric_limits<double>::infinity();
+    for (std::size_t i = 0; i < points.size(); ++i) {
+        const glm::dvec2 a = points[i];
+        const glm::dvec2 b = points[(i + 1) % points.size()];
+        const glm::dvec2 ab = b - a;
+        const double length2 = glm::dot(ab, ab);
+        const double t = length2 <= 1e-18
+                             ? 0.0
+                             : std::clamp(glm::dot(cursor - a, ab) / length2, 0.0, 1.0);
+        const double distance = glm::length(cursor - (a + ab * t));
+        if (distance < best) {
+            best = distance;
+            edge = i;
+        }
+    }
+
+    double twiceArea = 0.0;
+    for (std::size_t i = 0; i < points.size(); ++i) {
+        const glm::dvec2& p = points[i];
+        const glm::dvec2& q = points[(i + 1) % points.size()];
+        twiceArea += p.x * q.y - p.y * q.x;
+    }
+    const double windingSign = twiceArea < 0.0 ? -1.0 : 1.0;
+    const auto edgeInward = [&](std::size_t i) {
+        const glm::dvec2 d = points[(i + 1) % points.size()] - points[i];
+        const double length = glm::length(d);
+        if (length <= kGeometryEpsilon) return glm::dvec2(0.0);
+        return glm::dvec2(-d.y, d.x) / length * windingSign;
+    };
+
+    if (hasReference_ && referenceFaceId_ >= 0 && mesh.faceId(face) == referenceFaceId_) {
+        bool found = false;
+        std::size_t bestEdge = edge;
+        double bestDistance = std::numeric_limits<double>::infinity();
+        for (std::size_t i = 0; i < points.size(); ++i) {
+            const Vec3 a = mesh.vertices()[loop[i]].position;
+            const Vec3 b = mesh.vertices()[loop[(i + 1) % points.size()]].position;
+            const Vec3 run = b - a;
+            if (glm::length(run) <= kGeometryEpsilon) continue;
+            const Vec3 unit = glm::normalize(run);
+            if (std::abs(glm::dot(unit, referenceAlong_)) < 0.999) continue;
+            const Vec3 candidate = glm::normalize(glm::cross(normal, unit));
+            if (glm::dot(candidate, referenceInward_) < 0.999) continue;
+            const glm::dvec2 d = points[(i + 1) % points.size()] - points[i];
+            const double length2 = glm::dot(d, d);
+            const double t =
+                length2 <= 1e-18
+                    ? 0.0
+                    : std::clamp(glm::dot(cursor - points[i], d) / length2, 0.0, 1.0);
+            const double distance = glm::length(cursor - (points[i] + d * t));
+            if (distance < bestDistance) {
+                bestDistance = distance;
+                bestEdge = i;
+                found = true;
+            }
+        }
+        if (found) edge = bestEdge;
+    }
+    int patternFace = face;
+    glm::dvec2 along(0.0);
+    glm::dvec2 inward(0.0);
+    double minAlong = 0.0;
+    double maxAlong = 0.0;
+    double minInward = 0.0;
+    double maxInward = 0.0;
+    double width = 0.0;
+    double height = 0.0;
+    Vec3 along3(0.0);
+    Vec3 inward3(0.0);
+    Vec3 edgeStart3(0.0);
+
+    const bool mateLookup = mateMode_ && hasPrimaryCut_ && family_ == primaryFamily_;
+    double rowStart = -1.0;
+    if (mateLookup) {
+        const double tol = 1e-4;
+        if (glm::length(primaryNormal3_) <= kGeometryEpsilon ||
+            glm::length(primaryAlong3_) <= kGeometryEpsilon ||
+            glm::length(primaryInward3_) <= kGeometryEpsilon) {
+            patternMismatch_ = true;
+            return {};
+        }
+        struct MateCandidate {
+            int face = -1;
+            double width = 0.0;
+            double height = 0.0;
+            Vec3 anchor{0.0};
+            Vec3 along{0.0};
+            Vec3 inward{0.0};
+            double score = std::numeric_limits<double>::infinity();
+        };
+        if (family_ == JointFamily::ThroughDovetail) {
+            // A dovetail corner mates against the perpendicular board's broad
+            // face, which lies parallel to the primary end face and is longer
+            // along the primary's thickness axis than the pattern height. The
+            // complement is cut through that board's thickness in a band from
+            // its end edge, so the tails can pass through.
+            const auto broadCandidateFor = [&](int candidate, double score) {
+                MateCandidate result;
+                if (candidate < 0 || candidate >= mesh.faceCount()) return result;
+                if (mesh.faceId(candidate) == primaryFaceId_) return result;
+                if (primaryGroup_ >= 0 && document_.groupIdForFace(candidate) == primaryGroup_)
+                    return result;
+                const Vec3 candidateNormal = glm::normalize(mesh.faceNormal(candidate));
+                if (std::abs(glm::dot(candidateNormal, primaryNormal3_)) < 0.999) return result;
+                const std::vector<std::vector<int>> candidateLoops = mesh.faceLoops(candidate);
+                if (candidateLoops.empty()) return result;
+                const std::vector<int>& candidateLoop = candidateLoops.front();
+                if (candidateLoop.size() < 3) return result;
+
+                double cMinAlong = std::numeric_limits<double>::infinity();
+                double cMaxAlong = -cMinAlong;
+                double cMinInward = cMinAlong;
+                double cMaxInward = -cMinAlong;
+                for (int vertex : candidateLoop) {
+                    const Vec3& p = mesh.vertices()[vertex].position;
+                    const double a = glm::dot(p, primaryAlong3_);
+                    const double b = glm::dot(p, primaryInward3_);
+                    cMinAlong = std::min(cMinAlong, a);
+                    cMaxAlong = std::max(cMaxAlong, a);
+                    cMinInward = std::min(cMinInward, b);
+                    cMaxInward = std::max(cMaxInward, b);
+                }
+                const double cWidth = cMaxAlong - cMinAlong;
+                const double cInwardExtent = cMaxInward - cMinInward;
+                if (std::abs(cWidth - primaryWidth_) > tol) return result;
+                if (cInwardExtent <= primaryHeight_ + tol) return result;
+
+                // The band can sit at either end edge of the broad face. Pick
+                // the end nearest the pointer so hovering either end of the
+                // board chooses that corner; fall back to the other end if only
+                // one edge spans the face.
+                const auto endHasEdge = [&](double endInward) {
+                    double edgeMinAlong = cMinAlong;
+                    double edgeMaxAlong = -cMinAlong;
+                    int onEdge = 0;
+                    for (int vertex : candidateLoop) {
+                        const Vec3& p = mesh.vertices()[vertex].position;
+                        const double b = glm::dot(p, primaryInward3_);
+                        if (std::abs(b - endInward) > 1e-6) continue;
+                        const double a = glm::dot(p, primaryAlong3_);
+                        edgeMinAlong = std::min(edgeMinAlong, a);
+                        edgeMaxAlong = std::max(edgeMaxAlong, a);
+                        ++onEdge;
+                    }
+                    return onEdge >= 2 && edgeMaxAlong - edgeMinAlong >= cWidth - 1e-6;
+                };
+                const bool minEnd = endHasEdge(cMinInward);
+                const bool maxEnd = endHasEdge(cMaxInward);
+                if (!minEnd && !maxEnd) return result;
+                const double pointerInward = glm::dot(point, primaryInward3_);
+                const bool useMaxEnd =
+                    minEnd && maxEnd
+                        ? std::abs(pointerInward - cMaxInward) <
+                              std::abs(pointerInward - cMinInward)
+                        : maxEnd;
+                // The complement is laid out with v = 0 at the primary mouth,
+                // so the band's inner side must land on the same physical side
+                // as that mouth. At the max end the band spans
+                // [cMaxInward - height, cMaxInward] in primary inward
+                // coordinates; anchoring at its low side keeps v = 0 on the
+                // mouth side instead of mirroring the flare.
+                const double bandInward =
+                    useMaxEnd ? cMaxInward - primaryHeight_ : cMinInward;
+                const Vec3 inwardDirection = primaryInward3_;
+
+                const Vec3& p0 = mesh.vertices()[candidateLoop.front()].position;
+                const Vec3 anchor =
+                    p0 + primaryAlong3_ * (cMinAlong - glm::dot(p0, primaryAlong3_)) +
+                    primaryInward3_ * (bandInward - glm::dot(p0, primaryInward3_));
+                result.face = candidate;
+                result.width = primaryWidth_;
+                result.height = primaryHeight_;
+                result.anchor = anchor;
+                result.along = primaryAlong3_;
+                result.inward = inwardDirection;
+                result.score = score;
+                return result;
+            };
+            MateCandidate mateBest;
+            if (face >= 0) {
+                const MateCandidate direct = broadCandidateFor(face, 0.0);
+                if (direct.face >= 0) mateBest = direct;
+            }
+            if (mateBest.face < 0) {
+                for (int candidate = 0; candidate < mesh.faceCount(); ++candidate) {
+                    const double distance = glm::distance(mesh.faceCenter(candidate), point);
+                    const MateCandidate found = broadCandidateFor(candidate, distance);
+                    if (found.face >= 0 && found.score < mateBest.score) mateBest = found;
+                }
+            }
+            if (mateBest.face < 0) {
+                patternMismatch_ = true;
+                return {};
+            }
+            patternFace = mateBest.face;
+            along3 = mateBest.along;
+            inward3 = mateBest.inward;
+            edgeStart3 = mateBest.anchor;
+            minAlong = 0.0;
+            minInward = 0.0;
+            width = mateBest.width;
+            height = mateBest.height;
+            resolvedEdge_ = -1;
+            patternThrough_ = true;
+        } else {
+        const auto candidateFor = [&](int candidate, double score) {
+            MateCandidate result;
+            if (candidate < 0 || candidate >= mesh.faceCount()) return result;
+            if (mesh.faceId(candidate) == primaryFaceId_) return result;
+            if (primaryGroup_ >= 0 && document_.groupIdForFace(candidate) == primaryGroup_)
+                return result;
+            const Vec3 candidateNormal = glm::normalize(mesh.faceNormal(candidate));
+            const double normalAlignment = glm::dot(candidateNormal, primaryNormal3_);
+            // The sockets run along the primary's along axis, so the mating face
+            // must contain that direction. A parallel end face and a
+            // perpendicular end face at a corner both do; the mate is laid out
+            // in the candidate's own face frame either way.
+            if (std::abs(glm::dot(candidateNormal, primaryAlong3_)) > 1e-3) return result;
+            const bool parallel = std::abs(normalAlignment) >= 0.999;
+            Vec3 candidateInward =
+                parallel ? primaryInward3_ : glm::cross(candidateNormal, primaryAlong3_);
+            const double inwardLength = glm::length(candidateInward);
+            if (inwardLength <= kGeometryEpsilon) return result;
+            candidateInward /= inwardLength;
+            const std::vector<std::vector<int>> candidateLoops = mesh.faceLoops(candidate);
+            if (candidateLoops.empty()) return result;
+            const std::vector<int>& candidateLoop = candidateLoops.front();
+            if (candidateLoop.size() < 3) return result;
+
+            double cMinAlong = std::numeric_limits<double>::infinity();
+            double cMaxAlong = -cMinAlong;
+            double cMinInward = cMinAlong;
+            double cMaxInward = -cMinAlong;
+            for (int vertex : candidateLoop) {
+                const Vec3& p = mesh.vertices()[vertex].position;
+                const double a = glm::dot(p, primaryAlong3_);
+                const double b = glm::dot(p, candidateInward);
+                cMinAlong = std::min(cMinAlong, a);
+                cMaxAlong = std::max(cMaxAlong, a);
+                cMinInward = std::min(cMinInward, b);
+                cMaxInward = std::max(cMaxInward, b);
+            }
+            const double cWidth = cMaxAlong - cMinAlong;
+            const double cHeight = cMaxInward - cMinInward;
+            if (std::abs(cWidth - primaryWidth_) > tol ||
+                std::abs(cHeight - primaryHeight_) > tol) {
+                return result;
+            }
+            // The sockets open along the reference edge, so the candidate must
+            // have a real boundary edge at the low-inward side spanning the
+            // face's width.
+            double edgeMinAlong = cMinAlong;
+            double edgeMaxAlong = -cMinAlong;
+            int onEdge = 0;
+            for (int vertex : candidateLoop) {
+                const Vec3& p = mesh.vertices()[vertex].position;
+                const double b = glm::dot(p, candidateInward);
+                if (std::abs(b - cMinInward) > 1e-6) continue;
+                const double a = glm::dot(p, primaryAlong3_);
+                edgeMinAlong = std::min(edgeMinAlong, a);
+                edgeMaxAlong = std::max(edgeMaxAlong, a);
+                ++onEdge;
+            }
+            if (onEdge < 2 || edgeMaxAlong - edgeMinAlong < cWidth - 1e-6) return result;
+
+            const Vec3& p0 = mesh.vertices()[candidateLoop.front()].position;
+            const Vec3 anchor = p0 + primaryAlong3_ * (cMinAlong - glm::dot(p0, primaryAlong3_)) +
+                                candidateInward * (cMinInward - glm::dot(p0, candidateInward));
+            const Vec3 primaryCentre =
+                primaryAnchor3_ + primaryAlong3_ * (primaryWidth_ * 0.5) +
+                primaryInward3_ * (primaryHeight_ * 0.5);
+            if (glm::distance(mesh.faceCenter(candidate), primaryCentre) <= 1e-5) return result;
+
+            result.face = candidate;
+            result.width = cWidth;
+            result.height = cHeight;
+            result.anchor = anchor;
+            result.along = primaryAlong3_;
+            result.inward = candidateInward;
+            result.score = score + (normalAlignment < 0.0 ? 1e-3 : (parallel ? 0.0 : 2e-3));
+            return result;
+        };
+
+        MateCandidate mateBest;
+        // Prefer the hovered face when it already matches, so clicking stays
+        // direct; otherwise search every face and take the nearest matching
+        // end to the pointer.
+        if (face >= 0) {
+            const MateCandidate direct = candidateFor(face, 0.0);
+            if (direct.face >= 0) mateBest = direct;
+        }
+        if (mateBest.face < 0) {
+            for (int candidate = 0; candidate < mesh.faceCount(); ++candidate) {
+                const double distance = glm::distance(mesh.faceCenter(candidate), point);
+                const MateCandidate found = candidateFor(candidate, distance);
+                if (found.face >= 0 && found.score < mateBest.score) mateBest = found;
+            }
+        }
+        if (mateBest.face < 0) {
+            patternMismatch_ = true;
+            return {};
+        }
+        patternFace = mateBest.face;
+        along3 = mateBest.along;
+        inward3 = mateBest.inward;
+        edgeStart3 = mateBest.anchor;
+        minAlong = 0.0;
+        minInward = 0.0;
+        width = mateBest.width;
+        height = mateBest.height;
+        resolvedEdge_ = -1;
+        }
+    } else {
+        if (mateMode_) {
+            patternMismatch_ = true;
+            return {};
+        }
+        // Faces of the board this hovered face belongs to: its group when it
+        // has one, otherwise its connected component in the mesh. A cut that
+        // split the board leaves several fragments that are all needed to
+        // recover the whole end-face frame.
+        const auto boardFacesFor = [&](int targetFace) {
+            std::vector<int> result;
+            const int groupId = document_.groupIdForFace(targetFace);
+            if (groupId >= 0) {
+                for (const Group& group : document_.groups()) {
+                    if (group.id != groupId) continue;
+                    for (int faceId : group.faceIds) {
+                        const int index = mesh.faceIndexById(faceId);
+                        if (index >= 0) result.push_back(index);
+                    }
+                    break;
+                }
+            }
+            if (!result.empty()) return result;
+            std::vector<std::vector<int>> adjacency(mesh.faceCount());
+            for (const HalfEdge& halfEdge : mesh.halfEdges()) {
+                if (halfEdge.face < 0 || halfEdge.twin < 0) continue;
+                const int other = mesh.halfEdges()[halfEdge.twin].face;
+                if (other < 0 || other == halfEdge.face) continue;
+                adjacency[halfEdge.face].push_back(other);
+                adjacency[other].push_back(halfEdge.face);
+            }
+            std::vector<char> visited(mesh.faceCount(), 0);
+            std::vector<int> stack{targetFace};
+            visited[targetFace] = 1;
+            while (!stack.empty()) {
+                const int current = stack.back();
+                stack.pop_back();
+                result.push_back(current);
+                for (int next : adjacency[current]) {
+                    if (visited[next]) continue;
+                    visited[next] = 1;
+                    stack.push_back(next);
+                }
+            }
+            return result;
+        };
+        const std::vector<int> boardFaces = boardFacesFor(face);
+
+        // A face cut by an earlier socket in this run is only a fragment of
+        // the board end. Keep the first cut's full-face frame so later
+        // sockets use the whole board width, and let cutPattern add their
+        // pieces to the same primary pattern so the mate complements them
+        // all. This mirrors what detectPrimaryCut recovers after a reopen.
+        bool continuesPrimary = false;
+        if (hasPrimaryCut_ && family_ == primaryFamily_ &&
+            glm::length(primaryNormal3_) > kGeometryEpsilon &&
+            glm::length(primaryAlong3_) > kGeometryEpsilon &&
+            glm::length(primaryInward3_) > kGeometryEpsilon &&
+            primaryWidth_ > kGeometryEpsilon && primaryHeight_ > kGeometryEpsilon) {
+            const Vec3 facePoint = mesh.vertices()[loop.front()].position;
+            const double planeOffset =
+                glm::dot(facePoint - primaryAnchor3_, primaryNormal3_);
+            const Vec3 unitNormal = glm::normalize(mesh.faceNormal(face));
+            if (glm::dot(unitNormal, primaryNormal3_) > 0.999 &&
+                std::abs(planeOffset) <= 1e-6) {
+                if (primaryGroup_ >= 0) {
+                    continuesPrimary = document_.groupIdForFace(face) == primaryGroup_;
+                } else if (primaryFaceId_ >= 0) {
+                    const int primaryFace = mesh.faceIndexById(primaryFaceId_);
+                    if (primaryFace >= 0) {
+                        continuesPrimary =
+                            std::find(boardFaces.begin(), boardFaces.end(), primaryFace) !=
+                            boardFaces.end();
+                    }
+                }
+            }
+        }
+
+        const auto customRowStart = [&](double faceWidth, double faceHeight,
+                                        double cursorU) {
+            // A custom-width row has slack on the face, so the pointer along
+            // the reference edge places it; at the centre it lands centred.
+            // A dovetail also needs room beside its flared far corners.
+            const double span = count_ * tailWidth_ + (count_ - 1) * pinWidth_;
+            double flare = 0.0;
+            if (family_ == JointFamily::ThroughDovetail) {
+                const double angle = std::clamp(angleDegrees_, 1.0, 60.0) *
+                                     std::numbers::pi / 180.0;
+                flare = faceHeight * std::tan(angle);
+            }
+            const double minStart = flare;
+            const double maxStart = faceWidth - span - flare;
+            if (maxStart < minStart - 1e-12) return -1.0;
+            // A row that exactly fills the face between its two far flares
+            // leaves minStart == maxStart up to rounding; clamp requires an
+            // ordered range, so a range this close to zero width takes the one
+            // start it has.
+            if (maxStart <= minStart) return minStart;
+            return std::clamp(cursorU - span * 0.5, minStart, maxStart);
+        };
+
+        if (continuesPrimary) {
+            patternExtendsPrimary_ = true;
+            resolvedEdge_ = -1;
+            along3 = primaryAlong3_;
+            inward3 = primaryInward3_;
+            edgeStart3 = primaryAnchor3_;
+            minAlong = 0.0;
+            minInward = 0.0;
+            width = primaryWidth_;
+            height = primaryHeight_;
+            if (!fitEvenly_)
+                rowStart = customRowStart(width, height, glm::dot(point - edgeStart3, along3));
+        } else {
+            resolvedEdge_ = static_cast<int>(edge);
+            const glm::dvec2 edgeStart = points[edge];
+            const glm::dvec2 edgeEnd = points[(edge + 1) % points.size()];
+            along = edgeEnd - edgeStart;
+            const double edgeLength = glm::length(along);
+            if (edgeLength <= kGeometryEpsilon) return {};
+            along /= edgeLength;
+            inward = edgeInward(edge);
+
+            minAlong = std::numeric_limits<double>::infinity();
+            maxAlong = -minAlong;
+            minInward = minAlong;
+            maxInward = -minAlong;
+            for (const glm::dvec2& p : points) {
+                const glm::dvec2 d = p - edgeStart;
+                const double a = glm::dot(d, along);
+                const double b = glm::dot(d, inward);
+                minAlong = std::min(minAlong, a);
+                maxAlong = std::max(maxAlong, a);
+                minInward = std::min(minInward, b);
+                maxInward = std::max(maxInward, b);
+            }
+            // A single joint cut (a dado or dovetail across the end face, for
+            // example) splits the face into fragments. Measure every coplanar
+            // fragment on this board, not just the hovered one, so the
+            // pattern still spans the board's real face width and height and
+            // its mate can match the other board.
+            const Vec3 unitNormal = glm::normalize(normal);
+            const double facePlane =
+                glm::dot(mesh.vertices()[loop.front()].position, unitNormal);
+            for (int candidate : boardFaces) {
+                if (candidate == face) continue;
+                const Vec3 rawCandidateNormal = mesh.faceNormal(candidate);
+                const double candidateLength = glm::length(rawCandidateNormal);
+                if (candidateLength <= kGeometryEpsilon) continue;
+                if (glm::dot(rawCandidateNormal / candidateLength, unitNormal) < 0.999)
+                    continue;
+                const std::vector<int> candidateLoop = mesh.faceLoop(candidate);
+                if (candidateLoop.empty()) continue;
+                bool coplanar = true;
+                for (int vertex : candidateLoop) {
+                    if (std::abs(glm::dot(mesh.vertices()[vertex].position, unitNormal) -
+                                 facePlane) > 1e-6) {
+                        coplanar = false;
+                        break;
+                    }
+                }
+                if (!coplanar) continue;
+                for (int vertex : candidateLoop) {
+                    const glm::dvec2 p = to2D(mesh.vertices()[vertex].position);
+                    const glm::dvec2 d = p - edgeStart;
+                    const double a = glm::dot(d, along);
+                    const double b = glm::dot(d, inward);
+                    // Fragments across an internal reference edge are on the
+                    // other side of the mouth and must not widen the face.
+                    if (b < -1e-7) continue;
+                    minAlong = std::min(minAlong, a);
+                    maxAlong = std::max(maxAlong, a);
+                    minInward = std::min(minInward, b);
+                    maxInward = std::max(maxInward, b);
+                }
+            }
+            width = maxAlong - minAlong;
+            height = maxInward - minInward;
+            if (width <= kGeometryEpsilon || height <= kGeometryEpsilon) return {};
+
+            along3 = u * along.x + v * along.y;
+            inward3 = u * inward.x + v * inward.y;
+            edgeStart3 = mesh.vertices()[loop[edge]].position;
+            if (!fitEvenly_) {
+                const double cursorU = glm::dot(cursor - edgeStart, along) - minAlong;
+                rowStart = customRowStart(width, height, cursorU);
+            }
+        }
+    }
+
+    JointPatternSettings settings;
+    settings.kind = family_ == JointFamily::ThroughDovetail ? JointPatternKind::ThroughDovetail
+                                                           : JointPatternKind::BoxJoint;
+    settings.width = width;
+    settings.height = height;
+    settings.complement = mateLookup;
+    if (mateLookup) {
+        if (std::abs(width - primaryWidth_) > 1e-4 || std::abs(height - primaryHeight_) > 1e-4) {
+            patternMismatch_ = true;
+            return {};
+        }
+        settings.count = primaryCount_;
+        settings.tailWidth = primaryTailWidth_;
+        settings.pinWidth = primaryPinWidth_;
+        settings.angleDegrees = primaryAngle_;
+        settings.fitEvenly = primaryFitEvenly_;
+        settings.start = primaryStart_;
+    } else {
+        settings.count = count_;
+        settings.tailWidth = tailWidth_;
+        settings.pinWidth = pinWidth_;
+        settings.angleDegrees = angleDegrees_;
+        settings.fitEvenly = fitEvenly_;
+        settings.start = rowStart;
+    }
+    patternStart_ = settings.start < 0.0 ? 0.0 : settings.start;
+
+    JointPatternRefusal refusal = JointPatternRefusal::None;
+    JointPattern pattern;
+    if (mateLookup && !primaryPieces_.empty()) {
+        pattern = jointComplementFromPieces(width, height, primaryPieces_, &refusal);
+    } else {
+        pattern = jointPattern2D(settings, &refusal);
+    }
+    patternRefusal_ = refusal;
+    if (refusal != JointPatternRefusal::None || pattern.sockets.empty()) return {};
+
+    // Keep the laid-out spans in 2D so a primary cut remembers exactly what it
+    // cut, and later mates are the geometric complement of those spans.
+    patternPieces_.clear();
+    patternPieces_.reserve(pattern.sockets.size());
+    for (const std::vector<glm::dvec2>& socket : pattern.sockets) {
+        JointPatternPiece piece;
+        double mouthLow = std::numeric_limits<double>::infinity();
+        double mouthHigh = -mouthLow;
+        double farLow = mouthLow;
+        double farHigh = -mouthLow;
+        for (const glm::dvec2& corner : socket) {
+            if (corner.y < height * 0.5) {
+                mouthLow = std::min(mouthLow, corner.x);
+                mouthHigh = std::max(mouthHigh, corner.x);
+            } else {
+                farLow = std::min(farLow, corner.x);
+                farHigh = std::max(farHigh, corner.x);
+            }
+        }
+        if (!(mouthLow <= mouthHigh) || !(farLow <= farHigh)) continue;
+        piece.mouthLow = mouthLow;
+        piece.mouthHigh = mouthHigh;
+        piece.farLow = farLow;
+        piece.farHigh = farHigh;
+        patternPieces_.push_back(piece);
+    }
+
+    const Vec3 patternNormal =
+        patternFace == face ? normal : mesh.faceNormal(patternFace);
+
+    // A pattern footprint that crosses an opening, or swallows one, would have
+    // to cut through a hole rather than the face material. Refuse it before
+    // previewing it, the same way a single joint checks its footprint.
+    const auto crossesOpening = [&](const std::vector<Vec3>& outline3d) {
+        const std::vector<std::vector<int>> rings = mesh.faceLoops(patternFace);
+        if (rings.size() <= 1 || rings.front().size() < 3) return false;
+        const Vec3 ringOrigin = mesh.vertices()[rings.front().front()].position;
+        Vec3 ru = mesh.vertices()[rings.front()[1]].position - ringOrigin;
+        if (glm::length(ru) <= kGeometryEpsilon) return false;
+        ru = glm::normalize(ru);
+        const Vec3 rv = glm::normalize(glm::cross(mesh.faceNormal(patternFace), ru));
+        const auto projectRing = [&](const Vec3& p) {
+            const Vec3 d = p - ringOrigin;
+            return glm::dvec2(glm::dot(d, ru), glm::dot(d, rv));
+        };
+        std::vector<glm::dvec2> outline;
+        outline.reserve(outline3d.size());
+        for (const Vec3& p : outline3d) outline.push_back(projectRing(p));
+        const auto side = [](const glm::dvec2& a, const glm::dvec2& b,
+                             const glm::dvec2& c) {
+            return (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x);
+        };
+        const auto crosses = [&side](const glm::dvec2& p, const glm::dvec2& q,
+                                     const glm::dvec2& r, const glm::dvec2& s) {
+            return ((side(p, q, r) > 0.0) != (side(p, q, s) > 0.0)) &&
+                   ((side(r, s, p) > 0.0) != (side(r, s, q) > 0.0));
+        };
+        for (std::size_t h = 1; h < rings.size(); ++h) {
+            const std::vector<int>& hole = rings[h];
+            if (hole.size() < 3) continue;
+            for (std::size_t i = 0; i < hole.size(); ++i) {
+                const glm::dvec2 a = projectRing(mesh.vertices()[hole[i]].position);
+                const glm::dvec2 b =
+                    projectRing(mesh.vertices()[hole[(i + 1) % hole.size()]].position);
+                for (std::size_t j = 0; j < outline.size(); ++j) {
+                    if (crosses(outline[j], outline[(j + 1) % outline.size()], a, b))
+                        return true;
+                }
+                bool inside = false;
+                for (std::size_t j = 0, k = outline.size() - 1; j < outline.size(); k = j++) {
+                    if ((outline[j].y > a.y) != (outline[k].y > a.y) &&
+                        a.x < (outline[k].x - outline[j].x) * (a.y - outline[j].y) /
+                                      (outline[k].y - outline[j].y) +
+                                  outline[j].x)
+                        inside = !inside;
+                }
+                if (inside) return true;
+            }
+        }
+        return false;
+    };
+
+    std::vector<std::vector<Vec3>> result;
+    result.reserve(pattern.sockets.size());
+    for (const std::vector<glm::dvec2>& socket : pattern.sockets) {
+        if (socket.size() < 3) continue;
+        std::vector<Vec3> world;
+        world.reserve(socket.size());
+        for (const glm::dvec2& p : socket) {
+            world.push_back(edgeStart3 + along3 * (minAlong + p.x) +
+                            inward3 * (minInward + p.y));
+        }
+        const Vec3 winding =
+            glm::cross(world[1] - world[0], world[world.size() - 1] - world[0]);
+        if (glm::dot(winding, patternNormal) < 0.0)
+            std::reverse(world.begin(), world.end());
+        for (const Vec3& corner : world) {
+            if (!mesh.pointWithinFace(patternFace, corner)) {
+                patternRefusal_ = JointPatternRefusal::DoesNotFit;
+                return {};
+            }
+        }
+        if (crossesOpening(world)) {
+            patternRefusal_ = JointPatternRefusal::DoesNotFit;
+            return {};
+        }
+        result.push_back(std::move(world));
+    }
+    if (result.empty()) return {};
+    patternFace_ = patternFace;
+    patternFaceId_ = mesh.faceId(patternFace);
+    patternAlong3_ = along3;
+    patternInward3_ = inward3;
+    patternNormal3_ = patternNormal;
+    patternAnchor3_ = edgeStart3 + along3 * minAlong + inward3 * minInward;
+    patternWidth_ = width;
+    patternHeight_ = height;
+    return result;
+}
+
+bool JointTool::cutPattern(const Vec3& point)
+{
+    const std::vector<std::vector<Vec3>> polygons = patternAt(face_, point);
+    if (polygons.empty()) {
+        preview_.clear();
+        depthPreview_.clear();
+        depthPreviewFaces_.clear();
+        patternPolygons_.clear();
+        return false;
+    }
+
+    const int cutFace = patternFace_ >= 0 ? patternFace_ : face_;
+    const int cutGroup = cutFace >= 0 ? document_.groupIdForFace(cutFace) : -1;
+    PushPullRefusal refusal = PushPullRefusal::None;
+    const bool through = patternThrough_;
+
+    // A mate cut often happens while the mating board already sits against the
+    // primary board. The cut must carve only the board it was aimed at, so the
+    // primary board's solid is handed to cutJoints to move clear for the cut
+    // and put back inside that same edit.
+    std::vector<int> asideVertices;
+    Vec3 asideShift(0.0);
+    if (mateMode_ && hasPrimaryCut_ && cutFace >= 0) {
+        const Mesh& mesh = document_.mesh();
+        std::vector<int> primaryFaces;
+        if (primaryGroup_ >= 0) {
+            for (const Group& group : document_.groups()) {
+                if (group.id != primaryGroup_) continue;
+                for (int faceId : group.faceIds) {
+                    const int face = mesh.faceIndexById(faceId);
+                    if (face >= 0) primaryFaces.push_back(face);
+                }
+                break;
+            }
+        } else if (primaryFaceId_ >= 0) {
+            const int start = mesh.faceIndexById(primaryFaceId_);
+            if (start >= 0) {
+                std::vector<std::vector<int>> adjacent(mesh.faceCount());
+                for (const HalfEdge& edge : mesh.halfEdges()) {
+                    if (edge.face < 0 || edge.twin < 0) continue;
+                    const int other = mesh.halfEdges()[edge.twin].face;
+                    if (other < 0 || other == edge.face) continue;
+                    adjacent[edge.face].push_back(other);
+                    adjacent[other].push_back(edge.face);
+                }
+                std::vector<char> visited(mesh.faceCount(), 0);
+                std::vector<int> stack{start};
+                visited[start] = 1;
+                while (!stack.empty()) {
+                    const int face = stack.back();
+                    stack.pop_back();
+                    primaryFaces.push_back(face);
+                    for (int next : adjacent[face]) {
+                        if (visited[next]) continue;
+                        visited[next] = 1;
+                        stack.push_back(next);
+                    }
+                }
+            }
+        }
+        const bool targetsPrimary =
+            std::find(primaryFaces.begin(), primaryFaces.end(), cutFace) != primaryFaces.end();
+        if (!primaryFaces.empty() && !targetsPrimary) {
+            std::vector<char> primaryFace(mesh.faceCount(), 0);
+            for (int face : primaryFaces) primaryFace[face] = 1;
+            std::vector<char> primaryVertex(mesh.vertexCount(), 0);
+            for (int face : primaryFaces) {
+                for (int vertex : mesh.faceLoop(face)) {
+                    if (vertex < 0 || vertex >= mesh.vertexCount() || primaryVertex[vertex]) continue;
+                    primaryVertex[vertex] = 1;
+                    asideVertices.push_back(vertex);
+                }
+            }
+            bool sharesGeometry = false;
+            for (int face = 0; face < mesh.faceCount() && !sharesGeometry; ++face) {
+                if (primaryFace[face]) continue;
+                for (int vertex : mesh.faceLoop(face)) {
+                    if (vertex >= 0 && vertex < mesh.vertexCount() && primaryVertex[vertex]) {
+                        sharesGeometry = true;
+                        break;
+                    }
+                }
+            }
+            if (!sharesGeometry && !asideVertices.empty()) {
+                double restMinX = std::numeric_limits<double>::infinity();
+                double restMaxX = -restMinX;
+                double restMinY = restMinX;
+                double restMaxY = -restMinX;
+                double restMinZ = restMinX;
+                double restMaxZ = -restMinX;
+                double primaryMinX = restMinX;
+                bool hasRest = false;
+                for (int vertex = 0; vertex < mesh.vertexCount(); ++vertex) {
+                    const Vec3& vertexPoint = mesh.vertices()[vertex].position;
+                    if (primaryVertex[vertex]) {
+                        primaryMinX = std::min(primaryMinX, vertexPoint.x);
+                        continue;
+                    }
+                    hasRest = true;
+                    restMinX = std::min(restMinX, vertexPoint.x);
+                    restMaxX = std::max(restMaxX, vertexPoint.x);
+                    restMinY = std::min(restMinY, vertexPoint.y);
+                    restMaxY = std::max(restMaxY, vertexPoint.y);
+                    restMinZ = std::min(restMinZ, vertexPoint.z);
+                    restMaxZ = std::max(restMaxZ, vertexPoint.z);
+                }
+                if (hasRest) {
+                    const double extent = std::max({restMaxX - restMinX, restMaxY - restMinY,
+                                                    restMaxZ - restMinZ, 1e-6});
+                    asideShift = Vec3((restMaxX + extent + 1.0) - primaryMinX, 0.0, 0.0);
+                }
+            }
+        }
+    }
+
+    const std::vector<int> floors = document_.cutJoints(
+        cutFace, polygons, depth_, &refusal, through, asideVertices, asideShift);
+    if (floors.empty()) {
+        refusal_ = refusal;
+        updatePreview();
+        return false;
+    }
+
+    const int pitchCount = mateMode_ ? primaryCount_ : count_;
+    if (cutGroup >= 0 && patternWidth_ > kGeometryEpsilon && pitchCount > 0)
+        document_.setGroupJointPitch(cutGroup, patternWidth_ / static_cast<double>(pitchCount));
+
+    if (!mateMode_ && family_ != JointFamily::Single) {
+        bool merged = false;
+        if (patternExtendsPrimary_ && hasPrimaryCut_ && primaryFamily_ == family_ &&
+            !primaryPieces_.empty() && !patternPieces_.empty()) {
+            std::vector<JointPatternPiece> combined = primaryPieces_;
+            combined.insert(combined.end(), patternPieces_.begin(), patternPieces_.end());
+            std::sort(combined.begin(), combined.end(),
+                      [](const JointPatternPiece& a, const JointPatternPiece& b) {
+                          return a.mouthLow < b.mouthLow;
+                      });
+            bool overlap = false;
+            for (std::size_t i = 1; i < combined.size(); ++i) {
+                if (combined[i].mouthLow < combined[i - 1].mouthHigh - 1e-9 ||
+                    combined[i].farLow < combined[i - 1].farHigh - 1e-9) {
+                    overlap = true;
+                    break;
+                }
+            }
+            if (!overlap) {
+                merged = true;
+                primaryPieces_ = std::move(combined);
+                primaryCount_ = static_cast<int>(primaryPieces_.size());
+                primaryStart_ = primaryPieces_.front().mouthLow;
+                primaryFitEvenly_ = false;
+                primaryFaceId_ = patternFaceId_;
+            }
+        }
+        if (!merged) {
+            hasPrimaryCut_ = true;
+            primaryFamily_ = family_;
+            primaryWidth_ = patternWidth_;
+            primaryHeight_ = patternHeight_;
+            primaryCount_ = count_;
+            primaryTailWidth_ = tailWidth_;
+            primaryPinWidth_ = pinWidth_;
+            primaryAngle_ = angleDegrees_;
+            primaryFitEvenly_ = fitEvenly_;
+            primaryStart_ = patternStart_;
+            primaryPieces_ = patternPieces_;
+            primaryAlong3_ = patternAlong3_;
+            primaryInward3_ = patternInward3_;
+            primaryNormal3_ = patternNormal3_;
+            primaryAnchor3_ = patternAnchor3_;
+            primaryFaceId_ = patternFaceId_;
+            primaryGroup_ = cutGroup;
+        }
+    }
+
+    // Stay armed with the same pattern for the next board.
+    face_ = -1;
+    point_ = Vec3(0.0);
+    snap_ = SnapHit{};
+    refusal_ = PushPullRefusal::None;
+    tooBig_ = false;
+    centered_ = false;
+    resolvedEdge_ = -1;
+    preview_.clear();
+    depthPreview_.clear();
+    depthPreviewFaces_.clear();
+    gaps_.clear();
+    patternPolygons_.clear();
+    patternFace_ = -1;
+    patternRefusal_ = JointPatternRefusal::None;
+    patternMismatch_ = false;
+    patternThrough_ = false;
+    patternExtendsPrimary_ = false;
+    return true;
+}
+
 Prompt JointTool::prompt(Unit unit) const
 {
     (void)unit;
@@ -6313,12 +9882,41 @@ Prompt JointTool::prompt(Unit unit) const
         refusal.alert = true;
         return refusal;
     }
+    if (patternMode() && patternMismatch_) {
+        Prompt refusal;
+        refusal.text = "Joint: refused - the mating face must match the first board's width "
+                       "and height";
+        refusal.alert = true;
+        return refusal;
+    }
+    if (patternMode() && patternRefusal_ != JointPatternRefusal::None) {
+        Prompt refusal;
+        refusal.text = jointPatternRefusalText(patternRefusal_);
+        refusal.alert = true;
+        return refusal;
+    }
     if (tooBig_) {
         Prompt refusal;
         refusal.text = "Joint: that joint does not fit on this face - move nearer an edge or "
                        "type smaller dimensions";
         refusal.alert = true;
         return refusal;
+    }
+
+    if (patternMode()) {
+        Prompt result;
+        if (mateMode_) {
+            result.text =
+                "Joint: mate cut - click the mating board end to cut the matching half of the "
+                "%1 pattern";
+            result.name = jointFamilyName(family_);
+        } else {
+            result.text =
+                "Joint: click a board end to cut a %1 pattern - the Joints card sets sockets "
+                "and spacing";
+            result.name = jointFamilyName(family_);
+        }
+        return result;
     }
 
     Prompt result;
@@ -6342,9 +9940,177 @@ Prompt JointTool::prompt(Unit unit) const
             result.text = "Joint: click a board end face to cut a dovetail socket - [ ] changes "
                           "the preset";
             break;
+        case JointPreset::Mortise:
+            result.text = "Joint: click a board face to cut a mortise - [ ] changes the preset";
+            break;
+        case JointPreset::Tenon:
+            result.text =
+                "Joint: click a board end face to cut a centered tenon - [ ] changes the preset";
+            break;
     }
     if (centered_) result.suffix = " - centred on the face";
     return result;
+}
+
+// ---------------------------------------------------------------------------
+// Board
+// ---------------------------------------------------------------------------
+
+const char* boardPresetName(BoardPreset preset)
+{
+    switch (preset) {
+        case BoardPreset::OneByTwo: return "1x2";
+        case BoardPreset::OneByThree: return "1x3";
+        case BoardPreset::OneByFour: return "1x4";
+        case BoardPreset::OneBySix: return "1x6";
+        case BoardPreset::TwoByTwo: return "2x2";
+        case BoardPreset::TwoByThree: return "2x3";
+        case BoardPreset::TwoByFour: return "2x4";
+        case BoardPreset::TwoBySix: return "2x6";
+        case BoardPreset::FourByFour: return "4x4";
+    }
+    return "2x4";
+}
+
+double boardPresetThickness(BoardPreset preset)
+{
+    switch (preset) {
+        case BoardPreset::OneByTwo:
+        case BoardPreset::OneByThree:
+        case BoardPreset::OneByFour:
+        case BoardPreset::OneBySix: return 0.019;
+        case BoardPreset::TwoByTwo:
+        case BoardPreset::TwoByThree:
+        case BoardPreset::TwoByFour:
+        case BoardPreset::TwoBySix: return 0.038;
+        case BoardPreset::FourByFour: return 0.089;
+    }
+    return 0.038;
+}
+
+double boardPresetWidth(BoardPreset preset)
+{
+    switch (preset) {
+        case BoardPreset::OneByTwo:
+        case BoardPreset::TwoByTwo: return 0.038;
+        case BoardPreset::OneByThree:
+        case BoardPreset::TwoByThree: return 0.064;
+        case BoardPreset::OneByFour:
+        case BoardPreset::TwoByFour:
+        case BoardPreset::FourByFour: return 0.089;
+        case BoardPreset::OneBySix:
+        case BoardPreset::TwoBySix: return 0.140;
+    }
+    return 0.089;
+}
+
+void BoardTool::activate()
+{
+    hasPoint_ = false;
+    snap_ = SnapHit{};
+    preview_.clear();
+}
+
+void BoardTool::setPreset(BoardPreset preset)
+{
+    preset_ = preset;
+    updatePreview();
+}
+
+void BoardTool::cyclePreset(int step)
+{
+    int index = static_cast<int>(preset_) + (step < 0 ? -1 : 1);
+    index = (index % kBoardPresetCount + kBoardPresetCount) % kBoardPresetCount;
+    setPreset(static_cast<BoardPreset>(index));
+}
+
+double BoardTool::thickness() const { return boardPresetThickness(preset_); }
+double BoardTool::width() const { return boardPresetWidth(preset_); }
+
+void BoardTool::hover(const InferQuery& query)
+{
+    if (!query.camera) {
+        snap_ = SnapHit{};
+        hasPoint_ = false;
+        preview_.clear();
+        return;
+    }
+    snap_ = infer(query);
+    hasPoint_ = snap_.valid;
+    if (hasPoint_) point_ = snap_.point;
+    updatePreview();
+}
+
+bool BoardTool::click(const InferQuery& query)
+{
+    hover(query);
+    if (!hasPoint_) return false;
+    return place();
+}
+
+bool BoardTool::previewLength(double length)
+{
+    if (!(length > kWeldTolerance)) return false;
+    length_ = length;
+    updatePreview();
+    return true;
+}
+
+bool BoardTool::applyLength(double length)
+{
+    if (!previewLength(length)) return false;
+    if (!hasPoint_) return false;
+    return place();
+}
+
+void BoardTool::updatePreview()
+{
+    preview_.clear();
+    if (!hasPoint_) return;
+
+    const double halfWidth = width() * 0.5;
+    const Vec3 low(point_.x, point_.y - halfWidth, point_.z);
+    const Vec3 high = low + Vec3(length_, width(), thickness());
+    const Vec3 corners[8] = {
+        low,
+        Vec3(high.x, low.y, low.z),
+        Vec3(high.x, high.y, low.z),
+        Vec3(low.x, high.y, low.z),
+        Vec3(low.x, low.y, high.z),
+        Vec3(high.x, low.y, high.z),
+        high,
+        Vec3(low.x, high.y, high.z),
+    };
+    const int edges[12][2] = {
+        {0, 1}, {1, 2}, {2, 3}, {3, 0}, {4, 5}, {5, 6},
+        {6, 7}, {7, 4}, {0, 4}, {1, 5}, {2, 6}, {3, 7},
+    };
+    for (const auto& edge : edges) {
+        preview_.push_back(corners[edge[0]]);
+        preview_.push_back(corners[edge[1]]);
+    }
+}
+
+bool BoardTool::place()
+{
+    const double halfWidth = width() * 0.5;
+    const Vec3 origin(point_.x, point_.y - halfWidth, point_.z);
+    const std::string name = std::string("Board ") + boardPresetName(preset_);
+    if (document_.addBoard(origin, length_, thickness(), width(), name) < 0) return false;
+    activate();
+    return true;
+}
+
+Prompt BoardTool::prompt(Unit unit) const
+{
+    const std::string size =
+        std::string(boardPresetName(preset_)) + " (" +
+        formatLength(thickness(), unit) + " x " + formatLength(width(), unit) + ")";
+    if (!hasPoint_)
+        return {"Board %1, %2 long - move over the ground or a face to place, or type a length",
+                nullptr, size, formatLength(length_, unit)};
+    return {"Board %1, %2 long - click to place, type length, [ ] changes size", nullptr, size,
+            formatLength(length_, unit)};
 }
 
 }  // namespace wb

@@ -5,7 +5,9 @@
 #include <string>
 #include <vector>
 
+#include "infer/board.h"
 #include "infer/infer.h"
+#include "kernel/joint_pattern.h"
 #include "model/document.h"
 #include "units/units.h"
 
@@ -378,7 +380,13 @@ private:
     std::vector<Vec3> preview_;
 };
 
-enum class SelectionKind { None, Face, Edge, Vertex, Point, Segment, Guide };
+enum class SelectionKind { None, Face, Edge, Vertex, Point, Segment, Guide, Instance };
+
+/// The linked component placement nearest the cursor, or -1 when no placement
+/// is nearer than `baseFace` (or the base mesh). Used by the viewport to tell
+/// whether a click while editing a component should leave the edit.
+int pickLinkedInstanceAt(const Document& document, const Mesh& mesh, const Camera& camera,
+                         const glm::dvec2& screen, int baseFace = -1);
 
 /// Selection: click a face, edge, or vertex; drag a box to select faces;
 /// Shift adds or removes an entity.
@@ -395,13 +403,13 @@ public:
     void clearSelection() { document_.selection().clear(); }
     void setSelection(const std::vector<int>& faces)
     {
-        document_.selection() = Selection{faces, {}, {}, {}, {}, {}, {}, {}};
+        document_.selection() = Selection{faces, {}, {}, {}, {}, {}, {}, {}, {}};
     }
     void setSelection(const std::vector<int>& faces, const std::vector<int>& edges,
                       const std::vector<int>& vertices, const std::vector<int>& points = {},
                       const std::vector<int>& segments = {})
     {
-        document_.selection() = Selection{faces, edges, vertices, points, segments, {}, {}, {}};
+        document_.selection() = Selection{faces, edges, vertices, points, segments, {}, {}, {}, {}};
     }
 
     const std::vector<int>& selection() const { return document_.selection().faces; }
@@ -410,6 +418,7 @@ public:
     const std::vector<int>& pointSelection() const { return document_.selection().points; }
     const std::vector<int>& segmentSelection() const { return document_.selection().segments; }
     const std::vector<int>& guideSelection() const { return document_.selection().guides; }
+    const std::vector<int>& instanceSelection() const { return document_.selection().instances; }
     const std::vector<int>& textSelection() const { return document_.selection().texts; }
     const std::vector<int>& dimensionSelection() const
     {
@@ -422,12 +431,14 @@ public:
     /// The same for a measured dimension: it is picked where it is drawn, which
     /// only the viewport can decide.
     bool selectDimension(int index, bool additive);
+    bool selectGuide(int index, bool additive);
     int hoveredFace() const { return hoveredFace_; }
     int hoveredEdge() const { return hoveredEdge_; }
     int hoveredVertex() const { return hoveredVertex_; }
     int hoveredPoint() const { return hoveredPoint_; }
     int hoveredSegment() const { return hoveredSegment_; }
     int hoveredGuide() const { return hoveredGuide_; }
+    int hoveredInstance() const { return hoveredInstance_; }
     SelectionKind hoveredKind() const { return hoveredKind_; }
     bool isSelected(int face) const;
     bool isSelected(SelectionKind kind, int index) const;
@@ -457,7 +468,8 @@ private:
     bool sameSelection(const std::vector<int>& faces, const std::vector<int>& edges,
                        const std::vector<int>& vertices, const std::vector<int>& points,
                        const std::vector<int>& segments = {},
-                       const std::vector<int>& guides = {}) const;
+                       const std::vector<int>& guides = {},
+                       const std::vector<int>& instances = {}) const;
     void setHovered(SelectionKind kind, int index);
     /// Whether an edge or vertex is part of the geometry being edited. Uses the
     /// faces it belongs to, so a component boundary edge stays pickable.
@@ -472,6 +484,7 @@ private:
         int hoveredPoint_ = -1;
     int hoveredSegment_ = -1;
     int hoveredGuide_ = -1;
+    int hoveredInstance_ = -1;
     SelectionKind hoveredKind_ = SelectionKind::None;
 };
 
@@ -494,12 +507,14 @@ public:
     void setSelection(const std::vector<int>& faces) { setSelection(faces, {}, {}); }
     void setSelection(const std::vector<int>& faces, const std::vector<int>& edges,
                       const std::vector<int>& vertices, const std::vector<int>& points = {},
-                      const std::vector<int>& segments = {});
+                      const std::vector<int>& segments = {},
+                      const std::vector<int>& instances = {});
     const std::vector<int>& faces() const { return faces_; }
     const std::vector<int>& edges() const { return edges_; }
     const std::vector<int>& vertices() const { return vertexIndices_; }
     const std::vector<int>& points() const { return pointIndices_; }
     const std::vector<int>& segments() const { return segmentIndices_; }
+    const std::vector<int>& instances() const { return instanceIds_; }
 
     bool hasBase() const { return hasBase_; }
     const Vec3& base() const { return base_; }
@@ -508,24 +523,54 @@ public:
     /// lowest point on the ground. The tool has no Qt, so the viewport sets it.
     void setAllowBelowGround(bool on) { allowBelowGround_ = on; }
     bool allowBelowGround() const { return allowBelowGround_; }
+    /// Whether a board dragged near another board snaps to it. On unless the
+    /// user turns it off in Preferences.
+    void setBoardSnapping(bool on) { boardSnapping_ = on; }
+    bool boardSnapping() const { return boardSnapping_; }
+    /// Shift while dragging suspends board snapping for as long as it is held,
+    /// so a board can be set down over a snap target without being grabbed.
+    /// The ordinary geometry snaps are unaffected: this is only the board to
+    /// board override.
+    void setSuspendBoardSnap(bool on) { suspendBoardSnap_ = on; }
+    bool suspendBoardSnap() const { return suspendBoardSnap_; }
     /// Alt leaves the source geometry in place and moves a duplicate, which is
     /// the gesture the other modelers use for copy-and-place. The tool has no
     /// Qt, so the viewport hands the modifier state over. Switching mid-drag
     /// swaps the grip on the model: a move drags the real geometry, a copy
     /// leaves it behind and shows a ghost where the duplicate will land.
     void setCopyModifier(bool on);
-    /// True while the gesture would leave a copy behind. Only faces can be
-    /// copied, so Alt on an edge or vertex selection is an ordinary move rather
-    /// than a gesture that would silently do nothing.
-    bool copying() const { return copyModifier_ && !faces_.empty(); }
+    /// True while the gesture would leave a copy behind. Faces, edges, drawn
+    /// lines, vertices, points and linked placements can all be copied.
+    bool copying() const
+    {
+        return copyModifier_ && (!faces_.empty() || !instanceIds_.empty() || !edges_.empty() ||
+                                 !vertexIndices_.empty() || !segmentIndices_.empty() ||
+                                 !pointIndices_.empty());
+    }
+    /// True right after a copy was committed, while typing `*N` can repeat that
+    /// copy as an evenly spaced linear array.
+    bool canArray() const { return arrayAvailable_; }
+    static constexpr int kMaxArrayCount = 1000;
+    /// Repeats the last copy into `totalCount` evenly spaced copies (including
+    /// it) as one undo step. Returns false if no copy is pending or the count is
+    /// outside 2..kMaxArrayCount.
+    bool applyArray(int totalCount);
+    /// Shows (or with a count below 2 clears) ghost outlines for the pending
+    /// array while the measurements box is being typed.
+    bool previewArray(int totalCount);
+    void clearArrayPreview();
     /// The point the selection would land on, following the cursor in plan
     /// and in height.
     const SnapHit& snap() const { return snap_; }
+    /// Board-to-board snap active during a drag, or an invalid candidate.
+    const BoardSnapCandidate& boardSnap() const { return boardSnap_; }
+    const std::vector<Vec3>& boardSnapPreview() const { return boardSnapPreview_; }
     int hoveredFace() const { return hoveredFace_; }
     int hoveredEdge() const { return hoveredEdge_; }
     int hoveredVertex() const { return hoveredVertex_; }
     int hoveredPoint() const { return hoveredPoint_; }
     int hoveredSegment() const { return hoveredSegment_; }
+    int hoveredInstance() const { return hoveredInstance_; }
     SelectionKind hoveredKind() const { return hoveredKind_; }
     double distance() const { return glm::length(target_ - base_); }
     /// How far the selection's lowest point would sit from the ground at the
@@ -554,6 +599,8 @@ private:
     /// Takes hold of the selection: the geometry starts following the cursor and
     /// the model as it stands is kept for inference to read.
     void beginDrag();
+    void clearArrayState();
+    void updateMovingBoard();
 
     Document& document_;
     std::vector<int> faces_;
@@ -561,6 +608,7 @@ private:
     std::vector<int> vertexIndices_;
     std::vector<int> pointIndices_;
     std::vector<int> segmentIndices_;
+    std::vector<int> instanceIds_;
     std::vector<int> movingVertexIndices_;
     /// The model as it stood when the drag began. Inference reads this while the
     /// drag runs, so the object travelling with the cursor neither hides the
@@ -574,15 +622,30 @@ private:
     bool hasBase_ = false;
     bool allowBelowGround_ = false;
     bool copyModifier_ = false;
+    bool suspendBoardSnap_ = false;
+    bool arrayAvailable_ = false;
+    int arrayPreviewCount_ = 0;
+    std::vector<int> arrayFaces_;
+    std::vector<int> arrayInstances_;
+    std::vector<int> arraySegments_;
+    std::vector<int> arrayPoints_;
+    Vec3 arrayDelta_{0.0};
     int hoveredFace_ = -1;
     int hoveredEdge_ = -1;
     int hoveredVertex_ = -1;
     int hoveredPoint_ = -1;
     int hoveredSegment_ = -1;
+    int hoveredInstance_ = -1;
     SelectionKind hoveredKind_ = SelectionKind::None;
     /// Lowest point of the selection as it stands, so a plain lift stops at the
     /// ground instead of sinking the object through it.
     double selectionLowestZ_ = 0.0;
+    bool boardSnapping_ = true;
+    BoardShape movingBoard_;
+    BoardSnapPrep boardSnapPrep_;
+    int movingBoardGroup_ = -1;
+    BoardSnapCandidate boardSnap_;
+    std::vector<Vec3> boardSnapPreview_;
     std::vector<Vec3> preview_;
 };
 
@@ -685,12 +748,81 @@ private:
     std::vector<Vec3> preview_;
 };
 
+/// Router bit names and starting settings for the bit catalog.
+const char* routerBitName(RouterBitKind kind);
+RouterBit defaultRouterBit(RouterBitKind kind);
+/// True for the bearing-guided bits. The other bits ride a fence, so the
+/// bearing-face cue has nothing to show and the switch is disabled.
+bool routerBitHasBearing(RouterBitKind kind);
+/// True for the bits whose cut can be set in from the edge: their profile
+/// starts and ends on the reference face, so the same profile makes a groove
+/// in that face when it is moved away from the edge.
+bool routerBitCanInset(RouterBitKind kind);
+
+/// Router: hover or click a straight convex edge and cut a router-bit profile
+/// along it. The face the base rides on is the reference face; a bearing bit
+/// also shows its bearing face. Tab (or a click on the adjacent face) swaps the
+/// reference, [ and ] cycle bits, and the preview changes with the bit and its
+/// depth before the cut is committed.
+class RouterTool {
+public:
+    explicit RouterTool(Document& document) : document_(document) {}
+
+    void activate();
+    void cancel() { activate(); }
+
+    const RouterBit& bit() const { return bit_; }
+    void setBitKind(RouterBitKind kind);
+    void cycleBitKind(int step);
+    void setBearing(bool bearing);
+    /// How far the cut sits in from the edge, across the reference face. Zero
+    /// cuts at the edge; a larger value leaves a groove in the face.
+    void setInset(double inset);
+    bool previewDimensions(double size, double depth, double angleDegrees);
+
+    /// The hovered edge and the two faces beside it. `referenceFace` is the
+    /// face the router base rides on; `bearingFace` is the opposite face when
+    /// the bit has a bearing, otherwise -1.
+    bool hasEdge() const { return hoveredEdge_ >= 0; }
+    int hoveredEdge() const { return hoveredEdge_; }
+    int referenceFace() const { return referenceFace_; }
+    int bearingFace() const { return bit_.bearing ? otherFace_ : -1; }
+    int otherFace() const { return otherFace_; }
+    const RouterRefusal& refusal() const { return refusal_; }
+
+    void toggleReferenceFace();
+    void hover(const InferQuery& query);
+    bool click(const InferQuery& query);
+
+    const std::vector<Vec3>& previewLines() const { return preview_; }
+    Prompt prompt(Unit unit) const;
+
+private:
+    void pick(const InferQuery& query);
+    void updatePreview();
+    bool canPreview() const;
+    void clearHover();
+
+    Document& document_;
+    RouterBit bit_ = defaultRouterBit(RouterBitKind::RoundOver);
+    int hoveredEdge_ = -1;
+    int referenceFace_ = -1;
+    int otherFace_ = -1;
+    RouterRefusal refusal_ = RouterRefusal::None;
+    bool hasScreen_ = false;
+    glm::dvec2 lastScreen_{0.0};
+    /// Where the router base sits along the hovered edge, under the cursor.
+    Vec3 baseAnchor_{0.0};
+    bool hasBaseAnchor_ = false;
+    std::vector<Vec3> preview_;
+};
+
 /// The standard joints the Joint tool can cut. Groove is stopped inside the
 /// face; the others are open along an edge, which is the kernel's open cut.
-enum class JointPreset { Groove, Rabbet, Dado, HalfLap, Dovetail };
+enum class JointPreset { Groove, Rabbet, Dado, HalfLap, Dovetail, Mortise, Tenon };
 
 /// How many presets there are, for the tables indexed by `JointPreset`.
-inline constexpr int kJointPresetCount = 5;
+inline constexpr int kJointPresetCount = 7;
 
 /// One gap between the joint's footprint and the face's edge, from the point on
 /// the footprint's side to the point on the face's edge. The distance is drawn
@@ -708,6 +840,13 @@ const char* jointPresetName(JointPreset preset);
 /// meaning half the face it is cut into.
 double jointDefaultWidth(JointPreset preset);
 double jointDefaultDepth(JointPreset preset);
+
+/// Single cuts are the existing presets; the repeated families lay out a whole
+/// row across the board end and can cut the matching board's complement.
+enum class JointFamily { Single, ThroughDovetail, BoxJoint };
+inline constexpr int kJointFamilyCount = 3;
+
+const char* jointFamilyName(JointFamily family);
 
 /// Joint: hover a board face and click to cut a preset joint. The nearest face
 /// edge gives the joint its direction and its open side; the hovered point says
@@ -728,6 +867,53 @@ public:
     void setPreset(JointPreset preset);
     /// Steps through the presets in order, wrapping at either end.
     void cyclePreset(int step);
+
+    JointFamily family() const { return family_; }
+    void setFamily(JointFamily family);
+    /// Multi-cut pattern settings. Count is the number of sockets on the
+    /// primary board; widths are at the reference face; angle is the dovetail
+    /// taper from the face normal; fitEvenly divides the face automatically.
+    int patternCount() const { return count_; }
+    double tailWidth() const { return tailWidth_; }
+    double pinWidth() const { return pinWidth_; }
+    double angleDegrees() const { return angleDegrees_; }
+    bool fitEvenly() const { return fitEvenly_; }
+    bool patternMode() const { return family_ != JointFamily::Single; }
+    void setPatternCount(int count);
+    void setFitEvenly(bool fitEvenly);
+    bool previewPattern(int count, double tailWidth, double pinWidth, double angleDegrees,
+                        double depth, bool fitEvenly);
+    /// Mating-board mode: the next multi-family cut is the complementary half
+    /// of the last pattern cut, at the same width, height and settings.
+    bool mateMode() const { return mateMode_; }
+    bool hasPrimaryCut() const { return hasPrimaryCut_; }
+    /// The remembered primary pattern's settings. Mate mode uses these instead
+    /// of the live fields, so the card can show what the mate will actually cut.
+    int primaryPatternCount() const { return primaryCount_; }
+    double primaryPatternTailWidth() const { return primaryTailWidth_; }
+    double primaryPatternPinWidth() const { return primaryPinWidth_; }
+    double primaryPatternAngleDegrees() const { return primaryAngle_; }
+    bool primaryPatternFitEvenly() const { return primaryFitEvenly_; }
+    /// True when mate mode can do something: a primary pattern cut exists in
+    /// the current family. The card uses this to enable its Mate cut box.
+    bool mateAvailable() const { return hasPrimaryCut_ && family_ == primaryFamily_; }
+    /// Forgets the remembered primary pattern, e.g. after undo/redo or loading
+    /// another document, so mate mode goes back to waiting for a fresh cut.
+    void forgetPrimaryCut();
+    /// Looks through the document for a repeated pattern cut already in the
+    /// geometry (for instance in a saved project reopened in a new session) and
+    /// restores the primary cut state from it, so its mate can still be cut.
+    bool detectPrimaryCut();
+    void setMateMode(bool on);
+    void toggleMateMode() { setMateMode(!mateMode_); }
+    /// The current pattern polygons in world space, empty for single cuts.
+    const std::vector<std::vector<Vec3>>& patternPolygons() const { return patternPolygons_; }
+    /// The face the current pattern is laid on. In mate mode this can differ
+    /// from the hovered face: the tool finds the nearest matching face.
+    int patternFace() const { return patternFace_; }
+    /// True when the current pattern is cut all the way through its face's
+    /// board (the perpendicular dovetail corner mate) instead of stopped.
+    bool patternThrough() const { return patternThrough_; }
 
     double width() const { return width_; }
     double depth() const { return depth_; }
@@ -759,6 +945,9 @@ public:
     /// down by the joint's depth, then the floor outline, so how deep the cut
     /// goes is visible before it is committed.
     const std::vector<Vec3>& depthPreviewLines() const { return depthPreview_; }
+    /// The cut's walls and floor as triangles, for the translucent preview
+    /// fill that makes the hidden cavity read as a volume inside the board.
+    const std::vector<Vec3>& depthPreviewFaces() const { return depthPreviewFaces_; }
     /// The gaps beside the previewed footprint, one for each side of the face
     /// the joint leaves free. Empty when there is no footprint.
     const std::vector<JointGap>& gaps() const { return gaps_; }
@@ -771,14 +960,69 @@ private:
     std::vector<Vec3> footprint(int face, const Vec3& point,
                                 std::vector<JointGap>* gaps = nullptr) const;
     bool cut(const Vec3& point);
+    /// Builds the pattern polygons for a multi-family cut on `face`, using the
+    /// face's nearest or turned reference edge. Empty on refusal.
+    std::vector<std::vector<Vec3>> patternAt(int face, const Vec3& point);
+    bool cutPattern(const Vec3& point);
     void updatePreview();
     /// Files the current width and depth under the current preset.
     void rememberDimensions();
 
     Document& document_;
     JointPreset preset_ = JointPreset::Rabbet;
+    JointFamily family_ = JointFamily::Single;
     double width_ = 0.012;
     double depth_ = 0.012;
+    int count_ = 4;
+    double tailWidth_ = 0.012;
+    double pinWidth_ = 0.012;
+    double angleDegrees_ = 10.0;
+    bool fitEvenly_ = true;
+    bool mateMode_ = false;
+    bool hasPrimaryCut_ = false;
+    JointFamily primaryFamily_ = JointFamily::ThroughDovetail;
+    double primaryWidth_ = 0.0;
+    double primaryHeight_ = 0.0;
+    int primaryCount_ = 4;
+    double primaryTailWidth_ = 0.012;
+    double primaryPinWidth_ = 0.012;
+    double primaryAngle_ = 10.0;
+    bool primaryFitEvenly_ = true;
+    double primaryStart_ = 0.0;
+    /// The primary sockets as laid out in the face frame, so the complement can
+    /// be built even when the primary cut was recovered from saved geometry
+    /// rather than remembered from this session's cut.
+    std::vector<JointPatternPiece> primaryPieces_;
+    /// The pieces of the pattern generated by the last patternAt call.
+    std::vector<JointPatternPiece> patternPieces_;
+    /// The primary cut's world frame, face and group, used to find and orient a
+    /// matching mating face automatically.
+    Vec3 primaryAlong3_{0.0};
+    Vec3 primaryInward3_{0.0};
+    Vec3 primaryNormal3_{0.0};
+    Vec3 primaryAnchor3_{0.0};
+    int primaryFaceId_ = -1;
+    int primaryGroup_ = -1;
+    /// The face and world frame the current preview pattern used.
+    int patternFace_ = -1;
+    int patternFaceId_ = -1;
+    Vec3 patternAlong3_{0.0};
+    Vec3 patternInward3_{0.0};
+    Vec3 patternNormal3_{0.0};
+    Vec3 patternAnchor3_{0.0};
+    std::vector<std::vector<Vec3>> patternPolygons_;
+    JointPatternRefusal patternRefusal_ = JointPatternRefusal::None;
+    bool patternMismatch_ = false;
+    bool patternThrough_ = false;
+    /// True when the last patternAt call laid its pieces out in the existing
+    /// primary's board frame, so the cut adds to that primary pattern rather
+    /// than replacing it (custom tails cut one by one on the same end face).
+    bool patternExtendsPrimary_ = false;
+    /// Face spans and row start recorded by the last patternAt call, for
+    /// remembering the primary board and matching a mate to it.
+    mutable double patternWidth_ = 0.0;
+    mutable double patternHeight_ = 0.0;
+    double patternStart_ = 0.0;
     /// The width and depth each preset was last left at, indexed by preset, so
     /// switching preset and back keeps a typed size instead of the default.
     std::array<double, kJointPresetCount> presetWidth_{};
@@ -803,7 +1047,73 @@ private:
     mutable int resolvedEdge_ = -1;
     std::vector<Vec3> preview_;
     std::vector<Vec3> depthPreview_;
+    std::vector<Vec3> depthPreviewFaces_;
     std::vector<JointGap> gaps_;
+};
+
+/// The stock sizes the quick Add Board tool offers, named by their nominal
+/// lumber size and stored at dressed dimensions in metres.
+enum class BoardPreset {
+    OneByTwo,
+    OneByThree,
+    OneByFour,
+    OneBySix,
+    TwoByTwo,
+    TwoByThree,
+    TwoByFour,
+    TwoBySix,
+    FourByFour
+};
+
+inline constexpr int kBoardPresetCount = 9;
+
+const char* boardPresetName(BoardPreset preset);
+/// Dressed thickness (the first number) and width (the second), in metres.
+double boardPresetThickness(BoardPreset preset);
+double boardPresetWidth(BoardPreset preset);
+
+/// Add Board: hover the ground or a face for a live box preview, click to place
+/// a grouped board there, type a length to resize it, and use [ ] to cycle the
+/// stock size. The board runs along +X from the clicked near end, centered on
+/// the click across its width, and sits on the snapped point.
+class BoardTool {
+public:
+    explicit BoardTool(Document& document) : document_(document) {}
+
+    void activate();
+    void cancel() { activate(); }
+
+    BoardPreset preset() const { return preset_; }
+    void setPreset(BoardPreset preset);
+    void cyclePreset(int step);
+    double thickness() const;
+    double width() const;
+    double length() const { return length_; }
+
+    bool hasPoint() const { return hasPoint_; }
+    const Vec3& point() const { return point_; }
+    const SnapHit& snap() const { return snap_; }
+
+    void hover(const InferQuery& query);
+    bool click(const InferQuery& query);
+    bool previewLength(double length);
+    /// Resizes the preview and places the board at the current hover point.
+    bool applyLength(double length);
+
+    const std::vector<Vec3>& previewLines() const { return preview_; }
+    Prompt prompt(Unit unit) const;
+
+private:
+    void updatePreview();
+    bool place();
+
+    Document& document_;
+    BoardPreset preset_ = BoardPreset::TwoByFour;
+    double length_ = 1.2;
+    bool hasPoint_ = false;
+    Vec3 point_{0.0};
+    SnapHit snap_;
+    std::vector<Vec3> preview_;
 };
 
 /// Rotate: pivot point, then an angle around the vertical axis (typed in
@@ -817,11 +1127,13 @@ public:
 
     void setSelection(const std::vector<int>& faces, const std::vector<int>& edges,
                       const std::vector<int>& vertices,
-                      const std::vector<int>& segments = {});
+                      const std::vector<int>& segments = {},
+                      const std::vector<int>& instances = {});
     const std::vector<int>& faces() const { return faces_; }
     const std::vector<int>& edges() const { return edges_; }
     const std::vector<int>& vertices() const { return vertexIndices_; }
     const std::vector<int>& segments() const { return segmentIndices_; }
+    const std::vector<int>& instances() const { return instanceIds_; }
 
     bool hasPivot() const { return hasPivot_; }
     const Vec3& pivot() const { return pivot_; }
@@ -833,6 +1145,7 @@ public:
     int hoveredEdge() const { return hoveredEdge_; }
     int hoveredVertex() const { return hoveredVertex_; }
     int hoveredSegment() const { return hoveredSegment_; }
+    int hoveredInstance() const { return hoveredInstance_; }
     SelectionKind hoveredKind() const { return hoveredKind_; }
 
     void hover(const InferQuery& query);
@@ -841,17 +1154,39 @@ public:
     bool applyAngle(double radians);
     bool previewAngle(double radians);
 
+    /// Alt leaves the source where it is and places a rotated copy. The tool
+    /// has no Qt, so the viewport hands the modifier state over.
+    void setCopyModifier(bool on) { copyModifier_ = on; }
+    bool copying() const
+    {
+        return copyModifier_ && (!faces_.empty() || !instanceIds_.empty() || !edges_.empty() ||
+                                 !segmentIndices_.empty());
+    }
+    /// True right after a rotated copy was committed, while typing `*N` can
+    /// repeat it into a polar array around the same pivot and axis.
+    bool canArray() const { return arrayAvailable_; }
+    static constexpr int kMaxArrayCount = 1000;
+    /// Repeats the last rotated copy into `totalCount` evenly spaced copies
+    /// (including it) as one undo step.
+    bool applyArray(int totalCount);
+    /// Shows (or with a count below 2 clears) ghost outlines for the pending
+    /// array while the measurements box is being typed.
+    bool previewArray(int totalCount);
+    void clearArrayPreview();
+
     const std::vector<Vec3>& previewLines() const { return preview_; }
     Prompt prompt(Unit unit) const;
 
 private:
     void updatePreview();
+    void clearArrayState();
 
     Document& document_;
     std::vector<int> faces_;
     std::vector<int> edges_;
     std::vector<int> vertexIndices_;
     std::vector<int> segmentIndices_;
+    std::vector<int> instanceIds_;
     std::vector<int> movingVertexIndices_;
     std::vector<Vec3> boundary_;
     Vec3 pivot_{0.0};
@@ -863,13 +1198,26 @@ private:
     int hoveredEdge_ = -1;
     int hoveredVertex_ = -1;
     int hoveredSegment_ = -1;
+    int hoveredInstance_ = -1;
     SelectionKind hoveredKind_ = SelectionKind::None;
     /// Hover refreshes also run on camera motion; measuring only after the
     /// pointer reaches a new screen point keeps a live angle from jumping.
     bool hasScreen_ = false;
     glm::dvec2 lastScreen_{0.0};
+    bool copyModifier_ = false;
+    bool arrayAvailable_ = false;
+    int arrayPreviewCount_ = 0;
+    std::vector<int> arrayFaces_;
+    std::vector<int> arrayInstances_;
+    std::vector<int> arraySegments_;
+    Vec3 arrayPivot_{0.0};
+    Vec3 arrayAxis_{0.0, 0.0, 1.0};
+    double arrayStep_ = 0.0;
     std::vector<Vec3> preview_;
 };
+
+/// Why the last scale attempt was refused, for the prompt's explanation.
+enum class ScaleRefusal { None, NoSelection, InvalidFactor, NoChange, NonPlanar, NoAxis };
 
 /// Scale: a pivot, then a reference point that defines the original size, then
 /// a target point (or a typed factor) that defines the new size. Uniform, so a
@@ -883,15 +1231,20 @@ public:
 
     void setSelection(const std::vector<int>& faces, const std::vector<int>& edges,
                       const std::vector<int>& vertices,
-                      const std::vector<int>& segments = {});
+                      const std::vector<int>& segments = {},
+                      const std::vector<int>& instances = {});
     const std::vector<int>& faces() const { return faces_; }
     const std::vector<int>& edges() const { return edges_; }
     const std::vector<int>& vertices() const { return vertexIndices_; }
     const std::vector<int>& segments() const { return segmentIndices_; }
+    const std::vector<int>& instances() const { return instanceIds_; }
 
     bool hasPivot() const { return hasPivot_; }
     bool hasReference() const { return hasReference_; }
     const std::vector<int>& movingVertices() const { return movingVertexIndices_; }
+    /// The selection outline as paired endpoints, including transformed copies
+    /// of linked placements. Used to place the scale handles around it.
+    const std::vector<Vec3>& boundary() const { return boundary_; }
     const Vec3& pivot() const { return pivot_; }
     /// X multiplier; the mouse path scales uniformly, typed input can set all
     /// three axes.
@@ -901,7 +1254,27 @@ public:
     int hoveredEdge() const { return hoveredEdge_; }
     int hoveredVertex() const { return hoveredVertex_; }
     int hoveredSegment() const { return hoveredSegment_; }
+    int hoveredInstance() const { return hoveredInstance_; }
     SelectionKind hoveredKind() const { return hoveredKind_; }
+    /// The snap the pivot/reference point landed on, for the on-canvas marker.
+    const SnapHit& snap() const { return snap_; }
+    /// True while a handle drag is active (handle axis and span are known).
+    bool handleMode() const { return handleActive_; }
+    int handleAxis() const { return handleAxis_; }
+    double handleSpan() const { return handleSpan_; }
+    /// The resulting size along the active axis (handle mode) or of the
+    /// reference span (click flow); zero when no size is established yet.
+    double currentSize() const;
+    ScaleRefusal refusal() const { return refusal_; }
+    /// Grid step used as the last-resort snap for unsnapped points.
+    void setGridStep(double step) { gridStep_ = step; }
+
+    /// Parses typed input in handle mode. A single number with a trailing `x`
+    /// (for example `1.5x`) is a factor; anything else is an absolute target
+    /// size in the project unit, with or without a unit suffix (`900` or
+    /// `900mm`). Returns false when the text is neither.
+    static bool parseHandleTyped(const std::string& text, Unit unit, bool* isLength,
+                                 double* value);
 
     void hover(const InferQuery& query);
     bool click(const InferQuery& query);
@@ -912,22 +1285,31 @@ public:
     bool previewFactors(const Vec3& factors);
 
     /// Handle drag: fix the pivot at the opposite side of the bounding box and
-    /// preview/commit a one-axis factor. The viewport draws the handles.
-    bool beginHandle(const Vec3& pivot);
+    /// preview/commit a one-axis factor. `axis` and `span` name the full box
+    /// extent in that axis (the handle and its opposite pivot), so a typed
+    /// absolute size can turn into a factor.
+    bool beginHandle(const Vec3& pivot, int axis = -1, double span = 0.0);
     bool previewHandleFactor(int axis, double factor);
+    /// Previews an absolute target size along the active handle axis.
+    bool previewHandleLength(double targetLength);
     bool commitHandle();
+    /// Previews and commits an absolute target size along the active handle axis.
+    bool applyHandleLength(double targetLength);
 
     const std::vector<Vec3>& previewLines() const { return preview_; }
     Prompt prompt(Unit unit) const;
 
 private:
     void updatePreview();
+    double handleSpanFromBoundary(int axis) const;
+    void resetTransformState();
 
     Document& document_;
     std::vector<int> faces_;
     std::vector<int> edges_;
     std::vector<int> vertexIndices_;
     std::vector<int> segmentIndices_;
+    std::vector<int> instanceIds_;
     std::vector<int> movingVertexIndices_;
     std::vector<Vec3> boundary_;
     Vec3 pivot_{0.0};
@@ -940,11 +1322,18 @@ private:
     int hoveredEdge_ = -1;
     int hoveredVertex_ = -1;
     int hoveredSegment_ = -1;
+    int hoveredInstance_ = -1;
     SelectionKind hoveredKind_ = SelectionKind::None;
     /// Hover refreshes also run on camera motion; measuring only after the
     /// pointer reaches a new screen point keeps a live factor from jumping.
     bool hasScreen_ = false;
     glm::dvec2 lastScreen_{0.0};
+    SnapHit snap_;
+    bool handleActive_ = false;
+    int handleAxis_ = -1;
+    double handleSpan_ = 0.0;
+    double gridStep_ = 0.0;
+    ScaleRefusal refusal_ = ScaleRefusal::None;
     std::vector<Vec3> preview_;
 };
 
@@ -1144,6 +1533,8 @@ private:
 
 /// Eraser: click a face or a line drawn in empty space to remove it. Faces lose
 /// the edges only they used, so a surface is left open rather than corrupted.
+/// A linked placement is one object and is removed as a placement, leaving its
+/// shared definition and other copies alone.
 class EraserTool {
 public:
     explicit EraserTool(Document& document) : document_(document) {}
@@ -1168,7 +1559,8 @@ public:
     /// face behind it. During a stroke every marked face is tinted.
     int highlightFace() const {
         return hoveredMeshEdge_ >= 0 || hoveredLooseEdge_ >= 0 || hoveredGuide_ >= 0 ||
-                       hoveredText_ >= 0 || hoveredDimension_ >= 0 || hoveredPoint_ >= 0
+                       hoveredText_ >= 0 || hoveredDimension_ >= 0 || hoveredPoint_ >= 0 ||
+                       hoveredInstance_ >= 0
                    ? -1
                    : hoveredFace_;
     }
@@ -1181,19 +1573,22 @@ public:
     int hoveredText() const { return hoveredText_; }
     int hoveredDimension() const { return hoveredDimension_; }
     int hoveredPoint() const { return hoveredPoint_; }
+    int hoveredInstance() const { return hoveredInstance_; }
     bool faceMarked(int face) const;
     bool meshEdgeMarked(int edge) const;
     bool guideMarked(int guide) const;
+    bool instanceMarked(int instance) const;
     const std::vector<int>& markedFaces() const { return markedFaces_; }
     const std::vector<int>& markedPoints() const { return markedPoints_; }
     const std::vector<int>& markedTexts() const { return markedTexts_; }
     const std::vector<int>& markedGuides() const { return markedGuides_; }
     const std::vector<int>& markedDimensions() const { return markedDimensions_; }
+    const std::vector<int>& markedInstances() const { return markedInstances_; }
     int markedCount() const {
         return static_cast<int>(markedFaces_.size() + markedMeshEdges_.size() +
                                 markedLooseEdges_.size() + markedGuides_.size() +
                                 markedTexts_.size() + markedDimensions_.size() +
-                                markedPoints_.size());
+                                markedPoints_.size() + markedInstances_.size());
     }
     /// The edges, lines and guides the eraser has marked, drawn like a tool
     /// preview so the user can see what is about to go before letting go.
@@ -1216,6 +1611,7 @@ private:
     int hoveredText_ = -1;
     int hoveredDimension_ = -1;
     int hoveredPoint_ = -1;
+    int hoveredInstance_ = -1;
     bool stroking_ = false;
     bool hasStrokeScreen_ = false;
     glm::dvec2 lastStrokeScreen_{0.0};
@@ -1226,6 +1622,7 @@ private:
     std::vector<int> markedTexts_;
     std::vector<int> markedDimensions_;
     std::vector<int> markedPoints_;
+    std::vector<int> markedInstances_;
     std::vector<Vec3> markedPreview_;
     std::vector<Vec3> hoverPreview_;
     std::vector<Vec3> preview_;
@@ -1233,8 +1630,10 @@ private:
 
 /// Paint: the fill tool. Click a face to give it the palette's active material;
 /// a colour clears any finish and a finish clears any colour, so the face shows
-/// exactly the swatch that was chosen. The material is set by the shell from the
-/// materials panel, not by the tool, so the tool stays Qt-free.
+/// exactly the swatch that was chosen. Outside a component edit, a click on a
+/// component fills every face of its definition; inside the edit it fills only
+/// the face clicked. The material is set by the shell from the materials panel,
+/// not by the tool, so the tool stays Qt-free.
 class PaintTool {
 public:
     explicit PaintTool(Document& document) : document_(document) {}
@@ -1246,7 +1645,8 @@ public:
     const Material& material() const { return material_; }
 
     void hover(const InferQuery& query);
-    /// Fills the face under the cursor. Returns true when the model changed.
+    /// Fills the face or component under the cursor. Returns true when the
+    /// model changed.
     bool click(const InferQuery& query);
 
     /// The face the tool would fill: the one under the cursor.
@@ -1294,6 +1694,11 @@ public:
     bool hasLastDistance() const { return hasLast_ && activeFace_ < 0; }
 
     double offset() const { return offset_; }
+    /// The world point on the moving face plane that the drag is measured
+    /// against at the current preview offset. A camera pan can anchor on it so
+    /// the preview stays with the pointer while the view slides. Returns false
+    /// when no face is being pulled.
+    bool previewPoint(Vec3* point) const;
     /// Why the last attempt did nothing, for the status line.
     PushPullRefusal refusal() const { return refusal_; }
     /// Face whose plane the push/pull is currently snapping to, or -1.
@@ -1303,10 +1708,23 @@ public:
 
 private:
     void selectFace(const InferQuery& query);
-    /// Moves the offset by the cursor's step from `from`, at this view's scale.
-    void measure(const InferQuery& query, const glm::dvec2& from);
-    /// If the cursor is over another face, returns the distance that brings the
-    /// moving face onto that face's plane.
+    /// Moves the free cursor offset to the cursor's projection onto the
+    /// normal's screen line, or by the cursor's step from `from` when a typed
+    /// distance is still holding the drag, at this view's scale and depth.
+    void measure(const InferQuery& query, const glm::dvec2& from, bool absolute);
+    /// Screen pixels per metre of the face normal at `offset`, from the current
+    /// camera. The direction is the normal's projected direction; the length
+    /// carries the perspective depth of the preview point.
+    bool screenDerivative(const InferQuery& query, double offset,
+                          glm::dvec2* derivative) const;
+    /// Writes the point on the face's original plane whose offset copy sits
+    /// under the cursor ray at `offset`. The preview geometry is the boundary
+    /// translated by `offset` and does not move; this only keeps the drag
+    /// reference with the pointer through camera moves and sideways pointer
+    /// motion instead of leaving a permanent screen-space gap.
+    bool anchorOriginAtCursor(const InferQuery& query, double offset, Vec3* origin) const;
+    /// If the cursor is over another face parallel to the moving face, returns
+    /// the distance that brings the moving face onto that face's plane.
     bool measureToFace(const InferQuery& query, double* distance);
     /// Snaps the free cursor offset onto the plane of a parallel face when the
     /// drag comes within a few pixels of it, so an extrusion can be matched to
@@ -1320,14 +1738,31 @@ private:
     int activeFace_ = -1;
     int targetFace_ = -1;
     std::vector<Vec3> boundary_;
+    /// Measurement origin on the face's original plane. It stays on the
+    /// clicked point's normal line while the pointer drags, so the pull's distance
+    /// is path-independent; a camera gesture re-bases it under the pointer so
+    /// the drag resumes on the new view's normal line.
     Vec3 origin_{0.0};
+    /// The same plane point under the cursor, whose offset copy is the point the
+    /// preview and any camera pan are anchored on. This follows sideways pointer
+    /// motion without moving the measured distance or the preview boundary.
+    Vec3 cursorOrigin_{0.0};
     Vec3 normal_{0.0, 0.0, 1.0};
+    /// The distance the cursor asks for before any snapping. Keeping it apart
+    /// from the snapped `offset_` lets the preview leave a snap without drifting:
+    /// the free measurement keeps following the pointer while the snap holds it.
+    double cursorOffset_ = 0.0;
+    /// The distance shown in the preview and committed on click: the free
+    /// measurement unless a target face or parallel plane is snapping it.
     double offset_ = 0.0;
     bool createNew_ = false;
     bool hasScreen_ = false;
     /// The cursor position measuring starts from: the click that selected the
     /// face, then wherever the last hover left it.
     glm::dvec2 lastScreen_{0.0};
+    /// A typed distance is a chosen pull, not a cursor position; until the pull
+    /// commits, pointer motion carries on from that distance by its step.
+    bool typedDistance_ = false;
     /// The just-finished push/pull, kept until the next click or tool change, so
     /// typed distances can retarget it. Undoing its own step and re-extruding
     /// the same face keeps the result one undo step.

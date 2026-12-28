@@ -33,7 +33,7 @@
 #include <cstdio>
 
 #include "model/document.h"
-#include "render/Camera.h"
+#include "model/camera.h"
 #include "render/JointLabels.h"
 #include "ui/AppStyle.h"
 #include "ui/JointsPanel.h"
@@ -215,6 +215,19 @@ int main(int argc, char** argv)
     }
 
     {
+        // The Materials card in place, with the preview sphere. Arming Paint
+        // brings the card up as the user would see it.
+        MainWindow window;
+        window.resize(1280, 800);
+        for (QAction* action : window.findChildren<QAction*>()) {
+            if (action->text() != QStringLiteral("Paint")) continue;
+            action->trigger();
+            save(QStringLiteral("main-window-materials"), window.grab());
+            break;
+        }
+    }
+
+    {
         // The About window, with the mark centred over the name and the
         // repository link under it. Built and rendered without being shown: a
         // modal dialog here would wait on events of its own, which is one thing
@@ -233,7 +246,7 @@ int main(int argc, char** argv)
         // media; the handing of frames to QMovie is covered by ui_test.
         MainWindow window;
         if (QDialog* guide = window.createToolGuideDialog()) {
-            guide->resize(900, 660);
+            guide->resize(760, 520);
             save(QStringLiteral("tool-guide"), guide->grab());
             delete guide;
         }
@@ -241,7 +254,7 @@ int main(int argc, char** argv)
 
     {
         PreferencesDialog dialog(PreferencesDialog::Settings{}, nullptr);
-        dialog.resize(dialog.sizeHint());
+        dialog.resize(780, 680);
         save(QStringLiteral("preferences"), dialog.grab());
 
         // The Camera page on its own: its three speed fields carry a suffix and a
@@ -256,7 +269,7 @@ int main(int argc, char** argv)
         if (pages && cameraPage) {
             if (auto* list = dialog.findChild<QListWidget*>(QStringLiteral("preferencePages")))
                 list->setCurrentRow(pages->indexOf(cameraPage));
-            dialog.resize(dialog.sizeHint());
+            dialog.resize(780, 680);
             save(QStringLiteral("preferences-camera"), dialog.grab());
         }
     }
@@ -291,16 +304,15 @@ int main(int argc, char** argv)
         // than of the machine's default font. The readouts in the viewport use
         // the application font, and that font's family and size come from the
         // desktop session and the Qt version, so a golden regenerated on one
-        // machine did not match the render another made. DejaVu Sans is in the
-        // font set of an ordinary Linux install, and a pixel size does not
-        // depend on the screen's DPI.
-        // DejaVu Sans first keeps the committed Linux golden byte-for-byte the
-        // same; the other families are what exists on a Windows runner, where
-        // DejaVu Sans is not installed (the offscreen platform there reads fonts
-        // from QT_QPA_FONTDIR only).
+        // machine did not match the render another made. The Linux CI jobs
+        // install fonts-liberation, so pinning Liberation Sans first gives every
+        // Linux run the same metrics as the committed golden; DejaVu Sans is the
+        // next Linux fallback, and the remaining families are what exists on a
+        // Windows runner (the offscreen platform there reads fonts from
+        // QT_QPA_FONTDIR only).
         QFont labelFont;
-        labelFont.setFamilies({QStringLiteral("DejaVu Sans"), QStringLiteral("Segoe UI"),
-                               QStringLiteral("Arial"), QStringLiteral("Liberation Sans")});
+        labelFont.setFamilies({QStringLiteral("Liberation Sans"), QStringLiteral("DejaVu Sans"),
+                               QStringLiteral("Arial"), QStringLiteral("Segoe UI")});
         labelFont.setPixelSize(12);
         painter.setFont(labelFont);
         wb::drawJointPlacementLabels(painter, camera, footprint, gaps, wb::Unit::Millimeter,

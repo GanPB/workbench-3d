@@ -9,6 +9,7 @@
 #include <QSettings>
 #include <QStringList>
 #include <QSurfaceFormat>
+#include <QTimer>
 
 #ifdef Q_OS_WIN
 #include <QStyleFactory>
@@ -18,6 +19,7 @@
 #include "ui/Language.h"
 #include "ui/MainWindow.h"
 #include "ui/StartWindow.h"
+#include "profile/Profile.h"
 
 namespace {
 
@@ -56,6 +58,8 @@ QString startupProject()
 
 int main(int argc, char** argv)
 {
+    WB_PROFILE_THREAD("Main");
+    WB_PROFILE_MESSAGE("Workbench started");
     configureSurfaceFormat();
 
     QApplication app(argc, argv);
@@ -125,6 +129,9 @@ int main(int argc, char** argv)
     else if (!project.isEmpty())
         window.openProject(project);
     window.show();
+    // After the window is up, offer any recovery snapshot left by an unexpected
+    // close; the document opens modified with its original path attached.
+    QTimer::singleShot(0, &window, [&window] { window.offerRecovery(); });
 
     return app.exec();
 }

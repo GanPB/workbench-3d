@@ -16,6 +16,7 @@
 #include <QLabel>
 #include <QListWidget>
 #include <QPushButton>
+#include <QScrollArea>
 #include <QStyle>
 #include <QSpinBox>
 #include <QStackedWidget>
@@ -65,8 +66,8 @@ PreferencesDialog::PreferencesDialog(const Settings& current, QWidget* parent)
     setWindowTitle(tr("Preferences"));
     setModal(true);
     setObjectName(QStringLiteral("preferencesDialog"));
-    resize(780, 540);
-    setMinimumSize(700, 440);
+    resize(780, 680);
+    setMinimumSize(680, 460);
     defaultShortcuts_ = current.defaultShortcuts;
 
     // --- General -------------------------------------------------------------
@@ -100,8 +101,8 @@ PreferencesDialog::PreferencesDialog(const Settings& current, QWidget* parent)
     autoSaveEnabled_ = new QCheckBox(tr("Auto-save the document"), savingBox);
     autoSaveEnabled_->setChecked(current.autoSaveEnabled);
     autoSaveEnabled_->setObjectName(QStringLiteral("autoSaveEnabled"));
-    autoSaveEnabled_->setToolTip(tr("Writes a modified document to its own file while you work.\n"
-                                    "An untitled document is never written automatically."));
+    autoSaveEnabled_->setToolTip(tr("Writes a recovery copy of a modified document while you work.\n"
+                                    "The saved document file is only replaced by Save."));
     savingLayout->addWidget(autoSaveEnabled_);
 
     autoSaveNotification_ = new QCheckBox(tr("Show auto-save notification"), savingBox);
@@ -122,7 +123,7 @@ PreferencesDialog::PreferencesDialog(const Settings& current, QWidget* parent)
     autoSave_->setCurrentIndex(chosenInterval >= 0 ? chosenInterval
                                                    : autoSave_->findData(kDefaultAutoSaveMinutes));
     autoSave_->setObjectName(QStringLiteral("autoSaveMinutes"));
-    autoSave_->setToolTip(tr("How often the document is written."));
+    autoSave_->setToolTip(tr("How often the recovery copy is written."));
     savingForm->addRow(tr("Every:"), autoSave_);
     savingLayout->addLayout(savingForm);
     const auto showInterval = [savingForm, this](bool on) {
@@ -135,8 +136,19 @@ PreferencesDialog::PreferencesDialog(const Settings& current, QWidget* parent)
     generalLayout->addStretch(1);
 
     // --- Camera -------------------------------------------------------------
-    auto* cameraTab = new QWidget(this);
+    auto* cameraPage = new QWidget(this);
+    auto* cameraPageLayout = new QVBoxLayout(cameraPage);
+    cameraPageLayout->setContentsMargins(0, 0, 0, 0);
+    auto* cameraScroll = new QScrollArea(cameraPage);
+    cameraScroll->setObjectName(QStringLiteral("preferencePageScroll"));
+    cameraScroll->setWidgetResizable(true);
+    cameraScroll->setFrameShape(QFrame::NoFrame);
+    cameraScroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    auto* cameraTab = new QWidget(cameraScroll);
+    cameraTab->setObjectName(QStringLiteral("cameraPageContent"));
     auto* cameraLayout = new QVBoxLayout(cameraTab);
+    cameraLayout->setContentsMargins(4, 4, 8, 4);
+    cameraLayout->setSpacing(10);
     auto* cameraBox = new QGroupBox(tr("Speed"), cameraTab);
     auto* cameraForm = new QFormLayout(cameraBox);
     // A Windows-style form leaves each field at its own size hint, which squeezed
@@ -144,7 +156,7 @@ PreferencesDialog::PreferencesDialog(const Settings& current, QWidget* parent)
     // row instead, so the whole number is readable.
     cameraForm->setFieldGrowthPolicy(QFormLayout::AllNonFixedFieldsGrow);
     cameraForm->setLabelAlignment(Qt::AlignLeft | Qt::AlignVCenter);
-    cameraForm->setVerticalSpacing(10);
+    cameraForm->setVerticalSpacing(8);
 
     orbit_ = makeSpeedBox(
         cameraBox, current.orbitDegreesPerPixel, 0.05, 1.50, 0.05, tr(" deg/px"),
@@ -171,6 +183,7 @@ PreferencesDialog::PreferencesDialog(const Settings& current, QWidget* parent)
     // All three start off, so the view behaves as it always has.
     auto* directionBox = new QGroupBox(tr("Direction"), cameraTab);
     auto* directionLayout = new QVBoxLayout(directionBox);
+    directionLayout->setSpacing(8);
     invertOrbit_ = new QCheckBox(tr("Invert orbit (middle-drag)"), directionBox);
     invertOrbit_->setChecked(current.invertOrbit);
     invertOrbit_->setObjectName(QStringLiteral("invertOrbit"));
@@ -252,6 +265,17 @@ PreferencesDialog::PreferencesDialog(const Settings& current, QWidget* parent)
            "way, and a typed length is never rounded."));
     drawingLayout->addWidget(lengthRounding_);
 
+    // Board snapping is on by default so boxes and boards assemble easily, but
+    // a free placement should not fight a snap: this switch turns it off.
+    boardSnapping_ = new QCheckBox(tr("Snap boards to other boards while moving"),
+                                   drawingBox);
+    boardSnapping_->setChecked(current.boardSnapping);
+    boardSnapping_->setObjectName(QStringLiteral("boardSnapping"));
+    boardSnapping_->setToolTip(
+        tr("Moving a board near another board snaps it to the matching face, end "
+           "or side.\nTurn this off to move boards freely without board snaps."));
+    drawingLayout->addWidget(boardSnapping_);
+
     auto* cameraNote = new QLabel(
         tr("Middle-drag orbits, Shift + middle-drag pans and the wheel zooms. These speeds "
            "scale each gesture; they do not change which gesture does what."),
@@ -263,6 +287,12 @@ PreferencesDialog::PreferencesDialog(const Settings& current, QWidget* parent)
     cameraLayout->addWidget(drawingBox);
     cameraLayout->addWidget(cameraNote);
     cameraLayout->addStretch(1);
+
+    // The scroll area keeps the page at the height its contents need, so a
+    // dialog made shorter, or a larger interface font, scrolls the page rather
+    // than pressing the Speed fields and Direction switches into each other.
+    cameraScroll->setWidget(cameraTab);
+    cameraPageLayout->addWidget(cameraScroll);
 
     // --- Display ------------------------------------------------------------
     auto* displayTab = new QWidget(this);
@@ -306,16 +336,43 @@ PreferencesDialog::PreferencesDialog(const Settings& current, QWidget* parent)
     auto* interfaceForm = new QFormLayout(interfaceBox);
     theme_ = new QComboBox(interfaceBox);
     styleComboBoxPopup(theme_);
-    theme_->addItem(tr("Light"), themeKey(ThemeChoice::Light));
-    theme_->addItem(tr("Dark"), themeKey(ThemeChoice::Dark));
-    theme_->addItem(tr("Follow the system"), themeKey(ThemeChoice::System));
+    theme_->addItem(tr("Light"), themeModeKey(ThemeMode::Light));
+    theme_->addItem(tr("Dark"), themeModeKey(ThemeMode::Dark));
+    theme_->addItem(tr("Follow the system"), themeModeKey(ThemeMode::System));
     theme_->setObjectName(QStringLiteral("uiTheme"));
-    const int chosenTheme = theme_->findData(themeKey(themeChoiceFromKey(current.theme)));
-    if (chosenTheme >= 0) theme_->setCurrentIndex(chosenTheme);
+    const ThemeChoice storedTheme = themeChoiceFromKey(current.theme);
+    const int chosenMode = theme_->findData(themeModeKey(themeModeOf(storedTheme)));
+    if (chosenMode >= 0) theme_->setCurrentIndex(chosenMode);
     theme_->setToolTip(tr("Draws the menus, bars, panels and dialogs in this theme, as soon as\n"
                           "it is chosen. Follow the system uses the operating system's light\n"
                           "or dark setting. The editor keeps its own colours."));
     interfaceForm->addRow(tr("Interface theme:"), theme_);
+    // The palette is its own list, so the brightness list above stays three
+    // rows and every named palette still works with Light, Dark or the system.
+    palette_ = new QComboBox(interfaceBox);
+    styleComboBoxPopup(palette_);
+    const struct {
+        const char* name;
+        ThemePalette palette;
+    } palettes[] = {
+        {"Classic", ThemePalette::Classic},
+        {"Graphite", ThemePalette::Graphite},
+        {"Studio", ThemePalette::Studio},
+        {"Teal", ThemePalette::Teal},
+        {"Forest", ThemePalette::Forest},
+        {"Plum", ThemePalette::Plum},
+        {"Amber", ThemePalette::Amber},
+        {"Rose", ThemePalette::Rose},
+    };
+    for (const auto& entry : palettes)
+        palette_->addItem(tr(entry.name), themePaletteKey(entry.palette));
+    palette_->setObjectName(QStringLiteral("uiPalette"));
+    const int chosenPalette =
+        palette_->findData(themePaletteKey(themePaletteOf(storedTheme)));
+    if (chosenPalette >= 0) palette_->setCurrentIndex(chosenPalette);
+    palette_->setToolTip(tr("Chooses the colour palette for the interface, as soon as\n"
+                            "it is chosen. The editor keeps its own colours."));
+    interfaceForm->addRow(tr("Palette:"), palette_);
     chromeTranslucency_ = new QSpinBox(interfaceBox);
     chromeTranslucency_->setRange(0, 80);
     chromeTranslucency_->setSingleStep(5);
@@ -412,7 +469,7 @@ PreferencesDialog::PreferencesDialog(const Settings& current, QWidget* parent)
     auto* pages = new QStackedWidget(this);
     pages->setObjectName(QStringLiteral("preferencePageStack"));
     pages->addWidget(generalTab);
-    pages->addWidget(cameraTab);
+    pages->addWidget(cameraPage);
     pages->addWidget(displayTab);
     pages->addWidget(keysTab);
 
@@ -464,7 +521,9 @@ PreferencesDialog::PreferencesDialog(const Settings& current, QWidget* parent)
 
     // This dialog has a local stylesheet for its navigation and page cards.
     // Set its own text and surface colours too, rather than relying on the
-    // platform palette inherited by native controls on Windows.
+    // platform palette inherited by native controls on Windows. The Camera
+    // page's scroll area and its viewport stay transparent, so the page reads
+    // as part of the content card behind it.
     setStyleSheet(themedStyleSheet(QStringLiteral(
         "QDialog#preferencesDialog { background: @window; color: @ink; }"
         "QDialog#preferencesDialog QLabel, QDialog#preferencesDialog QCheckBox,"
@@ -474,6 +533,8 @@ PreferencesDialog::PreferencesDialog(const Settings& current, QWidget* parent)
         " QDialog#preferencesDialog QKeySequenceEdit { color: @ink; }"
         "QDialog#preferencesDialog QComboBox QAbstractItemView {"
         "  background: @surface; color: @ink; }"
+        "QScrollArea#preferencePageScroll { background: transparent; border: none; }"
+        "QScrollArea#preferencePageScroll > QWidget > QWidget { background: transparent; }"
         "QFrame#preferencesNavigation { background: @panel; border: 1px solid @border;"
         " border-radius: 12px; }"
         "QFrame#preferencesContent { background: @surface; border: 1px solid @border;"
@@ -494,8 +555,14 @@ void PreferencesDialog::restoreDefaults()
     if (pointer_) pointer_->setCurrentIndex(0);
     if (swipe_) swipe_->setCurrentIndex(0);
     if (lengthRounding_) lengthRounding_->setChecked(false);
+    if (boardSnapping_) boardSnapping_->setChecked(true);
     if (cues_) cues_->setCurrentIndex(0);
-    if (theme_) theme_->setCurrentIndex(theme_->findData(themeKey(kDefaultThemeChoice)));
+    if (theme_)
+        theme_->setCurrentIndex(
+            theme_->findData(themeModeKey(themeModeOf(kDefaultThemeChoice))));
+    if (palette_)
+        palette_->setCurrentIndex(
+            palette_->findData(themePaletteKey(themePaletteOf(kDefaultThemeChoice))));
     if (chromeTranslucency_) chromeTranslucency_->setValue(kDefaultChromeTranslucency);
     if (autoSaveEnabled_) autoSaveEnabled_->setChecked(true);
     if (autoSaveNotification_) autoSaveNotification_->setChecked(true);
@@ -530,9 +597,13 @@ PreferencesDialog::Settings PreferencesDialog::settings() const
     chosen.mutedSelection = cues_ && cues_->currentIndex() == 1;
     chosen.chromeTranslucency = chromeTranslucency_ ? chromeTranslucency_->value()
                                                     : kDefaultChromeTranslucency;
-    chosen.theme = theme_ ? themeKey(themeChoiceFromKey(theme_->currentData().toString()))
-                          : themeKey(kDefaultThemeChoice);
+    chosen.theme =
+        theme_ && palette_
+            ? themeKey(themeChoiceFor(themeModeFromKey(theme_->currentData().toString()),
+                                      themePaletteFromKey(palette_->currentData().toString())))
+            : themeKey(kDefaultThemeChoice);
     chosen.lengthRounding = lengthRounding_ && lengthRounding_->isChecked();
+    chosen.boardSnapping = !boardSnapping_ || boardSnapping_->isChecked();
     chosen.pointer = pointer_ && !pointer_->currentData().toString().isEmpty()
                          ? pointer_->currentData().toString()
                          : QStringLiteral("mouse");

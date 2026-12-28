@@ -8,6 +8,8 @@
 #include <numeric>
 #include <unordered_map>
 
+#include "profile/Profile.h"
+
 namespace wb {
 namespace {
 
@@ -268,18 +270,22 @@ Vec3 principalAxis(const std::array<double, 6>& cov, const Vec3& fallback, doubl
             q = 2;
         }
         if (best <= 1e-18) break;
+        // Standard Jacobi rotation, written through tau so it stays stable when
+        // a tiny off-diagonal meets a large diagonal difference. A direct
+        // diff/(2*apq) denominator with the wrong sign cancels to a huge angle
+        // (and NaN) once FMA contraction leaves round-off off-diagonal terms.
         const double diff = a[q][q] - a[p][p];
-        const double t =
-            (std::abs(diff) <= 1e-18)
-                ? 1.0
-                : std::copysign(1.0, diff) /
-                      (std::abs(diff) / (2.0 * a[p][q]) +
-                       std::sqrt(1.0 + (diff * diff) / (4.0 * a[p][q] * a[p][q])));
+        const double apq = a[p][q];
+        double t = 1.0;
+        if (std::abs(diff) > 1e-18) {
+            const double tau = diff / (2.0 * apq);
+            t = std::copysign(1.0, tau) /
+                (std::abs(tau) + std::sqrt(1.0 + tau * tau));
+        }
         const double c = 1.0 / std::sqrt(1.0 + t * t);
         const double s = t * c;
         const double app = a[p][p];
         const double aqq = a[q][q];
-        const double apq = a[p][q];
         a[p][p] = app - t * apq;
         a[q][q] = aqq + t * apq;
         a[p][q] = a[q][p] = 0.0;
@@ -468,10 +474,15 @@ std::vector<FinishSpace> finishSpaces(const Mesh& mesh, const std::vector<Vec3>&
 
 RenderMesh triangulate(const Mesh& mesh, const std::vector<Vec3>& faceGrain)
 {
+    WB_PROFILE_SCOPE("wb::triangulate");
     RenderMesh out;
 
     bool anyFinish = false;
-    const std::vector<FinishSpace> spaces = finishSpaces(mesh, faceGrain, &anyFinish);
+    std::vector<FinishSpace> spaces;
+    {
+        WB_PROFILE_SCOPE("triangulate::finishSpaces");
+        spaces = finishSpaces(mesh, faceGrain, &anyFinish);
+    }
 
     // A softened edge makes its two faces one surface: at the vertices it runs
     // between they share a normal instead of each shading from its own, so the
@@ -538,6 +549,7 @@ RenderMesh triangulate(const Mesh& mesh, const std::vector<Vec3>& faceGrain)
     }
 
     for (int face = 0; face < mesh.faceCount(); ++face) {
+        WB_PROFILE_SCOPE("triangulate::face");
         const std::vector<std::vector<int>> loops = mesh.faceLoops(face);
         if (loops.empty() || loops.front().size() < 3) continue;
 
@@ -623,19 +635,22 @@ RenderMesh triangulate(const Mesh& mesh, const std::vector<Vec3>& faceGrain)
 
     // One line per undirected edge. A softened edge is not drawn: the point of
     // the flag is that the surface reads as one piece there.
-    for (int h = 0; h < mesh.halfEdgeCount(); ++h) {
-        const HalfEdge& edge = mesh.halfEdges()[h];
-        if (edge.twin >= 0 && edge.origin > mesh.halfEdges()[edge.twin].origin) continue;
-        const int next = edge.next;
-        if (next < 0) continue;
-        if (mesh.isEdgeSmooth(h)) continue;
+    {
+        WB_PROFILE_SCOPE("triangulate::edges");
+        for (int h = 0; h < mesh.halfEdgeCount(); ++h) {
+            const HalfEdge& edge = mesh.halfEdges()[h];
+            if (edge.twin >= 0 && edge.origin > mesh.halfEdges()[edge.twin].origin) continue;
+            const int next = edge.next;
+            if (next < 0) continue;
+            if (mesh.isEdgeSmooth(h)) continue;
 
-        const Vec3& from = mesh.vertices()[edge.origin].position;
-        const Vec3& to = mesh.vertices()[mesh.halfEdges()[next].origin].position;
-        out.linePositions.insert(out.linePositions.end(),
-                                 {static_cast<float>(from.x), static_cast<float>(from.y),
-                                  static_cast<float>(from.z), static_cast<float>(to.x),
-                                  static_cast<float>(to.y), static_cast<float>(to.z)});
+            const Vec3& from = mesh.vertices()[edge.origin].position;
+            const Vec3& to = mesh.vertices()[mesh.halfEdges()[next].origin].position;
+            out.linePositions.insert(out.linePositions.end(),
+                                     {static_cast<float>(from.x), static_cast<float>(from.y),
+                                      static_cast<float>(from.z), static_cast<float>(to.x),
+                                      static_cast<float>(to.y), static_cast<float>(to.z)});
+        }
     }
 
     return out;

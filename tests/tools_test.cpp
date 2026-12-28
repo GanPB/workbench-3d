@@ -10,15 +10,20 @@
 //   * a typed length commits a segment that is not on any face (a loose edge).
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdio>
+#include <numbers>
+#include <sstream>
 #include <string>
 #include <vector>
 
 #include "infer/infer.h"
+#include "io/document_io.h"
 #include "kernel/triangulate.h"
 #include "model/document.h"
-#include "render/Camera.h"
+#include "model/document_render.h"
+#include "model/camera.h"
 #include "tools/tools.h"
 #include "units/units.h"
 
@@ -36,7 +41,77 @@ void check(bool condition, const std::string& what)
 
 bool near(double a, double b, double epsilon = 1e-9) { return std::abs(a - b) <= epsilon; }
 
-void checkValid(const wb::Document& document, const char* when)
+bool pointInPolygon2D(const std::vector<glm::dvec2>& polygon, const glm::dvec2& point)
+{
+    bool inside = false;
+    for (std::size_t i = 0, j = polygon.size() - 1; i < polygon.size(); j = i++) {
+        const glm::dvec2& a = polygon[i];
+        const glm::dvec2& b = polygon[j];
+        if (((a.y > point.y) != (b.y > point.y)) &&
+            point.x < (b.x - a.x) * (point.y - a.y) / (b.y - a.y) + a.x)
+            inside = !inside;
+    }
+    return inside;
+}
+
+// Samples the joint plane x = planeX inside the board's end rectangle and
+// checks that the two solids cover every sample point exactly once: no gap
+// and no overlap across the fitted seam.
+void checkFittedJointSeam(const wb::Document& document, int targetFace, int movingFace,
+                          double planeX, double y0, double y1, double z0, double z1,
+                          const std::string& what)
+{
+    const std::vector<int> targetFaces = wb::closedSolidFacesAt(document.mesh(), targetFace);
+    const std::vector<int> movingFaces = wb::closedSolidFacesAt(document.mesh(), movingFace);
+    const auto loopsOnPlane = [&](const std::vector<int>& faces) {
+        std::vector<std::vector<glm::dvec2>> loops;
+        for (int face : faces) {
+            if (document.mesh().faceNormal(face).x < 0.999) continue;
+            const std::vector<int> loop = document.mesh().faceLoop(face);
+            if (loop.empty()) continue;
+            bool onPlane = true;
+            std::vector<glm::dvec2> polygon;
+            for (int vertex : loop) {
+                const wb::Vec3& point = document.mesh().vertices()[vertex].position;
+                if (std::abs(point.x - planeX) > 1e-7) {
+                    onPlane = false;
+                    break;
+                }
+                polygon.emplace_back(point.z, point.y);
+            }
+            if (onPlane) loops.push_back(std::move(polygon));
+        }
+        return loops;
+    };
+    const auto targetLoops = loopsOnPlane(targetFaces);
+    const auto movingLoops = loopsOnPlane(movingFaces);
+    check(!targetLoops.empty() && !movingLoops.empty(),
+          "both solids have faces on the fitted joint plane " + what);
+    int gaps = 0;
+    int overlaps = 0;
+    const int columns = 240;
+    const int rows = 48;
+    for (int column = 0; column < columns; ++column) {
+        const double z = z0 + (column + 0.37) * (z1 - z0) / columns;
+        for (int row = 0; row < rows; ++row) {
+            const double y = y0 + (row + 0.41) * (y1 - y0) / rows;
+            const glm::dvec2 point(z, y);
+            int cover = 0;
+            for (const auto& polygon : targetLoops)
+                if (pointInPolygon2D(polygon, point)) ++cover;
+            for (const auto& polygon : movingLoops)
+                if (pointInPolygon2D(polygon, point)) ++cover;
+            if (cover == 0)
+                ++gaps;
+            else if (cover > 1)
+                ++overlaps;
+        }
+    }
+    check(gaps == 0 && overlaps == 0,
+          "the snapped pair covers the joint face with no gap and no overlap " + what);
+}
+
+void checkValid(const wb::Document& document, const std::string& when)
 {
     std::string error;
     if (!document.mesh().validate(&error))
@@ -1254,11 +1329,10 @@ void circleAndPolygon()
     check(document.empty(), "nothing is left");
 }
 
-/// A drawn circle, polygon or arc is born soft: the edges between its own
-/// segments are the curve, so they are flagged as part of the edit that creates
-/// it. The edges that close it against the face it was drawn on stay hard, which
-/// is what keeps an arc's chord a real corner.
-void curvesAreBornSoft()
+/// A drawn circle, polygon or arc keeps hard edges so its outline is drawn on
+/// the face it sits on. Softening them at creation hid the circle completely
+/// against the coplanar face, so a hole could not be placed.
+void curvesStayVisibleWhenDrawn()
 {
     {
         wb::Document document;
@@ -1271,35 +1345,34 @@ void curvesAreBornSoft()
         check(circle.applyRadius(1.0), "the circle is committed");
 
         check(document.mesh().faceCount() == 1, "the circle is one face");
-        check(document.mesh().smoothEdgeCount() == 24,
-              "all 24 circle segments are soft, got " +
-                  std::to_string(document.mesh().smoothEdgeCount()) +
-                  " of 24 drawn edges");
-        checkValid(document, "after a circle that is born soft");
+        check(document.mesh().smoothEdgeCount() == 0,
+              "a flat circle keeps its hard outline, got " +
+                  std::to_string(document.mesh().smoothEdgeCount()) + " soft edges");
+        const wb::RenderMesh drawn = wb::triangulate(document.mesh());
+        check(drawn.linePositions.size() / 6 == 24,
+              "the circle outline is drawn as 24 segments, got " +
+                  std::to_string(drawn.linePositions.size() / 6));
+        checkValid(document, "after a circle with a visible outline");
 
         wb::CircleTool polygon(document, 6, "Polygon");
         polygon.activate();
         check(!polygon.click(queryAt(camera, document, wb::Vec3(5.0, 0.0, 0.0))),
-              "the first polygon click only sets the centre");
+              "the first polygon click sets the centre");
         check(polygon.applyRadius(1.0), "the polygon is committed");
-        check(document.mesh().smoothEdgeCount() == 30,
-              "the hexagon adds six soft edges, got " +
-                  std::to_string(document.mesh().smoothEdgeCount()));
+        check(document.mesh().smoothEdgeCount() == 0,
+              "a flat polygon keeps its six hard sides, got " +
+                  std::to_string(document.mesh().smoothEdgeCount()) + " soft edges");
 
-        // The seam is part of the shape's own step: one undo takes it away.
-        check(document.undo(), "the polygon is undone");
-        check(document.mesh().smoothEdgeCount() == 24,
-              "undo leaves the circle's seams, got " +
-                  std::to_string(document.mesh().smoothEdgeCount()));
-        check(document.undo(), "the circle is undone");
-        check(document.empty() && document.mesh().smoothEdgeCount() == 0,
-              "nothing is left, and no edge stays soft");
+        check(document.undo(), "the polygon is one undo step");
+        check(document.mesh().faceCount() == 1, "the circle is the only face again");
+        check(document.undo(), "the circle can be undone too");
+        check(document.empty(), "nothing is left");
     }
 
     {
-        // A circle drawn inside a face splits it into a ring around the disk. The
-        // circle's edges are shared with that ring and are the curve; the ring's
-        // own border is the face it was drawn on and stays hard.
+        // A circle drawn inside a face splits it into a ring around the disk.
+        // The circle's outline has to stay visible between the two coplanar
+        // faces, not be softened away.
         wb::Document document;
         Camera camera = testCamera();
         check(document.addFace({wb::Vec3(0.0, 0.0, 0.0), wb::Vec3(6.0, 0.0, 0.0),
@@ -1312,30 +1385,19 @@ void curvesAreBornSoft()
               "the first click sets the centre inside the face");
         check(circle.applyRadius(1.0), "the circle is committed on the face");
         check(document.mesh().faceCount() == 2, "the disk and the ring around it");
-        check(document.mesh().smoothEdgeCount() == 12,
-              "the circle's own twelve edges are soft, got " +
+        check(document.mesh().smoothEdgeCount() == 0,
+              "the circle on the face has no soft edges, got " +
                   std::to_string(document.mesh().smoothEdgeCount()));
-
-        int border = -1;
-        for (int h = 0; h < document.mesh().halfEdgeCount(); ++h) {
-            const wb::HalfEdge& edge = document.mesh().halfEdges()[static_cast<std::size_t>(h)];
-            if (edge.next < 0) continue;
-            const wb::Vec3 a = document.mesh().vertices()[static_cast<std::size_t>(edge.origin)].position;
-            const wb::Vec3 b = document.mesh()
-                                   .vertices()[static_cast<std::size_t>(
-                                       document.mesh().halfEdges()[static_cast<std::size_t>(edge.next)]
-                                           .origin)]
-                                   .position;
-            if (near(a.x, 0.0) && near(a.y, 0.0) && near(b.x, 6.0) && near(b.y, 0.0)) border = h;
-        }
-        check(border >= 0 && !document.mesh().isEdgeSmooth(border),
-              "the face the circle was drawn on keeps its hard border");
-        checkValid(document, "after a circle drawn on a face");
+        const wb::RenderMesh drawn = wb::triangulate(document.mesh());
+        check(drawn.linePositions.size() / 6 == 16,
+              "the circle and the face border are all drawn, got " +
+                  std::to_string(drawn.linePositions.size() / 6) + " segments");
+        checkValid(document, "after a visible circle drawn on a face");
     }
 
     {
-        // An arc drawn across a face is cut into it, so its segments are mesh
-        // edges. Its chord is the rectangle's own border edge and stays hard.
+        // An arc drawn across a face cuts it into two faces and its segments
+        // stay drawn, so the curve itself is visible.
         wb::Document document;
         Camera camera = testCamera();
         check(document.addFace({wb::Vec3(0.0, 0.0, 0.0), wb::Vec3(4.0, 0.0, 0.0),
@@ -1348,38 +1410,1036 @@ void curvesAreBornSoft()
               "the arc start is a point, not an edit");
         check(!arc.click(queryAt(camera, document, wb::Vec3(4.0, 0.0, 0.0))),
               "the arc end is a point, not an edit");
-        // (2, 2) is the apex of the semicircle on the face's 4 m bottom edge, so
-        // the sample count is the quarter of 24 a half circle always gets.
         check(arc.click(queryAt(camera, document, wb::Vec3(2.0, 2.0, 0.0))),
               "the bulge commits the arc");
 
         check(document.mesh().faceCount() == 2, "the arc cut the face in two");
-        // A half circle is sampled into twelve straight segments.
-        check(document.mesh().smoothEdgeCount() == 12,
-              "all twelve arc segments are soft, got " +
-                  std::to_string(document.mesh().smoothEdgeCount()));
-
-        int chord = -1;
-        for (int h = 0; h < document.mesh().halfEdgeCount(); ++h) {
-            const wb::HalfEdge& edge = document.mesh().halfEdges()[static_cast<std::size_t>(h)];
-            if (edge.next < 0) continue;
-            const wb::Vec3 a = document.mesh().vertices()[static_cast<std::size_t>(edge.origin)].position;
-            const wb::Vec3 b = document.mesh()
-                                   .vertices()[static_cast<std::size_t>(
-                                       document.mesh().halfEdges()[static_cast<std::size_t>(edge.next)]
-                                           .origin)]
-                                   .position;
-            if (near(a.x, 0.0) && near(a.y, 0.0) && near(b.x, 4.0) && near(b.y, 0.0)) chord = h;
-        }
-        check(chord >= 0, "the face's bottom edge is still there");
-        check(chord >= 0 && !document.mesh().isEdgeSmooth(chord),
-              "the chord the arc closes on stays hard");
-        checkValid(document, "after an arc that is born soft");
+        check(document.mesh().smoothEdgeCount() == 0,
+              "the arc segments stay hard, got " +
+                  std::to_string(document.mesh().smoothEdgeCount()) + " soft edges");
+        checkValid(document, "after a visible arc drawn on a face");
 
         check(document.undo(), "the arc is one undo step");
-        check(document.mesh().smoothEdgeCount() == 0 && document.mesh().faceCount() == 1,
-              "undo takes the arc and its seams away");
+        check(document.mesh().faceCount() == 1, "the face is whole again");
     }
+}
+
+/// Lines drawn between faces of a solid close faces with the solid's own
+/// edges, instead of staying as bare lines. After such a loop, drawing a circle
+/// on a face still works.
+void linesBetweenFacesCloseTheLoop()
+{
+    wb::Document document;
+    check(document.addFace({{0.0, 0.0, 0.0}, {0.04, 0.0, 0.0}, {0.04, 0.04, 0.0}, {0.0, 0.04, 0.0}}),
+          "40x40 base is built");
+    check(document.extrudeFace(0, 0.1) >= 0, "100 mm pillar is extruded");
+    check(document.addEdge({0.0, 0.0, 0.06}, {0.04, 0.0, 0.06}),
+          "front face is split 40 mm down from the top");
+    int upper = -1;
+    for (int face = 0; face < document.mesh().faceCount(); ++face) {
+        if (document.mesh().faceNormal(face).y < -0.99 &&
+            document.mesh().faceCenter(face).z > 0.07) {
+            upper = face;
+            break;
+        }
+    }
+    check(upper >= 0, "the upper 40x40 side face is found");
+    if (upper < 0) return;
+    check(document.extrudeFace(upper, 0.04, false) >= 0, "the L shape is built");
+    check(document.mesh().faceCount() == 8, "the L shape has eight faces");
+
+    // Two lines join the extrusion's end face to the first 40x40 face.
+    const wb::Vec3 e00(0.0, -0.04, 0.06);
+    const wb::Vec3 e10(0.04, -0.04, 0.06);
+    const wb::Vec3 b00(0.0, 0.0, 0.0);
+    const wb::Vec3 b10(0.04, 0.0, 0.0);
+    check(document.addEdge(b00, e00), "the first connecting line is drawn");
+    check(document.addEdge(b10, e10), "the second connecting line is drawn");
+    check(document.looseEdges().empty(),
+          "the connecting lines became edges of the faces they closed, got " +
+              std::to_string(document.looseEdges().size()) + " loose");
+    check(document.mesh().faceCount() > 8,
+          "the lines closed faces with the solid's edges, got " +
+              std::to_string(document.mesh().faceCount()) + " faces");
+    checkValid(document, "after closing loops with connecting lines");
+
+    // A line drawn across the first 40x40 face still splits it, even when its
+    // edge is shared with a flap, so the circle can be placed relative to it.
+    const int beforeSplit = document.mesh().faceCount();
+    check(document.addEdge({0.02, 0.04, 0.0}, {0.02, 0.0, 0.0}),
+          "the line across the base face is drawn");
+    check(document.looseEdges().empty(), "the line across the base became a face edge");
+    check(document.mesh().faceCount() == beforeSplit + 1,
+          "the line across the base splits the face in two, got " +
+              std::to_string(document.mesh().faceCount() - beforeSplit) + " new faces");
+    checkValid(document, "after a line across the base face");
+
+    // The first 40x40 face still takes a circle once the loops are closed.
+    std::vector<wb::Vec3> circle;
+    for (int i = 0; i < 24; ++i) {
+        const double angle = 6.283185307179586 * i / 24.0;
+        circle.push_back(wb::Vec3(0.02 + 0.008 * std::cos(angle),
+                                  0.02 + 0.008 * std::sin(angle), 0.0));
+    }
+    check(document.addFace(circle, false), "a circle draws on the base face after the lines");
+    checkValid(document, "after a circle drawn on the base face");
+}
+
+/// A model made with connecting-line flaps has non-manifold edges. Faces away
+/// from the flaps must still push and pull, and a new box created by typing
+/// width, depth and height must still build.
+void pushPullAndNewBoxWorkWithFlaps()
+{
+    wb::Document document;
+    check(document.addFace({{0.0, 0.0, 0.0}, {0.04, 0.0, 0.0}, {0.04, 0.04, 0.0}, {0.0, 0.04, 0.0}}),
+          "40x40 base is built");
+    check(document.extrudeFace(0, 0.1) >= 0, "100 mm pillar is extruded");
+    check(document.addEdge({0.0, 0.0, 0.06}, {0.04, 0.0, 0.06}),
+          "front face is split 40 mm down from the top");
+    int upper = -1;
+    for (int face = 0; face < document.mesh().faceCount(); ++face) {
+        if (document.mesh().faceNormal(face).y < -0.99 &&
+            document.mesh().faceCenter(face).z > 0.07) {
+            upper = face;
+            break;
+        }
+    }
+    check(upper >= 0, "the upper 40x40 side face is found");
+    if (upper < 0) return;
+    check(document.extrudeFace(upper, 0.04, false) >= 0, "the L shape is built");
+
+    const wb::Vec3 e00(0.0, -0.04, 0.06);
+    const wb::Vec3 e10(0.04, -0.04, 0.06);
+    const wb::Vec3 e11(0.04, -0.04, 0.1);
+    const wb::Vec3 e01(0.0, -0.04, 0.1);
+    const wb::Vec3 b00(0.0, 0.0, 0.0);
+    const wb::Vec3 b10(0.04, 0.0, 0.0);
+    const wb::Vec3 b11(0.04, 0.04, 0.0);
+    const wb::Vec3 b01(0.0, 0.04, 0.0);
+    check(document.addEdge(b00, e00) && document.addEdge(b10, e10) &&
+              document.addEdge(b11, e11) && document.addEdge(b01, e01),
+          "the four connecting lines are drawn");
+    check(document.looseEdges().empty(), "the connecting lines became face edges");
+
+    bool nonManifold = false;
+    for (int halfEdge = 0; halfEdge < document.mesh().halfEdgeCount(); ++halfEdge)
+        if (document.mesh().isNonManifoldEdge(halfEdge)) nonManifold = true;
+    check(nonManifold, "the connecting lines left a non-manifold edge on the model");
+
+    // A circle on the base face pushes in to make a hole.
+    const wb::Vec3 centre(0.02, 0.02, 0.0);
+    std::vector<wb::Vec3> circle;
+    for (int i = 0; i < 24; ++i) {
+        const double angle = 6.283185307179586 * i / 24.0;
+        circle.push_back(centre + wb::Vec3(0.005 * std::cos(angle),
+                                           0.005 * std::sin(angle), 0.0));
+    }
+    check(document.addFace(circle, false), "the circle draws on the base face");
+    int disk = -1;
+    for (int face = 0; face < document.mesh().faceCount(); ++face) {
+        if (!document.mesh().faceHasHoles(face) && document.mesh().faceLoop(face).size() == 24 &&
+            glm::distance(document.mesh().faceCenter(face), centre) < 1e-6) {
+            disk = face;
+            break;
+        }
+    }
+    check(disk >= 0, "the circle disk is its own face");
+    if (disk < 0) return;
+    wb::PushPullRefusal refusal = wb::PushPullRefusal::None;
+    const int holeFloor = document.extrudeFace(disk, -0.01, false, &refusal);
+    check(holeFloor >= 0 && refusal == wb::PushPullRefusal::None,
+          "the circle pushes in to make a hole on the model with flaps");
+    checkValid(document, "after pushing a circle in on a model with flaps");
+
+    // Typing three values for a new box still builds it away from the figures.
+    wb::PushPullRefusal boxRefusal = wb::PushPullRefusal::None;
+    check(document.addFaceAndExtrude({{0.05, 0.0, 0.0}, {0.08, 0.0, 0.0},
+                                      {0.08, 0.03, 0.0}, {0.05, 0.03, 0.0}},
+                                     0.02, &boxRefusal),
+          "a new 3-value box builds on the model with flaps");
+    check(boxRefusal == wb::PushPullRefusal::None, "the new box is not refused");
+    checkValid(document, "after adding a new box beside a model with flaps");
+}
+
+/// A brace drawn between two 40x40 patches of one L solid (the two patches
+/// are real faces) must join the solid as a proper bulge: the four new faces
+/// replace the two patches, the shared edges stitch, and no non-manifold edge
+/// or loose line is left.
+void connectingLinesJoinABraceAsASolid()
+{
+    const wb::Vec3 origin(0.044338, -0.471455, 0.000000);
+    const std::vector<wb::Vec3> points = {
+        {0.0000, 0.0000, 0.0000},
+        {0.0400, 0.0000, 0.0000},
+        {0.0400, -0.0400, 0.0000},
+        {0.0000, -0.0400, 0.0000},
+        {0.0400, -0.0400, 0.0500},
+        {0.0400, -0.0400, 0.0900},
+        {0.0400, -0.0400, 0.3100},
+        {0.0400, -0.0400, 0.3500},
+        {0.0400, -0.0400, 0.4000},
+        {0.0000, -0.0400, 0.4000},
+        {0.0400, 0.0000, 0.0500},
+        {0.0400, 0.0000, 0.0900},
+        {0.0000, 0.0000, 0.4000},
+        {0.0400, 0.0000, 0.4000},
+        {0.0400, 0.0000, 0.3500},
+        {0.0400, 0.0000, 0.3100},
+        {0.0400, -0.0400, 0.3500},
+        {0.0400, -0.0400, 0.3100},
+        {0.2000, -0.0400, 0.3100},
+        {0.2400, -0.0400, 0.3100},
+        {0.3400, -0.0400, 0.3100},
+        {0.3400, -0.0400, 0.3500},
+        {0.2000, 0.0000, 0.3100},
+        {0.2400, 0.0000, 0.3100},
+        {0.0400, 0.0000, 0.3100},
+        {0.0400, 0.0000, 0.3500},
+        {0.3400, 0.0000, 0.3500},
+        {0.3400, 0.0000, 0.3100},
+    };
+    const std::vector<std::vector<int>> loops = {
+        {0, 1, 2, 3},
+        {3, 2, 4, 5, 6, 7, 8, 9},
+        {10, 11, 5, 4},
+        {1, 0, 12, 13, 14, 15, 11, 10},
+        {0, 3, 9, 12},
+        {9, 8, 13, 12},
+        {14, 13, 8, 7},
+        {7, 6, 15, 14},
+        {16, 17, 18, 19, 20, 21},
+        {22, 23, 19, 18},
+        {24, 25, 26, 27, 23, 22},
+        {25, 16, 21, 26},
+        {21, 20, 27, 26},
+        {11, 15, 6, 5},
+        {4, 2, 1, 10},
+        {23, 27, 20, 19},
+        {18, 17, 24, 22},
+    };
+    wb::Document document;
+    wb::Mesh& mesh = document.mesh();
+    std::vector<int> ids;
+    for (const wb::Vec3& point : points) ids.push_back(mesh.addVertex(origin + point));
+    for (const std::vector<int>& loop : loops) {
+        std::vector<int> face = loop;
+        for (int& index : face) index = ids[static_cast<std::size_t>(index)];
+        check(mesh.addFace(face, {}) >= 0, "the L faces are built");
+    }
+    auto openEdges = [&document]() {
+        int open = 0;
+        const wb::Mesh& m = document.mesh();
+        for (int h = 0; h < m.halfEdgeCount(); ++h) {
+            const wb::HalfEdge& edge = m.halfEdges()[h];
+            if (edge.next >= 0 && edge.twin < 0) ++open;
+        }
+        return open;
+    };
+    const int facesBefore = document.mesh().faceCount();
+    const int openBefore = openEdges();
+    check(facesBefore == 17, "the L has its 17 faces, got " + std::to_string(facesBefore));
+    // Side patch corners: relative points 10, 11 (y = 0) and 4, 5 (y = 0.04).
+    // Underside patch corners: relative points 23, 22 (y = 0) and 19, 18.
+    const auto at = [&](int index) { return origin + points[static_cast<std::size_t>(index)]; };
+    check(document.addEdge(at(10), at(23)) && document.addEdge(at(4), at(19)) &&
+              document.addEdge(at(11), at(22)) && document.addEdge(at(5), at(18)),
+          "the four connecting lines are drawn");
+    check(document.looseEdges().empty(), "the connecting lines became face edges");
+    check(document.mesh().faceCount() == 19,
+          "the two patches are replaced by four faces, got " +
+              std::to_string(document.mesh().faceCount()));
+    bool nonManifold = false;
+    for (int h = 0; h < document.mesh().halfEdgeCount(); ++h)
+        if (document.mesh().isNonManifoldEdge(h)) nonManifold = true;
+    check(!nonManifold, "the brace leaves no non-manifold edge");
+    check(openEdges() == openBefore,
+          "the brace closes the patches without new open edges, got " + std::to_string(openEdges()));
+    checkValid(document, "after drawing the brace");
+    check(document.undo() && document.undo() && document.undo() && document.undo(),
+          "the four lines undo as four steps");
+    checkValid(document, "after undoing the brace");
+}
+
+/// Editing tools away from the flaps of the L shape must still build: offset,
+/// fillet, router, eraser, a split-then-erased seam, and a mirror scale.
+void editsWorkOnAModelWithFlaps()
+{
+    const auto makeModel = []() {
+        wb::Document d;
+        d.addFace({{0.0, 0.0, 0.0}, {0.04, 0.0, 0.0}, {0.04, 0.04, 0.0}, {0.0, 0.04, 0.0}});
+        d.extrudeFace(0, 0.1);
+        d.addEdge({0.0, 0.0, 0.06}, {0.04, 0.0, 0.06});
+        int upper = -1;
+        for (int f = 0; f < d.mesh().faceCount(); ++f)
+            if (d.mesh().faceNormal(f).y < -0.99 && d.mesh().faceCenter(f).z > 0.07) upper = f;
+        if (upper >= 0) d.extrudeFace(upper, 0.04, false);
+        d.addEdge({0.0, -0.04, 0.06}, {0.0, 0.0, 0.0});
+        d.addEdge({0.04, -0.04, 0.06}, {0.04, 0.0, 0.0});
+        d.addEdge({0.04, -0.04, 0.1}, {0.04, 0.04, 0.0});
+        d.addEdge({0.0, -0.04, 0.1}, {0.0, 0.04, 0.0});
+        d.addFaceAndExtrude({{0.1, 0.0, 0.0}, {0.14, 0.0, 0.0}, {0.14, 0.04, 0.0},
+                             {0.1, 0.04, 0.0}}, 0.04);
+        return d;
+    };
+    const auto topFace = [](wb::Document& d) {
+        for (int f = 0; f < d.mesh().faceCount(); ++f)
+            if (d.mesh().faceNormal(f).z > 0.99 &&
+                glm::distance(d.mesh().faceCenter(f), wb::Vec3(0.12, 0.02, 0.04)) < 1e-6)
+                return f;
+        return -1;
+    };
+    const auto topFrontEdge = [](wb::Document& d, int face) {
+        const wb::Vec3 a(0.1, 0.0, 0.04), b(0.14, 0.0, 0.04);
+        for (int h = 0; h < d.mesh().halfEdgeCount(); ++h) {
+            const wb::HalfEdge& e = d.mesh().halfEdges()[static_cast<std::size_t>(h)];
+            if (e.face != face || e.next < 0 || e.twin < 0) continue;
+            const wb::Vec3 p = d.mesh().vertices()[static_cast<std::size_t>(e.origin)].position;
+            const wb::Vec3 q = d.mesh()
+                                   .vertices()[static_cast<std::size_t>(
+                                       d.mesh().halfEdges()[static_cast<std::size_t>(e.next)].origin)]
+                                   .position;
+            if ((glm::distance(p, a) < 1e-6 && glm::distance(q, b) < 1e-6) ||
+                (glm::distance(p, b) < 1e-6 && glm::distance(q, a) < 1e-6))
+                return h;
+        }
+        return -1;
+    };
+    {
+        wb::Document d = makeModel();
+        const int top = topFace(d);
+        check(top >= 0 && d.offsetFace(top, -0.005) >= 0,
+              "offset works on the box beside the flaps");
+        checkValid(d, "after offsetting on a model with flaps");
+    }
+    {
+        wb::Document d = makeModel();
+        const int top = topFace(d);
+        const int edge = topFrontEdge(d, top);
+        wb::FilletRefusal refusal = wb::FilletRefusal::None;
+        check(edge >= 0 && d.filletEdge(edge, 0.005, 4, &refusal) >= 0 &&
+                  refusal == wb::FilletRefusal::None,
+              "fillet works on the box beside the flaps");
+        checkValid(d, "after filleting on a model with flaps");
+    }
+    {
+        wb::Document d = makeModel();
+        const int top = topFace(d);
+        const int edge = topFrontEdge(d, top);
+        wb::RouterBit bit;
+        bit.kind = wb::RouterBitKind::RoundOver;
+        bit.size = 0.005;
+        bit.depth = 0.005;
+        wb::RouterRefusal refusal = wb::RouterRefusal::None;
+        check(edge >= 0 && d.routerEdge(edge, bit, &refusal) >= 0 &&
+                  refusal == wb::RouterRefusal::None,
+              "router works on the box beside the flaps");
+        checkValid(d, "after routing on a model with flaps");
+    }
+    {
+        wb::Document d = makeModel();
+        const int top = topFace(d);
+        check(top >= 0 && d.eraseFace(top), "erasing a face works on a model with flaps");
+        checkValid(d, "after erasing a face on a model with flaps");
+    }
+    {
+        wb::Document d = makeModel();
+        d.selection().faces = {topFace(d)};
+        check(d.deleteSelection(), "deleting the selected face works on a model with flaps");
+        checkValid(d, "after deleting a selected face on a model with flaps");
+    }
+    {
+        wb::Document d = makeModel();
+        const int top = topFace(d);
+        const int edge = topFrontEdge(d, top);
+        check(edge >= 0 && d.eraseEdge(edge), "erasing a hard edge works on a model with flaps");
+        checkValid(d, "after erasing an edge on a model with flaps");
+    }
+    {
+        wb::Document d = makeModel();
+        check(d.addEdge({0.12, 0.0, 0.04}, {0.12, 0.04, 0.04}),
+              "the added box top is split by a line");
+        int seam = -1;
+        for (int h = 0; h < d.mesh().halfEdgeCount(); ++h) {
+            const wb::HalfEdge& e = d.mesh().halfEdges()[static_cast<std::size_t>(h)];
+            if (e.next < 0 || e.twin < 0 || e.twin < h) continue;
+            const wb::Vec3 p = d.mesh().vertices()[static_cast<std::size_t>(e.origin)].position;
+            const wb::Vec3 q = d.mesh()
+                                   .vertices()[static_cast<std::size_t>(
+                                       d.mesh().halfEdges()[static_cast<std::size_t>(e.next)].origin)]
+                                   .position;
+            if (std::abs(p.x - 0.12) < 1e-6 && std::abs(q.x - 0.12) < 1e-6 &&
+                std::abs(p.z - 0.04) < 1e-6 && std::abs(q.z - 0.04) < 1e-6) {
+                seam = h;
+                break;
+            }
+        }
+        check(seam >= 0 && d.eraseEdge(seam),
+              "erasing the coplanar seam works on a model with flaps");
+        checkValid(d, "after erasing a coplanar seam on a model with flaps");
+    }
+    {
+        wb::Document d = makeModel();
+        std::vector<int> vertices;
+        for (int v = 0; v < d.mesh().vertexCount(); ++v) {
+            const wb::Vec3 p = d.mesh().vertices()[static_cast<std::size_t>(v)].position;
+            if (p.x >= 0.1 - 1e-6 && p.x <= 0.14 + 1e-6 && p.y >= -1e-6 && p.y <= 0.04 + 1e-6 &&
+                p.z >= -1e-6 && p.z <= 0.04 + 1e-6)
+                vertices.push_back(v);
+        }
+        check(d.scaleVertices(vertices, wb::Vec3(0.12, 0.02, 0.02), -1.0),
+              "mirror scale works on the box beside the flaps");
+        checkValid(d, "after mirror scaling on a model with flaps");
+    }
+}
+
+/// A line drawn across a face stays when a circle is centred on it: the line
+/// splits both the circle and the ring around it, and erasing its three pieces
+/// restores the plain circle and ring.
+void lineThroughACircleStaysAndSplitsIt()
+{
+    wb::Document document;
+    check(document.addFace({{0.0, 0.0, 0.0}, {0.04, 0.0, 0.0}, {0.04, 0.04, 0.0}, {0.0, 0.04, 0.0}}),
+          "40x40 base is built");
+    check(document.extrudeFace(0, 0.04) >= 0, "40x40x40 box is built");
+    check(document.addEdge({0.02, 0.04, 0.04}, {0.02, 0.0, 0.04}), "the top is split by a line");
+
+    const wb::Vec3 centre(0.02, 0.02, 0.04);
+    std::vector<wb::Vec3> circle;
+    for (int i = 0; i < 24; ++i) {
+        const double angle = 6.283185307179586 * i / 24.0;
+        circle.push_back(centre + wb::Vec3(0.005 * std::cos(angle), 0.005 * std::sin(angle), 0.0));
+    }
+    check(document.addFace(circle, false), "the circle is drawn centred on the line");
+    int topFaces = 0;
+    int halfDisks = 0;
+    int ringHalves = 0;
+    for (int f = 0; f < document.mesh().faceCount(); ++f) {
+        if (document.mesh().faceNormal(f).z < 0.99 ||
+            std::abs(document.mesh().faceCenter(f).z - 0.04) > 1e-6)
+            continue;
+        ++topFaces;
+        const std::size_t sides = document.mesh().faceLoop(f).size();
+        if (sides == 13) ++halfDisks;
+        if (sides == 17) ++ringHalves;
+    }
+    check(topFaces == 4 && halfDisks == 2 && ringHalves == 2,
+          "the line splits the circle and ring into four pieces, got " +
+              std::to_string(topFaces) + " top faces");
+    check(document.mesh().faceCount() == 9, "the top went from two faces to four");
+    checkValid(document, "after drawing a circle centred on a line");
+
+    int erased = 0;
+    for (int pass = 0; pass < 6; ++pass) {
+        int lineEdge = -1;
+        for (int h = 0; h < document.mesh().halfEdgeCount(); ++h) {
+            const wb::HalfEdge& e = document.mesh().halfEdges()[static_cast<std::size_t>(h)];
+            if (e.next < 0 || e.twin < 0 || e.twin < h) continue;
+            const wb::Vec3 p = document.mesh().vertices()[static_cast<std::size_t>(e.origin)].position;
+            const wb::Vec3 q = document.mesh()
+                                   .vertices()[static_cast<std::size_t>(
+                                       document.mesh().halfEdges()[static_cast<std::size_t>(e.next)].origin)]
+                                   .position;
+            if (std::abs(p.x - 0.02) < 1e-6 && std::abs(q.x - 0.02) < 1e-6 &&
+                std::abs(p.z - 0.04) < 1e-6 && std::abs(q.z - 0.04) < 1e-6) {
+                lineEdge = h;
+                break;
+            }
+        }
+        if (lineEdge < 0) break;
+        check(document.eraseEdge(lineEdge), "each line piece can be erased");
+        ++erased;
+    }
+    check(erased == 3, "all three line pieces were erased, got " + std::to_string(erased));
+    check(document.mesh().faceCount() == 7, "the top is the plain ring and disk again");
+    bool ring = false;
+    bool disk = false;
+    for (int f = 0; f < document.mesh().faceCount(); ++f) {
+        if (document.mesh().faceNormal(f).z < 0.99 ||
+            std::abs(document.mesh().faceCenter(f).z - 0.04) > 1e-6)
+            continue;
+        if (document.mesh().faceHasHoles(f)) ring = true;
+        if (!document.mesh().faceHasHoles(f) && document.mesh().faceLoop(f).size() == 24) disk = true;
+    }
+    check(ring && disk, "the circle and its ring are whole again");
+    checkValid(document, "after erasing the line through the circle");
+}
+
+/// A line crossing a circle must behave the same in both drawing orders: the
+/// piece inside the circle splits its disk, the pieces outside stay as drawn
+/// lines, and clicking the rim selects one half arc instead of the whole circle.
+void linesAcrossACircleCutBothWays()
+{
+    const wb::Vec3 centre(2.0, 2.0, 2.0);
+    const double radius = 0.8;
+    const auto circle = [&]() {
+        std::vector<wb::Vec3> points;
+        for (int i = 0; i < 24; ++i) {
+            const double angle = 6.283185307179586 * i / 24.0;
+            points.push_back(centre + wb::Vec3(radius * std::cos(angle), radius * std::sin(angle), 0.0));
+        }
+        return points;
+    };
+    const auto makeBox = [](wb::Document& document) {
+        check(document.addFace({{0.0, 0.0, 0.0}, {4.0, 0.0, 0.0}, {4.0, 4.0, 0.0}, {0.0, 4.0, 0.0}}),
+              "4x4 base is built");
+        check(document.extrudeFace(0, 2.0) >= 0, "4x4x2 box is built");
+    };
+    const auto hasLoose = [](const wb::Document& document, const wb::Vec3& a, const wb::Vec3& b) {
+        for (const wb::Segment& s : document.looseEdges()) {
+            const bool same = glm::distance(s.a, a) <= 1e-6 && glm::distance(s.b, b) <= 1e-6;
+            const bool reversed = glm::distance(s.a, b) <= 1e-6 && glm::distance(s.b, a) <= 1e-6;
+            if (same || reversed) return true;
+        }
+        return false;
+    };
+    const auto hasChord = [](const wb::Document& document) {
+        const wb::Mesh& mesh = document.mesh();
+        for (int h = 0; h < mesh.halfEdgeCount(); ++h) {
+            const wb::HalfEdge& edge = mesh.halfEdges()[static_cast<std::size_t>(h)];
+            if (edge.next < 0 || (edge.twin >= 0 && edge.twin < h)) continue;
+            const wb::Vec3 p = mesh.vertices()[static_cast<std::size_t>(edge.origin)].position;
+            const wb::Vec3 q = mesh
+                                   .vertices()[static_cast<std::size_t>(
+                                       mesh.halfEdges()[static_cast<std::size_t>(edge.next)].origin)]
+                                   .position;
+            if (std::abs(p.z - 2.0) > 1e-6 || std::abs(q.z - 2.0) > 1e-6) continue;
+            const wb::Vec3 a(1.2, 2.0, 2.0);
+            const wb::Vec3 b(2.8, 2.0, 2.0);
+            if ((glm::distance(p, a) <= 1e-6 && glm::distance(q, b) <= 1e-6) ||
+                (glm::distance(p, b) <= 1e-6 && glm::distance(q, a) <= 1e-6))
+                return true;
+        }
+        return false;
+    };
+    const auto checkSplitCircle = [&](wb::Document& document, const char* order) {
+        int topFaces = 0;
+        int halfDisks = 0;
+        int rings = 0;
+        for (int f = 0; f < document.mesh().faceCount(); ++f) {
+            if (document.mesh().faceNormal(f).z < 0.99 ||
+                std::abs(document.mesh().faceCenter(f).z - 2.0) > 1e-6)
+                continue;
+            ++topFaces;
+            if (document.mesh().faceLoop(f).size() == 13) ++halfDisks;
+            if (document.mesh().faceHasHoles(f)) ++rings;
+        }
+        check(topFaces == 3 && halfDisks == 2 && rings == 1,
+              std::string(order) + ": the circle is two half disks inside one ring, got " +
+                  std::to_string(topFaces) + " top faces");
+        check(document.mesh().faceCount() == 8,
+              std::string(order) + ": the box gains the ring and two half disks");
+        check(hasChord(document), std::string(order) + ": the chord inside the circle is a mesh edge");
+        check(document.looseEdges().size() == 2,
+              std::string(order) + ": the line outside the circle is two drawn pieces, got " +
+                  std::to_string(document.looseEdges().size()));
+        check(hasLoose(document, {1.0, 2.0, 2.0}, {1.2, 2.0, 2.0}) &&
+                  hasLoose(document, {2.8, 2.0, 2.0}, {3.0, 2.0, 2.0}),
+              std::string(order) + ": both outside pieces run from the line ends to the rim");
+
+        wb::SelectTool select(document);
+        select.activate();
+        Camera camera = testCamera();
+        const double deg = 3.141592653589793 / 180.0;
+        const double halfSegment = 3.141592653589793 / 24.0;
+        const wb::Vec3 rimMid(centre.x + radius * std::cos(halfSegment) * std::cos(82.5 * deg),
+                              centre.y + radius * std::cos(halfSegment) * std::sin(82.5 * deg),
+                              centre.z);
+        check(select.click(queryAt(camera, document, rimMid), false),
+              std::string(order) + ": clicking the rim selects");
+        check(document.selection().edges.size() == 12,
+              std::string(order) + ": clicking the rim selects one half arc of 12 edges, got " +
+                  std::to_string(document.selection().edges.size()));
+        checkValid(document, order);
+    };
+
+    // Line first inside the face, then a circle centred on its middle.
+    {
+        wb::Document document;
+        makeBox(document);
+        check(document.addEdge({1.0, 2.0, 2.0}, {3.0, 2.0, 2.0}),
+              "a line inside the top face is drawn");
+        check(document.looseEdges().size() == 1 && document.mesh().faceCount() == 6,
+              "a line whose ends are not on an edge stays a drawn line");
+        check(document.addFace(circle(), false), "the circle is drawn on the middle of the line");
+        checkSplitCircle(document, "line then circle");
+        check(document.undo(), "undoing the circle is allowed");
+        check(document.mesh().faceCount() == 6 && document.looseEdges().size() == 1 &&
+                  hasLoose(document, {1.0, 2.0, 2.0}, {3.0, 2.0, 2.0}),
+              "undoing the circle restores the box and the whole drawn line");
+        checkValid(document, "after undoing the circle over a loose line");
+    }
+
+    // Circle first, then a line across it whose ends are not on a face edge.
+    {
+        wb::Document document;
+        makeBox(document);
+        check(document.addFace(circle(), false), "the circle is drawn on the top face");
+        check(document.addEdge({1.0, 2.0, 2.0}, {3.0, 2.0, 2.0}),
+              "a line across the circle is drawn");
+        checkSplitCircle(document, "circle then line");
+    }
+}
+
+/// Erasing the pieces of two lines that lie inside a circle must not crash.
+/// A line from the middle of another line leaves a slit in a face; removing
+/// the pieces inside the circle hit the slit split with an edge at the end of
+/// the loop and read past the loop vector.
+void erasingLinesInsideACircleKeepsTheMeshValid()
+{
+    wb::Document document;
+    document.addFace({{0.0, 0.0, 0.0}, {0.04, 0.0, 0.0}, {0.04, 0.04, 0.0}, {0.0, 0.04, 0.0}});
+    document.extrudeFace(0, 0.04);
+    const wb::Vec3 centre(0.02, 0.02, 0.04);
+    check(document.addEdge({0.0, 0.02, 0.04}, {0.04, 0.02, 0.04}),
+          "the top is split by the first line");
+    check(document.addEdge(centre, {0.02, 0.04, 0.04}),
+          "a second line starts in the middle of the first");
+
+    const double radius = 0.005;
+    std::vector<wb::Vec3> circle;
+    for (int i = 0; i < 24; ++i) {
+        const double angle = 6.283185307179586 * i / 24.0;
+        circle.push_back(centre + wb::Vec3(radius * std::cos(angle), radius * std::sin(angle), 0.0));
+    }
+    check(document.addFace(circle, false), "the circle is drawn centred on the middle");
+    checkValid(document, "after drawing the circle over both lines");
+
+    wb::SelectionIds ids;
+    const wb::Mesh& mesh = document.mesh();
+    for (int h = 0; h < mesh.halfEdgeCount(); ++h) {
+        const wb::HalfEdge& edge = mesh.halfEdges()[static_cast<std::size_t>(h)];
+        if (edge.next < 0 || (edge.twin >= 0 && edge.twin < h)) continue;
+        const wb::Vec3 p = mesh.vertices()[static_cast<std::size_t>(edge.origin)].position;
+        const wb::Vec3 q = mesh
+                               .vertices()[static_cast<std::size_t>(
+                                   mesh.halfEdges()[static_cast<std::size_t>(edge.next)].origin)]
+                               .position;
+        if (std::abs(p.z - 0.04) > 1e-6 || std::abs(q.z - 0.04) > 1e-6) continue;
+        // Only the line pieces: one endpoint strictly inside the circle and
+        // both within reach of it, so the circle's own ring is left out.
+        const double pd = std::hypot(p.x - centre.x, p.y - centre.y);
+        const double qd = std::hypot(q.x - centre.x, q.y - centre.y);
+        if (pd > radius + 1e-6 || qd > radius + 1e-6) continue;
+        if (pd >= radius - 1e-6 && qd >= radius - 1e-6) continue;
+        ids.edges.push_back(mesh.edgeId(h));
+    }
+    check(ids.edges.size() == 3, "three line pieces lie inside the circle, got " +
+                                     std::to_string(ids.edges.size()));
+    check(document.deleteEntities(ids, true), "the pieces inside the circle are deleted");
+    check(document.mesh().validate(), "the mesh stays valid after the delete");
+    const wb::RenderMesh render = wb::triangulate(document.mesh());
+    check(render.triangleCount() > 0, "the model still triangulates after the delete");
+    checkValid(document, "after erasing both lines inside the circle");
+}
+
+/// Circles and arcs are stored as polylines. Selecting a member edge of an
+/// unbroken curve takes the whole curve; a curve split by another edge takes
+/// each arc on its own, and a polygon's straight corners stay single edges.
+void curveSelectionTakesWholeCircle()
+{
+    const double deg = 3.141592653589793 / 180.0;
+    const double radius = 2.0;
+    const auto circle = [](const wb::Vec3& centre, double r, int segments = 24) {
+        std::vector<wb::Vec3> points;
+        for (int i = 0; i < segments; ++i) {
+            const double angle = 6.283185307179586 * i / segments;
+            points.push_back(centre + wb::Vec3(r * std::cos(angle), r * std::sin(angle), 0.0));
+        }
+        return points;
+    };
+    // Midpoint of the chord whose segment is centred on `angle`.
+    const auto chordMid = [](const wb::Vec3& centre, double r, double angle, double halfSegment) {
+        return centre + wb::Vec3(r * std::cos(halfSegment) * std::cos(angle),
+                                 r * std::cos(halfSegment) * std::sin(angle), 0.0);
+    };
+    const double halfSegment = 3.141592653589793 / 24.0;
+    const wb::Vec3 firstMid = chordMid({0.0, 0.0, 0.0}, radius, 7.5 * deg, halfSegment);
+    Camera camera = testCamera();
+
+    // A full circle on the ground selects as one edge.
+    wb::Document ground;
+    ground.addFace(circle({0.0, 0.0, 0.0}, radius), false);
+    wb::SelectTool select(ground);
+    select.activate();
+    check(select.click(queryAt(camera, ground, firstMid), false),
+          "clicking a full circle selects it");
+    check(ground.selection().edges.size() == 24,
+          "clicking a full circle selects all 24 of its edges, got " +
+              std::to_string(ground.selection().edges.size()));
+    check(select.click(queryAt(camera, ground, firstMid), true) &&
+              ground.selection().edges.empty(),
+          "an additive click toggles the whole curve off");
+    check(select.click(queryAt(camera, ground, firstMid), false) &&
+              ground.selection().edges.size() == 24,
+          "the circle can be selected again after toggling it off");
+
+    // A box touching one segment takes the whole circle.
+    wb::Document boxed;
+    boxed.addFace(circle({0.0, 0.0, 0.0}, radius), false);
+    wb::SelectTool boxTool(boxed);
+    boxTool.activate();
+    glm::dvec2 projected{0.0};
+    check(camera.project(firstMid, projected), "the circle's edge projects");
+    check(boxTool.boxSelect(queryAtScreen(camera, boxed, projected - glm::dvec2(3.0)),
+                            projected + glm::dvec2(3.0), false),
+          "a box over one segment selects");
+    check(boxed.selection().edges.size() == 24,
+          "a box touching one segment takes the whole circle, got " +
+              std::to_string(boxed.selection().edges.size()));
+
+    // A circle drawn on a face is one curve there too, even though its edges
+    // bound both the disc and the ring of the face around it.
+    wb::Document onFace;
+    onFace.addFace({{0.0, 0.0, 0.0}, {4.0, 0.0, 0.0}, {4.0, 4.0, 0.0}, {0.0, 4.0, 0.0}});
+    onFace.extrudeFace(0, 1.0);
+    const double faceRadius = 1.5;
+    const wb::Vec3 faceCentre(2.0, 2.0, 1.0);
+    onFace.addFace(circle(faceCentre, faceRadius), false);
+    wb::SelectTool faceSelect(onFace);
+    faceSelect.activate();
+    const wb::Vec3 faceMid = chordMid(faceCentre, faceRadius, 7.5 * deg, halfSegment);
+    faceSelect.click(queryAt(camera, onFace, faceMid), false);
+    check(onFace.selection().edges.size() == 24,
+          "a circle drawn on a face selects all 24 edges, got " +
+              std::to_string(onFace.selection().edges.size()));
+
+    // Move, Rotate and Scale pick the whole circle the same way.
+    {
+        wb::Document moved;
+        moved.addFace(circle({0.0, 0.0, 0.0}, radius), false);
+        wb::MoveTool move(moved);
+        move.activate();
+        move.click(queryAt(camera, moved, firstMid));
+        check(move.edges().size() == 24,
+              "Move picks up the whole circle, got " +
+                  std::to_string(move.edges().size()));
+    }
+    {
+        wb::Document turned;
+        turned.addFace(circle({0.0, 0.0, 0.0}, radius), false);
+        wb::RotateTool rotate(turned);
+        rotate.activate();
+        rotate.click(queryAt(camera, turned, firstMid));
+        check(rotate.edges().size() == 24,
+              "Rotate picks up the whole circle, got " +
+                  std::to_string(rotate.edges().size()));
+    }
+    {
+        wb::Document scaled;
+        scaled.addFace(circle({0.0, 0.0, 0.0}, radius), false);
+        wb::ScaleTool scale(scaled);
+        scale.activate();
+        scale.click(queryAt(camera, scaled, firstMid));
+        check(scale.edges().size() == 24,
+              "Scale picks up the whole circle, got " +
+                  std::to_string(scale.edges().size()));
+    }
+
+    // A circle cut in half is two arcs, each selected on its own.
+    wb::Document split;
+    split.addFace(circle({0.0, 0.0, 0.0}, radius), false);
+    check(split.addEdge({-2.4, 0.0, 0.0}, {2.4, 0.0, 0.0}),
+          "a line crosses the circle");
+    wb::SelectTool splitSelect(split);
+    splitSelect.activate();
+    const wb::Vec3 upper = chordMid({0.0, 0.0, 0.0}, radius, 82.5 * deg, halfSegment);
+    const wb::Vec3 lower = chordMid({0.0, 0.0, 0.0}, radius, 262.5 * deg, halfSegment);
+    splitSelect.click(queryAt(camera, split, upper), false);
+    const std::vector<int> upperEdges = split.selection().edges;
+    check(upperEdges.size() == 12,
+          "one half of a split circle selects 12 edges, got " +
+              std::to_string(upperEdges.size()));
+    splitSelect.click(queryAt(camera, split, lower), false);
+    const std::vector<int> lowerEdges = split.selection().edges;
+    check(lowerEdges.size() == 12,
+          "the other half selects its own 12 edges, got " +
+              std::to_string(lowerEdges.size()));
+    bool disjoint = true;
+    for (int edge : upperEdges)
+        if (std::find(lowerEdges.begin(), lowerEdges.end(), edge) != lowerEdges.end())
+            disjoint = false;
+    check(disjoint, "the two halves of a split circle are separate selections");
+
+    // A polygon's corners are too sharp to be a curve.
+    wb::Document hexagon;
+    hexagon.addFace(circle({0.0, 0.0, 0.0}, radius, 6), false);
+    wb::SelectTool hexSelect(hexagon);
+    hexSelect.activate();
+    hexSelect.click(queryAt(camera, hexagon,
+                            chordMid({0.0, 0.0, 0.0}, radius, 30.0 * deg,
+                                     3.141592653589793 / 6.0)),
+                    false);
+    check(hexagon.selection().edges.size() == 1,
+          "a hexagon edge stays one edge, got " +
+              std::to_string(hexagon.selection().edges.size()));
+
+    // A cylinder's cap rim is one curve even though the wall seams are soft.
+    wb::Document cylinder;
+    cylinder.addFace(circle({0.0, 0.0, 0.0}, radius), false);
+    cylinder.extrudeFace(0, 1.0);
+    const wb::Mesh& solid = cylinder.mesh();
+    int rim = -1;
+    for (int h = 0; h < solid.halfEdgeCount() && rim < 0; ++h) {
+        const wb::HalfEdge& edge = solid.halfEdges()[h];
+        if (edge.next < 0 || (edge.twin >= 0 && edge.twin < h)) continue;
+        const wb::Vec3 p = solid.vertices()[edge.origin].position;
+        const wb::Vec3 q = solid.vertices()[solid.halfEdges()[edge.next].origin].position;
+        if (std::abs(p.z - 1.0) < 1e-6 && std::abs(q.z - 1.0) < 1e-6 &&
+            std::abs(std::hypot(p.x, p.y) - radius) < 1e-6 &&
+            std::abs(std::hypot(q.x, q.y) - radius) < 1e-6)
+            rim = h;
+    }
+    check(rim >= 0, "the cylinder has a cap rim edge");
+    check(wb::curveEdgeRun(solid, rim).size() == 24,
+          "the cap rim is one curve past the soft wall seams, got " +
+              std::to_string(wb::curveEdgeRun(solid, rim).size()));
+    check(solid.validate(), "the cylinder stays valid");
+}
+
+/// Extruding a circle softens the upright seams between its wall faces so the
+/// side reads as one round surface; the rim edges on the caps stay hard.
+void extrudedCircleWallsSoften()
+{
+    const auto circle = [](wb::Vec3 centre, double radius) {
+        std::vector<wb::Vec3> points;
+        for (int i = 0; i < 24; ++i) {
+            const double angle = 6.283185307179586 * i / 24.0;
+            points.push_back(centre + wb::Vec3(radius * std::cos(angle), radius * std::sin(angle), 0.0));
+        }
+        return points;
+    };
+    const auto countSmoothVertical = [](const wb::Document& d, double z0, double z1) {
+        int smooth = 0;
+        const wb::Mesh& mesh = d.mesh();
+        for (int h = 0; h < mesh.halfEdgeCount(); ++h) {
+            const wb::HalfEdge& e = mesh.halfEdges()[static_cast<std::size_t>(h)];
+            if (e.next < 0 || (e.twin >= 0 && e.twin < h)) continue;
+            const wb::Vec3 p = mesh.vertices()[static_cast<std::size_t>(e.origin)].position;
+            const wb::Vec3 q = mesh
+                                   .vertices()[static_cast<std::size_t>(
+                                       mesh.halfEdges()[static_cast<std::size_t>(e.next)].origin)]
+                                   .position;
+            const bool onRim = std::abs(p.z - z0) < 1e-6 && std::abs(q.z - z0) < 1e-6;
+            const bool onTop = std::abs(p.z - z1) < 1e-6 && std::abs(q.z - z1) < 1e-6;
+            if (onRim || onTop) continue;  // cap rims stay hard
+            if (std::abs(p.x - q.x) < 1e-6 && std::abs(p.y - q.y) < 1e-6 &&
+                std::abs(std::abs(q.z - p.z) - (z1 - z0)) < 1e-6 && mesh.isEdgeSmooth(h))
+                ++smooth;
+        }
+        return smooth;
+    };
+
+    {
+        wb::Document d;
+        check(d.addFace(circle({0.0, 0.0, 0.0}, 0.01), false), "a circle draws on the ground");
+        check(d.extrudeFace(0, 0.04) >= 0, "the circle is extruded into a cylinder");
+        check(d.mesh().smoothEdgeCount() == 24,
+              "the 24 upright cylinder seams are soft, got " +
+                  std::to_string(d.mesh().smoothEdgeCount()));
+        check(countSmoothVertical(d, 0.0, 0.04) == 24, "all 24 soft edges are the wall seams");
+        checkValid(d, "after extruding a circle from the ground");
+    }
+    {
+        wb::Document d;
+        d.addFace({{0.0, 0.0, 0.0}, {0.04, 0.0, 0.0}, {0.04, 0.04, 0.0}, {0.0, 0.04, 0.0}});
+        d.extrudeFace(0, 0.04);
+        const wb::Vec3 centre(0.02, 0.02, 0.04);
+        check(d.addFace(circle(centre, 0.005), false), "a circle draws on the box top");
+        int disk = -1;
+        for (int f = 0; f < d.mesh().faceCount(); ++f)
+            if (!d.mesh().faceHasHoles(f) && d.mesh().faceLoop(f).size() == 24 &&
+                glm::distance(d.mesh().faceCenter(f), centre) < 1e-6)
+                disk = f;
+        check(disk >= 0 && d.extrudeFace(disk, -0.01) >= 0, "the circle pushes in into a hole");
+        check(d.mesh().smoothEdgeCount() == 24,
+              "the 24 wall seams of the hole are soft, got " +
+                  std::to_string(d.mesh().smoothEdgeCount()));
+        check(countSmoothVertical(d, 0.03, 0.04) == 24, "all 24 soft edges are the hole seams");
+        checkValid(d, "after pushing a circle in");
+    }
+    {
+        wb::Document d;
+        d.addFace({{0.0, 0.0, 0.0}, {0.04, 0.0, 0.0}, {0.04, 0.04, 0.0}, {0.0, 0.04, 0.0}});
+        d.extrudeFace(0, 0.04);
+        check(d.mesh().smoothEdgeCount() == 0, "a rectangle extrusion keeps every edge hard");
+        checkValid(d, "after extruding a rectangle");
+    }
+    {
+        // The same softening in the other direction: a circle pushed down (or
+        // any face pushed backwards) must read as one round wall too.
+        wb::Document d;
+        check(d.addFace(circle({0.0, 0.0, 0.0}, 0.01), false), "a circle draws on the ground");
+        check(d.extrudeFace(0, -0.04) >= 0, "the circle is extruded down into a cylinder");
+        check(d.mesh().smoothEdgeCount() == 24,
+              "the 24 upright cylinder seams are soft when pushed down, got " +
+                  std::to_string(d.mesh().smoothEdgeCount()));
+        check(countSmoothVertical(d, -0.04, 0.0) == 24,
+              "all 24 soft edges are the wall seams when pushed down");
+        checkValid(d, "after extruding a circle downward");
+    }
+}
+
+void smoothCircleSurfaceIsOneFace()
+{
+    wb::Document document;
+    std::vector<wb::Vec3> circle;
+    for (int i = 0; i < 24; ++i) {
+        const double angle = 6.283185307179586 * i / 24.0;
+        circle.push_back(wb::Vec3(std::cos(angle), std::sin(angle), 0.0));
+    }
+    check(document.addFace(circle, false), "a circle draws on the ground");
+    const int top = document.extrudeFace(0, 2.0);
+    check(top >= 0, "the circle is extruded into a cylinder");
+    const wb::Mesh& mesh = document.mesh();
+
+    int wall = -1;
+    for (int face = 0; face < mesh.faceCount(); ++face) {
+        if (std::abs(mesh.faceNormal(face).z) < 1e-6) {
+            wall = face;
+            break;
+        }
+    }
+    check(wall >= 0, "a cylinder wall facet is found");
+    if (wall < 0) return;
+    check(mesh.smoothSurfaceFaces(wall).size() == 24,
+          "the 24 wall facets form one smooth surface, got " +
+              std::to_string(mesh.smoothSurfaceFaces(wall).size()));
+    check(mesh.smoothSurfaceFaces(top).size() == 1,
+          "the top cap stays its own surface across the hard rim");
+
+    Camera camera = testCamera();
+    const wb::Vec3 centre = mesh.faceCenter(wall);
+    int facing = wall;
+    double best = -2.0;
+    for (int face = 0; face < mesh.faceCount(); ++face) {
+        if (std::abs(mesh.faceNormal(face).z) > 1e-6) continue;
+        const wb::Vec3 toEye = glm::normalize(camera.eye() - mesh.faceCenter(face));
+        const double facingEye = glm::dot(mesh.faceNormal(face), toEye);
+        if (facingEye > best) {
+            best = facingEye;
+            facing = face;
+        }
+    }
+    const wb::InferQuery query = queryAt(camera, document, mesh.faceCenter(facing));
+    wb::SelectTool select(document);
+    select.activate();
+    select.hover(query);
+    check(select.hoveredKind() == wb::SelectionKind::Face, "the wall face is hovered");
+    check(select.click(query, false), "clicking the wall selects the smooth surface");
+    check(document.selection().faces.size() == 24,
+          "the whole cylinder wall is selected as one face, got " +
+              std::to_string(document.selection().faces.size()));
+    checkValid(document, "after selecting the smooth cylinder wall");
+
+    // A softened seam is not visible geometry: it cannot be picked or hovered.
+    int seam = -1;
+    wb::Vec3 seamMid{0.0};
+    for (int h = 0; h < mesh.halfEdgeCount(); ++h) {
+        if (!mesh.isEdgeSmooth(h)) continue;
+        const wb::HalfEdge& edge = mesh.halfEdges()[static_cast<std::size_t>(h)];
+        if (edge.face != facing || edge.next < 0) continue;
+        const wb::Vec3 a = mesh.vertices()[static_cast<std::size_t>(edge.origin)].position;
+        const wb::Vec3 b =
+            mesh.vertices()[static_cast<std::size_t>(mesh.halfEdges()[static_cast<std::size_t>(edge.next)].origin)]
+                .position;
+        seam = h;
+        seamMid = 0.5 * (a + b);
+        break;
+    }
+    check(seam >= 0, "the facing facet has a softened seam");
+    if (seam >= 0) {
+        const wb::InferQuery seamQuery = queryAt(camera, document, seamMid, 3.0);
+        check(wb::pickEdge(mesh, camera, seamQuery.screen, 3.0) < 0,
+              "pickEdge ignores a softened seam");
+        wb::SelectTool seamSelect(document);
+        seamSelect.activate();
+        seamSelect.hover(seamQuery);
+        check(seamSelect.hoveredKind() == wb::SelectionKind::Face,
+              "hovering a softened seam picks the face, not the seam");
+    }
+}
+
+void pushPullRefusesCurvedSurface()
+{
+    wb::Document document;
+    std::vector<wb::Vec3> circle;
+    for (int i = 0; i < 24; ++i) {
+        const double angle = 6.283185307179586 * i / 24.0;
+        circle.push_back(wb::Vec3(std::cos(angle), std::sin(angle), 0.0));
+    }
+    check(document.addFace(circle, false), "a circle draws on the ground");
+    const int top = document.extrudeFace(0, 2.0);
+    check(top >= 0, "the circle is extruded into a cylinder");
+    const wb::Mesh& mesh = document.mesh();
+
+    int wall = -1;
+    for (int face = 0; face < mesh.faceCount(); ++face) {
+        if (std::abs(mesh.faceNormal(face).z) < 1e-6) {
+            wall = face;
+            break;
+        }
+    }
+    check(wall >= 0, "a cylinder wall facet is found");
+    if (wall < 0) return;
+
+    const std::uint64_t revision = document.revision();
+    wb::PushPullRefusal refusal = wb::PushPullRefusal::None;
+    check(document.extrudeFace(wall, 0.5, false, &refusal) < 0,
+          "a smoothed wall facet cannot be pushed on its own");
+    check(refusal == wb::PushPullRefusal::CurvedSurface,
+          "the kernel reports a curved surface");
+    check(document.revision() == revision, "the refused push changes nothing");
+    checkValid(document, "after refusing a push on the curved wall");
+
+    refusal = wb::PushPullRefusal::None;
+    check(document.extrudeFace(wall, 0.5, true, &refusal) < 0 &&
+              refusal == wb::PushPullRefusal::CurvedSurface,
+          "Ctrl does not build a new volume on a curved surface either");
+
+    Camera camera = testCamera();
+    int facing = wall;
+    double best = -2.0;
+    for (int face = 0; face < mesh.faceCount(); ++face) {
+        if (std::abs(mesh.faceNormal(face).z) > 1e-6) continue;
+        const wb::Vec3 toEye = glm::normalize(camera.eye() - mesh.faceCenter(face));
+        const double facingEye = glm::dot(mesh.faceNormal(face), toEye);
+        if (facingEye > best) {
+            best = facingEye;
+            facing = face;
+        }
+    }
+    const wb::InferQuery query = queryAt(camera, document, mesh.faceCenter(facing));
+    wb::PushPullTool tool(document);
+    tool.activate();
+    tool.hover(query);
+    check(tool.hoveredFace() == facing, "push/pull hovers the curved wall");
+    check(!tool.click(query), "clicking the curved wall does not pick a facet to pull");
+    check(!tool.hasFace(), "no facet of the curved wall is selected for extrusion");
+    check(tool.refusal() == wb::PushPullRefusal::CurvedSurface,
+          "the tool refuses the curved surface on the click");
+    check(tool.previewLines().empty(), "no pull preview is drawn for the curved surface");
+    check(document.revision() == revision, "the refused click changes nothing");
+    const std::string prompt = tool.prompt(wb::Unit::Millimeter).text;
+    check(prompt.find("refused") != std::string::npos,
+          "the status line says the push was refused: " + prompt);
+    check(prompt.find("curved") != std::string::npos && prompt.find("smoothed") != std::string::npos,
+          "and names the curved or smoothed surface: " + prompt);
+    tool.cancel();
+
+    // The flat cap across the hard rim is still a face push/pull can take.
+    const wb::InferQuery cap = queryAt(camera, document, mesh.faceCenter(top));
+    tool.hover(cap);
+    check(tool.hoveredFace() == top, "the flat cap still hovers for push/pull");
+    check(!tool.click(cap), "the first click on the flat cap only selects it");
+    check(tool.hasFace(), "the flat cap is selected for extrusion");
+    tool.cancel();
+    checkValid(document, "after a refused tool push on the curved wall");
+
+    refusal = wb::PushPullRefusal::None;
+    check(document.extrudeFace(top, 1.0, false, &refusal) >= 0 &&
+              refusal == wb::PushPullRefusal::None,
+          "the flat cap across the hard rim still pushes");
+    checkValid(document, "after pushing the cylinder cap");
 }
 
 void undoAndRedo()
@@ -1772,6 +2832,111 @@ void selectionPicksEdgesAndVertices()
     checkValid(document, "after moving a vertex");
 }
 
+/// Box selection takes drawn lines and vertices as well, Shift-click toggles
+/// them like faces and edges, and grouped geometry still resolves as a whole.
+void selectionBoxesLooseLinesAndVertices()
+{
+    wb::Document document;
+    Camera camera = testCamera();
+    document.addFace({wb::Vec3(0.0, 0.0, 0.0), wb::Vec3(2.0, 0.0, 0.0),
+                      wb::Vec3(2.0, 2.0, 0.0), wb::Vec3(0.0, 2.0, 0.0)});
+    check(document.addEdge(wb::Vec3(4.0, 0.0, 0.0), wb::Vec3(6.0, 0.0, 0.0)),
+          "a loose line is drawn next to the face");
+    document.clearHistory();
+
+    wb::SelectTool select(document);
+    select.activate();
+    check(select.click(queryAt(camera, document, wb::Vec3(5.0, 0.0, 0.0)), false),
+          "clicking the loose line selects it");
+    check(document.selection().segments == std::vector<int>{0} &&
+              document.selection().faces.empty(),
+          "the loose line is a segment selection");
+    check(select.click(queryAt(camera, document, wb::Vec3(5.0, 0.0, 0.0)), true),
+          "Shift-clicking the loose line deselects it");
+    check(select.selection().empty() && document.selection().segments.empty(),
+          "the loose line is toggled off");
+
+    check(select.click(queryAt(camera, document, wb::Vec3(1.0, 1.0, 0.0)), false),
+          "the face is selected first");
+    check(select.click(queryAt(camera, document, wb::Vec3(5.0, 0.0, 0.0)), true),
+          "Shift-clicking adds the loose line to the face");
+    check(document.selection().faces.size() == 1 && document.selection().segments.size() == 1,
+          "the face and the loose line are selected together");
+
+    // A small box over one corner catches the vertex as well as the face and
+    // its edges.
+    const wb::Vec3 corner(0.0, 0.0, 0.0);
+    glm::dvec2 cornerScreen{0.0};
+    check(camera.project(corner, cornerScreen), "the corner projects");
+    wb::InferQuery boxQuery = queryAtScreen(camera, document, cornerScreen);
+    boxQuery.screen = cornerScreen - glm::dvec2(6.0);
+    select.clearSelection();
+    check(select.boxSelect(boxQuery, cornerScreen + glm::dvec2(6.0), false),
+          "a box over a corner selects something");
+    check(!document.selection().vertices.empty() &&
+              select.vertexSelection() == document.selection().vertices,
+          "the box catches the corner vertex and reports it in the selection");
+    check(document.selection().faces.size() == 1, "the face owning the corner is also caught");
+
+    // An additive box over the line keeps the vertex/face selection and adds
+    // the segment.
+    glm::dvec2 lineEndScreen{0.0};
+    check(camera.project(wb::Vec3(4.0, 0.0, 0.0), lineEndScreen), "the line end projects");
+    boxQuery.screen = lineEndScreen - glm::dvec2(6.0);
+    const std::vector<int> keptVertices = document.selection().vertices;
+    const std::vector<int> keptFaces = document.selection().faces;
+    check(select.boxSelect(boxQuery, lineEndScreen + glm::dvec2(6.0), true),
+          "an additive box over the loose line adds it");
+    check(document.selection().segments == std::vector<int>{0} &&
+              document.selection().vertices == keptVertices &&
+              document.selection().faces == keptFaces,
+          "the additive box keeps the earlier face and vertex selection");
+
+    // The selected loose line moves through the same Move path as mesh lines.
+    wb::SelectTool lineSelect(document);
+    lineSelect.activate();
+    lineSelect.click(queryAt(camera, document, wb::Vec3(5.0, 0.0, 0.0)), false);
+    wb::MoveTool move(document);
+    move.activate();
+    move.setSelection(lineSelect.selection(), lineSelect.edgeSelection(),
+                      lineSelect.vertexSelection(), lineSelect.pointSelection(),
+                      lineSelect.segmentSelection());
+    check(move.segments().size() == 1, "Move receives the selected loose line");
+    check(!move.click(queryAt(camera, document, wb::Vec3(4.0, 0.0, 0.0))),
+          "the first click sets the loose line's base");
+    move.hover(queryAt(camera, document, wb::Vec3(5.0, 0.0, 0.0)));
+    check(move.applyDistance(1.0), "a typed move carries the loose line");
+    check(document.looseEdges().size() == 1 &&
+              near(document.looseEdges()[0].a.x, 5.0, 1e-6) &&
+              near(document.looseEdges()[0].b.x, 7.0, 1e-6),
+          "both ends of the loose line moved one metre");
+    check(document.undo(), "the loose line move is one undo step");
+    check(near(document.looseEdges()[0].a.x, 4.0, 1e-6),
+          "undo restores the loose line");
+
+    // Clicking or boxing a grouped vertex takes the whole group.
+    wb::Document grouped;
+    grouped.addFace({wb::Vec3(0.0, 0.0, 0.0), wb::Vec3(2.0, 0.0, 0.0),
+                     wb::Vec3(2.0, 2.0, 0.0), wb::Vec3(0.0, 2.0, 0.0)});
+    grouped.addFace({wb::Vec3(3.0, 0.0, 0.0), wb::Vec3(5.0, 0.0, 0.0),
+                     wb::Vec3(5.0, 2.0, 0.0), wb::Vec3(3.0, 2.0, 0.0)});
+    check(grouped.createGroup({0, 1}, "Pair") > 0, "two faces are grouped");
+    wb::SelectTool groupSelect(grouped);
+    groupSelect.activate();
+    check(groupSelect.click(queryAt(camera, grouped, wb::Vec3(0.0, 0.0, 0.0)), false),
+          "clicking a grouped vertex selects its object");
+    check(grouped.selection().faces.size() == 2,
+          "clicking a grouped vertex selects the whole group");
+    groupSelect.clearSelection();
+    wb::InferQuery groupBox = queryAtScreen(camera, grouped, cornerScreen);
+    groupBox.screen = cornerScreen - glm::dvec2(6.0);
+    check(groupSelect.boxSelect(groupBox, cornerScreen + glm::dvec2(6.0), false),
+          "a box over a grouped vertex selects its object");
+    check(grouped.selection().faces.size() == 2,
+          "boxing a grouped vertex selects the whole group");
+    checkValid(document, "after selecting loose lines and vertices");
+}
+
 /// Alt during a move leaves the source where it was and moves a duplicate: the
 /// duplicate-then-place gesture, on a key instead of a context entry.
 void altCopiesWhileMoving()
@@ -1815,8 +2980,8 @@ void altCopiesWhileMoving()
     check(document.undo(), "a copying move is one undo step");
     check(document.mesh().faceCount() == 1, "undo takes the copy away");
 
-    // Only a face can be copied. Alt over an edge selection is an ordinary move,
-    // and the prompt says so rather than promising a copy that cannot happen.
+    // Edges can be copied too: Alt over an edge selection leaves the edge in
+    // place and duplicates it as a loose line, and the prompt says Copy.
     int edge = -1;
     for (int h = 0; h < document.mesh().halfEdgeCount(); ++h) {
         if (document.mesh().halfEdges()[static_cast<std::size_t>(h)].next >= 0) {
@@ -1829,15 +2994,13 @@ void altCopiesWhileMoving()
     edgeMove.activate();
     edgeMove.setSelection({}, {edge}, {}, {}, {});
     edgeMove.setCopyModifier(true);
-    check(!edgeMove.copying(), "an edge selection has nothing to copy");
+    check(edgeMove.copying(), "an edge selection can be copied");
     const std::string edgePrompt = edgeMove.prompt(wb::Unit::Millimeter).text;
-    check(edgePrompt.rfind("Move", 0) == 0, "the prompt stays a move, got " + edgePrompt);
-    check(edgePrompt.find("Copy") == std::string::npos,
-          "the prompt does not promise a copy, got " + edgePrompt);
+    check(edgePrompt.rfind("Copy", 0) == 0, "the prompt names the copy verb, got " + edgePrompt);
 }
 
 /// The Select status line names the way forward from a selection: M moves, and
-/// only a face selection mentions the Alt copy.
+/// a selection Move can copy mentions the Alt copy.
 void selectPromptNamesTheNextStep()
 {
     wb::Document document;
@@ -1858,8 +3021,8 @@ void selectPromptNamesTheNextStep()
     const std::string edgePrompt = select.prompt().text;
     check(edgePrompt.find("M to move") != std::string::npos,
           "an edge selection still names the move key, got " + edgePrompt);
-    check(edgePrompt.find("Alt to copy") == std::string::npos,
-          "an edge selection does not offer a copy, got " + edgePrompt);
+    check(edgePrompt.find("Alt to copy") != std::string::npos,
+          "an edge selection offers a copy, got " + edgePrompt);
 }
 
 /// Softening a whole figure when one edge of it is already soft: the rest take
@@ -1932,7 +3095,8 @@ void moveTranslatesFaces()
     check(move.hasBase(), "the base point is held");
 
     move.hover(queryAt(camera, document, wb::Vec3(2.0, 1.0, 0.0)));
-    check(!move.previewLines().empty(), "the outline stays at the starting position");
+    check(move.previewLines().empty(),
+          "the moved geometry leaves no old-position outline behind");
     const wb::Vec3 drag = move.snap().point - move.base();
     check(near(document.mesh().faceCenter(0).x, 1.0 + drag.x, 1e-6),
           "the face follows the cursor while the drag runs, at " +
@@ -2256,6 +3420,44 @@ void moveWorksInALevelView()
     checkValid(document, "after a free move in a level view");
 }
 
+/// Clicking back at the base point accepts the move where it stands: the
+/// gesture ends and the geometry stays put instead of staying on the pointer.
+void moveClickAtBaseAcceptsTheMove()
+{
+    Camera camera = testCamera();
+    wb::Document document;
+    document.addFace({wb::Vec3(0.0, 0.0, 1.0), wb::Vec3(4.0, 0.0, 1.0),
+                      wb::Vec3(4.0, 4.0, 1.0), wb::Vec3(0.0, 4.0, 1.0)});
+    document.clearHistory();
+    const std::size_t startVertices = document.mesh().vertexCount();
+    const wb::Vec3 startCentre = document.mesh().faceCenter(0);
+    const wb::InferQuery pick = queryAt(camera, document, wb::Vec3(2.0, 2.0, 1.0));
+
+    wb::MoveTool tool(document);
+    tool.activate();
+    tool.setSelection({0});
+    check(!tool.click(pick), "the move click takes the base point");
+    check(tool.hasBase() && document.moveInProgress(),
+          "the object follows the pointer before the second click");
+    check(!tool.click(pick), "a click at the same point accepts the move");
+    check(!tool.hasBase(), "the accepted move lets go of the object");
+    check(!document.moveInProgress(), "the drag is over after the second click");
+    check(glm::distance(document.mesh().faceCenter(0), startCentre) < 1e-12 &&
+              document.mesh().vertexCount() == startVertices,
+          "the accepted move leaves the object where it was");
+    check(!document.undo(), "an accepted move at the base point adds no undo step");
+
+    // With Alt (copy) held, a click at the base point also lets go and leaves
+    // no copy behind.
+    tool.activate();
+    tool.setSelection({0});
+    tool.setCopyModifier(true);
+    check(!tool.click(pick), "the copy gesture takes its base point");
+    check(!tool.click(pick), "a copy click at the same point accepts the gesture");
+    check(!tool.hasBase() && document.mesh().vertexCount() == startVertices,
+          "the accepted copy at the base point adds nothing");
+}
+
 /// Offset replaces a face with an inner face plus a ring, in the same plane.
 void offsetKeepsThePlaneTiled()
 {
@@ -2279,7 +3481,7 @@ void offsetKeepsThePlaneTiled()
         check(offset.previewLines().size() == 8, "the preview is the offset outline");
 
         check(offset.applyDistance(0.5), "a 0.5 outward offset commits");
-        check(document.mesh().faceCount() == 5, "inner face plus four ring quads, got " +
+        check(document.mesh().faceCount() == 2, "inner face plus one ring face, got " +
                                                     std::to_string(document.mesh().faceCount()));
         check(document.mesh().vertexCount() == 8, "four new corners, got " +
                                                       std::to_string(document.mesh().vertexCount()));
@@ -2317,7 +3519,7 @@ void offsetKeepsThePlaneTiled()
         check(offset.hoveredFace() == 0, "the ring is the face under the cursor");
         offset.click(queryAt(camera, document, wb::Vec3(1.0, 1.0, 0.0)));
         check(offset.applyDistance(0.5), "a plate with a filled opening offsets outward");
-        check(document.mesh().faceCount() == 6, "four ring quads are added, got " +
+        check(document.mesh().faceCount() == 3, "one ring face is added, got " +
                                                     std::to_string(document.mesh().faceCount()));
         check(near(area(document), 121.0, 1e-9),
               "the plate covers 11x11 with the drawn square in place, got " +
@@ -2335,7 +3537,7 @@ void offsetKeepsThePlaneTiled()
         offset.activate();
         offset.click(queryAt(camera, document, wb::Vec3(1.0, 1.0, 0.0)));
         check(offset.applyDistance(-0.5), "a negative offset moves inward");
-        check(document.mesh().faceCount() == 5, "an inward offset also makes a ring");
+        check(document.mesh().faceCount() == 2, "an inward offset also makes a ring");
         check(near(area(document), 4.0, 1e-9),
               "the ring and inner face still tile the original square, got " +
                   std::to_string(area(document)));
@@ -2383,31 +3585,720 @@ void offsetKeepsThePlaneTiled()
         check(offset.hoveredFace() >= 0, "the box top is picked");
         offset.click(queryAt(camera, document, wb::Vec3(1.0, 1.0, 1.0)));
         check(offset.applyDistance(-0.25), "the box top offsets inward");
-        check(document.mesh().faceCount() == 10, "six faces become ten, got " +
+        check(document.mesh().faceCount() == 7, "six faces become seven, got " +
                                                      std::to_string(document.mesh().faceCount()));
         check(near(area(document), 16.0, 1e-9),
               "the top plane is retiled, not added to, got " +
                   std::to_string(area(document)));
 
         // The inner face plus the ring must tile the original 2 x 2 top exactly.
+        // The ring is one face with an opening, so its triangles are what cover
+        // the top plane.
         double topArea = 0.0;
-        for (int face = 0; face < document.mesh().faceCount(); ++face) {
-            if (near(document.mesh().faceNormal(face).z, 1.0, 1e-9) &&
-                near(document.mesh().faceCenter(face).z, 1.0, 1e-9)) {
-                const std::vector<int> loop = document.mesh().faceLoop(face);
-                double faceArea = 0.0;
-                for (std::size_t i = 1; i + 1 < loop.size(); ++i) {
-                    const wb::Vec3 a = document.mesh().vertices()[loop[0]].position;
-                    const wb::Vec3 b = document.mesh().vertices()[loop[i]].position;
-                    const wb::Vec3 c = document.mesh().vertices()[loop[i + 1]].position;
-                    faceArea += 0.5 * glm::length(glm::cross(b - a, c - a));
-                }
-                topArea += faceArea;
-            }
+        const wb::RenderMesh topRender = wb::triangulate(document.mesh());
+        const auto& topPositions = topRender.trianglePositions;
+        for (std::size_t i = 0; i + 8 < topPositions.size(); i += 9) {
+            const wb::Vec3 a(topPositions[i], topPositions[i + 1], topPositions[i + 2]);
+            const wb::Vec3 b(topPositions[i + 3], topPositions[i + 4], topPositions[i + 5]);
+            const wb::Vec3 c(topPositions[i + 6], topPositions[i + 7], topPositions[i + 8]);
+            if (!near(a.z, 1.0, 1e-9) || !near(b.z, 1.0, 1e-9) || !near(c.z, 1.0, 1e-9))
+                continue;
+            topArea += 0.5 * glm::length(glm::cross(b - a, c - a));
         }
         check(near(topArea, 4.0, 1e-9), "the top faces tile the original top, got " +
                                              std::to_string(topArea));
         checkValid(document, "after offsetting the top of a box");
+    }
+}
+
+/// Offsetting a circle face gives two clean circles, not a fan of spokes, and
+/// drawing a bigger circle around a smaller one is accepted.
+void circleOffsetAndEnclosingCircle()
+{
+    const auto circle = [](const wb::Vec3& centre, double radius, int segments = 24) {
+        std::vector<wb::Vec3> points;
+        points.reserve(static_cast<std::size_t>(segments));
+        for (int i = 0; i < segments; ++i) {
+            const double angle = 2.0 * std::acos(-1.0) * i / segments;
+            points.push_back(
+                centre + wb::Vec3(radius * std::cos(angle), radius * std::sin(angle), 0.0));
+        }
+        return points;
+    };
+    const auto ngonArea = [](double radius, int segments = 24) {
+        return 0.5 * segments * radius * radius *
+               std::sin(2.0 * std::acos(-1.0) / segments);
+    };
+
+    // Offset on a lone circle: one inner disk and one ring face with the small
+    // circle as its opening; no radial spokes.
+    {
+        wb::Document document;
+        check(document.addFace(circle(wb::Vec3(0.0), 1.0), false), "a circle is drawn");
+        check(document.offsetFace(0, 0.5) >= 0, "the circle face offsets outward");
+        check(document.mesh().faceCount() == 2, "offsetting a circle gives disk and ring, got " +
+                                                    std::to_string(document.mesh().faceCount()));
+        int ring = -1;
+        for (int face = 0; face < document.mesh().faceCount(); ++face)
+            if (document.mesh().faceHasHoles(face)) ring = face;
+        check(ring >= 0, "the ring face carries the old circle as its opening");
+        const auto loops = document.mesh().faceLoops(ring);
+        check(loops.size() == 2 && loops[0].size() == 24 && loops[1].size() == 24,
+              "the ring is two clean 24-edge circles with no spokes");
+        const double offsetRadius = 1.0 + 0.5 / std::cos(std::acos(-1.0) / 24.0);
+        check(near(area(document), ngonArea(offsetRadius), 1e-9),
+              "the circle offset covers the bigger 24-gon once, got " +
+                  std::to_string(area(document)));
+        checkValid(document, "after offsetting a circle");
+
+        int seam = -1;
+        const wb::Mesh& circleMesh = document.mesh();
+        for (int h = 0; h < circleMesh.halfEdgeCount() && seam < 0; ++h) {
+            const wb::HalfEdge& edge = circleMesh.halfEdges()[h];
+            if (edge.next < 0) continue;
+            const wb::Vec3 a = circleMesh.vertices()[edge.origin].position;
+            const wb::Vec3 b =
+                circleMesh.vertices()[circleMesh.halfEdges()[edge.next].origin].position;
+            if (std::abs(glm::length(a) - 1.0) < 1e-6 &&
+                std::abs(glm::length(b) - 1.0) < 1e-6)
+                seam = h;
+        }
+        check(seam >= 0 && document.eraseEdge(seam), "the old circle edge can be erased");
+        check(document.mesh().faceCount() == 1 && !document.mesh().faceHasHoles(0) &&
+                  near(area(document), ngonArea(offsetRadius), 1e-9),
+              "erasing the old circle edge merges the ring and disk into one bigger circle");
+        checkValid(document, "after erasing the old circle edge");
+        check(document.undo(), "erasing the old circle edge undoes");
+        check(document.undo() && document.mesh().faceCount() == 1 &&
+                  !document.mesh().faceHasHoles(0),
+              "undo restores the single circle face");
+    }
+
+    // Offsetting a circle on a box top outward grows it into the surrounding
+    // top face, just like drawing the bigger circle there; the top stays
+    // covered once and the big circle is a clean rim.
+    {
+        wb::Document document;
+        document.addFace({wb::Vec3(0.0, 0.0, 0.0), wb::Vec3(4.0, 0.0, 0.0),
+                          wb::Vec3(4.0, 4.0, 0.0), wb::Vec3(0.0, 4.0, 0.0)});
+        check(document.extrudeFace(0, 2.0) >= 0, "the box is built");
+        check(document.addFace(circle(wb::Vec3(2.0, 2.0, 2.0), 0.5), false),
+              "a small circle is drawn on the box top");
+        int disk = -1;
+        for (int face = 0; face < document.mesh().faceCount(); ++face) {
+            if (document.mesh().faceNormal(face).z > 0.99 &&
+                near(document.mesh().faceCenter(face).x, 2.0, 1e-9) &&
+                near(document.mesh().faceCenter(face).y, 2.0, 1e-9) &&
+                near(document.mesh().faceCenter(face).z, 2.0, 1e-9) &&
+                document.mesh().faceLoop(face).size() == 24 &&
+                !document.mesh().faceHasHoles(face))
+                disk = face;
+        }
+        check(disk >= 0, "the circle face is found on the box top");
+        check(document.offsetFace(disk, 0.5) >= 0, "the circle offsets outward on the box top");
+        double topArea = 0.0;
+        const wb::RenderMesh render = wb::triangulate(document.mesh());
+        const auto& positions = render.trianglePositions;
+        for (std::size_t i = 0; i + 8 < positions.size(); i += 9) {
+            const wb::Vec3 a(positions[i], positions[i + 1], positions[i + 2]);
+            const wb::Vec3 b(positions[i + 3], positions[i + 4], positions[i + 5]);
+            const wb::Vec3 c(positions[i + 6], positions[i + 7], positions[i + 8]);
+            if (!near(a.z, 2.0, 1e-9) || !near(b.z, 2.0, 1e-9) || !near(c.z, 2.0, 1e-9))
+                continue;
+            topArea += 0.5 * glm::length(glm::cross(b - a, c - a));
+        }
+        check(near(topArea, 16.0, 1e-9),
+              "the box top stays covered once after offset, got " + std::to_string(topArea));
+        checkValid(document, "after offsetting a circle on a box top");
+    }
+
+    // A bigger circle drawn around a smaller circle on the ground becomes a
+    // ring face with the small circle as its opening.
+    {
+        wb::Document document;
+        check(document.addFace(circle(wb::Vec3(0.0), 0.5), false), "the small circle is drawn");
+        check(document.addFace(circle(wb::Vec3(0.0), 1.5), false),
+              "a bigger circle around it is accepted");
+        check(document.mesh().faceCount() == 2,
+              "the bigger circle adds a ring face, got " +
+                  std::to_string(document.mesh().faceCount()));
+        check(near(area(document), ngonArea(1.5), 1e-9),
+              "the two circles cover the bigger 24-gon once, got " +
+                  std::to_string(area(document)));
+        checkValid(document, "after drawing a bigger circle around a smaller one");
+    }
+
+    // The same on a box top: the top ring gains the big circle as its opening
+    // and a new ring face fills the space down to the small circle.
+    {
+        wb::Document document;
+        check(document.addFace({wb::Vec3(0.0, 0.0, 0.0), wb::Vec3(4.0, 0.0, 0.0),
+                                wb::Vec3(4.0, 4.0, 0.0), wb::Vec3(0.0, 4.0, 0.0)}),
+              "the box base is drawn");
+        check(document.extrudeFace(0, 2.0) >= 0, "the base is pulled into a box");
+        const wb::Vec3 topCentre(2.0, 2.0, 2.0);
+        check(document.addFace(circle(topCentre, 0.5), false),
+              "the small circle is on the box top");
+        const int before = document.mesh().faceCount();
+        check(document.addFace(circle(topCentre, 1.5), false),
+              "the bigger circle around it is accepted on the box top");
+        check(document.mesh().faceCount() == before + 1,
+              "the bigger circle adds one ring face on the box top, got " +
+                  std::to_string(document.mesh().faceCount()));
+        double topArea = 0.0;
+        const wb::RenderMesh render = wb::triangulate(document.mesh());
+        const auto& positions = render.trianglePositions;
+        for (std::size_t i = 0; i + 8 < positions.size(); i += 9) {
+            const wb::Vec3 a(positions[i], positions[i + 1], positions[i + 2]);
+            const wb::Vec3 b(positions[i + 3], positions[i + 4], positions[i + 5]);
+            const wb::Vec3 c(positions[i + 6], positions[i + 7], positions[i + 8]);
+            if (!near(a.z, 2.0, 1e-9) || !near(b.z, 2.0, 1e-9) || !near(c.z, 2.0, 1e-9))
+                continue;
+            topArea += 0.5 * glm::length(glm::cross(b - a, c - a));
+        }
+        check(near(topArea, 16.0, 1e-9),
+              "the box top stays covered once, got " + std::to_string(topArea));
+        checkValid(document, "after drawing a bigger circle on the box top");
+    }
+
+    // The top face of an extruded circle (a cylinder cap) also offsets
+    // outward: the cap stays and a clean ring grows around it.
+    {
+        wb::Document document;
+        check(document.addFace(circle(wb::Vec3(0.0), 1.0), false),
+              "the circle is drawn on the ground");
+        check(document.extrudeFace(0, 2.0) >= 0, "the circle is extruded into a cylinder");
+        int cap = -1;
+        for (int face = 0; face < document.mesh().faceCount(); ++face) {
+            if (document.mesh().faceNormal(face).z > 0.99 &&
+                near(document.mesh().faceCenter(face).z, 2.0, 1e-9) &&
+                document.mesh().faceLoop(face).size() == 24 &&
+                !document.mesh().faceHasHoles(face))
+                cap = face;
+        }
+        check(cap >= 0, "the cylinder top cap is found");
+        check(document.offsetFace(cap, 0.5) >= 0,
+              "the extruded circle face offsets outward");
+        const double offsetRadius = 1.0 + 0.5 / std::cos(std::acos(-1.0) / 24.0);
+        double topArea = 0.0;
+        const wb::RenderMesh render = wb::triangulate(document.mesh());
+        const auto& positions = render.trianglePositions;
+        for (std::size_t i = 0; i + 8 < positions.size(); i += 9) {
+            const wb::Vec3 a(positions[i], positions[i + 1], positions[i + 2]);
+            const wb::Vec3 b(positions[i + 3], positions[i + 4], positions[i + 5]);
+            const wb::Vec3 c(positions[i + 6], positions[i + 7], positions[i + 8]);
+            if (!near(a.z, 2.0, 1e-9) || !near(b.z, 2.0, 1e-9) || !near(c.z, 2.0, 1e-9))
+                continue;
+            topArea += 0.5 * glm::length(glm::cross(b - a, c - a));
+        }
+        check(near(topArea, ngonArea(offsetRadius), 1e-9),
+              "the cylinder top covers the bigger 24-gon once, got " +
+                  std::to_string(topArea));
+        checkValid(document, "after offsetting an extruded circle top");
+
+        // The flange rim carries three faces (cap, ring, wall), but selecting
+        // it still picks the whole circle, not one tiny segment.
+        int rimEdge = -1;
+        for (int h = 0; h < document.mesh().halfEdgeCount() && rimEdge < 0; ++h) {
+            const wb::HalfEdge& edge = document.mesh().halfEdges()[h];
+            if (edge.next < 0) continue;
+            const wb::Vec3 p = document.mesh().vertices()[edge.origin].position;
+            const wb::Vec3 q =
+                document.mesh().vertices()[document.mesh().halfEdges()[edge.next].origin].position;
+            if (near(p.z, 2.0, 1e-6) && near(q.z, 2.0, 1e-6) &&
+                near(std::hypot(p.x, p.y), 1.0, 1e-6) &&
+                near(std::hypot(q.x, q.y), 1.0, 1e-6))
+                rimEdge = h;
+        }
+        check(rimEdge >= 0, "the flange rim has an edge");
+        const std::vector<int> rimRun = wb::curveEdgeRun(document.mesh(), rimEdge);
+        check(rimRun.size() == 24,
+              "the whole inner circle is selected, got " + std::to_string(rimRun.size()));
+
+        // Deleting the middle cap face grows the ring into one bigger face and
+        // leaves the cylinder walls in place.
+        const int beforeDelete = document.mesh().faceCount();
+        check(document.eraseFace(cap), "the middle cap face is deleted");
+        check(document.mesh().faceCount() == beforeDelete - 1,
+              "the middle cap merges into the bigger circle");
+        int bigTop = -1;
+        int wallFaces = 0;
+        for (int face = 0; face < document.mesh().faceCount(); ++face) {
+            const wb::Vec3 normal = document.mesh().faceNormal(face);
+            if (std::abs(normal.z) < 0.1 &&
+                near(document.mesh().faceCenter(face).z, 1.0, 1e-6))
+                ++wallFaces;
+            if (normal.z > 0.99 && near(document.mesh().faceCenter(face).z, 2.0, 1e-6) &&
+                document.mesh().faceLoop(face).size() == 24 &&
+                !document.mesh().faceHasHoles(face)) {
+                const wb::Vec3 point =
+                    document.mesh().vertices()[document.mesh().faceLoop(face).front()].position;
+                if (near(std::hypot(point.x, point.y), offsetRadius, 1e-6)) bigTop = face;
+            }
+        }
+        check(bigTop >= 0, "the bigger circle is one face with no hole");
+        check(wallFaces == 24,
+              "all 24 wall faces of the tube stay, got " + std::to_string(wallFaces));
+        check(document.looseEdges().empty(), "deleting the middle face leaves no loose circle");
+        checkValid(document, "after deleting the middle cap of an offset extruded circle");
+        check(document.extrudeFace(bigTop, 1.0) >= 0,
+              "the bigger circle extrudes as one face without a hole");
+        checkValid(document, "after extruding the bigger circle from the flange");
+    }
+
+    // Deleting the middle face works the same on a circle offset in a flat
+    // surface: the ring and cap become one bigger circle.
+    {
+        wb::Document document;
+        document.addFace({wb::Vec3(0.0, 0.0, 0.0), wb::Vec3(4.0, 0.0, 0.0),
+                          wb::Vec3(4.0, 4.0, 0.0), wb::Vec3(0.0, 4.0, 0.0)});
+        check(document.extrudeFace(0, 2.0) >= 0, "the box is built");
+        check(document.addFace(circle(wb::Vec3(2.0, 2.0, 2.0), 0.5), false),
+              "the small circle is drawn on the box top");
+        int disk = -1;
+        for (int face = 0; face < document.mesh().faceCount(); ++face) {
+            if (document.mesh().faceNormal(face).z > 0.99 &&
+                near(document.mesh().faceCenter(face).x, 2.0, 1e-9) &&
+                near(document.mesh().faceCenter(face).y, 2.0, 1e-9) &&
+                near(document.mesh().faceCenter(face).z, 2.0, 1e-9) &&
+                document.mesh().faceLoop(face).size() == 24 &&
+                !document.mesh().faceHasHoles(face))
+                disk = face;
+        }
+        check(disk >= 0, "the small circle face is found");
+        check(document.offsetFace(disk, 0.5) >= 0, "the circle offsets outward on the box top");
+        int middle = -1;
+        for (int face = 0; face < document.mesh().faceCount(); ++face) {
+            if (document.mesh().faceNormal(face).z > 0.99 &&
+                near(document.mesh().faceCenter(face).x, 2.0, 1e-9) &&
+                near(document.mesh().faceCenter(face).y, 2.0, 1e-9) &&
+                near(document.mesh().faceCenter(face).z, 2.0, 1e-9) &&
+                document.mesh().faceLoop(face).size() == 24 &&
+                !document.mesh().faceHasHoles(face)) {
+                const wb::Vec3 point =
+                    document.mesh().vertices()[document.mesh().faceLoop(face).front()].position;
+                if (near(point.x, 2.5, 1e-6)) middle = face;
+            }
+        }
+        check(middle >= 0, "the middle cap face is found");
+        check(document.eraseFace(middle), "deleting the middle face merges the circles");
+        const double offsetRadius = 0.5 + 0.5 / std::cos(std::acos(-1.0) / 24.0);
+        int bigCircle = -1;
+        for (int face = 0; face < document.mesh().faceCount(); ++face) {
+            if (document.mesh().faceNormal(face).z > 0.99 &&
+                near(document.mesh().faceCenter(face).z, 2.0, 1e-9) &&
+                document.mesh().faceLoop(face).size() == 24 &&
+                !document.mesh().faceHasHoles(face)) {
+                const wb::Vec3 point =
+                    document.mesh().vertices()[document.mesh().faceLoop(face).front()].position;
+                if (near(std::hypot(point.x - 2.0, point.y - 2.0), offsetRadius, 1e-6))
+                    bigCircle = face;
+            }
+        }
+        check(bigCircle >= 0, "the bigger circle is one face on the box top");
+        check(document.looseEdges().empty(), "no old circle is left as loose lines");
+        checkValid(document, "after deleting the middle face of an offset circle on a box top");
+        wb::PushPullRefusal refusal = wb::PushPullRefusal::None;
+        check(document.extrudeFace(bigCircle, 0.5, false, &refusal) >= 0,
+              "the bigger circle on the box top extrudes, refusal " +
+                  std::to_string(static_cast<int>(refusal)) + " smooth " +
+                  std::to_string(document.mesh().smoothEdgeCount()));
+        checkValid(document, "after extruding the bigger circle on the box top");
+    }
+
+    // Deleting the whole selected rim circle on a flange merges ring and cap and
+    // keeps every wall.
+    {
+        wb::Document document;
+        check(document.addFace(circle(wb::Vec3(0.0), 1.0), false),
+              "the circle is drawn on the ground");
+        check(document.extrudeFace(0, 2.0) >= 0, "the circle is extruded into a cylinder");
+        int cap = -1;
+        for (int face = 0; face < document.mesh().faceCount(); ++face)
+            if (document.mesh().faceNormal(face).z > 0.99 &&
+                near(document.mesh().faceCenter(face).z, 2.0, 1e-9) &&
+                document.mesh().faceLoop(face).size() == 24 &&
+                !document.mesh().faceHasHoles(face))
+                cap = face;
+        check(cap >= 0 && document.offsetFace(cap, 0.5) >= 0,
+              "the extruded circle offsets outward");
+        int rimEdge = -1;
+        for (int h = 0; h < document.mesh().halfEdgeCount() && rimEdge < 0; ++h) {
+            const wb::HalfEdge& edge = document.mesh().halfEdges()[h];
+            if (edge.next < 0) continue;
+            const wb::Vec3 p = document.mesh().vertices()[edge.origin].position;
+            const wb::Vec3 q =
+                document.mesh().vertices()[document.mesh().halfEdges()[edge.next].origin].position;
+            if (near(p.z, 2.0, 1e-6) && near(q.z, 2.0, 1e-6) &&
+                near(std::hypot(p.x, p.y), 1.0, 1e-6) &&
+                near(std::hypot(q.x, q.y), 1.0, 1e-6))
+                rimEdge = h;
+        }
+        check(rimEdge >= 0, "the flange rim edge is found");
+        document.selection().edges = wb::curveEdgeRun(document.mesh(), rimEdge);
+        check(document.selection().edges.size() == 24, "the whole inner circle is selected");
+        check(document.deleteSelection(), "deleting the selected rim circle works");
+        check(document.selection().edges.empty(),
+              "the merged rim circle is no longer selected");
+        check(!document.deleteSelection(), "pressing Delete again does nothing");
+        int wallFaces = 0;
+        bool holedTop = false;
+        for (int face = 0; face < document.mesh().faceCount(); ++face) {
+            if (std::abs(document.mesh().faceNormal(face).z) < 0.1)
+                ++wallFaces;
+            if (document.mesh().faceNormal(face).z > 0.99 &&
+                near(document.mesh().faceCenter(face).z, 2.0, 1e-6) &&
+                document.mesh().faceHasHoles(face))
+                holedTop = true;
+        }
+        check(!holedTop, "the bigger top face has no hole");
+        check(wallFaces == 24,
+              "deleting the rim circle keeps all 24 walls, got " + std::to_string(wallFaces));
+        checkValid(document, "after deleting the selected flange rim circle");
+        // The old inner rim on the wall side is softened, not drawn over the
+        // merged face.
+        bool rimStillHard = false;
+        for (int h = 0; h < document.mesh().halfEdgeCount(); ++h) {
+            const wb::HalfEdge& edge = document.mesh().halfEdges()[h];
+            if (edge.next < 0) continue;
+            const wb::Vec3 p = document.mesh().vertices()[edge.origin].position;
+            const wb::Vec3 q = document.mesh()
+                                   .vertices()[document.mesh().halfEdges()[edge.next].origin]
+                                   .position;
+            if (near(p.z, 2.0, 1e-6) && near(q.z, 2.0, 1e-6) &&
+                near(std::hypot(p.x, p.y), 1.0, 1e-6) &&
+                near(std::hypot(q.x, q.y), 1.0, 1e-6) &&
+                !document.mesh().isEdgeSmooth(h))
+                rimStillHard = true;
+        }
+        check(!rimStillHard, "the old inner rim is not drawn across the merged face");
+    }
+
+    // Drawing a bigger circle from the middle of an extruded circle works too,
+    // even after a line across the cap splits it to mark the midpoint.
+    {
+        wb::Document document;
+        check(document.addFace(circle(wb::Vec3(0.0), 1.0), false),
+              "the circle is drawn on the ground");
+        check(document.extrudeFace(0, 2.0) >= 0, "the circle is extruded into a cylinder");
+        check(document.addEdge(wb::Vec3(-1.0, 0.0, 2.0), wb::Vec3(1.0, 0.0, 2.0)),
+              "a line across the cap splits it to mark the middle");
+        check(document.addFace(circle(wb::Vec3(0.0, 0.0, 2.0), 1.5), false),
+              "a bigger circle around the extruded circle is accepted");
+        double topArea = 0.0;
+        const wb::RenderMesh render = wb::triangulate(document.mesh());
+        const auto& positions = render.trianglePositions;
+        for (std::size_t i = 0; i + 8 < positions.size(); i += 9) {
+            const wb::Vec3 a(positions[i], positions[i + 1], positions[i + 2]);
+            const wb::Vec3 b(positions[i + 3], positions[i + 4], positions[i + 5]);
+            const wb::Vec3 c(positions[i + 6], positions[i + 7], positions[i + 8]);
+            if (!near(a.z, 2.0, 1e-9) || !near(b.z, 2.0, 1e-9) || !near(c.z, 2.0, 1e-9))
+                continue;
+            topArea += 0.5 * glm::length(glm::cross(b - a, c - a));
+        }
+        check(near(topArea, ngonArea(1.5), 1e-9),
+              "the bigger circle covers the cylinder top once, got " +
+                  std::to_string(topArea));
+        checkValid(document, "after drawing a bigger circle on an extruded circle");
+    }
+}
+
+/// Drill cuts a circular face through the whole solid; Fill Opening puts back
+/// the circular face left behind when an extrusion is deleted.
+void drillAndFillOpening()
+{
+    const auto circle = [](const wb::Vec3& centre, double radius, int segments = 24) {
+        std::vector<wb::Vec3> points;
+        points.reserve(static_cast<std::size_t>(segments));
+        for (int i = 0; i < segments; ++i) {
+            const double angle = 2.0 * std::acos(-1.0) * i / segments;
+            points.push_back(
+                centre + wb::Vec3(radius * std::cos(angle), radius * std::sin(angle), 0.0));
+        }
+        return points;
+    };
+    const auto ngonArea = [](double radius, int segments = 24) {
+        return 0.5 * segments * radius * radius *
+               std::sin(2.0 * std::acos(-1.0) / segments);
+    };
+    const auto topDisk = [](const wb::Document& document, const wb::Vec3& centre) {
+        for (int face = 0; face < document.mesh().faceCount(); ++face) {
+            if (document.mesh().faceNormal(face).z > 0.99 &&
+                near(document.mesh().faceCenter(face).x, centre.x, 1e-9) &&
+                near(document.mesh().faceCenter(face).y, centre.y, 1e-9) &&
+                near(document.mesh().faceCenter(face).z, centre.z, 1e-9) &&
+                document.mesh().faceLoop(face).size() == 24 &&
+                !document.mesh().faceHasHoles(face))
+                return face;
+        }
+        return -1;
+    };
+
+    // Drill through a box from a circle on its top.
+    {
+        wb::Document document;
+        document.addFace({wb::Vec3(0.0, 0.0, 0.0), wb::Vec3(4.0, 0.0, 0.0),
+                          wb::Vec3(4.0, 4.0, 0.0), wb::Vec3(0.0, 4.0, 0.0)});
+        check(document.extrudeFace(0, 2.0) >= 0, "the box is built");
+        check(document.addFace(circle(wb::Vec3(2.0, 2.0, 2.0), 0.8), false),
+              "the circle is drawn on the box top");
+        const int disk = topDisk(document, wb::Vec3(2.0, 2.0, 2.0));
+        check(disk >= 0, "the circular face is found on the box top");
+        wb::PushPullRefusal refusal = wb::PushPullRefusal::None;
+        check(document.drillFace(disk, &refusal) >= 0, "Drill cuts the circular face through");
+        check(refusal == wb::PushPullRefusal::None, "Drill accepts the face");
+        checkValid(document, "after drilling through a box");
+        int holed = 0;
+        for (int face = 0; face < document.mesh().faceCount(); ++face) {
+            const auto loops = document.mesh().faceLoops(face);
+            if (loops.size() == 2) {
+                ++holed;
+                check(loops[1].size() == 24, "the drilled opening keeps the 24-segment circle");
+            }
+        }
+        check(holed == 2, "the hole opens on both the top and bottom faces, got " +
+                              std::to_string(holed));
+        check(near(volume(document), 32.0 - 2.0 * ngonArea(0.8), 1e-9),
+              "the drilled box loses the cylinder volume, got " +
+                  std::to_string(volume(document)));
+        check(document.undo(), "a drill is one undo step");
+        checkValid(document, "after undoing Drill");
+    }
+
+    // Drill also works from the floor of a recess: push the circle in a
+    // little, then Drill opens the rest of the way through.
+    {
+        wb::Document document;
+        document.addFace({wb::Vec3(0.0, 0.0, 0.0), wb::Vec3(4.0, 0.0, 0.0),
+                          wb::Vec3(4.0, 4.0, 0.0), wb::Vec3(0.0, 4.0, 0.0)});
+        check(document.extrudeFace(0, 2.0) >= 0, "the box is built");
+        check(document.addFace(circle(wb::Vec3(2.0, 2.0, 2.0), 0.8), false),
+              "the circle is drawn on the box top");
+        const int disk = topDisk(document, wb::Vec3(2.0, 2.0, 2.0));
+        check(disk >= 0, "the circular face is found");
+        check(document.extrudeFace(disk, -0.5) >= 0, "the circle is pushed in to make a recess");
+        int floor = -1;
+        for (int face = 0; face < document.mesh().faceCount(); ++face) {
+            if (document.mesh().faceNormal(face).z > 0.99 &&
+                near(document.mesh().faceCenter(face).x, 2.0, 1e-9) &&
+                near(document.mesh().faceCenter(face).y, 2.0, 1e-9) &&
+                near(document.mesh().faceCenter(face).z, 1.5, 1e-9) &&
+                document.mesh().faceLoop(face).size() == 24 &&
+                !document.mesh().faceHasHoles(face))
+                floor = face;
+        }
+        check(floor >= 0, "the recess floor is the circular face at depth");
+        wb::PushPullRefusal refusal = wb::PushPullRefusal::None;
+        check(document.drillFace(floor, &refusal) >= 0,
+              "Drill cuts through from the recess floor");
+        checkValid(document, "after drilling through from a recess floor");
+        check(near(volume(document), 32.0 - 2.0 * ngonArea(0.8), 1e-9),
+              "the recess plus drill makes one through tunnel, got " +
+                  std::to_string(volume(document)));
+        check(document.undo(), "drilling a recess floor is one undo step");
+        checkValid(document, "after undoing the recess-floor drill");
+    }
+
+    // A line drawn across the face to find its midpoint, then a circle centred
+    // on the line, then the line piece inside the circle deleted: the leftover
+    // line outside touches the circle rim at two vertices, and Drill must still
+    // be offered and cut through.
+    {
+        wb::Document document;
+        document.addFace({wb::Vec3(0.0, 0.0, 0.0), wb::Vec3(4.0, 0.0, 0.0),
+                          wb::Vec3(4.0, 4.0, 0.0), wb::Vec3(0.0, 4.0, 0.0)});
+        check(document.extrudeFace(0, 2.0) >= 0, "the box is built");
+        check(document.addEdge(wb::Vec3(0.0, 2.0, 2.0), wb::Vec3(4.0, 2.0, 2.0)),
+              "the line across the top is drawn");
+        check(document.addFace(circle(wb::Vec3(2.0, 2.0, 2.0), 0.8), false),
+              "the circle is drawn on the line midpoint");
+        for (int face = 0; face < document.mesh().faceCount(); ++face) {
+            if (document.mesh().faceLoop(face).size() != 13) continue;
+            check(!wb::faceBoundaryIsClosedCurve(document.mesh(), face),
+                  "a half disk is not a closed curve");
+        }
+        wb::SelectionIds inside;
+        for (int h = 0; h < document.mesh().halfEdgeCount(); ++h) {
+            const wb::HalfEdge& edge = document.mesh().halfEdges()[static_cast<std::size_t>(h)];
+            if (edge.next < 0 || (edge.twin >= 0 && edge.twin < h)) continue;
+            const wb::Vec3 p =
+                document.mesh().vertices()[static_cast<std::size_t>(edge.origin)].position;
+            const wb::Vec3 q = document.mesh()
+                                   .vertices()[static_cast<std::size_t>(
+                                       document.mesh()
+                                           .halfEdges()[static_cast<std::size_t>(edge.next)]
+                                           .origin)]
+                                   .position;
+            if (std::abs(p.y - 2.0) > 1e-6 || std::abs(q.y - 2.0) > 1e-6) continue;
+            if (std::abs(p.z - 2.0) > 1e-6 || std::abs(q.z - 2.0) > 1e-6) continue;
+            if (std::abs(p.x - 2.0) > 0.8 + 1e-6 || std::abs(q.x - 2.0) > 0.8 + 1e-6) continue;
+            inside.edges.push_back(document.mesh().edgeId(h));
+        }
+        check(inside.edges.size() == 1, "one line piece lies inside the circle, got " +
+                                            std::to_string(inside.edges.size()));
+        check(document.deleteEntities(inside, true), "the line inside the circle is deleted");
+        const int disk = topDisk(document, wb::Vec3(2.0, 2.0, 2.0));
+        check(disk >= 0, "the circular face is one full face again");
+        check(wb::faceBoundaryIsClosedCurve(document.mesh(), disk),
+              "the circle face with a line touching its rim is still a closed curve");
+        wb::PushPullRefusal refusal = wb::PushPullRefusal::None;
+        check(document.drillFace(disk, &refusal) >= 0,
+              "Drill cuts the circle with leftover lines on its rim");
+        check(refusal == wb::PushPullRefusal::None, "Drill accepts the face with rim lines");
+        checkValid(document, "after drilling the circle with leftover lines on its rim");
+        check(near(volume(document), 32.0 - 2.0 * ngonArea(0.8), 1e-9),
+              "the rim-line drill loses the cylinder volume, got " +
+                  std::to_string(volume(document)));
+        check(document.undo(), "the rim-line drill is one undo step");
+        checkValid(document, "after undoing the rim-line drill");
+
+        const int again = topDisk(document, wb::Vec3(2.0, 2.0, 2.0));
+        check(again >= 0 && document.extrudeFace(again, -0.5) >= 0,
+              "the touched circle is pushed in to make a recess");
+        int floor = -1;
+        for (int face = 0; face < document.mesh().faceCount(); ++face) {
+            if (document.mesh().faceNormal(face).z > 0.99 &&
+                near(document.mesh().faceCenter(face).x, 2.0, 1e-9) &&
+                near(document.mesh().faceCenter(face).y, 2.0, 1e-9) &&
+                near(document.mesh().faceCenter(face).z, 1.5, 1e-9) &&
+                document.mesh().faceLoop(face).size() == 24 &&
+                !document.mesh().faceHasHoles(face))
+                floor = face;
+        }
+        check(floor >= 0, "the recess floor is the circular face at depth");
+        check(wb::faceBoundaryIsClosedCurve(document.mesh(), floor),
+              "the recess floor is still a closed curve");
+        check(document.drillFace(floor, &refusal) >= 0,
+              "Drill cuts through from the floor under a rim-touching line");
+        checkValid(document, "after drilling the rim-touching recess floor");
+        check(near(volume(document), 32.0 - 2.0 * ngonArea(0.8), 1e-9),
+              "the rim-touching recess plus drill makes one through tunnel, got " +
+                  std::to_string(volume(document)));
+        check(document.undo(), "the rim-touching recess-floor drill is one undo step");
+        checkValid(document, "after undoing the rim-touching recess-floor drill");
+    }
+
+    // Delete an extrusion, then fill the opening with Fill Opening.
+    {
+        wb::Document document;
+        document.addFace({wb::Vec3(0.0, 0.0, 0.0), wb::Vec3(4.0, 0.0, 0.0),
+                          wb::Vec3(4.0, 4.0, 0.0), wb::Vec3(0.0, 4.0, 0.0)});
+        check(document.extrudeFace(0, 2.0) >= 0, "the box is built");
+        check(document.addFace(circle(wb::Vec3(2.0, 2.0, 2.0), 0.8), false),
+              "the circle is drawn on the box top");
+        const int disk = topDisk(document, wb::Vec3(2.0, 2.0, 2.0));
+        check(disk >= 0, "the circular face is found");
+        check(document.extrudeFace(disk, 1.0) >= 0, "the circle is extruded upward");
+
+        // The circle that was drawn is now covered by its fill face, so the
+        // opening is not free and Fill Opening is not offered for it.
+        int coveredRing = -1;
+        for (int face = 0; face < document.mesh().faceCount(); ++face) {
+            if (document.mesh().faceHasHoles(face) &&
+                near(document.mesh().faceCenter(face).z, 2.0, 1e-9))
+                coveredRing = face;
+        }
+        check(coveredRing >= 0 && !document.faceHasFreeOpening(coveredRing),
+              "a filled opening is not free");
+
+        // Remove the walls and cap of the extrusion together.
+        wb::SelectionIds extrusion;
+        for (int face = 0; face < document.mesh().faceCount(); ++face) {
+            if (document.mesh().faceCenter(face).z > 2.0 + 1e-6)
+                extrusion.faces.push_back(document.mesh().faceId(face));
+        }
+        check(!extrusion.faces.empty(), "the extrusion has faces to delete");
+        check(document.deleteEntities(extrusion, false), "the extrusion is deleted");
+        int opening = -1;
+        for (int face = 0; face < document.mesh().faceCount(); ++face) {
+            if (document.faceHasFreeOpening(face)) opening = face;
+        }
+        check(opening >= 0, "the deleted extrusion leaves a free circular opening");
+        check(document.fillOpenings(opening) >= 0, "Fill Opening closes the circular opening");
+        check(document.mesh().faceCount() == 7,
+              "the box has its top again, got " +
+                  std::to_string(document.mesh().faceCount()));
+        check(near(area(document), 64.0, 1e-6),
+              "the box surface is closed again, got " + std::to_string(area(document)));
+        checkValid(document, "after filling the opening");
+        check(document.undo(), "Fill Opening is one undo step");
+        bool stillOpen = false;
+        for (int face = 0; face < document.mesh().faceCount(); ++face)
+            if (document.faceHasFreeOpening(face)) stillOpen = true;
+        check(stillOpen, "undo removes the restored face and leaves the opening");
+    }
+
+    // Drill still rebuilds a solid that has a non-manifold edge from another
+    // piece touching it; the rebuild must not refuse because the whole mesh
+    // carries a non-manifold edge elsewhere.
+    {
+        wb::Document document;
+        document.addFace({wb::Vec3(0.0, 0.0, 0.0), wb::Vec3(0.04, 0.0, 0.0),
+                          wb::Vec3(0.04, 0.04, 0.0), wb::Vec3(0.0, 0.04, 0.0)});
+        check(document.extrudeFace(0, 0.1) >= 0, "the lower box is built");
+        check(document.addEdge(wb::Vec3(0.0, 0.0, 0.06), wb::Vec3(0.04, 0.0, 0.06)),
+              "the split line is drawn on the front face");
+        int upper = -1;
+        for (int face = 0; face < document.mesh().faceCount(); ++face) {
+            if (document.mesh().faceNormal(face).y < -0.99 &&
+                document.mesh().faceCenter(face).z > 0.07) {
+                upper = face;
+                break;
+            }
+        }
+        check(upper >= 0 && document.extrudeFace(upper, 0.04, false) >= 0,
+              "the overhang is built");
+        check(document.addEdge(wb::Vec3(0.0, -0.04, 0.06), wb::Vec3(0.0, 0.0, 0.0)) &&
+                  document.addEdge(wb::Vec3(0.04, -0.04, 0.06), wb::Vec3(0.04, 0.0, 0.0)) &&
+                  document.addEdge(wb::Vec3(0.04, -0.04, 0.1), wb::Vec3(0.04, 0.04, 0.0)) &&
+                  document.addEdge(wb::Vec3(0.0, -0.04, 0.1), wb::Vec3(0.0, 0.04, 0.0)),
+              "the connecting lines leave non-manifold edges");
+        bool nonManifold = false;
+        for (int h = 0; h < document.mesh().halfEdgeCount(); ++h)
+            if (document.mesh().isNonManifoldEdge(h)) nonManifold = true;
+        check(nonManifold, "the model carries a non-manifold edge");
+        check(document.addFace(circle(wb::Vec3(0.02, 0.02, 0.1), 0.005), false),
+              "the circle is drawn on the lower box top");
+        const int disk = topDisk(document, wb::Vec3(0.02, 0.02, 0.1));
+        check(disk >= 0, "the circular face is found on the lower box top");
+        wb::PushPullRefusal refusal = wb::PushPullRefusal::None;
+        check(document.drillFace(disk, &refusal) >= 0,
+              "Drill cuts through a solid with a non-manifold edge elsewhere");
+        check(refusal == wb::PushPullRefusal::None, "Drill accepts the non-manifold solid");
+        checkValid(document, "after drilling a solid with a non-manifold edge");
+        check(document.undo(), "the non-manifold drill is one undo step");
+        checkValid(document, "after undoing the non-manifold drill");
+    }
+
+    // A router bit must refuse the rim of a circle: the wall beside it is a
+    // curved surface, so the circular rim cannot take a straight profile.
+    {
+        wb::Document document;
+        check(document.addFace(circle(wb::Vec3(0.0, 0.0, 0.0), 0.5), true),
+              "the circle is drawn");
+        check(document.extrudeFace(0, 2.0) >= 0, "the circle is pulled into a cylinder");
+        int rim = -1;
+        for (int h = 0; h < document.mesh().halfEdgeCount(); ++h) {
+            const wb::HalfEdge& edge =
+                document.mesh().halfEdges()[static_cast<std::size_t>(h)];
+            if (edge.face < 0 || edge.next < 0 || edge.twin < 0) continue;
+            const int face = edge.face;
+            if (document.mesh().faceNormal(face).z > 0.99 &&
+                near(document.mesh().faceCenter(face).z, 2.0, 1e-9) &&
+                document.mesh().faceLoop(face).size() == 24 &&
+                !document.mesh().faceHasHoles(face)) {
+                rim = h;
+                break;
+            }
+        }
+        check(rim >= 0, "a top rim edge of the cylinder is found");
+        const wb::RouterBit cove{wb::RouterBitKind::Cove, 0.012, 0.006, 45.0, false};
+        wb::RouterRefusal refusal = wb::RouterRefusal::None;
+        check(document.mesh().routerEdge(rim, cove, &refusal) == -1,
+              "the router refuses the circular rim");
+        check(refusal == wb::RouterRefusal::CurvedEdge,
+              "the circle rim refusal names the curved face");
+        checkValid(document, "after refusing the circle rim router cut");
     }
 }
 
@@ -2440,6 +4331,26 @@ void pushPullToFace()
     check(near(tool.offset(), 1.0, 1e-6),
           "the distance reaches the reference plane, got " + std::to_string(tool.offset()));
 
+    // Pointing away from the target must restore the free cursor distance,
+    // not continue from the target plane and leave the preview off the pointer.
+    const wb::InferQuery away = queryAtScreen(camera, document, glm::dvec2(40.0, 40.0));
+    wb::PushPullTool freeTool(document);
+    freeTool.activate();
+    freeTool.hover(queryAt(camera, document, wb::Vec3(0.5, 0.0, 0.5)));
+    check(!freeTool.click(queryAt(camera, document, wb::Vec3(0.5, 0.0, 0.5))),
+          "the free reference drag selects the wall");
+    freeTool.hover(away);
+    check(freeTool.targetFace() < 0, "the away cursor is not over a face");
+    const double freeAway = freeTool.offset();
+    tool.hover(away);
+    check(tool.targetFace() < 0, "moving away clears the target face");
+    check(near(tool.offset(), freeAway, 1e-4),
+          "leaving a target returns to the cursor distance, got " +
+              std::to_string(tool.offset()) + " against " + std::to_string(freeAway));
+    tool.hover(target);
+    check(tool.targetFace() >= 0 && near(tool.offset(), 1.0, 1e-6),
+          "returning to the target snaps to its plane again");
+
     check(tool.click(target), "clicking pushes the wall onto that plane");
 
     // The box wall (a Y-facing quad centred at x = 1, z = 1) is the one that
@@ -2461,6 +4372,324 @@ void pushPullToFace()
 
     check(document.undo(), "push/pull to a face is one undo step");
     check(near(wallY(), 0.0, 1e-9), "undo puts the wall back");
+}
+
+/// A tilted face is not a landing plane for a push/pull, and crossing it must
+/// not move the preview away from the pointer.
+void pushPullIgnoresNonParallelFaces()
+{
+    wb::Document document;
+    Camera camera = testCamera();
+    document.addFace({wb::Vec3(0.0, 0.0, 0.0), wb::Vec3(2.0, 0.0, 0.0),
+                      wb::Vec3(2.0, 2.0, 0.0), wb::Vec3(0.0, 2.0, 0.0)});
+    check(document.extrudeFace(0, 2.0) >= 0, "the box is built");
+    check(document.addFace({wb::Vec3(4.0, 0.0, 0.5), wb::Vec3(5.0, 0.0, 0.8),
+                            wb::Vec3(5.0, 1.0, 1.4), wb::Vec3(4.0, 1.0, 1.1)}),
+          "a tilted reference face exists");
+
+    int top = -1;
+    int tilted = -1;
+    for (int face = 0; face < document.mesh().faceCount(); ++face) {
+        const wb::Vec3 normal = document.mesh().faceNormal(face);
+        if (normal.z > 0.99 && document.mesh().faceCenter(face).z > 1.9) top = face;
+        if (normal.z > 0.3 && normal.z < 0.95) tilted = face;
+    }
+    check(top >= 0 && tilted >= 0, "the box top and tilted face are found");
+
+    const wb::Vec3 centre = document.mesh().faceCenter(top);
+    const wb::Vec3 normal = document.mesh().faceNormal(top);
+    glm::dvec2 start{0.0};
+    glm::dvec2 lifted{0.0};
+    check(camera.project(centre, start), "the box top projects");
+    check(camera.project(centre + normal, lifted), "the normal projects");
+    glm::dvec2 axis = lifted - start;
+    axis /= glm::length(axis);
+
+    wb::PushPullTool tool(document);
+    tool.activate();
+    tool.hover(queryAtScreen(camera, document, start));
+    check(!tool.click(queryAtScreen(camera, document, start)), "the top is selected");
+    for (int px = 1; px <= 60; ++px)
+        tool.hover(queryAtScreen(camera, document, start + axis * static_cast<double>(px)));
+    const double freeAt60 = tool.offset();
+
+    glm::dvec2 tiltScreen{0.0};
+    check(camera.project(document.mesh().faceCenter(tilted), tiltScreen),
+          "the tilted face projects");
+    tool.hover(queryAtScreen(camera, document, tiltScreen));
+    check(tool.targetFace() < 0, "a tilted face is not a push/pull target");
+    tool.hover(queryAtScreen(camera, document, start + axis * 60.0));
+    check(tool.targetFace() < 0, "the normal drag has no target");
+    check(near(tool.offset(), freeAt60, 1e-4),
+          "crossing a tilted face leaves the free distance alone, got " +
+              std::to_string(tool.offset()) + " against " + std::to_string(freeAt60));
+}
+
+/// The pull tracks the pointer through perspective: moving the cursor along the
+/// normal's projected line keeps the preview point under the cursor instead of
+/// running ahead or lagging as the moving face changes depth.
+void pushPullTracksThePointerInPerspective()
+{
+    wb::Document document;
+    document.addFace({{0.0, 0.0, 0.0}, {2.0, 0.0, 0.0}, {2.0, 2.0, 0.0}, {0.0, 2.0, 0.0}});
+    check(document.extrudeFace(0, 2.0) >= 0, "the box is built");
+    Camera camera = testCamera();
+    camera.setDistance(6.0);
+
+    int top = -1;
+    for (int face = 0; face < document.mesh().faceCount(); ++face) {
+        if (document.mesh().faceNormal(face).z > 0.99) top = face;
+    }
+    check(top >= 0, "the box has a top face");
+    const wb::Vec3 centre = document.mesh().faceCenter(top);
+    const wb::Vec3 normal = document.mesh().faceNormal(top);
+    glm::dvec2 start{0.0};
+    glm::dvec2 lifted{0.0};
+    check(camera.project(centre, start), "the face centre projects");
+    check(camera.project(centre + normal, lifted), "the normal projects");
+    glm::dvec2 axis = lifted - start;
+    axis /= glm::length(axis);
+
+    wb::PushPullTool tool(document);
+    tool.activate();
+    tool.hover(queryAtScreen(camera, document, start));
+    check(!tool.click(queryAtScreen(camera, document, start)), "the top is selected");
+
+    double worst = 0.0;
+    for (int px = 1; px <= 160; ++px) {
+        const glm::dvec2 cursor = start + axis * static_cast<double>(px);
+        tool.hover(queryAtScreen(camera, document, cursor));
+        const wb::Vec3 preview = centre + normal * tool.offset();
+        glm::dvec2 projected{0.0};
+        check(camera.project(preview, projected), "the preview point projects");
+        worst = std::max(worst, glm::distance(projected, cursor));
+    }
+    check(worst < 0.25, "the preview stays under the pointer, worst error " +
+                           std::to_string(worst) + " px");
+}
+
+/// A pan drag moves the pointer across the view as well as moving the camera.
+/// The camera gesture must not be measured as push/pull input, and anchoring
+/// the pan on the preview keeps the face under the pointer so the next drag is
+/// still precise.
+void pushPullIgnoresCameraPanDrag()
+{
+    wb::Document document;
+    document.addFace({{0.0, 0.0, 0.0}, {2.0, 0.0, 0.0}, {2.0, 2.0, 0.0}, {0.0, 2.0, 0.0}});
+    check(document.extrudeFace(0, 2.0) >= 0, "the box is built");
+    Camera camera = testCamera();
+    camera.setViewport(1000, 800);
+    camera.setTarget(wb::Vec3(1.0, 1.0, 1.0));
+    camera.setDistance(6.0);
+    // Preferences can slow or invert ordinary panning; the live pull still
+    // follows the pointer one-to-one while a pan is anchored on its preview.
+    camera.setPanSpeed(0.85);
+    camera.setInvertPan(true);
+
+    int top = -1;
+    for (int face = 0; face < document.mesh().faceCount(); ++face) {
+        if (document.mesh().faceNormal(face).z > 0.99) top = face;
+    }
+    check(top >= 0, "the box has a top face");
+    const wb::Vec3 centre = document.mesh().faceCenter(top);
+    const wb::Vec3 normal = document.mesh().faceNormal(top);
+    glm::dvec2 start{0.0};
+    glm::dvec2 lifted{0.0};
+    check(camera.project(centre, start), "the face centre projects");
+    check(camera.project(centre + normal, lifted), "the normal projects");
+    const glm::dvec2 axis = glm::normalize(lifted - start);
+
+    wb::PushPullTool tool(document);
+    tool.activate();
+    tool.hover(queryAtScreen(camera, document, start));
+    check(!tool.click(queryAtScreen(camera, document, start)), "the top is selected");
+    glm::dvec2 cursor = start;
+    for (int px = 1; px <= 80; ++px) {
+        cursor += axis;
+        tool.hover(queryAtScreen(camera, document, cursor));
+    }
+    const double beforePan = tool.offset();
+    wb::Vec3 preview;
+    check(tool.previewPoint(&preview), "the live pull exposes its preview point");
+    glm::dvec2 projected{0.0};
+    check(camera.project(preview, projected), "the preview point projects");
+    check(glm::distance(projected, cursor) < 0.1, "the preview starts under the pointer");
+
+    // Shift+middle drag upward: the camera pans and the pointer moves four
+    // pixels per step. The pull distance must stay put and the preview must
+    // stay with the pointer.
+    for (int step = 0; step < 15; ++step) {
+        const double dx = 0.0;
+        const double dy = -4.0;
+        wb::Vec3 anchor;
+        check(tool.previewPoint(&anchor), "the pan has a preview anchor");
+        camera.pan(dx, dy, &anchor);
+        cursor += glm::dvec2(dx, dy);
+        wb::InferQuery panQuery = queryAtScreen(camera, document, cursor);
+        panQuery.cameraGesture = true;
+        tool.hover(panQuery);
+        check(near(tool.offset(), beforePan, 1e-12),
+              "panning the camera leaves the pull distance alone, got " +
+                  std::to_string(tool.offset()) + " against " + std::to_string(beforePan));
+        check(tool.previewPoint(&preview), "the preview point survives the pan");
+        check(camera.project(preview, projected), "the pan preview projects");
+        check(glm::distance(projected, cursor) < 0.1,
+              "anchoring the pan keeps the preview under the pointer, error " +
+                  std::to_string(glm::distance(projected, cursor)) + " px");
+    }
+
+    // The first ordinary pointer move after the pan resumes from the new
+    // pointer position and stays under it.
+    check(camera.project(preview, start), "the preview projects for the resumed axis");
+    check(camera.project(preview + normal * 0.02, lifted), "a small normal step projects");
+    const glm::dvec2 resumedAxis = glm::normalize(lifted - start);
+    for (int px = 1; px <= 20; ++px) {
+        cursor += resumedAxis;
+        tool.hover(queryAtScreen(camera, document, cursor));
+    }
+    check(tool.offset() > beforePan + 1e-4,
+          "dragging resumes outward after the pan, got " + std::to_string(tool.offset()));
+    check(tool.previewPoint(&preview), "the resumed pull exposes its preview point");
+    check(camera.project(preview, projected), "the resumed preview projects");
+    check(glm::distance(projected, cursor) < 0.1,
+          "the resumed pull tracks the pointer again, error " +
+              std::to_string(glm::distance(projected, cursor)) + " px");
+}
+
+/// An orbit drag turns the camera and moves the pointer at the same time. The
+/// pull keeps its distance, the preview follows the pointer at the new view, and
+/// the next drag step carries on from there rather than from an old screen axis.
+void pushPullTracksThePointerAfterAnOrbit()
+{
+    wb::Document document;
+    document.addFace({{0.0, 0.0, 0.0}, {2.0, 0.0, 0.0}, {2.0, 2.0, 0.0}, {0.0, 2.0, 0.0}});
+    check(document.extrudeFace(0, 2.0) >= 0, "the box is built");
+    Camera camera = testCamera();
+    camera.setViewport(1000, 800);
+    camera.setTarget(wb::Vec3(1.0, 1.0, 1.0));
+    camera.setDistance(6.0);
+
+    int top = -1;
+    for (int face = 0; face < document.mesh().faceCount(); ++face)
+        if (document.mesh().faceNormal(face).z > 0.99) top = face;
+    check(top >= 0, "the box has a top face");
+    const wb::Vec3 centre = document.mesh().faceCenter(top);
+    const wb::Vec3 normal = document.mesh().faceNormal(top);
+    glm::dvec2 start{0.0};
+    glm::dvec2 lifted{0.0};
+    check(camera.project(centre, start), "the face centre projects");
+    check(camera.project(centre + normal, lifted), "the normal projects");
+    const glm::dvec2 axis = glm::normalize(lifted - start);
+
+    wb::PushPullTool tool(document);
+    tool.activate();
+    tool.hover(queryAtScreen(camera, document, start));
+    check(!tool.click(queryAtScreen(camera, document, start)), "the top is selected");
+    glm::dvec2 cursor = start;
+    for (int px = 1; px <= 80; ++px) {
+        cursor += axis;
+        tool.hover(queryAtScreen(camera, document, cursor));
+    }
+    const double beforeOrbit = tool.offset();
+
+    // Middle-drag orbit: the camera turns and the pointer moves by the drag.
+    const glm::dvec2 orbitDelta(30.0, -20.0);
+    camera.orbit(orbitDelta.x, orbitDelta.y);
+    cursor += orbitDelta;
+    wb::InferQuery orbitQuery = queryAtScreen(camera, document, cursor);
+    orbitQuery.cameraGesture = true;
+    tool.hover(orbitQuery);
+    check(near(tool.offset(), beforeOrbit, 1e-12),
+          "the orbit leaves the pull distance alone, got " +
+              std::to_string(tool.offset()) + " against " + std::to_string(beforeOrbit));
+    wb::Vec3 preview;
+    check(tool.previewPoint(&preview), "the pull survives the orbit");
+    glm::dvec2 projected{0.0};
+    check(camera.project(preview, projected), "the preview projects after the orbit");
+    check(glm::distance(projected, cursor) < 0.1,
+          "the orbit keeps the preview under the pointer, error " +
+              std::to_string(glm::distance(projected, cursor)) + " px");
+
+    // The next ordinary step uses the new view's normal direction and stays on
+    // the pointer, with no leftover gap from the camera gesture.
+    glm::dvec2 resumedStart{0.0};
+    glm::dvec2 resumedLift{0.0};
+    check(camera.project(preview, resumedStart), "the preview projects for the new axis");
+    check(camera.project(preview + normal * 0.02, resumedLift), "a new normal step projects");
+    const glm::dvec2 resumedAxis = glm::normalize(resumedLift - resumedStart);
+    for (int px = 1; px <= 20; ++px) {
+        cursor += resumedAxis;
+        tool.hover(queryAtScreen(camera, document, cursor));
+    }
+    check(tool.offset() > beforeOrbit + 1e-4,
+          "dragging resumes outward after the orbit, got " + std::to_string(tool.offset()));
+    check(tool.previewPoint(&preview), "the resumed pull exposes its preview point");
+    check(camera.project(preview, projected), "the resumed preview projects");
+    check(glm::distance(projected, cursor) < 0.1,
+          "the resumed pull tracks the pointer again, error " +
+              std::to_string(glm::distance(projected, cursor)) + " px");
+}
+
+/// A pointer step across the normal's screen line asks for the same distance,
+/// but the preview still follows the pointer there instead of being left beside
+/// it. The measurement line itself stays path-independent.
+void pushPullFollowsSidewaysPointerMotion()
+{
+    wb::Document document;
+    document.addFace({{0.0, 0.0, 0.0}, {2.0, 0.0, 0.0}, {2.0, 2.0, 0.0}, {0.0, 2.0, 0.0}});
+    check(document.extrudeFace(0, 2.0) >= 0, "the box is built");
+    Camera camera = testCamera();
+    camera.setDistance(6.0);
+
+    int top = -1;
+    for (int face = 0; face < document.mesh().faceCount(); ++face)
+        if (document.mesh().faceNormal(face).z > 0.99) top = face;
+    check(top >= 0, "the box has a top face");
+    const wb::Vec3 centre = document.mesh().faceCenter(top);
+    const wb::Vec3 normal = document.mesh().faceNormal(top);
+    glm::dvec2 start{0.0};
+    glm::dvec2 lifted{0.0};
+    check(camera.project(centre, start), "the face centre projects");
+    check(camera.project(centre + normal, lifted), "the normal projects");
+    const glm::dvec2 axis = glm::normalize(lifted - start);
+    const glm::dvec2 sideways(-axis.y, axis.x);
+
+    wb::PushPullTool tool(document);
+    tool.activate();
+    tool.hover(queryAtScreen(camera, document, start));
+    check(!tool.click(queryAtScreen(camera, document, start)), "the top is selected");
+    glm::dvec2 cursor = start;
+    for (int px = 1; px <= 60; ++px) {
+        cursor += axis;
+        tool.hover(queryAtScreen(camera, document, cursor));
+    }
+    const double pulled = tool.offset();
+    for (int px = 1; px <= 40; ++px) {
+        cursor += sideways;
+        tool.hover(queryAtScreen(camera, document, cursor));
+    }
+    check(near(tool.offset(), pulled, 1e-12),
+          "sideways pointer motion asks for the same distance, at " +
+              std::to_string(tool.offset()) + " against " + std::to_string(pulled));
+    wb::Vec3 preview;
+    check(tool.previewPoint(&preview), "the sideways pull exposes its preview point");
+    glm::dvec2 projected{0.0};
+    check(camera.project(preview, projected), "the sideways preview projects");
+    check(glm::distance(projected, cursor) < 0.1,
+          "the preview follows the pointer sideways, error " +
+              std::to_string(glm::distance(projected, cursor)) + " px");
+
+    for (int px = 1; px <= 20; ++px) {
+        cursor += axis;
+        tool.hover(queryAtScreen(camera, document, cursor));
+    }
+    check(tool.offset() > pulled + 1e-4,
+          "a normal step after sideway motion still pulls, got " + std::to_string(tool.offset()));
+    check(tool.previewPoint(&preview), "the continued pull exposes its preview point");
+    check(camera.project(preview, projected), "the continued preview projects");
+    check(glm::distance(projected, cursor) < 0.1,
+          "the continued pull stays on the pointer, error " +
+              std::to_string(glm::distance(projected, cursor)) + " px");
 }
 
 /// Non-uniform scale works on an axis-aligned face and is refused when world-axis
@@ -3030,6 +5259,88 @@ void hiddenGeometryIsNotPicked()
           "x-ray picks the corner the face hides");
 }
 
+/// The same hidden-geometry rule applies to the tools that pick edges and
+/// corners directly: Router and Fillet skip an edge behind a face unless X-ray
+/// is on, and Rotate and Scale hover the face instead of a hidden edge or corner.
+void hiddenGeometryIsNotPickedByRouterFilletRotateAndScale()
+{
+    wb::Document document;
+    Camera camera = testCamera();
+    document.addFace({wb::Vec3(0.0, 0.0, 0.0), wb::Vec3(2.0, 0.0, 0.0),
+                      wb::Vec3(2.0, 2.0, 0.0), wb::Vec3(0.0, 2.0, 0.0)});
+    document.extrudeFace(0, 1.0);
+    check(document.mesh().faceCount() == 6, "the box is built");
+
+    const wb::Vec3 hiddenEdgeMid =
+        0.5 * (wb::Vec3(0.0, 2.0, 0.0) + wb::Vec3(2.0, 2.0, 0.0));
+    const wb::Vec3 hiddenCorner(0.0, 2.0, 0.0);
+    check(wb::hiddenBehindFaces(document.mesh(), camera, hiddenEdgeMid),
+          "the box body hides its back bottom edge");
+    check(wb::hiddenBehindFaces(document.mesh(), camera, hiddenCorner),
+          "the box body hides its back bottom corner");
+
+    const wb::InferQuery onEdge = queryAt(camera, document, hiddenEdgeMid, 8.0);
+    const wb::InferQuery onCorner = queryAt(camera, document, hiddenCorner, 8.0);
+    const int rawEdge = wb::pickEdge(document.mesh(), camera, onEdge.screen, 8.0);
+    check(rawEdge >= 0, "a plain edge pick still finds the hidden edge");
+    wb::InferQuery xray = onEdge;
+    xray.seeThrough = true;
+
+    // Router: no edge under the cursor while the face covers it, so no preview
+    // and no cut; X-ray reaches the hidden edge.
+    {
+        wb::RouterTool router(document);
+        router.activate();
+        router.hover(onEdge);
+        check(!router.hasEdge(), "the router ignores an edge behind a face");
+        check(!router.click(onEdge), "clicking the hidden edge does not cut");
+        check(document.mesh().faceCount() == 6, "a hidden router pick changes nothing");
+        router.hover(xray);
+        check(router.hasEdge(), "x-ray lets the router pick the hidden edge");
+    }
+
+    // Fillet: the same rule.
+    {
+        wb::FilletTool fillet(document);
+        fillet.activate();
+        fillet.hover(onEdge);
+        check(fillet.hoveredEdge() < 0, "the fillet ignores an edge behind a face");
+        check(!fillet.click(onEdge) && !fillet.hasEdge(),
+              "the hidden edge cannot be selected for filleting");
+        fillet.hover(xray);
+        check(fillet.hoveredEdge() >= 0, "x-ray lets the fillet hover the hidden edge");
+    }
+
+    // Rotate and Scale: the hidden edge and corner are not hover targets.
+    {
+        wb::RotateTool rotate(document);
+        rotate.activate();
+        rotate.hover(onEdge);
+        check(rotate.hoveredKind() != wb::SelectionKind::Edge,
+              "rotate does not hover an edge behind a face");
+        check(rotate.hoveredFace() >= 0, "rotate hovers the face in front");
+        rotate.hover(onCorner);
+        check(rotate.hoveredKind() != wb::SelectionKind::Vertex,
+              "rotate does not hover a corner behind a face");
+        rotate.hover(xray);
+        check(rotate.hoveredKind() == wb::SelectionKind::Edge,
+              "x-ray lets rotate hover the hidden edge");
+    }
+    {
+        wb::ScaleTool scale(document);
+        scale.activate();
+        scale.hover(onEdge);
+        check(scale.hoveredKind() != wb::SelectionKind::Edge,
+              "scale does not hover an edge behind a face");
+        scale.hover(onCorner);
+        check(scale.hoveredKind() != wb::SelectionKind::Vertex,
+              "scale does not hover a corner behind a face");
+        scale.hover(xray);
+        check(scale.hoveredKind() == wb::SelectionKind::Edge,
+              "x-ray lets scale hover the hidden edge");
+    }
+}
+
 /// X-ray draws the faces as glass and shows the wireframe through them, so the
 /// drawing tools have to snap to what that reveals. Picking already honoured
 /// `seeThrough`; inference was the last place still treating a face as opaque.
@@ -3111,10 +5422,12 @@ void theFaceUnderTheCursorBeatsHiddenGeometry()
     checkValid(document, "after a circle drawn at the middle of a face");
 }
 
-/// A shape drawn across the edge of a solid is cut at the edge: hanging the
-/// overhang off the wall would need a third face on that edge, which the
-/// half-edge mesh cannot hold, so the box used to be left open by the draw.
-void shapeOverASolidEdgeKeepsTheSolidClosed()
+/// A shape drawn across the edge of a solid keeps its overhang. The box part
+/// stays closed, the overhang is an open sheet with three free border edges,
+/// and the edge under the join carries a third face. Undo/redo, pushing both
+/// new faces, erasing the overhang's border edge and picking the overhang all
+/// keep the mesh valid.
+void shapeOverASolidEdgeKeepsTheOverhang()
 {
     wb::Document document;
     const Camera camera = testCamera();
@@ -3133,15 +5446,99 @@ void shapeOverASolidEdgeKeepsTheSolidClosed()
     rectangle.click(queryAt(camera, document, {0.5, 0.5, 2}));
     check(rectangle.click(queryAt(camera, document, {1.5, 2.5, 2})),
           "a rectangle drawn over the edge commits");
-    check(document.mesh().faceCount() == 7, "the top is cut in two, got " +
+    check(document.mesh().faceCount() == 8, "the top gains a patch and an overhang, got " +
                                                std::to_string(document.mesh().faceCount()));
-    check(freeHalfEdges() == 0, "the box is still closed, " +
-                                    std::to_string(freeHalfEdges()) + " free half-edges");
+    check(near(area(document), 24.5, 1e-6),
+          "the surface is the box plus the overhang, got " + std::to_string(area(document)));
+
+    int borderFree = 0;
+    int extraFree = 0;
+    int solidFree = 0;
+    for (int h = 0; h < document.mesh().halfEdgeCount(); ++h) {
+        const wb::HalfEdge& edge = document.mesh().halfEdges()[h];
+        if (edge.twin >= 0) continue;
+        const int faces = document.mesh().edgeFaceCount(h);
+        if (document.mesh().faceCenter(edge.face).y <= 2.0 + 1e-9) ++solidFree;
+        if (faces == 1) ++borderFree;
+        else if (faces > 2) ++extraFree;
+    }
+    check(solidFree == 0, "the closed solid part has no free half-edges, got " +
+                              std::to_string(solidFree));
+    check(borderFree == 3, "the overhang has three open border edges, got " +
+                               std::to_string(borderFree));
+    check(extraFree == 1, "the join edge has one extra unpaired half-edge, got " +
+                              std::to_string(extraFree));
+    check(freeHalfEdges() == 4, "the box reports four free half-edges, got " +
+                                    std::to_string(freeHalfEdges()));
     checkValid(document, "after a rectangle drawn over the box's edge");
+
+    const auto faceWithCentre = [&](const wb::Vec3& centre) {
+        for (int face = 0; face < document.mesh().faceCount(); ++face)
+            if (glm::distance(document.mesh().faceCenter(face), centre) < 1e-6) return face;
+        return -1;
+    };
+    const int patch = faceWithCentre({1.0, 1.25, 2.0});
+    const int flap = faceWithCentre({1.0, 2.25, 2.0});
+    check(patch >= 0, "the drawn patch on the top is its own face");
+    check(flap >= 0, "the overhang past the edge is its own face");
+
+    Camera pickCamera = camera;
+    glm::dvec2 screen{0.0};
+    check(pickCamera.project({1.0, 2.25, 2.0}, screen), "the overhang projects on screen");
+    check(wb::pickFace(document.mesh(), pickCamera, screen) == flap,
+          "picking over the overhang finds its face");
 
     check(document.undo(), "the draw is one step");
     check(document.mesh().faceCount() == 6 && freeHalfEdges() == 0,
           "one undo puts the box back");
+    check(document.redo(), "the draw can be redone");
+    check(document.mesh().faceCount() == 8 && freeHalfEdges() == 4,
+          "redo restores the overhang");
+    checkValid(document, "after undo and redo of the overhang");
+
+    const int patchAgain = faceWithCentre({1.0, 1.25, 2.0});
+    const int flapAgain = faceWithCentre({1.0, 2.25, 2.0});
+    check(patchAgain >= 0, "the patch face is found before pushing");
+    check(flapAgain >= 0, "the overhang face is found before pushing");
+    // A face beside a non-manifold edge can be pushed: the existing flap keeps
+    // its place and the new walls stand on the pushed face's boundary.
+    auto pushBesideFlap = [&](int face, int expectedFaces, const std::string& what) {
+        wb::Document pushed = document;
+        const int top = pushed.extrudeFace(face, 0.5);
+        check(top >= 0, "pushing " + what + " beside a non-manifold edge works");
+        check(pushed.mesh().faceCount() == expectedFaces,
+              "pushing " + what + " adds its walls and cap, got " +
+                  std::to_string(pushed.mesh().faceCount()) + " faces");
+        int free = 0;
+        for (const wb::HalfEdge& edge : pushed.mesh().halfEdges())
+            if (edge.twin < 0) ++free;
+        check(free == 4, "pushing " + what + " keeps the overhang's open edges, got " +
+                             std::to_string(free));
+        checkValid(pushed, "after pushing " + what + " beside a non-manifold edge");
+    };
+    if (patchAgain >= 0) pushBesideFlap(patchAgain, 11, "the patch");
+    if (flapAgain >= 0) pushBesideFlap(flapAgain, 12, "the open overhang");
+
+    int borderEdge = -1;
+    for (int h = 0; h < document.mesh().halfEdgeCount(); ++h) {
+        const wb::HalfEdge& edge = document.mesh().halfEdges()[h];
+        if (edge.face == faceWithCentre({1.0, 2.25, 2.0}) &&
+            document.mesh().edgeFaceCount(h) == 1) {
+            borderEdge = h;
+            break;
+        }
+    }
+    check(borderEdge >= 0, "the overhang has a border edge to erase");
+    if (borderEdge >= 0) {
+        check(document.eraseEdge(borderEdge), "erasing the overhang's border edge removes it");
+        check(document.mesh().faceCount() == 7,
+              "the overhang face is gone, got " + std::to_string(document.mesh().faceCount()));
+        check(freeHalfEdges() == 0, "the remaining solid is closed, got " +
+                                        std::to_string(freeHalfEdges()) + " free half-edges");
+        check(near(area(document), 24.0, 1e-6),
+              "the box surface is whole again, got " + std::to_string(area(document)));
+        checkValid(document, "after erasing the overhang's border edge");
+    }
 }
 
 void pushPullOnHalfADividedTop()
@@ -3551,6 +5948,41 @@ void pushPullSnapsToAParallelPlane()
     check(std::abs(tool.offset() - 0.6) < 0.05,
           "away from the plane the drag is free, at " + std::to_string(tool.offset()));
     check(tool.targetFace() < 0, "no face is highlighted away from the plane");
+
+    // A snap must not hold the drag forever while the pointer keeps moving in
+    // small steps. The free distance keeps following the pointer under the snap,
+    // so dragging steadily away releases it once the pointer leaves the snap
+    // band instead of re-snapping to the same plane on every frame.
+    tool.hover(probe);
+    probe.screen = originScreen + axis * 0.19;
+    tool.hover(probe);
+    check(near(tool.offset(), 0.2, 1e-6), "returning near the plane snaps again");
+    const double pixelsPerMetre = glm::length(axis);
+    const glm::dvec2 pixelAxis = axis / pixelsPerMetre;
+    int releasedAfter = -1;
+    for (int px = 1; px <= 24; ++px) {
+        probe.screen += pixelAxis;
+        tool.hover(probe);
+        if (tool.targetFace() < 0) {
+            releasedAfter = px;
+            break;
+        }
+    }
+    check(releasedAfter > 0 && releasedAfter <= 20,
+          "small steady steps leave the parallel snap, released after " +
+              std::to_string(releasedAfter) + " px");
+    if (releasedAfter > 0) {
+        wb::PushPullTool freeTool(document);
+        freeTool.activate();
+        freeTool.hover(click);
+        check(!freeTool.click(click), "a free reference drag selects the face");
+        freeTool.hover(probe);
+        check(freeTool.targetFace() < 0, "the released cursor is away from the plane");
+        check(near(tool.offset(), freeTool.offset(), 1e-3),
+              "leaving the parallel snap lands at the cursor distance, got " +
+                  std::to_string(tool.offset()) + " against " +
+                  std::to_string(freeTool.offset()));
+    }
 }
 
 void lineAlongAnEdgeDoesNotDuplicateIt()
@@ -3745,6 +6177,1081 @@ void componentEditScopesSelection()
     const std::vector<int> remaining = document.componentFaces(component);
     check(remaining.size() == 1, "the component keeps its other face, got " +
                                      std::to_string(remaining.size()));
+}
+
+/// Hide Rest of Model filters the render mesh to the open component's own base
+/// geometry: outer faces and linked placements are dropped while the document
+/// and the full render stay unchanged.
+void hideRestOfModelFiltersRenderToTheComponent()
+{
+    wb::Document document;
+    document.addFace({wb::Vec3(0.0, 0.0, 0.0), wb::Vec3(2.0, 0.0, 0.0),
+                      wb::Vec3(2.0, 2.0, 0.0), wb::Vec3(0.0, 2.0, 0.0)});
+    document.addFace({wb::Vec3(0.0, 5.0, 0.0), wb::Vec3(2.0, 5.0, 0.0),
+                      wb::Vec3(2.0, 7.0, 0.0), wb::Vec3(0.0, 7.0, 0.0)});
+    document.addFace({wb::Vec3(4.0, 0.0, 0.0), wb::Vec3(6.0, 0.0, 0.0),
+                      wb::Vec3(6.0, 2.0, 0.0), wb::Vec3(4.0, 2.0, 0.0)});
+    const int component = document.createComponent({0, 1}, "Frame");
+    check(component > 0, "the two faces form a component");
+    const int copy = document.addComponentInstance(component, wb::Vec3(10.0, 0.0, 0.0));
+    check(copy > 0, "a linked placement is added");
+
+    const wb::RenderMesh all = wb::renderDocument(document);
+    check(all.triangleCount() == 10,
+          "the full render draws the component, its copy and the outer face, got " +
+              std::to_string(all.triangleCount()));
+
+    const wb::RenderMesh filtered = wb::renderDocument(document, component);
+    check(filtered.triangleCount() == 4,
+          "hiding the rest keeps only the component's own faces, got " +
+              std::to_string(filtered.triangleCount()));
+    check(filtered.lineVertexCount() == 16,
+          "the component's own edges are kept without duplicates, got " +
+              std::to_string(filtered.lineVertexCount()));
+    bool onlyComponentSpan = !filtered.trianglePositions.empty();
+    for (std::size_t i = 0; i + 2 < filtered.trianglePositions.size(); i += 3) {
+        if (filtered.trianglePositions[i] < -1e-9 || filtered.trianglePositions[i] > 2.0 + 1e-9)
+            onlyComponentSpan = false;
+    }
+    check(onlyComponentSpan, "the outer face and the linked copy are not drawn");
+    check(filtered.triangleInstances.empty(),
+          "no placement triangles are drawn while the rest is hidden");
+
+    const wb::RenderMesh missing = wb::renderDocument(document, 9999);
+    check(missing.triangleCount() == 0 && missing.linePositions.empty(),
+          "an unknown component id renders nothing");
+    check(wb::renderDocument(document).triangleCount() == all.triangleCount(),
+          "the filtered render leaves the document untouched");
+}
+
+/// Extra component placements are linked to one definition: the renderer draws
+/// every placement, moving the definition updates all of them, and removing a
+/// placement or the definition leaves the rest alone with clean undo steps.
+void componentInstancesShareTheDefinition()
+{
+    wb::Document document;
+    document.addFace({wb::Vec3(0.0, 0.0, 0.0), wb::Vec3(2.0, 0.0, 0.0),
+                      wb::Vec3(2.0, 1.0, 0.0), wb::Vec3(0.0, 1.0, 0.0)});
+    const int component = document.createComponent({0}, "Panel");
+    check(component > 0, "the panel is a component");
+    check(document.componentInstanceCount(component) == 1,
+          "a fresh component has one placement (its definition geometry)");
+
+    const wb::RenderMesh base = wb::renderDocument(document);
+    check(base.triangleCount() == 2, "one quad triangulates to two triangles");
+
+    const int copy = document.addComponentInstance(component, wb::Vec3(3.0, 0.0, 0.0));
+    check(copy > 0, "a linked placement is added");
+    check(document.componentInstances().size() == 1, "the placement is recorded");
+    check(document.componentInstanceCount(component) == 2,
+          "the component reports its base plus the linked copy");
+
+    const wb::RenderMesh withCopy = wb::renderDocument(document);
+    check(withCopy.triangleCount() == base.triangleCount() * 2,
+          "the linked copy is rendered beside the definition");
+    bool copyShifted = false;
+    for (std::size_t i = 0; i + 2 < withCopy.trianglePositions.size(); i += 3) {
+        if (withCopy.trianglePositions[i] > 2.9 && withCopy.trianglePositions[i] < 5.1)
+            copyShifted = true;
+    }
+    check(copyShifted, "the linked copy sits at its placement offset");
+    wb::Vec3 low(0.0);
+    wb::Vec3 high(0.0);
+    document.bounds(low, high);
+    check(near(low.x, 0.0) && near(high.x, 5.0),
+          "the document's bounds cover the linked copy");
+
+    check(document.undo() && document.componentInstances().empty(),
+          "undo removes the linked placement");
+    check(document.redo() && document.componentInstances().size() == 1,
+          "redo puts the linked placement back");
+    check(document.componentInstances().front().id == copy, "the placement keeps its id");
+
+    // Editing the definition moves every placement: one shared face set.
+    check(document.moveFaces({0}, wb::Vec3(0.0, 1.0, 0.0)), "the definition face moves");
+    const wb::RenderMesh moved = wb::renderDocument(document);
+    check(moved.triangleCount() == withCopy.triangleCount(),
+          "moving the definition keeps the copy count");
+    double lowestY = 1e9;
+    double highestY = -1e9;
+    for (std::size_t i = 1; i < moved.trianglePositions.size(); i += 3) {
+        lowestY = std::min(lowestY, moved.trianglePositions[i]);
+        highestY = std::max(highestY, moved.trianglePositions[i]);
+    }
+    check(near(lowestY, 1.0) && near(highestY, 2.0),
+          "every placement follows the definition edit");
+
+    // Rotation and scale live in the placement, not in the definition.
+    wb::InstanceTransform rotated;
+    rotated.matrix = {0.0, -1.0, 0.0, 10.0,
+                      1.0, 0.0, 0.0, 20.0,
+                      0.0, 0.0, 1.0, 30.0};
+    check(document.setComponentInstanceTransform(copy, rotated),
+          "the placement transform can be set");
+    const wb::Vec3 origin = rotated.applyPoint(wb::Vec3(0.0, 0.0, 0.0));
+    const wb::Vec3 xAxis = rotated.applyPoint(wb::Vec3(1.0, 0.0, 0.0));
+    check(near(origin.x, 10.0) && near(origin.y, 20.0) && near(origin.z, 30.0),
+          "the transform translation applies to a point");
+    check(near(xAxis.x, 10.0) && near(xAxis.y, 21.0),
+          "the transform rotation applies to a point");
+    check(document.undo() && document.componentInstances().front().transform != rotated,
+          "undo restores the previous placement transform");
+
+    // A zero-scale placement is not invertible, so the document refuses it; the
+    // renderer's zero-normal guard is defensive. A small but valid scale still
+    // renders finite normals.
+    wb::InstanceTransform collapsed;
+    collapsed.matrix = {0.0, 0.0, 0.0, 0.0,
+                        0.0, 0.0, 0.0, 0.0,
+                        0.0, 0.0, 0.0, 0.0};
+    check(!document.setComponentInstanceTransform(copy, collapsed),
+          "a zero-scale placement transform is refused");
+    wb::InstanceTransform small;
+    small.matrix = {0.01, 0.0, 0.0, 0.0,
+                    0.0, 0.01, 0.0, 0.0,
+                    0.0, 0.0, 0.01, 0.0};
+    check(document.setComponentInstanceTransform(copy, small),
+          "a small but valid placement transform is accepted");
+    const wb::RenderMesh smallRender = wb::renderDocument(document);
+    bool finiteNormals = true;
+    for (float value : smallRender.triangleNormals) {
+        if (!std::isfinite(value)) finiteNormals = false;
+    }
+    check(finiteNormals, "a small placement still renders finite normals");
+    check(document.undo(), "undo restores the placement after the small scale");
+
+    check(document.removeComponentInstance(copy), "a single placement can be removed");
+    check(document.componentInstanceCount(component) == 1,
+          "removing a copy leaves the definition and other placements");
+    check(document.undo() && document.componentInstanceCount(component) == 2,
+          "undo restores the removed placement");
+
+    check(document.createComponent({0}, "Other") > 0, "the face moves to another component");
+    check(document.componentInstances().empty(),
+          "placements of a component emptied by regrouping are dropped");
+    check(document.removeComponent(document.components().front().id) ||
+              document.components().size() == 1,
+          "the remaining component can be removed");
+    check(document.componentInstances().empty(), "removing a component drops its placements");
+    checkValid(document, "after linked placements are added and removed");
+}
+
+/// A linked placement is a pickable object of its own: Select, Move, Rotate and
+/// Scale act on that placement without changing the definition or its other
+/// copies, and Delete removes only the selected placement.
+void linkedPlacementsPickAndTransform()
+{
+    wb::Document document;
+    Camera camera = testCamera();
+    document.addFace({wb::Vec3(0.0, 0.0, 0.0), wb::Vec3(2.0, 0.0, 0.0),
+                      wb::Vec3(2.0, 1.0, 0.0), wb::Vec3(0.0, 1.0, 0.0)});
+    const int component = document.createComponent({0}, "Panel");
+    const int copy = document.addComponentInstance(component, wb::Vec3(3.0, 0.0, 0.0));
+    check(component > 0 && copy > 0, "a component and its linked placement exist");
+
+    const wb::RenderMesh render = wb::renderDocument(document);
+    int baseTriangles = 0;
+    int copyTriangles = 0;
+    for (std::size_t i = 0; i < render.triangleInstances.size(); ++i) {
+        if (render.triangleInstances[i] == 0) ++baseTriangles;
+        if (render.triangleInstances[i] == copy) ++copyTriangles;
+    }
+    check(baseTriangles == 2 && copyTriangles == 2,
+          "the renderer tags base and linked triangles separately");
+
+    wb::SelectTool select(document);
+    select.activate();
+    const wb::InferQuery copyQuery = queryAt(camera, document, wb::Vec3(4.0, 0.5, 0.0));
+    select.hover(copyQuery);
+    check(select.hoveredKind() == wb::SelectionKind::Instance,
+          "the pointer hovers a linked placement as one object");
+    check(select.hoveredInstance() == copy, "the hovered placement is the linked copy");
+    check(select.click(copyQuery, false), "clicking the placement selects it");
+    check(document.selection().instances.size() == 1 &&
+              document.selection().instances.front() == copy,
+          "the selection holds the placement id");
+    check(document.selection().faces.empty(),
+          "picking a placement does not select its definition faces");
+
+    // Move the placement by dragging its surface to another point on the ground.
+    wb::MoveTool move(document);
+    move.setSelection({}, {}, {}, {}, {}, {copy});
+    const wb::InferQuery moveBase = queryAt(camera, document, wb::Vec3(4.0, 0.5, 0.0));
+    check(!move.click(moveBase), "the first move click takes a base point");
+    const wb::InferQuery moveTarget = queryAt(camera, document, wb::Vec3(6.0, 0.5, 0.0));
+    check(move.click(moveTarget), "the second move click commits the placement move");
+    check(document.componentInstance(copy) != nullptr &&
+              near(document.componentInstance(copy)->transform.matrix[3], 5.0, 1e-4),
+          "moving the placement changes its transform, not the definition");
+    check(near(document.mesh().vertices()[0].position.x, 0.0),
+          "the definition geometry stays where it was");
+    check(document.undo(), "a placement move is one undo step");
+    check(near(document.componentInstance(copy)->transform.matrix[3], 3.0),
+          "undo restores the placement transform");
+    check(document.redo(), "redo reapplies the placement move");
+
+    // Rotate the placement about a world pivot on its surface; only its
+    // transform changes, and the definition stays put.
+    wb::RotateTool rotate(document);
+    rotate.setSelection({}, {}, {}, {}, {copy});
+    const wb::InferQuery pivotQuery = queryAt(camera, document, wb::Vec3(5.0, 0.5, 0.0));
+    check(!rotate.click(pivotQuery), "the rotate pivot click arms the tool");
+    check(rotate.hasPivot(), "rotate has the clicked pivot");
+    check(rotate.applyAngle(3.14159265358979323846 / 2.0),
+          "a typed rotation commits on the placement");
+    const wb::InstanceTransform afterRotate = document.componentInstance(copy)->transform;
+    check(!near(afterRotate.matrix[3], 5.0) || !near(afterRotate.matrix[7], 0.0),
+          "rotating the placement changes its transform");
+    check(document.undo(), "a placement rotation is one undo step");
+    check(near(document.componentInstance(copy)->transform.matrix[3], 5.0),
+          "undo restores the pre-rotation placement");
+
+    // Scale the placement about its own surface point.
+    wb::ScaleTool scale(document);
+    scale.setSelection({}, {}, {}, {}, {copy});
+    check(!scale.click(queryAt(camera, document, wb::Vec3(5.0, 0.5, 0.0))),
+          "the scale pivot click arms the tool");
+    check(scale.applyFactor(2.0), "a typed scale commits on the placement");
+    const wb::InstanceTransform afterScale = document.componentInstance(copy)->transform;
+    check(near(afterScale.matrix[0], 2.0, 1e-6) && near(afterScale.matrix[5], 2.0, 1e-6),
+          "scaling the placement scales its transform");
+    check(document.undo(), "a placement scale is one undo step");
+
+    // Delete removes only the linked placement; the definition and its base
+    // face stay and the whole placement is one undo step.
+    document.selection().instances = {copy};
+    check(document.deleteSelection(), "the selected placement is deleted");
+    check(document.componentInstances().empty(), "the linked placement is gone");
+    check(document.components().size() == 1 && document.mesh().faceCount() == 1,
+          "deleting a placement leaves the definition and its face");
+    check(document.undo() && document.componentInstances().size() == 1,
+          "undo restores the deleted placement");
+    checkValid(document, "after picking and transforming a linked placement");
+}
+
+/// Linked placements scale from the same axis handles as ordinary geometry, with
+/// the opposite side of their world box as the pivot, and the eraser removes a
+/// placement as one whole object without touching the shared definition.
+void linkedPlacementHandlesAndEraser()
+{
+    wb::Document document;
+    Camera camera = testCamera();
+    document.addFace({wb::Vec3(0.0, 0.0, 0.0), wb::Vec3(2.0, 0.0, 0.0),
+                      wb::Vec3(2.0, 1.0, 0.0), wb::Vec3(0.0, 1.0, 0.0)});
+    const int component = document.createComponent({0}, "Panel");
+    const int copy = document.addComponentInstance(component, wb::Vec3(3.0, 0.0, 0.0));
+    check(component > 0 && copy > 0, "a component and its linked placement exist");
+
+    // The handle box comes from the transformed definition outline.
+    wb::ScaleTool scale(document);
+    scale.activate();
+    scale.setSelection({}, {}, {}, {}, {copy});
+    check(scale.boundary().size() == 8,
+          "the placement outline has four edge pairs, got " +
+              std::to_string(scale.boundary().size()));
+    check(scale.beginHandle(wb::Vec3(3.0, 0.0, 0.0)),
+          "a scale handle drag starts on the linked placement");
+    check(scale.previewHandleFactor(0, 2.0), "dragging the X handle previews the placement");
+    check(scale.commitHandle(), "the one-axis placement handle scale commits");
+    const wb::InstanceTransform afterScale = document.componentInstance(copy)->transform;
+    check(near(afterScale.matrix[0], 2.0, 1e-6) && near(afterScale.matrix[5], 1.0, 1e-6) &&
+              near(afterScale.matrix[10], 1.0, 1e-6),
+          "the handle scales the placement along one world axis");
+    check(near(afterScale.matrix[3], 3.0, 1e-6),
+          "the opposite side of the placement box stays fixed");
+    check(near(document.mesh().vertices()[0].position.x, 0.0),
+          "scaling the placement leaves the definition alone");
+    check(document.undo(), "a placement handle drag is one undo step");
+    check(near(document.componentInstance(copy)->transform.matrix[0], 1.0),
+          "undo restores the placement scale");
+    checkValid(document, "after a placement handle drag");
+
+    // A hover marks nothing; the press marks and the release deletes, the same
+    // stroke contract as faces and edges.
+    wb::EraserTool eraser(document);
+    eraser.activate();
+    const wb::InferQuery over = queryAt(camera, document, wb::Vec3(4.0, 0.5, 0.0));
+    eraser.hover(over);
+    check(eraser.hoveredInstance() == copy,
+          "the eraser hovers the linked placement as one object, got " +
+              std::to_string(eraser.hoveredInstance()));
+    check(eraser.highlightFace() < 0, "a hovered placement is not a face target");
+    check(eraser.markedCount() == 0, "hovering a placement marks nothing");
+    eraser.beginStroke(over);
+    check(eraser.markedInstances().size() == 1 && eraser.markedInstances().front() == copy,
+          "the eraser stroke marks the placement");
+    check(eraser.markedCount() == 1, "the placement counts as one marked object");
+    check(!eraser.previewLines().empty(), "the marked placement has an outline preview");
+    check(document.componentInstances().size() == 1,
+          "the placement is not removed until the stroke ends");
+    check(eraser.endStroke(), "releasing the eraser removes the placement");
+    check(document.componentInstances().empty(), "the linked placement is gone");
+    check(document.components().size() == 1 && document.mesh().faceCount() == 1,
+          "the shared definition and its base face stay");
+    checkValid(document, "after erasing a linked placement");
+    check(document.undo() && document.componentInstances().size() == 1,
+          "erasing a placement is one undo step");
+
+    // While a component is open for editing a placement is not a target, the
+    // same rule picking and the transform tools follow there.
+    document.setActiveComponent(component);
+    eraser.activate();
+    eraser.hover(over);
+    check(eraser.hoveredInstance() < 0,
+          "a placement is not an eraser target inside a component edit");
+    document.setActiveComponent(-1);
+
+    // One drag across two adjacent placements removes both in one undo step and
+    // still leaves the shared definition.
+    check(document.addComponentInstance(component, wb::Vec3(5.0, 0.0, 0.0)) > 0,
+          "a second linked placement is added");
+    eraser.activate();
+    eraser.beginStroke(queryAt(camera, document, wb::Vec3(4.0, 0.5, 0.0)));
+    eraser.strokeTo(queryAt(camera, document, wb::Vec3(6.0, 0.5, 0.0)));
+    check(eraser.markedInstances().size() == 2, "one drag marks both linked placements");
+    check(eraser.endStroke(), "the drag removes both placements");
+    check(document.componentInstances().empty(), "both linked placements are gone");
+    check(document.components().size() == 1 && document.mesh().faceCount() == 1,
+          "the shared definition survives the drag");
+    check(document.undo() && document.componentInstances().size() == 2,
+          "undo restores both placements in one step");
+    checkValid(document, "after a drag across linked placements");
+}
+
+/// Linked copies carry the definition's colour, finish and grain, with the
+/// grain axis rotated by the placement transform.
+void linkedPlacementsCopyAppearance()
+{
+    wb::Document document;
+    document.addFace({wb::Vec3(0.0, 0.0, 0.0), wb::Vec3(2.0, 0.0, 0.0),
+                      wb::Vec3(2.0, 1.0, 0.0), wb::Vec3(0.0, 1.0, 0.0)});
+    check(document.setFaceColors({0}, wb::Vec3(0.2, 0.4, 0.6)),
+          "the definition face gets a colour");
+    check(document.setFaceFinishes({0}, wb::FaceFinish::Oak),
+          "the definition face gets a finish");
+    check(document.setFaceGrain(0, wb::Vec3(1.0, 0.0, 0.0)),
+          "the definition face gets a grain axis");
+    const int component = document.createComponent({0}, "Panel");
+
+    wb::InstanceTransform rotated;
+    rotated.matrix = {0.0, -1.0, 0.0, 5.0,
+                      1.0, 0.0, 0.0, 0.0,
+                      0.0, 0.0, 1.0, 0.0};
+    const int copy = document.addComponentInstance(component, rotated);
+    check(component > 0 && copy > 0, "the component and its rotated placement exist");
+
+    const wb::RenderMesh render = wb::renderDocument(document);
+    const std::size_t triangles = static_cast<std::size_t>(render.triangleCount());
+    check(triangles == 4, "the base and its placement each render two triangles");
+    check(render.triangleColors.size() == triangles * 12,
+          "every rendered triangle carries its colours");
+    check(render.triangleFinishes.size() == triangles * 3,
+          "every rendered triangle carries its finish");
+    check(render.triangleFinishPoints.size() == triangles * 9,
+          "every rendered triangle carries its finish sample points");
+    check(render.triangleFinishParams.size() == triangles * 12,
+          "every rendered triangle carries its grain axis");
+
+    bool coloursMatch = true;
+    bool finishesMatch = true;
+    bool baseGrain = true;
+    bool copyGrain = true;
+    for (std::size_t triangle = 0; triangle < triangles; ++triangle) {
+        const std::size_t vertexStart = triangle * 3;
+        for (int corner = 0; corner < 3; ++corner) {
+            const std::size_t c = (vertexStart + static_cast<std::size_t>(corner)) * 4;
+            if (std::abs(render.triangleColors[c + 0] - 0.2f) > 1e-5f ||
+                std::abs(render.triangleColors[c + 1] - 0.4f) > 1e-5f ||
+                std::abs(render.triangleColors[c + 2] - 0.6f) > 1e-5f)
+                coloursMatch = false;
+            if (render.triangleFinishes[vertexStart + static_cast<std::size_t>(corner)] !=
+                static_cast<float>(static_cast<int>(wb::FaceFinish::Oak)))
+                finishesMatch = false;
+        }
+        const std::size_t p = vertexStart * 4;
+        const float ax = render.triangleFinishParams[p + 0];
+        const float ay = render.triangleFinishParams[p + 1];
+        const float az = render.triangleFinishParams[p + 2];
+        const int instance = render.triangleInstances[triangle];
+        if (instance == 0) {
+            if (std::abs(ax - 1.0f) > 1e-5f || std::abs(ay) > 1e-5f || std::abs(az) > 1e-5f)
+                baseGrain = false;
+        } else if (instance == copy) {
+            if (std::abs(ax) > 1e-5f || std::abs(ay - 1.0f) > 1e-5f || std::abs(az) > 1e-5f)
+                copyGrain = false;
+        } else {
+            baseGrain = copyGrain = false;
+        }
+    }
+    check(coloursMatch, "linked copies keep the definition colour");
+    check(finishesMatch, "linked copies keep the definition finish");
+    check(baseGrain, "the base keeps the definition grain axis");
+    check(copyGrain, "the placement rotates the definition grain axis");
+}
+
+/// A placement can be renamed on its own (the definition keeps its name) and
+/// exploded into independent geometry at its world transform, leaving the
+/// definition and any other copies alone, all in single undo steps.
+void placementsCanBeRenamedAndExploded()
+{
+    wb::Document document;
+    document.addFace({wb::Vec3(0.0, 0.0, 0.0), wb::Vec3(2.0, 0.0, 0.0),
+                      wb::Vec3(2.0, 1.0, 0.0), wb::Vec3(0.0, 1.0, 0.0)});
+    check(document.setFaceColors({0}, wb::Vec3(1.0, 0.0, 0.0)), "the definition face is red");
+    const int component = document.createComponent({0}, "Panel");
+    check(document.setComponentGrain(component, wb::Vec3(1.0, 0.0, 0.0)),
+          "the definition carries a grain axis");
+    wb::InstanceTransform rotated;
+    rotated.matrix = {0.0, -1.0, 0.0, 3.0,
+                      1.0, 0.0, 0.0, 0.0,
+                      0.0, 0.0, 1.0, 0.0};
+    const int copy = document.addComponentInstance(component, rotated);
+    check(copy > 0, "a rotated linked placement exists");
+
+    check(document.renameComponentInstance(copy, "Right panel"),
+          "a placement can be renamed without renaming the definition");
+    check(document.componentInstance(copy) != nullptr &&
+              document.componentInstance(copy)->name == "Right panel" &&
+              document.components().front().name == "Panel",
+          "the placement name belongs to the copy while the definition keeps its name");
+    check(!document.renameComponentInstance(copy, "Right panel"),
+          "renaming a placement to its current name is not an edit");
+    check(document.undo() && document.componentInstance(copy) != nullptr &&
+              document.componentInstance(copy)->name.empty(),
+          "a placement rename is one undo step");
+    check(document.redo() && document.componentInstance(copy) != nullptr &&
+              document.componentInstance(copy)->name == "Right panel",
+          "redo restores the placement name");
+    check(document.renameComponentInstance(copy, "") &&
+              document.componentInstance(copy)->name.empty(),
+          "an empty name clears the placement's custom label back to the default");
+
+    document.selection().instances = {copy};
+    check(document.explodeComponentInstance(copy), "the linked placement explodes");
+    check(document.componentInstances().empty(), "exploding removes only that placement");
+    check(document.components().size() == 1 && document.componentFaces(component).size() == 1,
+          "the shared definition stays after a placement explodes");
+    check(document.mesh().faceCount() == 2, "the exploded copy is now a loose face");
+    const int loose = document.mesh().faceCount() - 1;
+    check(document.selection().faces.size() == 1 && document.selection().faces.front() == loose &&
+              document.selection().instances.empty(),
+          "the exploded face becomes the selection");
+    double minX = 1e9;
+    double maxX = -1e9;
+    double minY = 1e9;
+    double maxY = -1e9;
+    for (int vertex : document.mesh().faceLoop(loose)) {
+        const wb::Vec3& point = document.mesh().vertices()[vertex].position;
+        minX = std::min(minX, point.x);
+        maxX = std::max(maxX, point.x);
+        minY = std::min(minY, point.y);
+        maxY = std::max(maxY, point.y);
+    }
+    check(near(minX, 2.0) && near(maxX, 3.0) && near(minY, 0.0) && near(maxY, 2.0),
+          "the exploded face sits at the placement's rotated, translated position");
+    check(document.mesh().hasFaceColor(loose) &&
+              near(document.mesh().faceColor(loose).x, 1.0) &&
+              near(document.mesh().faceColor(loose).y, 0.0),
+          "the exploded face keeps the definition colour");
+    const wb::Vec3 explodedGrain = document.faceGrainOverride(loose);
+    check(near(explodedGrain.x, 0.0) && near(explodedGrain.y, 1.0),
+          "the exploded face grain follows the placement rotation");
+    check(document.grainForFace(0).x > 0.99,
+          "the definition grain direction is untouched");
+    check(document.mesh().vertices()[0].position.x == 0.0 &&
+              document.mesh().vertices()[1].position.x == 2.0,
+          "the definition geometry stays where it was");
+    check(document.undo(), "exploding a placement is one undo step");
+    check(document.mesh().faceCount() == 1 && document.componentInstances().size() == 1 &&
+              document.componentInstance(copy) != nullptr,
+          "undo restores the placement and removes the loose face");
+    check(document.selection().instances.size() == 1 &&
+              document.selection().instances.front() == copy,
+          "undo restores the placement selection");
+    check(document.redo() && document.mesh().faceCount() == 2 &&
+              document.componentInstances().empty(),
+          "redo explodes the placement again");
+
+    check(document.undo(), "undo returns to the linked placement for the mirror check");
+    wb::InstanceTransform mirrored;
+    mirrored.matrix = {-1.0, 0.0, 0.0, 5.0,
+                       0.0, 1.0, 0.0, 0.0,
+                       0.0, 0.0, 1.0, 0.0};
+    check(document.setComponentInstanceTransform(copy, mirrored),
+          "the placement is mirrored");
+    check(document.explodeComponentInstance(copy), "a mirrored placement explodes");
+    const int mirroredFace = document.mesh().faceCount() - 1;
+    check(document.mesh().faceNormal(mirroredFace).z > 0.99,
+          "mirrored explosion reverses the loop to keep the face normal outward");
+    checkValid(document, "after exploding a mirrored placement");
+
+    check(document.undo(), "undo restores the mirrored placement");
+    document.setActiveComponent(component);
+    check(!document.explodeComponentInstance(copy),
+          "exploding is refused while a component edit is open");
+    check(document.componentInstances().size() == 1,
+          "the refused explosion leaves the placement alone");
+    document.setActiveComponent(-1);
+
+    // Openings survive the copy into loose geometry.
+    wb::Document holed;
+    holed.addFaceWithHoles({wb::Vec3(0.0, 0.0, 0.0), wb::Vec3(4.0, 0.0, 0.0),
+                            wb::Vec3(4.0, 4.0, 0.0), wb::Vec3(0.0, 4.0, 0.0)},
+                           {{{wb::Vec3(1.0, 1.0, 0.0), wb::Vec3(2.0, 1.0, 0.0),
+                              wb::Vec3(2.0, 2.0, 0.0), wb::Vec3(1.0, 2.0, 0.0)}}});
+    const int frame = holed.createComponent({0}, "Frame");
+    const int placedFrame = holed.addComponentInstance(frame, wb::Vec3(5.0, 0.0, 0.0));
+    check(holed.explodeComponentInstance(placedFrame),
+          "a placement carrying a holed face explodes");
+    check(holed.mesh().faceCount() == 2 && holed.mesh().faceHasHoles(1),
+          "the exploded face keeps its opening");
+    checkValid(holed, "after exploding a holed placement");
+}
+
+/// A linked placement can be duplicated by Alt during a move, by the document's
+/// copy call, or through the clipboard; every copy shares the definition, keeps
+/// the placement name and is one undo step.
+void placementsCanBeCopied()
+{
+    wb::Document document;
+    document.addFace({wb::Vec3(0.0, 0.0, 0.0), wb::Vec3(2.0, 0.0, 0.0),
+                      wb::Vec3(2.0, 1.0, 0.0), wb::Vec3(0.0, 1.0, 0.0)});
+    const int component = document.createComponent({0}, "Panel");
+    wb::InstanceTransform rotated;
+    rotated.matrix = {0.0, -1.0, 0.0, 3.0,
+                      1.0, 0.0, 0.0, 0.0,
+                      0.0, 0.0, 1.0, 0.0};
+    const int copy = document.addComponentInstance(component, rotated);
+    check(copy > 0, "the rotated placement exists");
+    check(document.renameComponentInstance(copy, "Right panel"),
+          "the placement has a custom name");
+    document.clearHistory();
+
+    check(!document.copyComponentInstances({}, wb::Vec3(1.0, 0.0, 0.0)),
+          "copying no placement is refused");
+    check(!document.copyComponentInstances({copy}, wb::Vec3(0.0)),
+          "copying a placement in place is refused");
+    check(document.copyComponentInstances({copy, copy}, wb::Vec3(0.0, 2.0, 0.0)),
+          "a placement can be copied by a world delta");
+    check(document.componentInstances().size() == 2,
+          "the repeated source id adds only one copy");
+    check(document.selection().instances.size() == 1 &&
+              document.selection().instances.front() != copy,
+          "the new placement becomes the selection");
+    const int second = document.selection().instances.front();
+    const wb::ComponentInstance* source = document.componentInstance(copy);
+    const wb::ComponentInstance* copied = document.componentInstance(second);
+    check(source != nullptr && copied != nullptr, "both placements are present");
+    if (source && copied) {
+        check(copied->componentId == component, "the copy shares the definition");
+        check(copied->name == "Right panel", "the copy keeps the placement name");
+        check(near(copied->transform.matrix[3], 3.0) && near(copied->transform.matrix[7], 2.0) &&
+                  near(copied->transform.matrix[0], 0.0) && near(copied->transform.matrix[1], -1.0),
+              "the copy is translated in world space with its rotation unchanged");
+        check(near(source->transform.matrix[3], 3.0) && near(source->transform.matrix[7], 0.0),
+              "the source placement stays where it was");
+    }
+    check(document.mesh().faceCount() == 1, "copying a placement adds no loose geometry");
+    check(document.components().size() == 1 && document.componentFaces(component).size() == 1,
+          "copying a placement leaves the definition untouched");
+    check(document.undo() && document.componentInstances().size() == 1,
+          "copying a placement is one undo step");
+    check(document.redo() && document.componentInstances().size() == 2,
+          "redo brings the copied placement back");
+
+    // Alt during a Move on a placement duplicates it at the drag's target.
+    wb::Document moving;
+    Camera camera = testCamera();
+    moving.addFace({wb::Vec3(0.0, 0.0, 0.0), wb::Vec3(2.0, 0.0, 0.0),
+                    wb::Vec3(2.0, 1.0, 0.0), wb::Vec3(0.0, 1.0, 0.0)});
+    const int plate = moving.createComponent({0}, "Plate");
+    const int placed = moving.addComponentInstance(plate, wb::Vec3(3.0, 0.0, 0.0));
+    check(moving.renameComponentInstance(placed, "Plate copy"), "the plate placement is named");
+    moving.clearHistory();
+
+    wb::SelectTool select(moving);
+    select.activate();
+    const wb::InferQuery selectQuery = queryAt(camera, moving, wb::Vec3(4.0, 0.5, 0.0));
+    select.hover(selectQuery);
+    check(select.click(selectQuery, false), "the placement is selected before copying");
+    const std::string placementPrompt = select.prompt().text;
+    check(placementPrompt.find("Alt to copy") != std::string::npos,
+          "a placement selection mentions the Alt copy, got " + placementPrompt);
+
+    wb::MoveTool move(moving);
+    move.activate();
+    move.setSelection({}, {}, {}, {}, {}, {placed});
+    check(!move.click(queryAt(camera, moving, wb::Vec3(4.0, 0.5, 0.0))),
+          "the placement copy first click sets its base");
+    move.setCopyModifier(true);
+    check(move.copying(), "Alt turns a placement move into a copy");
+    check(move.click(queryAt(camera, moving, wb::Vec3(6.0, 0.5, 0.0))),
+          "the second click places the copied placement");
+    check(moving.componentInstances().size() == 2,
+          "the source placement stays and a copy is added");
+    check(moving.selection().instances.size() == 1 &&
+              moving.selection().instances.front() != placed,
+          "the copied placement becomes the selection");
+    if (moving.selection().instances.size() == 1) {
+        const int placedCopy = moving.selection().instances.front();
+        check(near(moving.componentInstance(placed)->transform.matrix[3], 3.0, 1e-4) &&
+                  near(moving.componentInstance(placedCopy)->transform.matrix[3], 5.0, 1e-4),
+              "the source stays at 3 m and the copy lands at 5 m");
+        check(moving.componentInstance(placedCopy)->componentId == plate &&
+                  moving.componentInstance(placedCopy)->name == "Plate copy",
+              "the copied placement shares the definition and keeps its name");
+    }
+    check(moving.mesh().faceCount() == 1 && moving.components().size() == 1,
+          "copying a placement leaves the definition and mesh untouched");
+    check(moving.undo() && moving.componentInstances().size() == 1,
+          "a copying placement move is one undo step");
+    check(moving.redo() && moving.componentInstances().size() == 2,
+          "redo brings the copied placement back");
+    checkValid(moving, "after a copying placement move");
+
+    // Clipboard copy/paste works on placements alone and beside loose faces.
+    wb::Document clip;
+    clip.addFace({wb::Vec3(0.0, 0.0, 0.0), wb::Vec3(2.0, 0.0, 0.0),
+                  wb::Vec3(2.0, 2.0, 0.0), wb::Vec3(0.0, 2.0, 0.0)});
+    const int panel = clip.createComponent({0}, "Panel");
+    const int placedPanel = clip.addComponentInstance(panel, wb::Vec3(3.0, 0.0, 0.0));
+    check(clip.renameComponentInstance(placedPanel, "Side panel"),
+          "the clipboard source placement is named");
+    clip.clearHistory();
+
+    clip.selection().clear();
+    clip.selection().instances = {placedPanel};
+    check(clip.copySelectionToClipboard() == 1, "copy takes the selected placement");
+    check(clip.clipboardFaceCount() == 0 && clip.clipboardInstanceCount() == 1,
+          "the clipboard holds the placement and no loose faces");
+    wb::Vec3 low(0.0), high(0.0);
+    check(clip.clipboardBounds(low, high), "the placement clipboard reports bounds");
+    check(near(low.x, 3.0) && near(high.x, 5.0) && near(low.y, 0.0) && near(high.y, 2.0),
+          "the clipboard bounds cover the placement's transformed faces");
+    check(!clip.pasteClipboard(wb::Vec3(0.0)), "pasting a placement in place is refused");
+    check(clip.pasteClipboard(wb::Vec3(0.0, 3.0, 0.0)), "the placement pastes beside it");
+    check(clip.componentInstances().size() == 2, "paste adds one placement");
+    check(clip.selection().instances.size() == 1 && clip.selection().faces.empty(),
+          "the pasted placement is selected without selecting loose faces");
+    if (clip.selection().instances.size() == 1) {
+        const int pastedPanel = clip.selection().instances.front();
+        check(pastedPanel != placedPanel, "the paste is a new placement");
+        check(clip.componentInstance(pastedPanel)->componentId == panel &&
+                  clip.componentInstance(pastedPanel)->name == "Side panel" &&
+                  near(clip.componentInstance(pastedPanel)->transform.matrix[7], 3.0),
+              "the pasted placement shares the definition, keeps its name and is offset");
+    }
+    check(clip.mesh().faceCount() == 1, "pasting a placement adds no loose geometry");
+    check(clip.undo() && clip.componentInstances().size() == 1,
+          "pasting a placement is one undo step");
+    check(clip.redo() && clip.componentInstances().size() == 2,
+          "redo brings the pasted placement back");
+
+    clip.selection().clear();
+    clip.selection().faces = {0};
+    clip.selection().instances = {placedPanel};
+    check(clip.copySelectionToClipboard() == 2, "copy takes a face and a placement together");
+    check(clip.pasteClipboard(wb::Vec3(0.0, -4.0, 0.0)),
+          "a mixed clipboard pastes both parts");
+    check(clip.mesh().faceCount() == 2 && clip.componentInstances().size() == 3,
+          "the paste adds the loose face and the placement");
+    check(clip.selection().faces.size() == 1 && clip.selection().instances.size() == 1,
+          "both pasted parts are selected");
+    check(clip.undo() && clip.mesh().faceCount() == 1 && clip.componentInstances().size() == 2,
+          "a mixed paste undoes as one step");
+
+    clip.selection().clear();
+    clip.selection().instances = {placedPanel};
+    check(clip.copySelectionToClipboard() == 1, "a placement is copied before its definition goes");
+    check(clip.removeComponent(panel), "the component definition is removed");
+    check(clip.componentInstances().empty(), "removing the definition drops its placements");
+    check(!clip.pasteClipboard(wb::Vec3(0.0, 1.0, 0.0)),
+          "pasting a placement whose definition is gone is refused");
+}
+
+/// Nested component definitions render and pick through the root placement:
+/// the definition's own base geometry stays in the shared mesh, its base
+/// occurrence is structural, and extra nested placements can be picked, box
+/// selected, outlined and moved on their own.
+void nestedComponentTreeRendersAndPicks()
+{
+    wb::Document document;
+    Camera camera = testCamera();
+    document.addFace({wb::Vec3(0.0, 0.0, 0.0), wb::Vec3(1.0, 0.0, 0.0),
+                      wb::Vec3(1.0, 1.0, 0.0), wb::Vec3(0.0, 1.0, 0.0)});
+    document.addFace({wb::Vec3(4.0, 0.0, 0.0), wb::Vec3(5.0, 0.0, 0.0),
+                      wb::Vec3(5.0, 1.0, 0.0), wb::Vec3(4.0, 1.0, 0.0)});
+    const int bolt = document.createComponent({0}, "Bolt");
+    const int bracket = document.createComponent({1}, "Bracket");
+    check(bolt > 0 && bracket > 0, "the nested component definitions exist");
+    const int baseOccurrence = document.addNestedComponentInstance(
+        bracket, bolt, wb::InstanceTransform::identity(), true);
+    const int extraOccurrence = document.addNestedComponentInstance(
+        bracket, bolt, wb::InstanceTransform::translated(wb::Vec3(2.0, 0.0, 0.0)));
+    const int topPlacement = document.addComponentInstance(
+        bracket, wb::InstanceTransform::translated(wb::Vec3(10.0, 0.0, 0.0)));
+    check(baseOccurrence > 0 && extraOccurrence > 0 && topPlacement > 0,
+          "the nested tree and its top-level placement are built");
+
+    // Structural base occurrences and cycles are refused by the model.
+    check(document.addNestedComponentInstance(
+              bracket, bolt, wb::InstanceTransform::identity(), true) < 0,
+          "a definition gets at most one base occurrence");
+    check(document.addNestedComponentInstance(
+              bracket, bolt, wb::InstanceTransform::translated(wb::Vec3(1.0, 0.0, 0.0)),
+              true) < 0,
+          "a base occurrence must sit at identity");
+    check(document.addNestedComponentInstance(
+              bolt, bolt, wb::InstanceTransform::identity()) < 0,
+          "a definition cannot nest itself");
+    check(document.addNestedComponentInstance(
+              bolt, bracket, wb::InstanceTransform::identity()) < 0,
+          "a nesting cycle is refused");
+    check(!document.setComponentInstanceTransform(
+              baseOccurrence, wb::InstanceTransform::translated(wb::Vec3(1.0, 0.0, 0.0))),
+          "the base occurrence transform is immutable");
+    check(!document.transformComponentInstances(
+              {baseOccurrence}, wb::InstanceTransform::translated(wb::Vec3(1.0, 0.0, 0.0))),
+          "the base occurrence cannot be moved");
+    check(!document.removeComponentInstance(baseOccurrence),
+          "the base occurrence cannot be removed");
+    check(!document.explodeComponentInstance(baseOccurrence),
+          "the base occurrence cannot be exploded");
+
+    // Two base quads are four base triangles; the top placement expands the
+    // whole tree under its id; the extra nested placement renders once under
+    // its own id in the base body, and the base occurrence adds nothing there.
+    const wb::RenderMesh render = wb::renderDocument(document);
+    int baseTriangles = 0;
+    int topTriangles = 0;
+    int extraTriangles = 0;
+    int baseOccurrenceTriangles = 0;
+    for (int id : render.triangleInstances) {
+        if (id == 0) ++baseTriangles;
+        if (id == topPlacement) ++topTriangles;
+        if (id == extraOccurrence) ++extraTriangles;
+        if (id == baseOccurrence) ++baseOccurrenceTriangles;
+    }
+    check(baseTriangles == 4, "the base mesh draws both definitions once, got " +
+                                  std::to_string(baseTriangles));
+    check(topTriangles == 6,
+          "the top-level placement draws its own face and both nested bolts, got " +
+              std::to_string(topTriangles));
+    check(extraTriangles == 2,
+          "the extra nested placement draws its own copy in the base body, got " +
+              std::to_string(extraTriangles));
+    check(baseOccurrenceTriangles == 0,
+          "the base occurrence is represented by the shared base mesh, not drawn twice");
+    double minX = 1e9, maxX = -1e9;
+    for (std::size_t i = 0; i + 2 < render.trianglePositions.size(); i += 3) {
+        minX = std::min(minX, static_cast<double>(render.trianglePositions[i]));
+        maxX = std::max(maxX, static_cast<double>(render.trianglePositions[i]));
+    }
+    check(near(minX, 0.0) && near(maxX, 15.0),
+          "rendered nested geometry spans the base and the placed assembly");
+    wb::Vec3 low(0.0), high(0.0);
+    document.bounds(low, high);
+    check(near(low.x, 0.0) && near(high.x, 15.0) && near(low.y, 0.0) && near(high.y, 1.0),
+          "document bounds cover the nested root placement");
+
+    // Picking the placed assembly returns the top-level placement, whether the
+    // cursor is on its own face or on a nested child.
+    wb::SelectTool select(document);
+    select.activate();
+    const wb::InferQuery topOwn = queryAt(camera, document, wb::Vec3(14.5, 0.5, 0.0));
+    select.hover(topOwn);
+    check(select.hoveredKind() == wb::SelectionKind::Instance &&
+              select.hoveredInstance() == topPlacement,
+          "hovering the placed parent selects the top-level placement");
+    check(select.click(topOwn, false), "clicking the top-level placement selects it");
+    check(document.selection().instances.size() == 1 &&
+              document.selection().instances.front() == topPlacement,
+          "the selection holds the top-level placement id");
+    const wb::InferQuery topChild = queryAt(camera, document, wb::Vec3(10.5, 0.5, 0.0));
+    select.hover(topChild);
+    check(select.hoveredKind() == wb::SelectionKind::Instance &&
+              select.hoveredInstance() == topPlacement,
+          "hovering a nested child in the placed assembly selects its top-level owner");
+    const wb::InferQuery nestedExtra = queryAt(camera, document, wb::Vec3(2.5, 0.5, 0.0));
+    select.hover(nestedExtra);
+    check(select.hoveredKind() == wb::SelectionKind::Instance &&
+              select.hoveredInstance() == extraOccurrence,
+          "an extra nested placement in the base body is pickable on its own");
+    check(select.click(nestedExtra, false), "clicking the nested placement selects it");
+    check(document.selection().instances.size() == 1 &&
+              document.selection().instances.front() == extraOccurrence,
+          "the selection holds the nested placement id");
+    const wb::InferQuery baseBody = queryAt(camera, document, wb::Vec3(0.5, 0.5, 0.0));
+    select.hover(baseBody);
+    check(select.hoveredInstance() != baseOccurrence,
+          "the structural base occurrence is not pickable as a placement");
+    select.click(baseBody, false);
+    check(document.selection().instances.empty(),
+          "clicking base component geometry does not select a placement instance");
+
+    // Box select over the placed assembly picks its top-level placement, not
+    // the base body or the nested placement id.
+    const wb::InferQuery boxStart = queryAt(camera, document, wb::Vec3(9.5, -0.5, 0.0));
+    const wb::InferQuery boxEnd = queryAt(camera, document, wb::Vec3(15.5, 1.5, 0.0));
+    const glm::dvec2 highScreen(std::max(boxStart.screen.x, boxEnd.screen.x),
+                                std::max(boxStart.screen.y, boxEnd.screen.y));
+    const glm::dvec2 lowScreen(std::min(boxStart.screen.x, boxEnd.screen.x),
+                               std::min(boxStart.screen.y, boxEnd.screen.y));
+    wb::InferQuery boxQuery = queryAtScreen(camera, document, lowScreen);
+    check(select.boxSelect(boxQuery, highScreen, false),
+          "a box around the placed assembly selects it");
+    const auto& boxed = document.selection().instances;
+    check(std::find(boxed.begin(), boxed.end(), topPlacement) != boxed.end(),
+          "the box selection catches the top-level placement");
+    check(std::find(boxed.begin(), boxed.end(), baseOccurrence) == boxed.end() &&
+              std::find(boxed.begin(), boxed.end(), extraOccurrence) == boxed.end(),
+          "the box does not select nested base or child placements directly");
+
+    // The outline of the placed assembly includes its nested children.
+    wb::ScaleTool scale(document);
+    scale.activate();
+    scale.setSelection({}, {}, {}, {}, {topPlacement});
+    check(scale.boundary().size() == 24,
+          "the placed assembly outline includes all three quads, got " +
+              std::to_string(scale.boundary().size() / 2) + " edges");
+    double boundMinX = 1e9, boundMaxX = -1e9;
+    for (const wb::Vec3& point : scale.boundary()) {
+        boundMinX = std::min(boundMinX, point.x);
+        boundMaxX = std::max(boundMaxX, point.x);
+    }
+    check(near(boundMinX, 10.0) && near(boundMaxX, 15.0),
+          "the outline spans the parent and its nested children");
+    scale.setSelection({}, {}, {}, {}, {extraOccurrence});
+    check(scale.boundary().size() == 8,
+          "a nested placement outline covers its own face");
+
+    // Moving the nested placement changes its relative transform, not the top
+    // placement or the shared definition.
+    wb::MoveTool move(document);
+    move.setSelection({}, {}, {}, {}, {}, {extraOccurrence});
+    check(!move.click(nestedExtra), "the nested move first click takes a base point");
+    const wb::InferQuery nestedTarget = queryAt(camera, document, wb::Vec3(4.5, 0.5, 0.0));
+    check(move.click(nestedTarget), "the nested move second click commits");
+    check(document.componentInstance(extraOccurrence) != nullptr &&
+              near(document.componentInstance(extraOccurrence)->transform.matrix[3], 4.0, 1e-4),
+          "moving a nested placement changes its relative transform");
+    check(near(document.componentInstance(topPlacement)->transform.matrix[3], 10.0),
+          "the top-level placement is unchanged by a nested edit");
+    check(document.componentInstance(baseOccurrence)->transform ==
+              wb::InstanceTransform::identity(),
+          "the base occurrence stays at identity after a nested move");
+    check(document.undo(), "a nested placement move is one undo step");
+    check(near(document.componentInstance(extraOccurrence)->transform.matrix[3], 2.0),
+          "undo restores the nested relative transform");
+
+    // Erasing a nested placement leaves the parent, child base and root copy.
+    wb::EraserTool eraser(document);
+    eraser.activate();
+    eraser.hover(nestedExtra);
+    check(eraser.hoveredInstance() == extraOccurrence,
+          "the eraser hovers the nested placement as one object");
+    eraser.beginStroke(nestedExtra);
+    check(eraser.markedInstances().size() == 1 &&
+              eraser.markedInstances().front() == extraOccurrence,
+          "the eraser marks the nested placement");
+    check(eraser.endStroke(), "the eraser removes the nested placement");
+    check(document.componentInstance(extraOccurrence) == nullptr &&
+              document.componentInstance(baseOccurrence) != nullptr &&
+              document.componentInstance(topPlacement) != nullptr,
+          "erasing the nested placement leaves the base and top-level placements");
+    check(document.components().size() == 2 && document.mesh().faceCount() == 2,
+          "erasing the nested placement leaves both definitions and base faces");
+    check(document.undo() && document.componentInstance(extraOccurrence) != nullptr,
+          "undo restores the nested placement");
+    checkValid(document, "after picking and moving a nested placement");
+}
+
+/// Copying, pasting, exploding and deleting nested placements keeps their
+/// parent definition and base-occurrence protection.
+void nestedPlacementsCopyExplodeAndPrune()
+{
+    wb::Document document;
+    document.addFace({wb::Vec3(0.0, 0.0, 0.0), wb::Vec3(1.0, 0.0, 0.0),
+                      wb::Vec3(1.0, 1.0, 0.0), wb::Vec3(0.0, 1.0, 0.0)});
+    document.addFace({wb::Vec3(4.0, 0.0, 0.0), wb::Vec3(5.0, 0.0, 0.0),
+                      wb::Vec3(5.0, 1.0, 0.0), wb::Vec3(4.0, 1.0, 0.0)});
+    const int bolt = document.createComponent({0}, "Bolt");
+    const int bracket = document.createComponent({1}, "Bracket");
+    const int baseOccurrence = document.addNestedComponentInstance(
+        bracket, bolt, wb::InstanceTransform::identity(), true);
+    const int extraOccurrence = document.addNestedComponentInstance(
+        bracket, bolt, wb::InstanceTransform::translated(wb::Vec3(2.0, 0.0, 0.0)));
+    const int topPlacement = document.addComponentInstance(
+        bracket, wb::InstanceTransform::translated(wb::Vec3(10.0, 0.0, 0.0)));
+    check(bolt > 0 && bracket > 0 && baseOccurrence > 0 && extraOccurrence > 0 &&
+              topPlacement > 0,
+          "the nested test model is built");
+    document.clearHistory();
+
+    check(!document.copyComponentInstances(
+              {baseOccurrence}, wb::Vec3(0.0, 2.0, 0.0)),
+          "a base occurrence cannot be copied as a placement");
+    check(!document.copyComponentInstances({extraOccurrence}, wb::Vec3(0.0)),
+          "copying a nested placement in place is refused");
+    check(document.copyComponentInstances(
+              {extraOccurrence}, wb::Vec3(0.0, 2.0, 0.0)),
+          "a nested placement can be copied by a delta");
+    check(document.componentInstances().size() == 4,
+          "copying adds one nested placement");
+    if (document.selection().instances.size() == 1) {
+        const int copiedId = document.selection().instances.front();
+        const wb::ComponentInstance* copied = document.componentInstance(copiedId);
+        check(copied != nullptr && copied->parentId == bracket &&
+                  copied->componentId == bolt && !copied->baseOccurrence &&
+                  near(copied->transform.matrix[3], 2.0) &&
+                  near(copied->transform.matrix[7], 2.0),
+              "the copied nested placement keeps its parent and gains the delta");
+    }
+    check(document.undo() && document.componentInstances().size() == 3,
+          "copying a nested placement is one undo step");
+
+    document.selection().clear();
+    document.selection().instances = {baseOccurrence};
+    check(document.copySelectionToClipboard() == 0,
+          "the clipboard skips a base occurrence");
+    document.selection().instances = {extraOccurrence};
+    check(document.copySelectionToClipboard() == 1,
+          "the clipboard takes a nested placement");
+    wb::Vec3 low(0.0), high(0.0);
+    check(document.clipboardBounds(low, high), "the nested clipboard reports bounds");
+    check(near(low.x, 2.0) && near(high.x, 3.0) && near(low.y, 0.0) && near(high.y, 1.0),
+          "the clipboard bounds cover the nested placement's transformed face");
+    check(document.pasteClipboard(wb::Vec3(0.0, 4.0, 0.0)),
+          "the nested placement pastes beside itself");
+    check(document.componentInstances().size() == 4,
+          "pasting adds one nested placement");
+    if (document.selection().instances.size() == 1) {
+        const wb::ComponentInstance* pasted =
+            document.componentInstance(document.selection().instances.front());
+        check(pasted != nullptr && pasted->parentId == bracket && !pasted->baseOccurrence &&
+                  near(pasted->transform.matrix[3], 2.0) &&
+                  near(pasted->transform.matrix[7], 4.0),
+              "the pasted nested placement keeps its parent and gains the paste delta");
+    }
+    check(document.undo() && document.componentInstances().size() == 3,
+          "pasting a nested placement is one undo step");
+
+    document.selection().clear();
+    document.selection().instances = {baseOccurrence};
+    check(!document.deleteSelection(), "deleting only a base occurrence is refused");
+    check(document.componentInstances().size() == 3,
+          "the refused base deletion leaves every placement alone");
+
+    document.selection().clear();
+    document.selection().instances = {extraOccurrence};
+    check(document.deleteSelection(), "the nested extra placement can be deleted");
+    check(document.componentInstances().size() == 2 &&
+              document.componentInstance(baseOccurrence) != nullptr &&
+              document.componentInstance(topPlacement) != nullptr,
+          "deleting the nested placement leaves the base and root copy");
+    check(document.components().size() == 2,
+          "the parent definition survives with its base child");
+    check(document.undo() && document.componentInstances().size() == 3,
+          "undo restores the deleted nested placement");
+
+    // Exploding the root placement materializes the whole nested tree.
+    check(document.explodeComponentInstance(topPlacement),
+          "the nested root placement explodes");
+    check(document.componentInstances().size() == 2 &&
+              document.componentInstance(topPlacement) == nullptr,
+          "exploding the root placement removes only that placement");
+    check(document.mesh().faceCount() == 5,
+          "exploding materializes the parent and both nested occurrences, got " +
+              std::to_string(document.mesh().faceCount()));
+    check(document.selection().faces.size() == 3,
+          "the three exploded faces become the selection");
+    double looseMinX = 1e9, looseMaxX = -1e9;
+    for (int face : document.selection().faces) {
+        for (int vertex : document.mesh().faceLoop(face)) {
+            const wb::Vec3& point = document.mesh().vertices()[vertex].position;
+            looseMinX = std::min(looseMinX, point.x);
+            looseMaxX = std::max(looseMaxX, point.x);
+        }
+    }
+    check(near(looseMinX, 10.0) && near(looseMaxX, 15.0),
+          "the exploded nested tree lands at the root placement transform");
+    check(document.undo() && document.mesh().faceCount() == 2 &&
+              document.componentInstances().size() == 3,
+          "undo restores the root placement and removes the loose faces");
+
+    // Exploding one nested placement materializes just that occurrence.
+    check(document.explodeComponentInstance(extraOccurrence),
+          "the nested extra placement explodes");
+    check(document.mesh().faceCount() == 3 && document.componentInstances().size() == 2,
+          "exploding one nested placement adds one loose face");
+    const int explodedLoose = document.mesh().faceCount() - 1;
+    double nestedMinX = 1e9, nestedMaxX = -1e9;
+    for (int vertex : document.mesh().faceLoop(explodedLoose)) {
+        const wb::Vec3& point = document.mesh().vertices()[vertex].position;
+        nestedMinX = std::min(nestedMinX, point.x);
+        nestedMaxX = std::max(nestedMaxX, point.x);
+    }
+    check(near(nestedMinX, 2.0) && near(nestedMaxX, 3.0),
+          "the exploded nested face sits at its relative transform");
+    check(document.undo() && document.mesh().faceCount() == 2 &&
+              document.componentInstances().size() == 3,
+          "undo restores the exploded nested placement");
+
+    // Removing the parent definition drops its nested graph and top-level
+    // placement, while the face-bearing child definition remains.
+    check(document.removeComponent(bracket), "the parent definition is removed");
+    check(document.components().size() == 1 && document.components().front().id == bolt,
+          "the nested child definition survives its parent's removal");
+    check(document.componentInstances().empty(),
+          "removing the parent drops its nested and top-level placements");
+    check(document.undo() && document.componentInstances().size() == 3 &&
+              document.components().size() == 2,
+          "undo restores the removed nested definition graph");
+    checkValid(document, "after nested copy, paste, delete and explode");
+}
+
+/// An assembly definition with no faces of its own survives while it has child
+/// placements, renders through them, and is pruned once its last child goes.
+void facelessAssemblyLifecycle()
+{
+    wb::Document document;
+    document.addFace({wb::Vec3(0.0, 0.0, 0.0), wb::Vec3(1.0, 0.0, 0.0),
+                      wb::Vec3(1.0, 1.0, 0.0), wb::Vec3(0.0, 1.0, 0.0)});
+    const int part = document.createComponent({0}, "Part");
+    const int assembly = document.createEmptyComponent("Assembly");
+    check(part > 0 && assembly > 0, "the part and empty assembly exist");
+    const int nestedPart = document.addNestedComponentInstance(
+        assembly, part, wb::InstanceTransform::translated(wb::Vec3(0.0, 2.0, 0.0)));
+    const int topAssembly = document.addComponentInstance(
+        assembly, wb::InstanceTransform::translated(wb::Vec3(3.0, 0.0, 0.0)));
+    check(nestedPart > 0 && topAssembly > 0, "the assembly nests a part and is placed");
+
+    const wb::RenderMesh render = wb::renderDocument(document);
+    int baseTriangles = 0;
+    int topTriangles = 0;
+    int nestedTriangles = 0;
+    for (int id : render.triangleInstances) {
+        if (id == 0) ++baseTriangles;
+        if (id == topAssembly) ++topTriangles;
+        if (id == nestedPart) ++nestedTriangles;
+    }
+    check(baseTriangles == 2 && topTriangles == 2 && nestedTriangles == 2,
+          "the face-less assembly draws its child through the base and root placements");
+    wb::Vec3 low(0.0), high(0.0);
+    document.bounds(low, high);
+    check(near(low.x, 0.0) && near(high.x, 4.0) && near(low.y, 0.0) && near(high.y, 3.0),
+          "bounds cover the nested part through the face-less assembly");
+
+    check(document.removeComponentInstance(nestedPart),
+          "the assembly's only nested placement is removed");
+    check(document.components().size() == 1 && document.components().front().id == part,
+          "the empty assembly is pruned when it has no children left");
+    check(document.componentInstances().empty(),
+          "the pruned assembly's top-level placement is dropped too");
+    check(document.undo() && document.components().size() == 2 &&
+              document.componentInstances().size() == 2,
+          "undo brings the pruned assembly and its placements back");
+    checkValid(document, "after pruning an empty assembly");
 }
 
 /// Geometry drawn while a component is open joins that component, so leaving the
@@ -4488,7 +7995,7 @@ void deletingAComponentMemberDeletesTheComponent()
         const int edge = edgeBetween(document, wb::Vec3(0.0, 0.0, 0.0),
                                     wb::Vec3(2.0, 0.0, 0.0));
         check(edge >= 0, "the component's edge is found");
-        document.selection() = wb::Selection{{}, {edge}, {}, {}, {}, {}, {}, {}};
+        document.selection() = wb::Selection{{}, {edge}, {}, {}, {}, {}, {}, {}, {}};
         check(document.deleteSelection(), "deleting an edge deletes the component");
         check(document.mesh().faceCount() == 1,
               "only the face outside the component is left, got " +
@@ -4515,7 +8022,7 @@ void deletingAComponentMemberDeletesTheComponent()
             if (near(p.x, 0.0) && near(p.y, 0.0) && near(p.z, 0.0)) vertex = v;
         }
         check(vertex >= 0, "the component's corner is found");
-        document.selection() = wb::Selection{{}, {}, {vertex}, {}, {}, {}, {}, {}};
+        document.selection() = wb::Selection{{}, {}, {vertex}, {}, {}, {}, {}, {}, {}};
         check(document.deleteSelection(), "deleting a vertex deletes the component");
         check(document.mesh().faceCount() == 1,
               "only the face outside the component is left after a vertex delete, got " +
@@ -6147,7 +9654,7 @@ void selectionBelowTheGroundIsMeasured()
 
     std::vector<int> faces;
     for (int face = 0; face < document.mesh().faceCount(); ++face) faces.push_back(face);
-    document.selection() = wb::Selection{faces, {}, {}, {}, {}, {}, {}, {}};
+    document.selection() = wb::Selection{faces, {}, {}, {}, {}, {}, {}, {}, {}};
     check(document.selectionLowestZ(&lowest) && near(lowest, 0.0, 1e-9),
           "a box standing on the ground is at z 0, got " + std::to_string(lowest));
 
@@ -6166,7 +9673,7 @@ void selectionBelowTheGroundIsMeasured()
     check(tool.snap().point.z < tool.base().z - 0.5, "Ctrl takes the box under the floor");
     check(tool.click(queryAtScreen(camera, document, below)), "the move down commits");
 
-    document.selection() = wb::Selection{faces, {}, {}, {}, {}, {}, {}, {}};
+    document.selection() = wb::Selection{faces, {}, {}, {}, {}, {}, {}, {}, {}};
     check(document.selectionLowestZ(&lowest) && lowest < -0.5,
           "the moved box is below the ground, z " + std::to_string(lowest));
 }
@@ -6452,11 +9959,11 @@ void offsetCanBeCorrectedAfterCommit()
     offset.click(queryAt(camera, document, wb::Vec3(1.0, 1.0, 0.0)));
     check(offset.applyDistance(-0.25), "a first inward offset commits");
     check(offset.hasLastDistance(), "the committed offset accepts a typed distance");
-    check(document.mesh().faceCount() == 5, "the ring and inner face are built");
+    check(document.mesh().faceCount() == 2, "the ring and inner face are built");
 
     check(offset.previewDistance(-0.5), "a typed correction previews");
     check(offset.applyDistance(-0.5), "a typed correction replaces the offset");
-    check(document.mesh().faceCount() == 5, "the correction replaces rather than stacks");
+    check(document.mesh().faceCount() == 2, "the correction replaces rather than stacks");
     check(near(area(document), 4.0, 1e-9), "the corrected ring still tiles the face, got " +
                                                std::to_string(area(document)));
     check(std::string(offset.prompt(wb::Unit::Millimeter).text).find("adjust") !=
@@ -7478,6 +10985,230 @@ void addFaceReportsOnlyWhatItAdds()
     checkValid(document, "after a shape crossing a face's edge");
 }
 
+/// A refused second click keeps the first corner so the user can simply move
+/// and click again, and moving on clears the refusal sentence instead of
+/// leaving it up while the cursor goes somewhere valid.
+void rectangleRecoversFromARefusedClick()
+{
+    wb::Document document;
+    const Camera camera = testCamera();
+    wb::RectangleTool tool(document);
+    tool.activate();
+
+    const wb::InferQuery corner = queryAt(camera, document, wb::Vec3(0.0));
+    check(!tool.click(corner), "the first click places the corner");
+    check(!tool.click(corner), "a second click on the same corner adds nothing");
+    check(tool.refused(), "the same-corner click is reported as refused");
+    check(tool.hasCorner(), "the refused click keeps the first corner");
+    const wb::Prompt refused = tool.prompt(wb::Unit::Meter);
+    check(refused.alert && std::string(refused.text).find("refused") != std::string::npos,
+          "the status line explains the refusal, got: " + std::string(refused.text));
+    check(document.mesh().faceCount() == 0, "the refused click adds no face");
+
+    const wb::InferQuery opposite = queryAt(camera, document, wb::Vec3(3.0, 2.0, 0.0));
+    tool.hover(opposite);
+    check(!tool.refused(), "moving the cursor clears the refusal");
+    const wb::Prompt moved = tool.prompt(wb::Unit::Meter);
+    check(!moved.alert && std::string(moved.text).find("refused") == std::string::npos,
+          "the status line goes back to the rectangle size, got: " + std::string(moved.text));
+    check(tool.click(opposite), "the rectangle commits on the next valid click");
+    check(document.mesh().faceCount() == 1, "the recovered rectangle has one face");
+    check(near(area(document), 6.0, 1e-6), "the recovered rectangle is 3 x 2");
+    checkValid(document, "after recovering from a refused click");
+    check(document.undo() && document.mesh().faceCount() == 0,
+          "one undo removes the recovered rectangle");
+}
+
+/// A typed height that is refused leaves the corner in place so the user can
+/// fall back to a flat rectangle. The old Push/Pull refusal must not remain in
+/// the status line once the flat rectangle has committed.
+void typedBoxRefusalClearsWhenAFlatRectangleReplacesIt()
+{
+    wb::Document document;
+    const Camera camera = testCamera();
+    wb::RectangleTool tool(document);
+    tool.activate();
+    check(!tool.click(queryAt(camera, document, wb::Vec3(0.0))), "the corner is placed");
+    check(tool.hasCorner(), "the first corner is held");
+
+    // A separate slab above the ground, wide enough to sit in the footprint's
+    // path whichever way the rectangle's plane is turned.
+    check(document.addFace({wb::Vec3(-5.0, -5.0, 1.0), wb::Vec3(5.0, -5.0, 1.0),
+                            wb::Vec3(5.0, 5.0, 1.0), wb::Vec3(-5.0, 5.0, 1.0)}),
+          "the floating slab footprint is drawn");
+    check(document.extrudeFace(0, 1.0) >= 0, "the floating slab is one metre thick");
+    check(document.mesh().faceCount() == 6, "the floating slab has six faces");
+
+    const std::uint64_t revision = document.revision();
+    check(!tool.applySize(1.0, 1.0, 3.0),
+          "a box tall enough to pass through the block is refused");
+    check(tool.hasCorner(), "the refused box keeps the corner");
+    check(document.revision() == revision, "the refused box records nothing");
+    check(document.mesh().faceCount() == 6, "the refused box adds no faces");
+    const wb::Prompt refused = tool.prompt(wb::Unit::Meter);
+    check(refused.alert && std::string(refused.text).find("refused") != std::string::npos,
+          "the refused box says why: " + std::string(refused.text));
+
+    check(tool.applySize(1.0, 1.0), "a flat rectangle takes the kept corner");
+    check(!tool.hasCorner(), "the flat rectangle finishes the gesture");
+    check(document.mesh().faceCount() == 7, "the flat rectangle adds one face");
+    const wb::Prompt placed = tool.prompt(wb::Unit::Meter);
+    check(!placed.alert && std::string(placed.text).find("refused") == std::string::npos,
+          "the old box refusal is cleared, got: " + std::string(placed.text));
+    checkValid(document, "after replacing a refused box with a flat rectangle");
+    check(document.undo() && document.mesh().faceCount() == 6,
+          "one undo removes the flat rectangle and leaves the block");
+}
+
+/// A rectangle drawn on a wall beside a recess mouth touches the rim. The wall
+/// ring's opening absorbs the shape into its union outline and the rectangle
+/// becomes a face of its own, so the wall still covers its area once and the
+/// box stays closed.
+void rectangleBesideARecessMouthAddsAFace()
+{
+    wb::Document document;
+    const Camera camera = testCamera();
+    check(document.addFace({wb::Vec3(0.0, 0.0, 0.0), wb::Vec3(2.0, 0.0, 0.0),
+                            wb::Vec3(2.0, 2.0, 0.0), wb::Vec3(0.0, 2.0, 0.0)}),
+          "the plate is built");
+    check(document.extrudeFace(0, 2.0) >= 0, "the box is built");
+    check(document.addFace({wb::Vec3(0.5, 0.0, 0.5), wb::Vec3(1.5, 0.0, 0.5),
+                            wb::Vec3(1.5, 0.0, 1.5), wb::Vec3(0.5, 0.0, 1.5)}),
+          "the recess outline is drawn on the wall");
+    int inner = -1;
+    for (int face = 0; face < document.mesh().faceCount(); ++face) {
+        if (document.mesh().faceNormal(face).y > -0.9) continue;
+        if (glm::distance(document.mesh().faceCenter(face), wb::Vec3(1.0, 0.0, 1.0)) <
+            1e-6)
+            inner = face;
+    }
+    check(inner >= 0, "the drawn face is on the wall");
+    check(document.extrudeFace(inner, -0.5) >= 0, "the recess is pushed in");
+
+    const std::size_t facesBefore = static_cast<std::size_t>(document.mesh().faceCount());
+    const double areaBefore = area(document);
+    const std::uint64_t revision = document.revision();
+    wb::RectangleTool tool(document);
+    tool.activate();
+    check(!tool.click(queryAt(camera, document, wb::Vec3(1.5, 0.0, 0.25))),
+          "the first corner is placed on the wall beside the mouth");
+    check(tool.click(queryAt(camera, document, wb::Vec3(1.9, 0.0, 1.75))),
+          "a rectangle touching the recess rim commits");
+    check(!tool.refused(), "the rectangle beside the rim is not refused");
+    check(static_cast<std::size_t>(document.mesh().faceCount()) == facesBefore + 1,
+          "the rectangle adds one face, got " +
+              std::to_string(document.mesh().faceCount() - facesBefore));
+    check(near(area(document), areaBefore, 1e-6),
+          "the wall still covers the same area, got " + std::to_string(area(document)));
+    check(document.revision() != revision, "the rectangle records a revision");
+    int freeHalfEdges = 0;
+    for (const wb::HalfEdge& edge : document.mesh().halfEdges())
+        if (edge.twin < 0) ++freeHalfEdges;
+    check(freeHalfEdges == 0, "the rectangle leaves the box closed, got " +
+                                  std::to_string(freeHalfEdges) + " free half-edges");
+    checkValid(document, "after a rectangle beside a recess mouth");
+
+    check(document.undo() &&
+              static_cast<std::size_t>(document.mesh().faceCount()) == facesBefore,
+          "one undo removes the rectangle and restores the wall");
+    check(near(area(document), areaBefore, 1e-9), "the undo restores the wall's area");
+    checkValid(document, "after undoing the rectangle beside the recess");
+}
+
+/// Two rectangles drawn side by side on one wall: the second shares an edge
+/// with the first, so the wall ring's opening grows to their union while the
+/// second rectangle becomes one face of its own.
+void adjacentRectanglesOnAWallEachAddOneFace()
+{
+    wb::Document document;
+    check(document.addFace({wb::Vec3(0.0, 0.0, 0.0), wb::Vec3(2.0, 0.0, 0.0),
+                            wb::Vec3(2.0, 2.0, 0.0), wb::Vec3(0.0, 2.0, 0.0)}),
+          "the plate is built");
+    check(document.extrudeFace(0, 2.0) >= 0, "the box is built");
+    const double boxArea = area(document);
+
+    check(document.addFace({wb::Vec3(0.5, 0.0, 0.5), wb::Vec3(1.0, 0.0, 0.5),
+                            wb::Vec3(1.0, 0.0, 1.5), wb::Vec3(0.5, 0.0, 1.5)}),
+          "the first rectangle on the wall is drawn");
+    check(document.mesh().faceCount() == 7, "the first rectangle adds one face, got " +
+                                               std::to_string(document.mesh().faceCount()));
+    const std::size_t before = static_cast<std::size_t>(document.mesh().faceCount());
+    check(document.addFace({wb::Vec3(1.0, 0.0, 0.5), wb::Vec3(1.5, 0.0, 0.5),
+                            wb::Vec3(1.5, 0.0, 1.5), wb::Vec3(1.0, 0.0, 1.5)}),
+          "the second rectangle beside the first is drawn");
+    check(static_cast<std::size_t>(document.mesh().faceCount()) == before + 1,
+          "the second rectangle adds one face, got " +
+              std::to_string(document.mesh().faceCount() - before));
+    check(near(area(document), boxArea, 1e-6),
+          "the wall is still covered once, got " + std::to_string(area(document)));
+    checkValid(document, "after two adjacent rectangles on one wall");
+    check(document.undo() &&
+              static_cast<std::size_t>(document.mesh().faceCount()) == before,
+          "one undo removes the second rectangle");
+    check(near(area(document), boxArea, 1e-6), "the undo keeps the wall's area");
+    checkValid(document, "after undoing the second rectangle");
+}
+
+/// A recess mouth drawn across a seam between two coplanar wall faces becomes
+/// one face: the seam inside the shape is dissolved into the wall region, the
+/// wall keeps its seam vertices on its boundary, and pushing the mouth into a
+/// recess and filling it again keeps the opening rim coherent and the solid
+/// closed.
+void recessMouthAcrossASeamAddsOneFace()
+{
+    wb::Document document;
+    check(document.addFace({wb::Vec3(0.0, 0.0, 0.0), wb::Vec3(2.0, 0.0, 0.0),
+                            wb::Vec3(2.0, 2.0, 0.0), wb::Vec3(0.0, 2.0, 0.0)}),
+          "the plate is built");
+    check(document.extrudeFace(0, 2.0) >= 0, "the box is built");
+    check(document.addEdge({1.0, 0.0, 0.0}, {1.0, 0.0, 2.0}),
+          "a vertical seam splits the front wall");
+    check(document.mesh().faceCount() == 7, "the wall seam adds a face");
+
+    const wb::Vec3 corners[4] = {{0.5, 0.0, 0.5}, {1.5, 0.0, 0.5}, {1.5, 0.0, 1.5},
+                                 {0.5, 0.0, 1.5}};
+    check(document.addFace({corners[0], corners[1], corners[2], corners[3]}),
+          "the recess mouth across the seam is drawn");
+    int mouth = -1;
+    for (int face = 0; face < document.mesh().faceCount(); ++face) {
+        if (document.mesh().faceNormal(face).y > -0.9) continue;
+        if (document.mesh().faceLoop(face).size() != 4 || document.mesh().faceHasHoles(face))
+            continue;
+        if (glm::distance(document.mesh().faceCenter(face), wb::Vec3(1.0, 0.0, 1.0)) < 1e-6)
+            mouth = face;
+    }
+    check(mouth >= 0, "the mouth is one four-cornered face, not one per wall piece");
+    check(document.mesh().faceCount() == 7,
+          "the seam inside the mouth is dissolved and the mouth replaces it, got " +
+              std::to_string(document.mesh().faceCount()) + " faces");
+    check(near(area(document), 24.0, 1e-6),
+          "the box still covers its surface once, got " + std::to_string(area(document)));
+    checkValid(document, "after drawing a recess mouth across a seam");
+
+    if (mouth >= 0) {
+        check(document.extrudeFace(mouth, -0.5) >= 0, "the mouth pushes in as a recess");
+        int freeHalfEdges = 0;
+        for (const wb::HalfEdge& edge : document.mesh().halfEdges())
+            if (edge.twin < 0) ++freeHalfEdges;
+        check(freeHalfEdges == 0, "the recess stays closed, got " +
+                                      std::to_string(freeHalfEdges) + " free half-edges");
+        checkValid(document, "after pushing the seam mouth into a recess");
+
+        const std::size_t before = static_cast<std::size_t>(document.mesh().faceCount());
+        check(document.addFace({corners[0], corners[1], corners[2], corners[3]}),
+              "the mouth is filled again");
+        check(static_cast<std::size_t>(document.mesh().faceCount()) == before + 1,
+              "filling the opening adds one face, got " +
+                  std::to_string(document.mesh().faceCount() - before));
+        freeHalfEdges = 0;
+        for (const wb::HalfEdge& edge : document.mesh().halfEdges())
+            if (edge.twin < 0) ++freeHalfEdges;
+        check(freeHalfEdges == 0, "the filled box is closed, got " +
+                                      std::to_string(freeHalfEdges) + " free half-edges");
+        checkValid(document, "after filling the recess mouth across the seam");
+    }
+}
+
 /// Two segments eyedropped to the same length come out exactly equal. A picked
 /// endpoint that inference left free lands on a whole millimetre of the
 /// project's drawing unit, so a run of equal walls does not drift by a hair per
@@ -7747,9 +11478,9 @@ void closedLoopAcrossASeamCoversThePlaneOnce()
               std::to_string(document.looseEdges().size()) + " loose edges");
     check(near(area(document), before, 1e-6),
           "the top is still covered once, got " + std::to_string(area(document)));
-    check(document.mesh().faceCount() > 7, "the groove is new geometry, got " +
-                                               std::to_string(document.mesh().faceCount()) +
-                                               " faces");
+    check(document.mesh().faceCount() == 7,
+          "the seam is dissolved and the groove adds one face, got " +
+              std::to_string(document.mesh().faceCount()) + " faces");
     checkValid(document, "after closing a groove across a seam");
 }
 
@@ -7923,6 +11654,52 @@ void jointPresetsCutBoards()
     }
 
     {
+        // A groove preview stays on the side face near the board's end. The
+        // side is only 20 mm thick, too narrow for the 10 mm stops at each end
+        // of a groove running across the thickness; the nearest-edge rule used
+        // to pick the short end edge and drop the preview there. Every preset
+        // keeps its preview near the end and in the middle.
+        wb::Document document;
+        makeBoard(document);
+        wb::JointTool joint(document);
+        Camera front;
+        front.setViewport(1000, 800);
+        CameraView view;
+        view.target = wb::Vec3(0.1, 0.0, 0.01);
+        view.distance = 1.0;
+        view.yaw = -std::numbers::pi * 0.5;
+        view.pitch = 0.0;
+        view.orthoHeight = 0.1;
+        view.orthographic = true;
+        check(front.setView(view), "the joint side camera is set");
+
+        const wb::Vec3 nearEnd(0.196, 0.0, 0.01);
+        const wb::Vec3 middle(0.1, 0.0, 0.01);
+        for (wb::JointPreset preset :
+             {wb::JointPreset::Groove, wb::JointPreset::Rabbet, wb::JointPreset::Dado,
+              wb::JointPreset::HalfLap, wb::JointPreset::Dovetail}) {
+            const std::string name = wb::jointPresetName(preset);
+            joint.setPreset(preset);
+            joint.hover(queryAt(front, document, nearEnd, 6.0));
+            check(joint.hasFace(), name + ": the side face is picked near its end");
+            check(!joint.previewLines().empty(),
+                  name + ": the preview stays near the board end");
+            joint.hover(queryAt(front, document, middle, 6.0));
+            check(!joint.previewLines().empty(),
+                  name + ": the preview stays at the middle of the board side");
+        }
+        joint.setPreset(wb::JointPreset::Groove);
+        joint.hover(queryAt(front, document, nearEnd, 6.0));
+        const double before = volume(document);
+        check(joint.click(queryAt(front, document, nearEnd, 6.0)),
+              "the groove near the side's end is cut");
+        check(near(before - volume(document), (0.2 - 0.02) * 0.006 * 0.006, 1e-9),
+              "the end-side groove runs the length of the board, got " +
+                  std::to_string(before - volume(document)));
+        checkValid(document, "after a groove near the side's end");
+    }
+
+    {
         wb::Document document;
         wb::JointTool joint(document);
         joint.setPreset(wb::JointPreset::HalfLap);
@@ -7935,7 +11712,21 @@ void jointPresetsCutBoards()
         check(near(joint.width(), 0.012) && near(joint.depth(), 0.025),
               "the dovetail preset is 12 mm at the mouth, 25 mm deep");
         joint.cyclePreset(1);
+        check(joint.preset() == wb::JointPreset::Mortise,
+              "the dovetail is followed by the mortise");
+        joint.cyclePreset(1);
+        check(joint.preset() == wb::JointPreset::Tenon,
+              "the mortise is followed by the tenon");
+        check(near(joint.width(), 0.012) && near(joint.depth(), 0.025),
+              "the tenon preset is 12 mm wide, 25 mm long");
+        joint.cyclePreset(1);
         check(joint.preset() == wb::JointPreset::Groove, "the presets wrap at the end");
+        joint.cyclePreset(-1);
+        check(joint.preset() == wb::JointPreset::Tenon,
+              "the presets step back over the tenon");
+        joint.cyclePreset(-1);
+        check(joint.preset() == wb::JointPreset::Mortise,
+              "the presets step back over the mortise");
         joint.cyclePreset(-1);
         check(joint.preset() == wb::JointPreset::Dovetail, "the presets wrap backwards");
     }
@@ -8274,8 +12065,20 @@ void jointPreviewShowsItsDepth()
         floor = near(depth[i].z, -joint.depth(), 1e-12);
     check(floor, "the floor outline is drawn at the joint's depth");
 
+    // The same walls and floor as triangles for the translucent fill: two
+    // triangles per wall plus the floor fan, all inside the cut's depth.
+    const std::vector<wb::Vec3>& faces = joint.depthPreviewFaces();
+    const std::size_t expected = (corners * 2 + (corners - 2)) * 3;
+    check(faces.size() == expected,
+          "the preview fills the walls and the floor, got " + std::to_string(faces.size()));
+    bool inBoard = !faces.empty();
+    for (const wb::Vec3& point : faces)
+        inBoard = inBoard && point.z <= 1e-12 && point.z >= -joint.depth() - 1e-12;
+    check(inBoard, "the preview fill stays inside the cut's depth");
+
     joint.hover(queryAt(camera, document, wb::Vec3(3.0, 3.0, 0.0)));
     check(joint.depthPreviewLines().empty(), "leaving the face clears the depth preview");
+    check(joint.depthPreviewFaces().empty(), "leaving the face clears the depth fill");
 }
 
 /// A cut leaves the tool armed: the preset, its size and the turned direction
@@ -9147,8 +12950,4243 @@ void jointsOnACtrlExtrudedFootOpenAtTheRim()
             upperNearRim, wb::JointPreset::Dado, -1.0, -1.0, true, -1.0);
 }
 
+/// A per-face grain override wins over the group's axis only on its own face,
+/// is one undo step, and is copied with the face when the selection is copied.
+void faceGrainOverrideWinsOverCollectionGrain()
+{
+    wb::Document document;
+    check(document.addFace({wb::Vec3(0.0, 0.0, 0.0), wb::Vec3(2.0, 0.0, 0.0),
+                            wb::Vec3(2.0, 1.0, 0.0), wb::Vec3(0.0, 1.0, 0.0)}),
+          "the board face is drawn");
+    check(document.extrudeFace(0, 1.0) >= 0, "the board is built");
+    const int board = document.createGroup({0, 1, 2, 3, 4, 5}, "Board");
+    check(board >= 0 && document.setGroupGrain(board, wb::Vec3(0.0, 1.0, 0.0)),
+          "the board's grain runs along Y");
+    document.clearHistory();
+
+    check(document.setFaceGrain(0, wb::Vec3(2.0, 0.0, 0.0)),
+          "face 0 takes an X override");
+    check(!document.setFaceGrain(0, wb::Vec3(2.0, 0.0, 0.0)),
+          "the same face override is refused");
+    check(document.faceGrainOverride(0).x > 0.99 &&
+              glm::length(document.faceGrainOverride(1)) < 1e-9,
+          "only face 0 carries the override");
+    check(document.grainForFace(0).y > 0.99,
+          "the group's own direction stays available for readback");
+    std::vector<wb::Vec3> axes = document.faceGrainAxes();
+    check(axes.size() == 6 && axes[0].x > 0.99 && axes[1].y > 0.99,
+          "the override reaches face 0 while face 1 keeps the group axis");
+
+    check(document.undo() && glm::length(document.faceGrainOverride(0)) < 1e-9,
+          "undo clears the face override");
+    check(document.redo() && document.faceGrainOverride(0).x > 0.99,
+          "redo puts the face override back");
+
+    check(document.copyFaces({0}, wb::Vec3(3.0, 0.0, 0.0)),
+          "the overridden face is copied");
+    const int copiedFace = document.selection().faces.empty() ? -1 : document.selection().faces.front();
+    check(copiedFace >= 0 && document.faceGrainOverride(copiedFace).x > 0.99,
+          "the copied face keeps its grain override");
+    check(document.undo() && document.faceGrainOverride(0).x > 0.99,
+          "undoing the copy leaves the original override");
+
+    check(document.setFaceGrains({0, 1}, wb::Vec3(0.0, 0.0, 1.0)),
+          "two faces take a Z override as one step");
+    axes = document.faceGrainAxes();
+    check(axes[0].z > 0.99 && axes[1].z > 0.99 && axes[2].y > 0.99,
+          "the two overridden faces follow Z and the rest follow the group");
+    check(document.setFaceGrain(0, wb::Vec3(0.0)),
+          "clearing one override is accepted");
+    axes = document.faceGrainAxes();
+    check(axes[0].y > 0.99 && axes[1].z > 0.99,
+          "the cleared face returns to the group's direction");
+    check(document.undo() && document.faceGrainOverride(0).z > 0.99,
+          "undoing the clear restores the face's override");
+}
+
+/// Linear arrays repeat a placed copy at even spacing, as one undo step, for
+/// both loose faces and linked placements.
+void arraysRepeatFacesAndPlacements()
+{
+    wb::Document document;
+    document.addFace({{0, 0, 0}, {1, 0, 0}, {1, 1, 0}, {0, 1, 0}});
+    check(document.setFaceColors({0}, wb::Vec3(1.0, 0.0, 0.0)),
+          "the array source face takes a colour");
+    document.clearHistory();
+
+    check(document.copyFaces({0}, wb::Vec3(1.0, 0.0, 0.0)), "the first face copy is placed");
+    const int firstCopy = document.selection().faces.empty() ? -1 : document.selection().faces.front();
+    check(firstCopy >= 0 && document.mesh().faceCount() == 2,
+          "the face copy exists before arraying");
+    check(!document.arrayFaces({}, wb::Vec3(1.0, 0.0, 0.0), 3),
+          "arraying no face is refused");
+    check(!document.arrayFaces({firstCopy}, wb::Vec3(0.0), 3),
+          "arraying in place is refused");
+    check(!document.arrayFaces({firstCopy}, wb::Vec3(1.0, 0.0, 0.0), 1),
+          "an array needs at least two copies in total");
+    check(document.arrayFaces({firstCopy}, wb::Vec3(1.0, 0.0, 0.0), 4),
+          "four face copies are arrayed from the first copy");
+    check(document.mesh().faceCount() == 5, "the array adds three more faces, got " +
+              std::to_string(document.mesh().faceCount()));
+    check(document.selection().faces.size() == 4, "the whole array becomes the selection");
+    bool coloursKept = true;
+    for (int face : document.selection().faces) {
+        if (face < 0 || face >= document.mesh().faceCount() ||
+            !document.mesh().hasFaceColor(face)) {
+            coloursKept = false;
+            continue;
+        }
+        const wb::Vec3 colour = document.mesh().faceColor(face);
+        if (!near(colour.x, 1.0) || !near(colour.y, 0.0)) coloursKept = false;
+    }
+    check(coloursKept, "every array copy keeps the source colour");
+    check(document.undo() && document.mesh().faceCount() == 2,
+          "the face array is one undo step");
+    check(document.redo() && document.mesh().faceCount() == 5,
+          "redo restores the face array");
+    checkValid(document, "after a face array");
+
+    wb::Document placed;
+    placed.addFace({{0, 0, 0}, {1, 0, 0}, {1, 1, 0}, {0, 1, 0}});
+    const int component = placed.createComponent({0}, "Post");
+    const int first = placed.addComponentInstance(component, wb::Vec3(3.0, 0.0, 0.0));
+    check(placed.renameComponentInstance(first, "Post 1"), "the placement array source is named");
+    placed.clearHistory();
+    check(placed.copyComponentInstances({first}, wb::Vec3(0.0, 1.0, 0.0)),
+          "the first placement copy is placed");
+    const int copied = placed.selection().instances.empty() ? -1
+                                                             : placed.selection().instances.front();
+    check(copied >= 0 && placed.componentInstances().size() == 2,
+          "the placement copy exists before arraying");
+    check(!placed.arrayComponentInstances({}, wb::Vec3(0.0, 2.0, 0.0), 3),
+          "arraying no placement is refused");
+    check(!placed.arrayComponentInstances({copied}, wb::Vec3(0.0), 3),
+          "arraying placements in place is refused");
+    check(!placed.arrayComponentInstances({copied}, wb::Vec3(0.0, 2.0, 0.0), 1),
+          "a placement array needs at least two copies");
+    check(placed.arrayComponentInstances({copied}, wb::Vec3(0.0, 2.0, 0.0), 3),
+          "three placement copies are arrayed from the first copy");
+    check(placed.componentInstances().size() == 4,
+          "the array adds two placement copies, got " +
+              std::to_string(placed.componentInstances().size()));
+    check(placed.selection().instances.size() == 3,
+          "the placement array becomes the selection");
+    std::vector<double> ys;
+    bool namesKept = true;
+    for (int id : placed.selection().instances) {
+        const wb::ComponentInstance* instance = placed.componentInstance(id);
+        if (!instance || instance->componentId != component || instance->name != "Post 1")
+            namesKept = false;
+        if (instance) ys.push_back(instance->transform.matrix[7]);
+    }
+    std::sort(ys.begin(), ys.end());
+    check(namesKept, "every arrayed placement shares the definition and keeps its name");
+    check(ys.size() == 3 && near(ys[0], 1.0) && near(ys[1], 3.0) && near(ys[2], 5.0),
+          "the placement array is evenly spaced along the copy delta");
+    check(placed.mesh().faceCount() == 1 && placed.components().size() == 1,
+          "arraying placements leaves the definition and mesh untouched");
+    check(placed.undo() && placed.componentInstances().size() == 2,
+          "the placement array is one undo step");
+    check(placed.redo() && placed.componentInstances().size() == 4,
+          "redo restores the placement array");
+
+    // Move-tool flow: Alt-copy places the first copy, then *N repeats it.
+    wb::Document moving;
+    moving.addFace({{0, 0, 0}, {2, 0, 0}, {2, 2, 0}, {0, 2, 0}});
+    const Camera camera = testCamera();
+    wb::MoveTool tool(moving);
+    tool.activate();
+    tool.setSelection({0}, {}, {});
+    check(!tool.click(queryAt(camera, moving, wb::Vec3(1.0, 1.0, 0.0))),
+          "the face copy's first click sets its base");
+    tool.setCopyModifier(true);
+    check(tool.copying(), "Alt turns the face move into a copy");
+    check(tool.click(queryAt(camera, moving, wb::Vec3(3.0, 1.0, 0.0))),
+          "the second click places the first face copy");
+    check(tool.canArray(), "a completed copy arms the array gesture");
+    check(std::string(tool.prompt(wb::Unit::Meter).text).find("*N") != std::string::npos,
+          "the prompt offers *N after a copy");
+    check(tool.previewArray(4), "typing *N previews the array copies");
+    check(!tool.previewLines().empty(), "the array preview has outline lines");
+    tool.clearArrayPreview();
+    check(tool.previewLines().empty(), "clearing the text clears the array preview");
+    const int firstFaceCopy = moving.selection().faces.empty()
+                                  ? -1
+                                  : moving.selection().faces.front();
+    check(firstFaceCopy >= 0, "the copied face is selected");
+    if (firstFaceCopy >= 0) {
+        const wb::Vec3 step =
+            moving.mesh().faceCenter(firstFaceCopy) - moving.mesh().faceCenter(0);
+        check(tool.applyArray(4), "the Move tool arrays the last copy");
+        check(moving.mesh().faceCount() == 5, "the tool array totals five faces including source");
+        check(!tool.canArray(), "the array gesture is consumed");
+        std::vector<double> xs;
+        for (int face : moving.selection().faces)
+            xs.push_back(moving.mesh().faceCenter(face).x);
+        std::sort(xs.begin(), xs.end());
+        check(xs.size() == 4 && near(xs.front(), 1.0 + step.x, 1e-5) &&
+                  near(xs.back(), 1.0 + 4.0 * step.x, 1e-5),
+              "the tool array spaces the copies at the copy delta");
+        check(!tool.applyArray(3), "a second array without a new copy is refused");
+        check(!tool.applyArray(1), "an array count below two is refused");
+    }
+    check(moving.undo() && moving.mesh().faceCount() == 2,
+          "undoing the array leaves the first copy");
+    check(moving.undo() && moving.mesh().faceCount() == 1,
+          "undoing again removes the first copy");
+    check(moving.redo() && moving.redo() && moving.mesh().faceCount() == 5,
+          "redo restores the copy and its array");
+    checkValid(moving, "after a Move-tool array");
+}
+
+/// Copy and array for edges, drawn lines and vertices: an edge or loose line
+/// copies as a loose segment, a vertex copies as a point marker, and both
+/// repeat linearly or around a pivot.
+void copyingEdgesAndVerticesRepeatsThem()
+{
+    const double pi = 3.14159265358979323846;
+
+    wb::Document document;
+    document.addFace({{0, 0, 0}, {2, 0, 0}, {2, 2, 0}, {0, 2, 0}});
+    document.addPoint({5.0, 0.0, 0.0});
+    document.clearHistory();
+
+    const std::vector<wb::Segment> oneLine{
+        wb::Segment{wb::Vec3(0.0, 0.0, 0.0), wb::Vec3(1.0, 0.0, 0.0)}};
+    check(document.copySegments(oneLine, wb::Vec3(0.0, 3.0, 0.0)),
+          "a segment copy is placed");
+    check(document.looseEdges().size() == 1 && document.selection().segments.size() == 1,
+          "the segment copy is selected");
+    const int firstSegment = document.selection().segments.empty()
+                                 ? -1
+                                 : document.selection().segments.front();
+    check(!document.arraySegments({}, wb::Vec3(1.0, 0.0, 0.0), 3),
+          "arraying no segment is refused");
+    check(!document.arraySegments({firstSegment}, wb::Vec3(1.0, 0.0, 0.0), 1),
+          "a segment array needs at least two copies");
+    check(document.arraySegments({firstSegment}, wb::Vec3(1.0, 0.0, 0.0), 3),
+          "the segment copy is arrayed");
+    check(document.looseEdges().size() == 3 && document.selection().segments.size() == 3,
+          "three segments including the copy are selected");
+    check(document.undo() && document.looseEdges().size() == 1,
+          "the segment array is one undo step");
+    check(document.undo() && document.looseEdges().empty(),
+          "undoing the copy removes the first segment copy");
+
+    const std::vector<wb::Vec3> twoVertices{wb::Vec3(0.0, 0.0, 0.0),
+                                            wb::Vec3(2.0, 0.0, 0.0)};
+    check(document.copyPoints(twoVertices, wb::Vec3(0.0, 1.0, 0.0)),
+          "two vertex copies become point markers");
+    check(document.points().size() == 3 && document.selection().points.size() == 2,
+          "the copied points are selected");
+    check(document.arrayPoints(document.selection().points, wb::Vec3(0.0, 0.0, 1.0), 3),
+          "the copied points are arrayed");
+    check(document.points().size() == 7 && document.selection().points.size() == 6,
+          "the point array adds two rows");
+    check(document.undo() && document.points().size() == 3,
+          "the point array is one undo step");
+    check(document.undo() && document.points().size() == 1,
+          "undoing the point copy leaves the original marker");
+
+    check(document.copySegmentsRotated(oneLine, wb::Vec3(0.0), wb::Vec3(0.0, 0.0, 1.0),
+                                       pi / 2.0),
+          "a rotated segment copy is placed");
+    check(document.looseEdges().size() == 1 && near(document.looseEdges()[0].a.y, 0.0, 1e-6) &&
+              near(document.looseEdges()[0].b.x, 0.0, 1e-6) &&
+              near(document.looseEdges()[0].b.y, 1.0, 1e-6),
+          "the rotated segment copy sits a quarter turn around the pivot");
+    const int rotatedSegment = document.selection().segments.empty()
+                                   ? -1
+                                   : document.selection().segments.front();
+    check(document.arraySegmentsRotated({rotatedSegment}, wb::Vec3(0.0), wb::Vec3(0.0, 0.0, 1.0),
+                                        pi / 2.0, 3),
+          "the rotated segment copy is polar arrayed");
+    check(document.looseEdges().size() == 3, "the polar segment array adds two segments");
+    check(document.undo() && document.looseEdges().size() == 1,
+          "the polar segment array is one undo step");
+
+    // Move-tool flow: Alt-copy an edge, then *N repeats the line.
+    wb::Document edgeDoc;
+    edgeDoc.addFace({{0, 0, 0}, {2, 0, 0}, {2, 2, 0}, {0, 2, 0}});
+    int edgeIndex = -1;
+    for (int h = 0; h < edgeDoc.mesh().halfEdgeCount(); ++h) {
+        const wb::HalfEdge& he = edgeDoc.mesh().halfEdges()[h];
+        if (he.next < 0) continue;
+        const wb::Vec3 a = edgeDoc.mesh().vertices()[he.origin].position;
+        const wb::Vec3 b =
+            edgeDoc.mesh().vertices()[edgeDoc.mesh().halfEdges()[he.next].origin].position;
+        if (near(a.y, 0.0) && near(b.y, 0.0)) {
+            edgeIndex = h;
+            break;
+        }
+    }
+    check(edgeIndex >= 0, "a boundary edge exists for the copy test");
+    const Camera camera = testCamera();
+    wb::MoveTool move(edgeDoc);
+    move.activate();
+    move.setSelection({}, {edgeIndex}, {});
+    check(!move.click(queryAt(camera, edgeDoc, wb::Vec3(1.0, 0.0, 0.0))),
+          "the edge copy's first click sets its base");
+    move.setCopyModifier(true);
+    check(move.copying(), "Alt turns an edge move into a copy");
+    check(move.click(queryAt(camera, edgeDoc, wb::Vec3(1.0, 3.0, 0.0))),
+          "the second click places the edge copy");
+    check(edgeDoc.looseEdges().size() == 1, "the copied edge is a loose line");
+    check(move.canArray(), "an edge copy arms the array gesture");
+    check(move.previewArray(3) && !move.previewLines().empty(),
+          "typing *N previews the edge array");
+    move.clearArrayPreview();
+    check(move.applyArray(3), "the Move tool arrays the copied edge");
+    check(edgeDoc.looseEdges().size() == 3, "the edge array adds two more lines");
+    check(edgeDoc.undo() && edgeDoc.looseEdges().size() == 1,
+          "the edge array is one undo step");
+    check(edgeDoc.undo() && edgeDoc.looseEdges().empty(),
+          "undoing the copy removes the line");
+
+    // Rotate-tool flow: Alt-copy a loose line, then *N repeats it around the pivot.
+    wb::Document rotateDoc;
+    check(rotateDoc.addEdge({3.0, 0.0, 0.0}, {4.0, 0.0, 0.0}), "a loose line is drawn");
+    const int looseSegment = rotateDoc.looseEdges().empty() ? -1 : 0;
+    wb::RotateTool rotate(rotateDoc);
+    rotate.activate();
+    rotate.setSelection({}, {}, {}, {looseSegment});
+    check(!rotate.click(queryAt(camera, rotateDoc, wb::Vec3(0.0, 0.0, 0.0))),
+          "the rotate pivot click only sets the pivot");
+    rotate.setCopyModifier(true);
+    check(rotate.copying(), "Alt turns a line rotation into a copy");
+    check(rotate.applyAngle(pi / 2.0), "the copied line rotates a quarter turn");
+    check(rotateDoc.looseEdges().size() == 2,
+          "the source line stays and a rotated copy is added");
+    const wb::Segment& turnedCopy = rotateDoc.looseEdges()[1];
+    check(near(turnedCopy.a.x, 0.0, 1e-6) && near(turnedCopy.a.y, 3.0, 1e-6) &&
+              near(turnedCopy.b.x, 0.0, 1e-6) && near(turnedCopy.b.y, 4.0, 1e-6),
+          "the rotated line copy sits a quarter turn around the pivot");
+    check(rotate.canArray(), "a completed rotated line copy arms the array gesture");
+    check(rotate.previewArray(3) && !rotate.previewLines().empty(),
+          "typing *N previews the polar line array");
+    rotate.clearArrayPreview();
+    check(rotate.applyArray(3), "the Rotate tool arrays the copied line");
+    check(rotateDoc.looseEdges().size() == 4, "the polar line array adds two more lines");
+    check(rotateDoc.selection().segments.size() == 3,
+          "the polar line array copies become the selection");
+    check(rotateDoc.undo() && rotateDoc.looseEdges().size() == 2,
+          "the polar line array is one undo step");
+    check(rotateDoc.undo() && rotateDoc.looseEdges().size() == 1,
+          "undoing the rotated copy leaves the source line");
+
+    // A box selection holds a face and its boundary edges together. Alt-copying
+    // that selection copies the face; the edges come with it and must not also
+    // be left behind as loose lines over the copy.
+    wb::Document boxed;
+    boxed.addFace({{0, 0, 0}, {2, 0, 0}, {2, 2, 0}, {0, 2, 0}});
+    std::vector<int> boxEdges;
+    for (int h = 0; h < boxed.mesh().halfEdgeCount(); ++h) {
+        const wb::HalfEdge& he = boxed.mesh().halfEdges()[h];
+        if (he.twin >= 0 && he.twin < h) continue;
+        boxEdges.push_back(h);
+    }
+    check(boxEdges.size() == 4, "the face has four boundary edges");
+    wb::MoveTool boxCopy(boxed);
+    boxCopy.activate();
+    // A box selection also holds the face's vertices; they come with the
+    // face and must not become point markers (the dots on every edge).
+    boxCopy.setSelection({0}, boxEdges, {0, 1, 2, 3}, {}, {});
+    check(!boxCopy.click(queryAt(camera, boxed, wb::Vec3(1.0, 1.0, 0.0))),
+          "the boxed copy's first click sets its base");
+    boxCopy.setCopyModifier(true);
+    check(boxCopy.click(queryAt(camera, boxed, wb::Vec3(5.0, 1.0, 0.0))),
+          "the boxed selection copies away from the source");
+    check(boxed.mesh().faceCount() == 2, "the copied face is added");
+    check(boxed.looseEdges().empty(),
+          "copying a face with its edges leaves no stray loose lines");
+    check(boxed.points().empty(),
+          "copying a face with its vertices leaves no point markers");
+    check(boxed.undo() && boxed.mesh().faceCount() == 1 && boxed.looseEdges().empty() &&
+              boxed.points().empty(),
+          "undoing the boxed copy removes the face in one step");
+
+    // Copy and paste two faces that touch along an edge but hold their own
+    // vertices (a seam between two parts). Welding them by position on paste
+    // makes the shared edge non-manifold and the second face fails to add.
+    {
+        wb::Document seam;
+        wb::Mesh& seamMesh = seam.mesh();
+        const std::vector<int> left = {seamMesh.addVertex({0.0, 0.0, 0.0}),
+                                       seamMesh.addVertex({1.0, 0.0, 0.0}),
+                                       seamMesh.addVertex({1.0, 1.0, 0.0}),
+                                       seamMesh.addVertex({0.0, 1.0, 0.0})};
+        const std::vector<int> right = {seamMesh.addVertex({1.0, 0.0, 0.0}),
+                                        seamMesh.addVertex({1.0, 1.0, 0.0}),
+                                        seamMesh.addVertex({2.0, 1.0, 0.0}),
+                                        seamMesh.addVertex({2.0, 0.0, 0.0})};
+        check(seamMesh.addFace(left, {}) >= 0 && seamMesh.addFace(right, {}) >= 0,
+              "the two touching faces are built with separate vertices");
+        seam.selection().faces = {0, 1};
+        check(seam.copySelectionToClipboard() == 2, "both seam faces are copied");
+        check(seam.pasteClipboard(wb::Vec3(0.0, 3.0, 0.0)),
+              "faces that touch along a seam paste");
+        check(seam.mesh().faceCount() == 4, "the pasted seam faces are added, got " +
+                                               std::to_string(seam.mesh().faceCount()));
+    }
+
+    // The same boxed selection under Rotate: a rotated face copy brings its own
+    // edges and leaves no loose lines behind either.
+    wb::Document rotatedBox;
+    rotatedBox.addFace({{0, 0, 0}, {2, 0, 0}, {2, 2, 0}, {0, 2, 0}});
+    std::vector<int> rotatedBoxEdges;
+    for (int h = 0; h < rotatedBox.mesh().halfEdgeCount(); ++h) {
+        const wb::HalfEdge& he = rotatedBox.mesh().halfEdges()[h];
+        if (he.twin >= 0 && he.twin < h) continue;
+        rotatedBoxEdges.push_back(h);
+    }
+    wb::RotateTool boxRotate(rotatedBox);
+    boxRotate.activate();
+    boxRotate.setSelection({0}, rotatedBoxEdges, {}, {}, {});
+    check(!boxRotate.click(queryAt(camera, rotatedBox, wb::Vec3(-5.0, 0.0, 0.0))),
+          "the boxed rotate pivot click only sets the pivot");
+    boxRotate.setCopyModifier(true);
+    check(boxRotate.applyAngle(pi / 2.0), "the boxed selection copies at a quarter turn");
+    check(rotatedBox.mesh().faceCount() == 2, "the rotated face copy is added");
+    check(rotatedBox.looseEdges().empty(),
+          "rotating a face with its edges leaves no stray loose lines");
+    check(rotatedBox.undo() && rotatedBox.mesh().faceCount() == 1 &&
+              rotatedBox.looseEdges().empty(),
+          "undoing the rotated boxed copy removes the face in one step");
+}
+
+/// Polar arrays: Alt-rotating a copy around a pivot, then *N repeats it at
+/// even angular spacing for faces and linked placements.
+void rotatedArraysRepeatAroundPivot()
+{
+    const double pi = 3.14159265358979323846;
+
+    wb::Document document;
+    document.addFace({{1, 0, 0}, {2, 0, 0}, {2, 1, 0}, {1, 1, 0}});
+    check(document.setFaceColors({0}, wb::Vec3(1.0, 0.0, 0.0)),
+          "the rotated array source takes a colour");
+    document.clearHistory();
+    check(document.copyFacesRotated({0}, wb::Vec3(0.0), wb::Vec3(0.0, 0.0, 1.0), pi / 2.0),
+          "the first rotated face copy is placed");
+    const int firstCopy = document.selection().faces.empty() ? -1
+                                                               : document.selection().faces.front();
+    check(firstCopy >= 0 && document.mesh().faceCount() == 2,
+          "the rotated face copy exists before arraying");
+    check(!document.arrayFacesRotated({firstCopy}, wb::Vec3(0.0), wb::Vec3(0.0, 0.0, 1.0),
+                                      pi / 2.0, 1),
+          "a polar array needs at least two copies in total");
+    check(document.arrayFacesRotated({firstCopy}, wb::Vec3(0.0), wb::Vec3(0.0, 0.0, 1.0),
+                                     pi / 2.0, 3),
+          "three rotated face copies are arrayed from the first copy");
+    check(document.mesh().faceCount() == 4,
+          "the polar array adds two more faces, got " +
+              std::to_string(document.mesh().faceCount()));
+    check(document.selection().faces.size() == 3,
+          "the whole rotated array becomes the selection");
+    bool coloursKept = true;
+    for (int face : document.selection().faces) {
+        if (face < 0 || face >= document.mesh().faceCount() ||
+            !document.mesh().hasFaceColor(face)) {
+            coloursKept = false;
+            continue;
+        }
+        const wb::Vec3 centre = document.mesh().faceCenter(face);
+        if (!near(centre.x * centre.x + centre.y * centre.y, 2.5, 1e-6)) coloursKept = false;
+    }
+    check(coloursKept, "rotated array copies keep their colour and radius");
+    check(document.undo() && document.mesh().faceCount() == 2,
+          "the polar face array is one undo step");
+    check(document.redo() && document.mesh().faceCount() == 4,
+          "redo restores the polar face array");
+    checkValid(document, "after a polar face array");
+
+    wb::Document placed;
+    placed.addFace({{0, 0, 0}, {1, 0, 0}, {1, 1, 0}, {0, 1, 0}});
+    const int component = placed.createComponent({0}, "Spoke");
+    const int first = placed.addComponentInstance(component, wb::Vec3(2.0, 0.0, 0.0));
+    check(placed.renameComponentInstance(first, "Spoke 1"),
+          "the rotated placement source is named");
+    placed.clearHistory();
+    check(placed.copyComponentInstancesRotated({first}, wb::Vec3(0.0), wb::Vec3(0.0, 0.0, 1.0),
+                                               pi / 2.0),
+          "the first rotated placement copy is placed");
+    const int copied = placed.selection().instances.empty()
+                           ? -1
+                           : placed.selection().instances.front();
+    check(copied >= 0 && placed.componentInstances().size() == 2,
+          "the rotated placement copy exists before arraying");
+    if (copied >= 0) {
+        const wb::ComponentInstance* copy = placed.componentInstance(copied);
+        check(copy != nullptr && near(copy->transform.matrix[3], 0.0, 1e-6) &&
+                  near(copy->transform.matrix[7], 2.0, 1e-6),
+              "the rotated placement copy sits a quarter turn around the pivot");
+    }
+    check(placed.arrayComponentInstancesRotated({copied}, wb::Vec3(0.0), wb::Vec3(0.0, 0.0, 1.0),
+                                                pi / 2.0, 3),
+          "three rotated placement copies are arrayed");
+    check(placed.componentInstances().size() == 4,
+          "the polar placement array adds two copies, got " +
+              std::to_string(placed.componentInstances().size()));
+    check(placed.selection().instances.size() == 3,
+          "the polar placement array becomes the selection");
+    std::vector<std::pair<double, double>> positions;
+    bool namesKept = true;
+    for (int id : placed.selection().instances) {
+        const wb::ComponentInstance* instance = placed.componentInstance(id);
+        if (!instance || instance->componentId != component || instance->name != "Spoke 1")
+            namesKept = false;
+        if (instance) positions.emplace_back(instance->transform.matrix[3],
+                                             instance->transform.matrix[7]);
+    }
+    std::sort(positions.begin(), positions.end());
+    check(namesKept, "polar placement copies share the definition and keep their name");
+    check(positions.size() == 3 && near(positions[0].first, -2.0, 1e-6) &&
+              near(positions[0].second, 0.0, 1e-6) && near(positions[2].first, 0.0, 1e-6) &&
+              near(positions[2].second, 2.0, 1e-6),
+          "the polar placement array spaces copies around the pivot");
+    check(placed.undo() && placed.componentInstances().size() == 2,
+          "the polar placement array is one undo step");
+    check(placed.redo() && placed.componentInstances().size() == 4,
+          "redo restores the polar placement array");
+
+    // Rotate-tool flow: Alt + quarter turn places the first copy, then *N.
+    wb::Document rotated;
+    rotated.addFace({{1, 0, 0}, {2, 0, 0}, {2, 1, 0}, {1, 1, 0}});
+    const Camera camera = testCamera();
+    wb::RotateTool rotate(rotated);
+    rotate.activate();
+    rotate.setSelection({0}, {}, {});
+    check(!rotate.click(queryAt(camera, rotated, wb::Vec3(0.0, 0.0, 0.0))),
+          "the rotate pivot click only sets the pivot");
+    rotate.setCopyModifier(true);
+    check(rotate.copying(), "Alt turns Rotate into a rotated copy");
+    check(std::string(rotate.prompt(wb::Unit::Meter).text).find("Rotate copy") !=
+              std::string::npos,
+          "the rotate prompt names the copy verb");
+    check(rotate.applyAngle(pi / 2.0), "the copied face rotates a quarter turn");
+    check(rotated.mesh().faceCount() == 2,
+          "the source face stays and a rotated copy is added");
+    check(rotate.canArray(), "a completed rotated copy arms the array gesture");
+    check(std::string(rotate.prompt(wb::Unit::Meter).text).find("*N") != std::string::npos,
+          "the rotate prompt offers *N after a copy");
+    check(rotate.previewArray(4), "typing *N previews the polar array");
+    check(!rotate.previewLines().empty(), "the polar preview has outline lines");
+    rotate.clearArrayPreview();
+    check(rotate.previewLines().empty(), "clearing the text clears the polar preview");
+    check(rotate.applyArray(4), "the Rotate tool arrays the last rotated copy");
+    check(rotated.mesh().faceCount() == 5,
+          "the polar tool array totals five faces including the source");
+    check(rotated.selection().faces.size() == 4,
+          "the polar array copies become the selection");
+    check(!rotate.canArray(), "the polar array gesture is consumed");
+    check(rotated.undo() && rotated.mesh().faceCount() == 2,
+          "undoing the polar array leaves the first rotated copy");
+    check(rotated.undo() && rotated.mesh().faceCount() == 1,
+          "undoing again removes the first rotated copy");
+    check(rotated.redo() && rotated.redo() && rotated.mesh().faceCount() == 5,
+          "redo restores the rotated copy and its polar array");
+    checkValid(rotated, "after a Rotate-tool polar array");
+}
+
+/// Making a placement unique turns one copy into its own component definition:
+/// the new faces sit at the placed world position, the shared definition keeps
+/// its other placements, and the whole change is one undo step.
+void makingAPlacementUniqueLeavesTheOriginalAlone()
+{
+    wb::Document document;
+    document.addFace({wb::Vec3(0.0, 0.0, 0.0), wb::Vec3(1.0, 0.0, 0.0),
+                      wb::Vec3(1.0, 1.0, 0.0), wb::Vec3(0.0, 1.0, 0.0)});
+    const int definition = document.createComponent({0}, "Panel");
+    const int copy = document.addComponentInstance(definition, wb::Vec3(2.0, 0.0, 0.0));
+    check(definition > 0 && copy > 0, "a panel and a linked copy exist");
+    const int facesBefore = document.mesh().faceCount();
+    document.clearHistory();
+
+    check(document.makeComponentInstanceUnique(copy), "a linked copy can be made unique");
+    check(document.mesh().faceCount() == facesBefore + 1,
+          "the unique copy gets its own face in the mesh");
+    check(document.componentInstance(copy) == nullptr,
+          "the old placement is gone, replaced by the unique definition");
+    check(document.componentInstanceCount(definition) == 1,
+          "the original definition keeps only its base placement");
+
+    int uniqueId = -1;
+    for (const wb::Component& component : document.components())
+        if (component.name == "Panel copy") uniqueId = component.id;
+    check(uniqueId > 0 && uniqueId != definition,
+          "a new definition named after the original is created");
+    // The unique faces sit at the placement's world position, not at the origin.
+    bool atPlacement = false;
+    for (int face : document.componentFaces(uniqueId)) {
+        for (int vertex : document.mesh().faceLoop(face)) {
+            const wb::Vec3 point = document.mesh().vertices()[vertex].position;
+            if (near(point.x, 2.0) && near(point.y, 0.0)) atPlacement = true;
+        }
+    }
+    check(atPlacement, "the unique definition's geometry is at the placement position");
+
+    check(document.undo(), "making unique is one undo step");
+    check(document.mesh().faceCount() == facesBefore &&
+              document.componentInstance(copy) != nullptr &&
+              document.componentInstanceCount(definition) == 2,
+          "undo restores the shared placement and removes the cloned faces");
+    check(document.redo() && document.componentInstance(copy) == nullptr,
+          "redo makes the placement unique again");
+}
+
+/// The same Make Unique operation handles nested definitions and nested
+/// placements: a selected assembly keeps its nested children at the same world
+/// position, a nested placement clones into its parent's frame rather than the
+/// world, and a face-less assembly keeps a placement so its transform survives.
+void nestedAssembliesCanBeMadeUnique()
+{
+    // A top-level placement of a definition that has a nested child.
+    {
+        wb::Document document;
+        document.addFace({wb::Vec3(0.0, 0.0, 0.0), wb::Vec3(1.0, 0.0, 0.0),
+                          wb::Vec3(1.0, 1.0, 0.0), wb::Vec3(0.0, 1.0, 0.0)});
+        document.addFace({wb::Vec3(4.0, 0.0, 0.0), wb::Vec3(5.0, 0.0, 0.0),
+                          wb::Vec3(5.0, 1.0, 0.0), wb::Vec3(4.0, 1.0, 0.0)});
+        const int leaf = document.createComponent({0}, "Leaf");
+        const int body = document.createComponent({1}, "Body");
+        check(leaf > 0 && body > 0, "the leaf and body definitions exist");
+        check(document.addNestedComponentInstance(body, leaf,
+                                                  wb::InstanceTransform::identity(), true) > 0,
+              "the leaf is nested in the body");
+        const int top = document.addComponentInstance(
+            body, wb::InstanceTransform::translated(wb::Vec3(10.0, 0.0, 0.0)));
+        check(top > 0, "the body has a top-level placement");
+        const int trianglesBefore = wb::renderDocument(document).triangleCount();
+        document.clearHistory();
+
+        check(document.makeComponentInstanceUnique(top),
+              "a placement with a nested child can be made unique");
+        check(document.componentInstance(top) == nullptr,
+              "the original top-level placement is replaced");
+        int unique = -1;
+        for (const wb::Component& component : document.components())
+            if (component.name == "Body copy") unique = component.id;
+        check(unique > 0 && document.componentFaces(unique).size() == 1,
+              "the new body definition owns a cloned face");
+        bool clonedAtWorld = false;
+        for (int face : document.componentFaces(unique)) {
+            for (int vertex : document.mesh().faceLoop(face)) {
+                const wb::Vec3 point = document.mesh().vertices()[vertex].position;
+                if (near(point.x, 14.0) || near(point.x, 15.0)) clonedAtWorld = true;
+            }
+        }
+        check(clonedAtWorld, "the unique body face sits at the placed position");
+        bool childKeptPlacement = false;
+        for (const wb::ComponentInstance& instance : document.componentInstances()) {
+            if (instance.parentId == unique && instance.componentId == leaf &&
+                !instance.baseOccurrence && near(instance.transform.matrix[3], 10.0))
+                childKeptPlacement = true;
+        }
+        check(childKeptPlacement,
+              "the nested child was cloned under the unique body at the same offset");
+        check(wb::renderDocument(document).triangleCount() == trianglesBefore,
+              "making the assembly unique preserves the rendered triangle count");
+
+        check(document.undo() && document.componentInstance(top) != nullptr,
+              "undo restores the original assembly placement");
+        check(document.componentName(unique).empty(),
+              "undo removes the unique body definition");
+        check(document.redo() && document.componentInstance(top) == nullptr,
+              "redo makes the assembly unique again");
+    }
+
+    // A nested placement clones into the parent's coordinate frame.
+    {
+        wb::Document document;
+        document.addFace({wb::Vec3(0.0, 0.0, 0.0), wb::Vec3(1.0, 0.0, 0.0),
+                          wb::Vec3(1.0, 1.0, 0.0), wb::Vec3(0.0, 1.0, 0.0)});
+        document.addFace({wb::Vec3(6.0, 0.0, 0.0), wb::Vec3(7.0, 0.0, 0.0),
+                          wb::Vec3(7.0, 1.0, 0.0), wb::Vec3(6.0, 1.0, 0.0)});
+        const int child = document.createComponent({0}, "Child");
+        const int parent = document.createComponent({1}, "Parent");
+        const int nested = document.addNestedComponentInstance(
+            parent, child, wb::InstanceTransform::translated(wb::Vec3(2.0, 0.0, 0.0)));
+        const int top = document.addComponentInstance(
+            parent, wb::InstanceTransform::translated(wb::Vec3(10.0, 0.0, 0.0)));
+        check(child > 0 && parent > 0 && nested > 0 && top > 0,
+              "the parent has a nested child and a top-level placement");
+        const int trianglesBefore = wb::renderDocument(document).triangleCount();
+        document.clearHistory();
+
+        check(document.makeComponentInstanceUnique(nested),
+              "a nested placement can be made unique");
+        check(document.componentInstance(nested) == nullptr,
+              "the original nested placement is replaced");
+        int unique = -1;
+        for (const wb::Component& component : document.components())
+            if (component.name == "Child copy") unique = component.id;
+        check(unique > 0, "the nested child gets its own definition");
+        bool clonedInParentFrame = true;
+        for (int face : document.componentFaces(unique)) {
+            for (int vertex : document.mesh().faceLoop(face)) {
+                const wb::Vec3 point = document.mesh().vertices()[vertex].position;
+                if (point.x > 4.0) clonedInParentFrame = false;
+            }
+        }
+        check(clonedInParentFrame,
+              "the unique child's base geometry stays in the parent's frame, not world space");
+        bool structuralPlacementFound = false;
+        for (const wb::ComponentInstance& instance : document.componentInstances()) {
+            if (instance.parentId == parent && instance.componentId == unique &&
+                instance.baseOccurrence &&
+                instance.transform == wb::InstanceTransform::identity())
+                structuralPlacementFound = true;
+        }
+        check(structuralPlacementFound,
+              "the unique child becomes the parent's structural base occurrence");
+        check(wb::renderDocument(document).triangleCount() == trianglesBefore,
+              "making a nested placement unique preserves the rendered triangle count");
+        check(document.undo() && document.componentInstance(nested) != nullptr,
+              "undo restores the nested placement");
+    }
+
+    // A face-less assembly needs a real placement to keep its transform.
+    {
+        wb::Document document;
+        document.addFace({wb::Vec3(0.0, 0.0, 0.0), wb::Vec3(1.0, 0.0, 0.0),
+                          wb::Vec3(1.0, 1.0, 0.0), wb::Vec3(0.0, 1.0, 0.0)});
+        const int leaf = document.createComponent({0}, "Panel");
+        const int assembly = document.createEmptyComponent("Rack");
+        check(document.addNestedComponentInstance(
+                  assembly, leaf,
+                  wb::InstanceTransform::translated(wb::Vec3(2.0, 0.0, 0.0))) > 0,
+              "the rack has a nested panel");
+        const int top = document.addComponentInstance(
+            assembly, wb::InstanceTransform::translated(wb::Vec3(10.0, 0.0, 0.0)));
+        check(top > 0, "the face-less rack has a top-level placement");
+        const int trianglesBefore = wb::renderDocument(document).triangleCount();
+        document.clearHistory();
+
+        check(document.makeComponentInstanceUnique(top),
+              "a face-less assembly placement can be made unique");
+        check(document.componentInstance(top) == nullptr,
+              "the old rack placement is gone");
+        check(document.selection().instances.size() == 1 &&
+                  document.componentInstance(document.selection().instances.front()) != nullptr,
+              "a cloned child placement is selected");
+        int unique = -1;
+        for (const wb::Component& component : document.components())
+            if (component.name == "Rack copy") unique = component.id;
+        check(unique > 0 && document.componentFaces(unique).empty(),
+              "the unique rack is a face-less definition");
+        bool childPlaced = false;
+        for (const wb::ComponentInstance& instance : document.componentInstances()) {
+            if (instance.parentId == unique && instance.componentId == leaf &&
+                near(instance.transform.matrix[3], 12.0))
+                childPlaced = true;
+        }
+        check(childPlaced, "the unique rack's child keeps its world position in the new base frame");
+        check(wb::renderDocument(document).triangleCount() == trianglesBefore,
+              "making the face-less assembly unique preserves its rendered geometry");
+        check(document.undo() && document.componentInstance(top) != nullptr,
+              "undo restores the original rack placement");
+    }
+}
+
+/// Hiding placements is one undo step, scenes capture the hidden set, and
+/// restoring a hidden set from a scene is an undoable document change.
+void hidingPlacementsIsUndoableAndScenesCaptureIt()
+{
+    wb::Document document;
+    document.addFace({wb::Vec3(0.0, 0.0, 0.0), wb::Vec3(1.0, 0.0, 0.0),
+                      wb::Vec3(1.0, 1.0, 0.0), wb::Vec3(0.0, 1.0, 0.0)});
+    const int definition = document.createComponent({0}, "Box");
+    const int first = document.addComponentInstance(definition, wb::Vec3(2.0, 0.0, 0.0));
+    const int second = document.addComponentInstance(definition, wb::Vec3(4.0, 0.0, 0.0));
+    check(first > 0 && second > 0, "two linked copies exist for hiding");
+    document.clearHistory();
+
+    check(document.hideComponentInstances({first, second}), "placements can be hidden");
+    check(document.isInstanceHidden(first) && document.isInstanceHidden(second),
+          "both placements read as hidden");
+    check(document.hiddenComponentInstances().size() == 2,
+          "the hidden set holds both placements");
+
+    CameraView view;
+    const int scene = document.addScene("Hidden", view);
+    check(scene > 0 && document.scene(scene)->hiddenInstances.size() == 2,
+          "a new scene captures the hidden placements");
+
+    check(document.unhideAll() && !document.isInstanceHidden(first),
+          "Unhide All shows every placement");
+    check(document.undo() && document.isInstanceHidden(first) &&
+              document.isInstanceHidden(second),
+          "undoing Unhide All brings the hidden set back");
+    check(document.setHiddenInstances({second}) && !document.isInstanceHidden(first) &&
+              document.isInstanceHidden(second),
+          "setting a hidden set replaces the old one");
+}
+
+/// Scenes are named camera views stored in the document: adding, renaming and
+/// removing are each one undo step, and defaults and duplicates get unique
+/// labels.
+void scenesAreSavedRenamedAndRemovedWithUndo()
+{
+    wb::Document document;
+    CameraView view;
+    view.target = wb::Vec3(1.0, 2.0, 3.0);
+    view.distance = 7.5;
+    view.yaw = 0.5;
+    view.pitch = -0.25;
+    view.orthoHeight = 3.0;
+    view.orthographic = true;
+
+    const int first = document.addScene(std::string(), view);
+    const int second = document.addScene("Front", view);
+    const int duplicate = document.addScene("front", view);
+    check(first > 0 && second > 0 && duplicate > 0, "three scenes are added");
+    check(document.scenes().size() == 3, "all three scenes are stored");
+    check(document.scene(first) && document.scene(first)->name == "Scene 1",
+          "an unnamed scene gets the next default label");
+    check(document.scene(second) && document.scene(second)->name == "Front",
+          "a named scene keeps its name");
+    check(document.scene(duplicate) && document.scene(duplicate)->name == "front 2",
+          "a duplicate scene name takes the next free suffix");
+    check(document.scene(second) && document.scene(second)->view.orthographic &&
+              near(document.scene(second)->view.distance, 7.5) &&
+              near(document.scene(second)->view.target.z, 3.0),
+          "the scene keeps its saved camera view");
+
+    // Rename is one undo step; undoing brings the old name back.
+    document.clearHistory();
+    check(document.renameScene(second, "South"), "a scene can be renamed");
+    check(document.scene(second)->name == "South", "the new name is stored");
+    check(document.undo() && document.scene(second)->name == "Front",
+          "undo restores the previous scene name");
+    check(document.redo() && document.scene(second)->name == "South",
+          "redo restores the renamed scene");
+
+    // Remove is one undo step; the scene comes back with its id and view.
+    document.clearHistory();
+    check(document.removeScene(first), "a scene can be removed");
+    check(document.scene(first) == nullptr && document.scenes().size() == 2,
+          "the removed scene is gone");
+    check(document.undo() && document.scenes().size() == 3,
+          "undo brings the removed scene back");
+    check(document.scene(first) && document.scene(first)->name == "Scene 1",
+          "the restored scene keeps its id and name");
+
+    CameraView broken = view;
+    broken.distance = std::nan("1");
+    check(document.addScene("Broken", broken) < 0, "a non-finite view is refused");
+    check(document.scenes().size() == 3, "the refused scene is not stored");
+}
+
+/// Add Board: the stock presets, live preview, typed length and grouped undoable
+/// solid all work without drawing a rectangle and pushing it first.
+void boardToolPlacesQuickStock()
+{
+    wb::Document document;
+    Camera camera = testCamera();
+    wb::BoardTool board(document);
+    board.activate();
+
+    check(board.preset() == wb::BoardPreset::TwoByFour, "the board tool starts at 2x4");
+    check(near(board.thickness(), 0.038) && near(board.width(), 0.089),
+          "2x4 uses its dressed thickness and width");
+    check(near(board.length(), 1.2), "the default board is 1.2 m long");
+    check(board.previewLines().empty(), "nothing is previewed before a hover");
+
+    const wb::InferQuery hover = queryAt(camera, document, wb::Vec3(1.0, 2.0, 0.0));
+    board.hover(hover);
+    check(board.hasPoint() && board.snap().valid, "hovering the ground gives a placement point");
+    check(board.previewLines().size() == 24, "the preview draws the twelve box edges");
+    double maxX = 0.0;
+    for (const wb::Vec3& point : board.previewLines()) maxX = std::max(maxX, point.x);
+    check(near(maxX, 1.0 + 1.2, 1e-6), "the preview extends the board along +X by its length");
+
+    board.setPreset(wb::BoardPreset::OneByTwo);
+    check(near(board.thickness(), 0.019) && near(board.width(), 0.038),
+          "1x2 uses its dressed thickness and width");
+    check(!board.previewLength(0.0), "a zero length is refused");
+    check(board.previewLength(2.0), "a typed length previews the board");
+    check(document.mesh().faceCount() == 0, "previewing adds no geometry");
+
+    check(board.click(hover), "clicking places the board");
+    check(document.mesh().faceCount() == 6, "a board is a closed six-face solid");
+    check(document.groups().size() == 1, "a board is one grouped object");
+    if (!document.groups().empty()) {
+        check(document.groups().front().name == "Board 1x2", "the board is named by its stock size");
+        check(document.groups().front().faceIds.size() == 6, "the whole board belongs to its group");
+        if (document.mesh().faceCount() > 0)
+            check(document.groupFacesForFace(0).size() == 6,
+                  "clicking any board face selects the whole board");
+    }
+    double minY = 1e9;
+    double maxY = -1e9;
+    double topZ = 0.0;
+    double farX = 0.0;
+    double nearX = 1e9;
+    for (const wb::Vertex& vertex : document.mesh().vertices()) {
+        minY = std::min(minY, vertex.position.y);
+        maxY = std::max(maxY, vertex.position.y);
+        topZ = std::max(topZ, vertex.position.z);
+        farX = std::max(farX, vertex.position.x);
+        nearX = std::min(nearX, vertex.position.x);
+    }
+    check(near(nearX, 1.0, 1e-6) && near(farX, 3.0, 1e-6),
+          "the board runs from the hovered end by the typed length");
+    check(near(minY, 2.0 - 0.019, 1e-6) && near(maxY, 2.0 + 0.019, 1e-6),
+          "the board is centered across the hovered point");
+    check(near(topZ, 0.019, 1e-6), "the board sits on the ground at its dressed thickness");
+    checkValid(document, "after adding a board");
+
+    check(document.undo(), "adding a board is one undo step");
+    check(document.mesh().faceCount() == 0 && document.groups().empty(),
+          "undo removes the board and its group");
+    check(document.redo(), "redo brings the board back");
+    check(document.mesh().faceCount() == 6 && document.groups().size() == 1,
+          "redo restores the grouped board");
+    check(document.undo(), "the board can be undone again");
+
+    board.setPreset(wb::BoardPreset::TwoByFour);
+    const wb::InferQuery second = queryAt(camera, document, wb::Vec3(0.0, 0.0, 0.0));
+    board.hover(second);
+    check(board.previewLength(0.5), "a second typed length previews");
+    check(board.applyLength(0.5), "Enter applies that length as a board");
+    check(board.length() == 0.5 && !board.hasPoint(),
+          "the tool stays armed with the new length after placing");
+    check(document.mesh().faceCount() == 6, "the typed board is placed");
+    if (!document.groups().empty())
+        check(document.groups().front().name == "Board 2x4", "the second board has its own name");
+    checkValid(document, "after adding a board with a typed length");
+
+    board.cyclePreset(-1);
+    check(board.preset() == wb::BoardPreset::TwoByThree,
+          "the bracket cycle steps to the previous stock size");
+    check(!board.applyLength(0.0), "a zero typed length cannot place a board");
+}
+
+/// Router tool: hover shows the profile, changing bit/depth or swapping the
+/// reference face updates it without touching the model, and one click cuts the
+/// profile as one undoable command.
+/// Mortising: a stopped rectangular pocket, four cutter widths along the face
+/// and one across it, cut where the pointer is.
+void mortiseJointCutsAPocket()
+{
+    Camera camera = testCamera();
+    wb::Document document;
+    check(document.addFace({{0.0, 0.0, 0.0}, {0.2, 0.0, 0.0}, {0.2, 0.1, 0.0}, {0.0, 0.1, 0.0}}),
+          "the mortise board is drawn");
+    check(document.extrudeFace(0, 0.05) >= 0, "the mortise board is 50 mm thick");
+    const double before = volume(document);
+
+    wb::JointTool tool(document);
+    tool.setPreset(wb::JointPreset::Mortise);
+    check(near(tool.width(), 0.012) && near(tool.depth(), 0.025),
+          "the mortise preset is a 12 mm cutter 25 mm deep");
+    const wb::Vec3 point(0.1, 0.05, 0.05);
+    tool.hover(queryAt(camera, document, point));
+    check(!tool.previewLines().empty(), "the mortise previews on the face");
+    check(tool.click(queryAt(camera, document, point)), "the mortise cuts");
+    checkValid(document, "after the mortise");
+    const double removed = before - volume(document);
+    check(removed > 1e-6 && removed <= 4.0 * 0.012 * 0.012 * 0.025 + 1e-9,
+          "the mortise removes a pocket within four cutter widths by one, got " +
+              std::to_string(removed));
+}
+
+/// Tenon: the face is cut back by the tenon length around a centered tongue.
+void tenonJointLeavesACenteredTongue()
+{
+    Camera camera = testCamera();
+    wb::Document document;
+    check(document.addFace({{0.0, 0.0, 0.0}, {0.2, 0.0, 0.0}, {0.2, 0.1, 0.0}, {0.0, 0.1, 0.0}}),
+          "the tenon board is drawn");
+    check(document.extrudeFace(0, 0.05) >= 0, "the tenon board is 50 mm thick");
+    const double before = volume(document);
+
+    wb::JointTool tool(document);
+    tool.setPreset(wb::JointPreset::Tenon);
+    check(near(tool.width(), 0.012) && near(tool.depth(), 0.025),
+          "the tenon preset is 12 mm wide and 25 mm long");
+    const wb::Vec3 point(0.1, 0.05, 0.05);
+    tool.hover(queryAt(camera, document, point));
+    check(!tool.previewLines().empty(), "the tenon previews on the face");
+    check(tool.click(queryAt(camera, document, point)), "the tenon cuts");
+    checkValid(document, "after the tenon");
+    const double expected = (0.2 * 0.1 - 4.0 * 0.012 * 0.012) * 0.025;
+    check(near(before - volume(document), expected, 1e-9),
+          "the tenon leaves a 48 by 12 mm tongue 25 mm long, got " +
+              std::to_string(before - volume(document)));
+    check(document.undo(), "the tenon is one undo step");
+    check(near(volume(document), before, 1e-9), "undo restores the tenon board");
+}
+
+void routerToolCutsEdgeProfiles()
+{
+    Camera camera = testCamera();
+    camera.orbit(-0.4, 0.4);
+
+    wb::Document document;
+    document.addFace({{0.0, 0.0, 0.0}, {1.0, 0.0, 0.0}, {1.0, 1.0, 0.0}, {0.0, 1.0, 0.0}});
+    document.extrudeFace(0, 1.0);
+    const double before = volume(document);
+
+    wb::RouterTool tool(document);
+    tool.activate();
+    check(!tool.hasEdge(), "router tool starts idle");
+    const wb::Vec3 edgeMid(1.0, 0.0, 0.5);
+    wb::InferQuery query = queryAt(camera, document, edgeMid, 8.0);
+    tool.hover(query);
+    check(tool.hasEdge(), "hovering a vertical edge picks it");
+    check(tool.refusal() == wb::RouterRefusal::None, "the edge takes the default round-over");
+    check(tool.referenceFace() >= 0 && tool.bearingFace() >= 0,
+          "the base and bearing faces are both known");
+
+    const std::vector<wb::Vec3> roundPreview = tool.previewLines();
+    check(roundPreview.size() > 4, "the round-over preview is drawn across the edge");
+
+    tool.setBitKind(wb::RouterBitKind::Chamfer);
+    check(tool.bit().kind == wb::RouterBitKind::Chamfer, "the chamfer bit is selected");
+    const std::vector<wb::Vec3> chamferPreview = tool.previewLines();
+    check(chamferPreview != roundPreview, "changing the bit changes the preview");
+    check(tool.previewDimensions(0.15, 0.08, 45.0), "typed bit dimensions are accepted");
+    check(tool.previewLines() != chamferPreview, "changing the depth and size changes the preview");
+
+    const int baseFace = tool.referenceFace();
+    tool.toggleReferenceFace();
+    check(tool.referenceFace() != baseFace, "Tab swaps which face the base rides on");
+    tool.toggleReferenceFace();
+    check(tool.referenceFace() == baseFace, "Tab swaps back");
+
+    tool.setBearing(false);
+    check(tool.bearingFace() < 0, "a bearingless bit has no bearing face cue");
+    tool.setBearing(true);
+    check(tool.bearingFace() >= 0, "the bearing face cue returns");
+    tool.setBitKind(wb::RouterBitKind::Straight);
+    check(!tool.bit().bearing && tool.bearingFace() < 0,
+          "a fence-guided bit rides no bearing");
+    tool.setBearing(true);
+    check(!tool.bit().bearing,
+          "the bearing cannot be switched on for a fence-guided bit");
+
+    tool.setBitKind(wb::RouterBitKind::RoundOver);
+    check(tool.previewDimensions(0.1, 0.1, 45.0), "the round-over dimensions are set");
+    const auto revision = document.revision();
+    check(tool.click(query), "clicking the edge cuts the round-over");
+    check(document.revision() == revision + 1, "the router cut is one undo step");
+    checkValid(document, "after a router cut");
+    check(document.mesh().faceCount() == 14, "the box gains eight round-over strips");
+    const double after = volume(document);
+    check(after < before && near(before - after, (1.0 - std::numbers::pi / 4.0) * 0.01, 1e-4),
+          "the round-over removes the expected corner volume");
+
+    check(document.undo(), "the router cut undoes");
+    check(document.mesh().faceCount() == 6 && near(volume(document), before, 1e-9),
+          "undo restores the square edge");
+
+    // An over-large bit is refused and explained without changing the model.
+    tool.activate();
+    tool.hover(query);
+    check(tool.previewDimensions(1.5, 1.5, 45.0), "an over-large size is accepted for preview");
+    check(tool.refusal() == wb::RouterRefusal::RadiusTooLarge,
+          "the preview reports that the bit is too large");
+    check(!tool.click(query), "the over-large cut is refused");
+    const std::string refused = tool.prompt(wb::Unit::Millimeter).text;
+    check(refused.find("refused") != std::string::npos,
+          "the status line explains the refusal, got: " + refused);
+    check(document.mesh().faceCount() == 6, "a refused router cut changes nothing");
+    checkValid(document, "after a refused router cut");
+}
+
+/// The shipped woodworking demo opens with two end-to-end boards and a
+/// separate round-over board, and the documented walkthrough cuts a box joint
+/// on both boards and rounds one long edge.
+void woodworkingDemoWalkthrough()
+{
+    Camera camera = testCamera();
+    camera.orbit(0.35, 0.35);
+    wb::Document document;
+    std::string error;
+    const std::string path =
+        std::string(WORKBENCH_SOURCE_DIR) + "/resources/samples/box_joint_router_demo.wb";
+    check(wb::loadDocumentFile(document, path, &error),
+          "the woodworking demo loads: " + error);
+    check(document.groups().size() == 3, "the demo has three named boards");
+    check(document.mesh().faceCount() == 18, "the demo boards are closed solids");
+    check(document.texts().size() == 3, "the demo carries its step labels");
+    for (int face = 0; face < document.mesh().faceCount(); ++face)
+        check(document.mesh().faceFinish(face) == wb::FaceFinish::Oak,
+              "the demo boards are finished in oak");
+    checkValid(document, "after loading the woodworking demo");
+
+    const double startVolume = volume(document);
+    wb::JointTool joint(document);
+    joint.setFamily(wb::JointFamily::BoxJoint);
+    check(joint.previewPattern(4, 0.0, 0.0, 10.0, 0.028, true),
+          "the walkthrough box-joint settings are accepted");
+    // Board A's +X end, near its long bottom edge.
+    const wb::Vec3 endA(0.24, 0.0445, 0.004);
+    joint.hover(queryAt(camera, document, endA, 6.0));
+    check(joint.patternPolygons().size() == 4,
+          "box-joint sockets preview on board A's end");
+    check(joint.click(queryAt(camera, document, endA, 6.0)),
+          "the primary box joint cuts board A's end");
+    const double afterPrimary = volume(document);
+    check(afterPrimary < startVolume, "the primary cut removes material");
+
+    joint.setMateMode(true);
+    // Board B's -X end faces board A across the gap.
+    const wb::Vec3 endB(0.28, 0.0445, 0.004);
+    joint.hover(queryAt(camera, document, endB, 6.0));
+    check(joint.patternPolygons().size() == 4,
+          "the mating cut previews on board B's facing end");
+    check(joint.click(queryAt(camera, document, endB, 6.0)),
+          "the mating box joint cuts board B's end");
+    check(volume(document) < afterPrimary, "the mate cut removes material too");
+    checkValid(document, "after the demo box joint");
+
+    wb::RouterTool router(document);
+    router.activate();
+    router.setBitKind(wb::RouterBitKind::RoundOver);
+    check(router.previewDimensions(0.006, 0.006, 45.0),
+          "the walkthrough round-over dimensions are accepted");
+    const wb::Vec3 edgeMid(0.15, 0.14, 0.019);
+    const wb::InferQuery edgeQuery = queryAt(camera, document, edgeMid, 8.0);
+    router.hover(edgeQuery);
+    check(router.hasEdge(), "the round-over edge is hovered");
+    const double beforeRound = volume(document);
+    check(router.click(edgeQuery), "the round-over cuts the long top edge");
+    check(volume(document) < beforeRound, "the round-over removes the corner");
+    checkValid(document, "after the demo round-over");
+}
+
+/// Repeated box joints and dovetails: one cut makes every socket as a single
+/// undo step, changing the count recomputes the preview, too many tails refuse
+/// cleanly, and a mating board takes the complementary pattern.
+void jointPatternsCutAndMate()
+{
+    const auto makeBoard = [](wb::Document& document, double y) {
+        check(document.addFaceAndExtrude(
+                  {{0.0, y, 0.0}, {0.2, y, 0.0}, {0.2, y + 0.1, 0.0}, {0.0, y + 0.1, 0.0}}, 0.02),
+              "the pattern board is 20 mm thick");
+    };
+    Camera camera = testCamera();
+
+    {
+        // One board: box-joint fingers fit evenly across the 200 mm face.
+        wb::Document document;
+        makeBoard(document, 0.0);
+        wb::JointTool joint(document);
+        joint.setFamily(wb::JointFamily::BoxJoint);
+        check(joint.patternMode(), "the tool enters box-joint mode");
+        check(joint.previewPattern(4, 0.02, 0.02, 10.0, 0.012, true),
+              "fit-evenly box-joint settings are taken");
+        const wb::Vec3 point(0.1, 0.01, 0.02);
+        joint.hover(queryAt(camera, document, point));
+        check(joint.patternPolygons().size() == 4, "fit-evenly box joints cut four fingers");
+
+        double minX = 1e9, maxX = -1e9, minY = 1e9, maxY = -1e9;
+        for (const std::vector<wb::Vec3>& polygon : joint.patternPolygons()) {
+            for (const wb::Vec3& corner : polygon) {
+                minX = std::min(minX, corner.x);
+                maxX = std::max(maxX, corner.x);
+                minY = std::min(minY, corner.y);
+                maxY = std::max(maxY, corner.y);
+            }
+        }
+        check(minX >= -1e-9 && maxX <= 0.2 + 1e-9 && minY >= -1e-9 && maxY <= 0.1 + 1e-9,
+              "every finger stays inside the board end face");
+
+        check(joint.previewPattern(5, 0.02, 0.02, 10.0, 0.012, true),
+              "changing the count is accepted");
+        joint.hover(queryAt(camera, document, point));
+        check(joint.patternPolygons().size() == 5, "changing the count recomputes the sockets");
+
+        check(joint.previewPattern(10, 0.02, 0.02, 10.0, 0.012, false),
+              "a custom-width pattern can be previewed");
+        joint.hover(queryAt(camera, document, point));
+        check(joint.patternPolygons().empty(), "too many fingers are refused before cutting");
+        const std::string refusal = joint.prompt(wb::Unit::Millimeter).text;
+        check(refusal.find("refused") != std::string::npos,
+              "the status line explains the pattern refusal, got: " + refusal);
+
+        check(joint.previewPattern(4, 0.02, 0.02, 10.0, 0.012, true),
+              "a fitting count is restored");
+        joint.hover(queryAt(camera, document, point));
+        const double before = volume(document);
+        const auto revision = document.revision();
+        check(joint.click(queryAt(camera, document, point)), "the box-joint pattern is cut");
+        check(document.revision() == revision + 1,
+              "every finger on the board is cut as one undo step");
+        checkValid(document, "after a box-joint pattern");
+        // Four equal fingers cover half the 200 x 100 mm face: 10000 mm2 * 12 mm.
+        check(near(before - volume(document), 0.01 * 0.012, 1e-6),
+              "the box-joint fingers remove the expected volume");
+        check(joint.hasPrimaryCut(), "the tool remembers the primary pattern");
+        check(document.undo() && document.mesh().faceCount() == 6,
+              "one undo removes every finger on the board");
+        check(near(volume(document), before, 1e-9), "undo restores the box board's volume");
+        check(document.redo(), "redo restores the pattern");
+        checkValid(document, "after redoing the box-joint pattern");
+
+        // Switching back to a single joint restores its remembered dimensions.
+        joint.setPreset(wb::JointPreset::Rabbet);
+        joint.previewDimensions(0.015, 0.010);
+        joint.setFamily(wb::JointFamily::BoxJoint);
+        joint.setFamily(wb::JointFamily::Single);
+        check(near(joint.width(), 0.015) && near(joint.depth(), 0.010),
+              "single-cut dimensions are preserved across family switches");
+    }
+
+    {
+        // Two boards: the second takes the complement of the first's box joint.
+        wb::Document document;
+        makeBoard(document, 0.0);
+        makeBoard(document, 0.2);
+        wb::JointTool joint(document);
+        joint.setFamily(wb::JointFamily::BoxJoint);
+        joint.previewPattern(4, 0.02, 0.02, 10.0, 0.012, true);
+        joint.hover(queryAt(camera, document, wb::Vec3(0.1, 0.01, 0.02)));
+        const double totalBefore = volume(document);
+        check(joint.click(queryAt(camera, document, wb::Vec3(0.1, 0.01, 0.02))),
+              "the first board is cut with a box joint");
+        const double afterPrimary = volume(document);
+        check(joint.hasPrimaryCut(), "the primary board is recorded");
+        check(joint.mateAvailable(), "Mate cut unlocks after a primary pattern cut");
+        check(!joint.mateMode(), "Mate cut waits for the user to arm it");
+        joint.setMateMode(true);
+        check(joint.mateMode(), "mate mode can be armed");
+
+        // A mating face with the same width and height takes the complement.
+        joint.hover(queryAt(camera, document, wb::Vec3(0.1, 0.21, 0.02)));
+        check(joint.patternPolygons().size() == 4,
+              "the mating board gets the four complementary sockets");
+        check(joint.click(queryAt(camera, document, wb::Vec3(0.1, 0.21, 0.02))),
+              "the mating board is cut");
+        check(joint.mateMode(), "Mate cut stays on after the matching half is cut");
+        checkValid(document, "after cutting both halves of a box joint");
+        check(near(afterPrimary - volume(document), 0.01 * 0.012, 1e-6),
+              "the mating board removes the matching volume");
+        check(near(totalBefore - volume(document), 2.0 * 0.01 * 0.012, 1e-6),
+              "the pair removes complementary material");
+        check(document.undo(), "the mating cut undoes");
+        check(near(volume(document), afterPrimary, 1e-9),
+              "undo restores only the second board, leaving the first cut intact");
+        check(document.undo() && near(volume(document), totalBefore, 1e-9),
+              "the primary pattern undoes as one step too");
+    }
+
+    {
+        // Mate mode follows the family of the remembered primary cut and is
+        // forgotten when that cut is undone or the document is reloaded.
+        wb::Document document;
+        makeBoard(document, 0.0);
+        makeBoard(document, 0.2);
+        wb::JointTool joint(document);
+        joint.setFamily(wb::JointFamily::BoxJoint);
+        joint.previewPattern(4, 0.02, 0.02, 10.0, 0.012, true);
+        joint.hover(queryAt(camera, document, wb::Vec3(0.1, 0.01, 0.02)));
+        check(joint.click(queryAt(camera, document, wb::Vec3(0.1, 0.01, 0.02))),
+              "a box-joint primary is cut");
+        check(joint.mateAvailable(), "a primary pattern cut arms mate mode");
+        joint.setFamily(wb::JointFamily::ThroughDovetail);
+        check(!joint.mateAvailable(), "another family waits for its own primary cut");
+        joint.setMateMode(true);
+        check(!joint.mateMode(), "mate mode is refused without a primary in that family");
+        joint.setFamily(wb::JointFamily::BoxJoint);
+        check(joint.mateAvailable(), "switching back restores the remembered primary");
+        joint.setMateMode(true);
+        check(joint.mateMode(), "mate mode arms again for its own family");
+        joint.forgetPrimaryCut();
+        check(!joint.hasPrimaryCut() && !joint.mateAvailable() && !joint.mateMode(),
+              "forgetting the primary cut disarms mate mode");
+        joint.setMateMode(true);
+        check(!joint.mateMode(), "mate mode stays off once the primary is forgotten");
+    }
+
+    {
+        // Mate mode finds the nearest matching parallel face even when the
+        // pointer is on another face of the mating board, keeping the primary
+        // cut's orientation.
+        wb::Document document;
+        makeBoard(document, 0.0);
+        makeBoard(document, 0.2);
+        wb::JointTool joint(document);
+        joint.setFamily(wb::JointFamily::BoxJoint);
+        joint.previewPattern(4, 0.02, 0.02, 10.0, 0.012, true);
+        joint.hover(queryAt(camera, document, wb::Vec3(0.1, 0.01, 0.02)));
+        const double totalBefore = volume(document);
+        check(joint.click(queryAt(camera, document, wb::Vec3(0.1, 0.01, 0.02))),
+              "the first board is cut before auto-finding a mate");
+        const double afterPrimary = volume(document);
+        joint.setMateMode(true);
+        // Hover the front side face of the second board, not its top face.
+        const wb::Vec3 sidePoint(0.1, 0.2, 0.01);
+        joint.hover(queryAt(camera, document, sidePoint));
+        check(joint.patternPolygons().size() == 4,
+              "mate mode finds the matching top face from a side hover");
+        check(joint.patternFace() >= 0 &&
+                  std::abs(document.mesh().faceCenter(joint.patternFace()).z - 0.02) < 1e-6,
+              "the found mate face is the top face, not the bottom one");
+        check(joint.click(queryAt(camera, document, sidePoint)),
+              "clicking the side of the second board cuts the found mate face");
+        checkValid(document, "after auto-finding and cutting the mate pattern");
+        check(near(afterPrimary - volume(document), 0.01 * 0.012, 1e-6),
+              "the auto-found mate removes the complementary volume");
+        check(near(totalBefore - volume(document), 2.0 * 0.01 * 0.012, 1e-6),
+              "both halves of the auto-found pattern are present");
+        check(document.undo() && near(volume(document), afterPrimary, 1e-9),
+              "undo removes the auto-found mate cut in one step");
+    }
+
+    {
+        // A corner mate: the second board's end face is perpendicular to the
+        // first's and shares only the pattern's width axis. Mate mode finds it
+        // and lays the complement in that face's own frame.
+        wb::Document document;
+        makeBoard(document, 0.0);
+        // A perpendicular 20 x 100 x 300 mm board standing along Z, its top
+        // end face at z = 0.3 spanning x = 0.4..0.42 and y = 0..0.1.
+        check(document.addFaceAndExtrude(
+                  {{0.4, 0.0, 0.0}, {0.42, 0.0, 0.0}, {0.42, 0.1, 0.0}, {0.4, 0.1, 0.0}}, 0.3),
+              "the perpendicular corner board is built");
+        wb::JointTool joint(document);
+        joint.setFamily(wb::JointFamily::BoxJoint);
+        joint.previewPattern(4, 0.02, 0.02, 10.0, 0.02, true);
+        const wb::Vec3 primaryPoint(0.2, 0.05, 0.001);
+        joint.hover(queryAt(camera, document, primaryPoint));
+        check(joint.patternPolygons().size() == 4,
+              "the primary end face takes four box-joint sockets");
+        const double totalBefore = volume(document);
+        check(joint.click(queryAt(camera, document, primaryPoint)),
+              "the primary end face is cut");
+        const double afterPrimary = volume(document);
+        check(joint.hasPrimaryCut(), "the primary corner cut is remembered");
+        joint.setMateMode(true);
+        const wb::Vec3 matePoint(0.41, 0.05, 0.3);
+        joint.hover(queryAt(camera, document, matePoint));
+        check(joint.patternPolygons().size() == 4,
+              "mate mode finds the perpendicular end face");
+        check(joint.patternFace() >= 0 &&
+                  std::abs(document.mesh().faceCenter(joint.patternFace()).z - 0.3) < 1e-6,
+              "the mate face is the perpendicular board's top end");
+        check(joint.click(queryAt(camera, document, matePoint)),
+              "the perpendicular end face takes the complementary cut");
+        checkValid(document, "after a perpendicular box-joint mate");
+        check(near(afterPrimary - volume(document), 0.02 * 0.001, 1e-6),
+              "the perpendicular mate removes the matching volume");
+        check(near(totalBefore - volume(document), 2.0 * 0.02 * 0.001, 1e-6),
+              "both halves of the corner pattern remove equal material");
+        check(document.undo() && near(volume(document), afterPrimary, 1e-9),
+              "the perpendicular mate undoes in one step");
+    }
+
+    {
+        // A corner dovetail: the primary end face takes the tail sockets, and the
+        // perpendicular board takes the complement as a through cut on its broad
+        // face, in the band from its end edge.
+        wb::Document document;
+        makeBoard(document, 0.0);
+        check(document.addFaceAndExtrude(
+                  {{0.4, 0.0, 0.0}, {0.42, 0.0, 0.0}, {0.42, 0.1, 0.0}, {0.4, 0.1, 0.0}}, 0.3),
+              "the perpendicular dovetail board is built");
+        wb::JointTool joint(document);
+        joint.setFamily(wb::JointFamily::ThroughDovetail);
+        joint.previewPattern(3, 0.02, 0.02, 10.0, 0.02, true);
+        const wb::Vec3 primaryPoint(0.2, 0.05, 0.001);
+        joint.hover(queryAt(camera, document, primaryPoint));
+        check(joint.patternPolygons().size() == 3,
+              "the primary end face takes three dovetail sockets");
+        check(!joint.patternThrough(), "the primary dovetail cut is stopped");
+        const double totalBefore = volume(document);
+        check(joint.click(queryAt(camera, document, primaryPoint)),
+              "the primary dovetail end face is cut");
+        const double afterPrimary = volume(document);
+        joint.setMateMode(true);
+        const auto patternZRange = [&joint]() {
+            double low = 1e9;
+            double high = -1e9;
+            for (const std::vector<wb::Vec3>& polygon : joint.patternPolygons())
+                for (const wb::Vec3& corner : polygon) {
+                    low = std::min(low, corner.z);
+                    high = std::max(high, corner.z);
+                }
+            return std::make_pair(low, high);
+        };
+        const wb::Vec3 lowMate(0.42, 0.05, 0.03);
+        joint.hover(queryAt(camera, document, lowMate));
+        check(joint.patternPolygons().size() == 4,
+              "the low end of the broad face takes the complementary gaps");
+        const auto lowRange = patternZRange();
+        check(lowRange.first >= -1e-9 && lowRange.second <= 0.02 + 1e-9,
+              "hovering near the low end puts the mate band at that end");
+        const wb::Vec3 highMate(0.42, 0.05, 0.27);
+        joint.hover(queryAt(camera, document, highMate));
+        check(joint.patternPolygons().size() == 4,
+              "the high end of the broad face also takes the complementary gaps");
+        const auto highRange = patternZRange();
+        check(highRange.first >= 0.28 - 1e-9 && highRange.second <= 0.3 + 1e-9,
+              "hovering near the high end puts the mate band at that end");
+        const wb::Vec3 matePoint(0.41, 0.05, 0.3);
+        joint.hover(queryAt(camera, document, matePoint));
+        check(joint.patternThrough(), "the dovetail mate is a through cut");
+        check(joint.patternPolygons().size() == 4,
+              "the broad face takes four complementary dovetail gaps");
+        check(joint.patternFace() >= 0 &&
+                  std::abs(document.mesh().faceCenter(joint.patternFace()).x - 0.4) < 0.03,
+              "the mate face is the perpendicular board's broad face");
+        check(joint.click(queryAt(camera, document, matePoint)),
+              "the broad face takes the through complement cut");
+        checkValid(document, "after a through dovetail corner mate");
+        check(volume(document) < afterPrimary, "the through mate removes material");
+        const double patternVolume = 0.1 * 0.02 * 0.02;
+        check(near(totalBefore - volume(document), patternVolume, 1e-6),
+              "the stopped tails and the through gaps remove the whole face through the board");
+        check(document.undo() && near(volume(document), afterPrimary, 1e-9),
+              "the through dovetail mate undoes in one step");
+    }
+
+    {
+        // Grouped boards: the cuts rebuild faces and add walls and floors, but
+        // every resulting face stays in its board's group. Moving a cut board
+        // through its group then carries the whole board, joints included.
+        wb::Document document;
+        const int primaryBoard = document.addBoard(wb::Vec3(0.0, 0.0, 0.0), 0.2, 0.02, 0.1,
+                                                   "Primary");
+        check(primaryBoard > 0, "the grouped primary board is placed");
+        const int beforeSecond = document.mesh().faceCount();
+        check(document.addFaceAndExtrude(
+                  {{0.4, 0.0, 0.0}, {0.42, 0.0, 0.0}, {0.42, 0.1, 0.0}, {0.4, 0.1, 0.0}}, 0.3),
+              "the grouped perpendicular board is built");
+        std::vector<int> secondFaces;
+        for (int face = beforeSecond; face < document.mesh().faceCount(); ++face)
+            secondFaces.push_back(face);
+        const int secondBoard = document.createGroup(secondFaces, "Perpendicular");
+        check(secondBoard > 0 && document.setGroupBoardTag(secondBoard, true),
+              "the perpendicular board is a tagged group");
+
+        wb::JointTool joint(document);
+        joint.setFamily(wb::JointFamily::ThroughDovetail);
+        joint.previewPattern(3, 0.02, 0.02, 10.0, 0.02, true);
+        const wb::Vec3 primaryPoint(0.2, 0.05, 0.001);
+        joint.hover(queryAt(camera, document, primaryPoint));
+        check(joint.click(queryAt(camera, document, primaryPoint)),
+              "the grouped primary end face is cut");
+        joint.setMateMode(true);
+        const wb::Vec3 matePoint(0.41, 0.05, 0.3);
+        joint.hover(queryAt(camera, document, matePoint));
+        check(joint.click(queryAt(camera, document, matePoint)),
+              "the grouped perpendicular board takes the through mate");
+        checkValid(document, "after cutting grouped dovetail boards");
+
+        bool primaryKeepAll = true;
+        bool secondKeepAll = true;
+        int primaryCount = 0;
+        int secondCount = 0;
+        for (int face = 0; face < document.mesh().faceCount(); ++face) {
+            const wb::Vec3 center = document.mesh().faceCenter(face);
+            if (center.x < 0.3) {
+                ++primaryCount;
+                if (document.groupIdForFace(face) != primaryBoard) primaryKeepAll = false;
+            } else {
+                ++secondCount;
+                if (document.groupIdForFace(face) != secondBoard) secondKeepAll = false;
+            }
+        }
+        auto groupFaceCount = [&document](int groupId) {
+            for (const wb::Group& group : document.groups())
+                if (group.id == groupId) return static_cast<int>(group.faceIds.size());
+            return -1;
+        };
+        check(primaryKeepAll && groupFaceCount(primaryBoard) == primaryCount,
+              "every face of the cut primary board stays in its group");
+        check(secondKeepAll && groupFaceCount(secondBoard) == secondCount &&
+                  secondCount > 6,
+              "every face and fragment the through cut creates joins the second board's group");
+        const int secondCutFaceCount = groupFaceCount(secondBoard);
+
+        std::vector<int> secondVertices;
+        for (const wb::Group& group : document.groups()) {
+            if (group.id != secondBoard) continue;
+            for (int faceId : group.faceIds) {
+                const int face = document.mesh().faceIndexById(faceId);
+                if (face < 0) continue;
+                for (int vertex : document.mesh().faceLoop(face))
+                    if (std::find(secondVertices.begin(), secondVertices.end(), vertex) ==
+                        secondVertices.end())
+                        secondVertices.push_back(vertex);
+            }
+        }
+        check(!secondVertices.empty() &&
+                  document.moveVertices(secondVertices, wb::Vec3(0.2, 0.0, 0.0)),
+              "the cut perpendicular board moves by its group");
+        checkValid(document, "after moving a cut board by its group");
+        bool straggler = false;
+        for (const wb::Vertex& vertex : document.mesh().vertices()) {
+            if (vertex.position.x > 0.3 && vertex.position.x < 0.55) straggler = true;
+        }
+        check(!straggler, "the move carries every vertex the through cut left in the board");
+        check(document.undo(), "the grouped cut-board move undoes");
+        checkValid(document, "after undoing the grouped cut-board move");
+        // The cut records new pitch metadata on this second grouped board as
+        // its own edit, so undo the metadata first and the cut next.
+        check(document.undo(), "the grouped board's new joint pitch undoes");
+        check(document.undo(), "the grouped through mate undoes");
+        check(groupFaceCount(secondBoard) == 6,
+              "undoing the grouped mate restores the board's six-face group");
+        checkValid(document, "after undoing the grouped mate");
+        check(document.redo(), "the grouped through mate redoes");
+        check(groupFaceCount(secondBoard) == secondCutFaceCount,
+              "redoing the grouped mate restores the cut faces to its group");
+        check(document.redo(), "the grouped board's joint pitch redoes");
+        checkValid(document, "after redoing the grouped mate");
+    }
+
+    {
+        // A through cut splits the mate's broad face and trims its side faces.
+        // Every original face has a surviving piece, and one piece must keep
+        // each original stable id rather than dropping it with the cut cell.
+        const double width = 0.3;
+        const double height = 0.14;
+        const double thickness = 0.019;
+        const double depth = 0.2;
+        wb::Document document;
+        const auto addUpright = [&](double x0, double x1, double y0, double y1) {
+            const int before = document.mesh().faceCount();
+            check(document.addFaceAndExtrude(
+                      {{x0, y0, 0.0}, {x1, y0, 0.0}, {x1, y1, 0.0}, {x0, y1, 0.0}}, height),
+                  "an upright joint board is built");
+            std::vector<int> faces;
+            std::vector<int> ids;
+            for (int face = before; face < document.mesh().faceCount(); ++face) {
+                faces.push_back(face);
+                ids.push_back(document.mesh().faceId(face));
+            }
+            const int group = document.createGroup(faces, "Joint board");
+            check(group > 0 && document.setGroupBoardTag(group, true),
+                  "the upright joint board is grouped and tagged");
+            return ids;
+        };
+        addUpright(0.0, width, 0.0, thickness);
+        const std::vector<int> leftIds =
+            addUpright(0.0, thickness, 4.0 * thickness, 4.0 * thickness + depth);
+        Camera wallCamera;
+        wallCamera.setViewport(1000, 800);
+        CameraView view;
+        view.target = wb::Vec3(0.0, 0.5 * thickness, 0.06);
+        view.distance = 1.0;
+        view.yaw = std::numbers::pi;
+        view.pitch = 0.0;
+        view.orthoHeight = 0.1;
+        view.orthographic = true;
+        check(wallCamera.setView(view), "the joint wall camera is set");
+        wb::JointTool joint(document);
+        joint.setFamily(wb::JointFamily::ThroughDovetail);
+        check(joint.previewPattern(4, 0.02, 0.02, 10.0, thickness, true),
+              "the wide dovetail pattern settings are taken");
+        check(joint.click(queryAt(wallCamera, document,
+                                  wb::Vec3(0.0, 0.004, 0.06), 6.0)),
+              "the first board takes the wide stopped tails");
+        joint.setMateMode(true);
+        check(joint.click(queryAt(wallCamera, document,
+                                  wb::Vec3(0.0, 4.0 * thickness + 0.005, 0.06), 6.0)),
+              "the perpendicular board takes the through gaps");
+        checkValid(document, "after the wide through dovetail mate");
+        bool everyOriginalFaceKept = true;
+        for (int id : leftIds)
+            if (document.mesh().faceIndexById(id) < 0) everyOriginalFaceKept = false;
+        check(everyOriginalFaceKept,
+              "each original face keeps its stable id on a surviving piece after a through cut");
+    }
+
+    {
+        // Dovetail flares narrow toward the roots and change with the angle.
+        wb::Document document;
+        makeBoard(document, 0.0);
+        wb::JointTool joint(document);
+        joint.setFamily(wb::JointFamily::ThroughDovetail);
+        check(joint.previewPattern(3, 0.02, 0.02, 8.0, 0.012, true),
+              "dovetail settings are taken");
+        joint.hover(queryAt(camera, document, wb::Vec3(0.1, 0.01, 0.02)));
+        check(joint.patternPolygons().size() == 3, "three tails are laid out");
+        double widestMouth = 0.0;
+        double narrowestRoot = 1e9;
+        for (const std::vector<wb::Vec3>& polygon : joint.patternPolygons()) {
+            if (polygon.size() != 4) continue;
+            // The first two corners lie at the reference edge; the far two are
+            // flared wider than the mouth.
+            const double mouth = glm::length(polygon[1] - polygon[0]);
+            const double root = glm::length(polygon[2] - polygon[3]);
+            widestMouth = std::max(widestMouth, mouth);
+            narrowestRoot = std::min(narrowestRoot, root);
+        }
+        check(narrowestRoot > widestMouth,
+              "each dovetail tail is wider at its root than at the mouth");
+
+        double steepMouth = 0.0;
+        {
+            joint.previewPattern(3, 0.02, 0.02, 12.0, 0.012, true);
+            joint.hover(queryAt(camera, document, wb::Vec3(0.1, 0.01, 0.02)));
+            for (const std::vector<wb::Vec3>& polygon : joint.patternPolygons()) {
+                if (polygon.size() == 4)
+                    steepMouth = std::max(steepMouth, glm::length(polygon[1] - polygon[0]));
+            }
+        }
+        check(steepMouth > 0.0 && steepMouth < widestMouth,
+              "a steeper angle narrows the tail mouth for the same root");
+        checkValid(document, "after previewing dovetails");
+    }
+
+    {
+        // A custom-width row follows the pointer along the reference edge and
+        // clamps at the edges; fit-evenly ignores the pointer. Dovetail rows
+        // also keep their flared far corners on the face.
+        wb::Document document;
+        makeBoard(document, 0.0);
+        Camera placementCamera;
+        placementCamera.setViewport(800, 600);
+        CameraView view;
+        view.target = wb::Vec3(0.1, 0.05, 0.02);
+        view.distance = 1.0;
+        view.yaw = 0.0;
+        view.pitch = 1.0;
+        view.orthoHeight = 0.3;
+        view.orthographic = true;
+        check(placementCamera.setView(view), "the pattern placement camera is set");
+        wb::JointTool joint(document);
+        const auto bounds = [&joint]() {
+            double minX = 1e9;
+            double maxX = -1e9;
+            for (const std::vector<wb::Vec3>& polygon : joint.patternPolygons())
+                for (const wb::Vec3& corner : polygon) {
+                    minX = std::min(minX, corner.x);
+                    maxX = std::max(maxX, corner.x);
+                }
+            return std::make_pair(minX, maxX);
+        };
+        const auto hoverX = [&](double x) {
+            joint.hover(queryAt(placementCamera, document, wb::Vec3(x, 0.002, 0.02), 2.0));
+        };
+
+        joint.setFamily(wb::JointFamily::BoxJoint);
+        check(joint.previewPattern(2, 0.03, 0.02, 10.0, 0.012, false),
+              "a custom-width box-joint row is configured");
+        hoverX(0.01);
+        check(joint.patternPolygons().size() == 2, "the custom box-joint row has two sockets");
+        const auto left = bounds();
+        check(near(left.first, 0.0, 2e-4) && near(left.second, 0.08, 2e-4),
+              "custom box-joint sockets sit at the pointer near the left edge, got " +
+                  std::to_string(left.first) + ".." + std::to_string(left.second));
+        hoverX(0.19);
+        const auto right = bounds();
+        check(near(right.first, 0.12, 2e-4) && near(right.second, 0.2, 2e-4),
+              "custom box-joint sockets follow the pointer near the right edge, got " +
+                  std::to_string(right.first) + ".." + std::to_string(right.second));
+        hoverX(0.1);
+        const auto middle = bounds();
+        check(near(middle.first, 0.06, 2e-4) && near(middle.second, 0.14, 2e-4),
+              "custom box-joint sockets centre on the pointer, got " +
+                  std::to_string(middle.first) + ".." + std::to_string(middle.second));
+
+        check(joint.previewPattern(4, 0.03, 0.02, 10.0, 0.012, true),
+              "fit-evenly box-joint settings are taken");
+        hoverX(0.01);
+        const auto evenlyLeft = bounds();
+        hoverX(0.19);
+        const auto evenlyRight = bounds();
+        check(near(evenlyLeft.first, evenlyRight.first, 1e-9) &&
+                  near(evenlyLeft.second, evenlyRight.second, 1e-9),
+              "fit-evenly sockets ignore the pointer position along the face");
+
+        joint.setFamily(wb::JointFamily::ThroughDovetail);
+        check(joint.previewPattern(2, 0.03, 0.04, 5.0, 0.012, false),
+              "a custom-width dovetail row is configured");
+        hoverX(0.01);
+        check(joint.patternPolygons().size() == 2, "the custom dovetail row has two tails");
+        const auto dovetailLeft = bounds();
+        hoverX(0.1);
+        const auto dovetailMiddle = bounds();
+        hoverX(0.19);
+        const auto dovetailRight = bounds();
+        check(dovetailLeft.first >= -1e-9 && dovetailLeft.second <= 0.2 + 1e-9 &&
+                  dovetailMiddle.first >= -1e-9 && dovetailMiddle.second <= 0.2 + 1e-9 &&
+                  dovetailRight.first >= -1e-9 && dovetailRight.second <= 0.2 + 1e-9,
+              "a placed dovetail row keeps its flared corners on the face");
+        check(near(dovetailLeft.first, 0.0, 2e-4) &&
+                  dovetailLeft.first < dovetailMiddle.first &&
+                  dovetailMiddle.first < dovetailRight.first &&
+                  near(dovetailRight.second, 0.2, 2e-4),
+              "custom dovetail tails move with the pointer across the face, got " +
+                  std::to_string(dovetailLeft.first) + ", " +
+                  std::to_string(dovetailMiddle.first) + ", " +
+                  std::to_string(dovetailRight.first));
+    }
+
+    {
+        // A mate cut keeps the primary row's along-edge offset so the two
+        // halves stay complementary when the custom-width row is off centre.
+        wb::Document document;
+        makeBoard(document, 0.0);
+        makeBoard(document, 0.2);
+        Camera placementCamera;
+        placementCamera.setViewport(800, 600);
+        CameraView view;
+        view.target = wb::Vec3(0.1, 0.15, 0.02);
+        view.distance = 1.5;
+        view.yaw = 0.0;
+        view.pitch = 1.0;
+        view.orthoHeight = 0.45;
+        view.orthographic = true;
+        check(placementCamera.setView(view), "the offset mate camera is set");
+        wb::JointTool joint(document);
+        joint.setFamily(wb::JointFamily::BoxJoint);
+        check(joint.previewPattern(2, 0.03, 0.02, 10.0, 0.012, false),
+              "the offset mate pattern is configured");
+        const wb::Vec3 primaryPoint(0.18, 0.002, 0.02);
+        joint.hover(queryAt(placementCamera, document, primaryPoint, 2.0));
+        check(joint.patternPolygons().size() == 2, "the offset primary previews two sockets");
+        const double totalBefore = volume(document);
+        check(joint.click(queryAt(placementCamera, document, primaryPoint, 2.0)),
+              "the offset primary is cut");
+        const double afterPrimary = volume(document);
+        check(near(totalBefore - afterPrimary, 0.06 * 0.1 * 0.012, 1e-6),
+              "the offset primary removes both custom sockets");
+        joint.setMateMode(true);
+        check(joint.mateMode(), "mate mode is armed for the offset primary");
+        joint.hover(queryAt(placementCamera, document, wb::Vec3(0.1, 0.25, 0.02), 2.0));
+        check(joint.patternPolygons().size() == 2,
+              "the mate previews the two complementary gaps");
+        double mateMinX = 1e9;
+        double mateMaxX = -1e9;
+        for (const std::vector<wb::Vec3>& polygon : joint.patternPolygons())
+            for (const wb::Vec3& corner : polygon) {
+                mateMinX = std::min(mateMinX, corner.x);
+                mateMaxX = std::max(mateMaxX, corner.x);
+            }
+        check(near(mateMinX, 0.0, 2e-4) && near(mateMaxX, 0.17, 2e-4),
+              "the mate gaps keep the primary row's offset, got " +
+                  std::to_string(mateMinX) + ".." + std::to_string(mateMaxX));
+        check(joint.click(queryAt(placementCamera, document, wb::Vec3(0.1, 0.25, 0.02), 2.0)),
+              "the offset mate is cut");
+        checkValid(document, "after cutting an offset mate pattern");
+        check(near(afterPrimary - volume(document), 0.14 * 0.1 * 0.012, 1e-6),
+              "the offset mate removes the complementary gates");
+    }
+
+    {
+        // Two 10 x 100 x 100 boards drawn and grouped as an L from above. The
+        // primary dovetail is cut while the boards are apart, then the second
+        // board is seated overlapping the first's corner and its mate is cut
+        // there. The adjacent primary board must not refuse or swallow the cut;
+        // both cut boards stay recognised as boards for the corner snap.
+        wb::Document document;
+        const auto addBoard = [&](const std::vector<wb::Vec3>& base, double height,
+                                  const std::string& name) {
+            const int before = document.mesh().faceCount();
+            check(document.addFaceAndExtrude(base, height), "an L-joint board is built");
+            std::vector<int> faces;
+            for (int face = before; face < document.mesh().faceCount(); ++face)
+                faces.push_back(face);
+            return document.createGroup(faces, name);
+        };
+        const int groupA = addBoard(
+            {{0.0, 0.0, 0.0}, {0.1, 0.0, 0.0}, {0.1, 0.01, 0.0}, {0.0, 0.01, 0.0}}, 0.1,
+            "A");
+        const int groupB = addBoard(
+            {{0.5, 0.5, 0.0}, {0.51, 0.5, 0.0}, {0.51, 0.6, 0.0}, {0.5, 0.6, 0.0}}, 0.1,
+            "B");
+        const auto sideCamera = [](const wb::Vec3& target, double yaw) {
+            Camera viewCamera;
+            viewCamera.setViewport(1000, 800);
+            CameraView view;
+            view.target = target;
+            view.distance = 1.0;
+            view.yaw = yaw;
+            view.pitch = 0.0;
+            view.orthoHeight = 0.2;
+            view.orthographic = true;
+            check(viewCamera.setView(view), "the L-corner camera is set");
+            return viewCamera;
+        };
+        wb::JointTool joint(document);
+        joint.setFamily(wb::JointFamily::ThroughDovetail);
+        check(joint.previewPattern(3, 0.02, 0.02, 10.0, 0.01, true),
+              "the L-corner dovetail settings are taken");
+        const wb::Vec3 primaryPoint(0.1, 0.001, 0.05);
+        check(joint.click(queryAt(sideCamera(wb::Vec3(0.1, 0.005, 0.05), 0.0), document,
+                                  primaryPoint, 6.0)),
+              "the first L board takes the primary tails");
+        const double afterPrimary = volume(document);
+        check(wb::boardShapeForGroup(document, groupA).valid,
+              "a drawn box stays recognised as a board after its primary cut");
+
+        std::vector<int> verticesB;
+        for (const wb::Group& group : document.groups()) {
+            if (group.id != groupB) continue;
+            for (int faceId : group.faceIds) {
+                const int face = document.mesh().faceIndexById(faceId);
+                if (face < 0) continue;
+                for (int vertex : document.mesh().faceLoop(face)) {
+                    if (std::find(verticesB.begin(), verticesB.end(), vertex) == verticesB.end())
+                        verticesB.push_back(vertex);
+                }
+            }
+            break;
+        }
+        check(document.moveVertices(verticesB, wb::Vec3(-0.41, -0.5, 0.0)),
+              "the second board seats in the L corner");
+        document.clearHistory();
+
+        joint.setMateMode(true);
+        check(joint.mateMode(), "the L-corner mate is armed");
+        const wb::Vec3 matePoint(0.09, 0.003, 0.05);
+        const Camera mateCamera = sideCamera(wb::Vec3(0.09, 0.05, 0.05), std::numbers::pi);
+        const wb::InferQuery mateQuery = queryAt(mateCamera, document, matePoint, 6.0);
+        joint.hover(mateQuery);
+        check(joint.patternPolygons().size() == 4,
+              "the seated board previews the complementary gaps on its touching side");
+        check(joint.click(mateQuery),
+              "the mate cuts the seated board beside the primary board");
+        checkValid(document, "after seating and mating two L boards");
+        check(volume(document) < afterPrimary, "the seated mate removes material");
+        check(wb::boardShapeForGroup(document, groupB).valid,
+              "a drawn box stays recognised as a board after its mate cut");
+
+        check(document.undo(), "the L-mate pitch metadata undoes");
+        check(document.undo() && near(volume(document), afterPrimary, 1e-9),
+              "undoing the L mate restores only the second board");
+    }
+
+    {
+        // Custom-width tails cut one by one on the same end face add up to one
+        // primary pattern. A later cut lands on a leftover fragment of the
+        // end face, so it must keep the first cut's full-board frame instead of
+        // remembering the fragment width, or the mate cannot match board B.
+        wb::Document document;
+        const auto addBoard = [&](const std::vector<wb::Vec3>& base, double height) {
+            check(document.addFaceAndExtrude(base, height), "a custom-tail board is built");
+        };
+        addBoard({{0.0, 0.0, 0.0}, {0.1, 0.0, 0.0}, {0.1, 0.01, 0.0}, {0.0, 0.01, 0.0}},
+                 0.1);
+        addBoard({{0.5, 0.5, 0.0}, {0.51, 0.5, 0.0}, {0.51, 0.6, 0.0}, {0.5, 0.6, 0.0}},
+                 0.1);
+        const auto sideCamera = [](const wb::Vec3& target, double yaw) {
+            Camera viewCamera;
+            viewCamera.setViewport(1000, 800);
+            CameraView view;
+            view.target = target;
+            view.distance = 1.0;
+            view.yaw = yaw;
+            view.pitch = 0.0;
+            view.orthoHeight = 0.2;
+            view.orthographic = true;
+            check(viewCamera.setView(view), "the custom-tail camera is set");
+            return viewCamera;
+        };
+        wb::JointTool joint(document);
+        joint.setFamily(wb::JointFamily::ThroughDovetail);
+        check(joint.previewPattern(1, 0.010, 0.002, 14.0, 0.012, false),
+              "the custom single-tail dovetail settings are taken");
+        const Camera front = sideCamera(wb::Vec3(0.1, 0.005, 0.05), 0.0);
+        for (int i = 0; i < 3; ++i) {
+            const wb::Vec3 point(0.1, 0.001, 0.02 + 0.02 * static_cast<double>(i));
+            const wb::InferQuery query = queryAt(front, document, point, 6.0);
+            joint.hover(query);
+            check(joint.patternPolygons().size() == 1,
+                  "the next custom tail previews on the cut end face");
+            check(joint.click(query), "a custom dovetail tail is cut");
+            if (i == 0) {
+                check(joint.mateAvailable(), "Mate cut unlocks after the first custom tail");
+                check(!joint.mateMode(), "Mate cut does not arm itself after a custom tail");
+            }
+            checkValid(document, "after cutting a custom dovetail tail");
+        }
+        joint.setMateMode(true);
+        check(joint.mateMode(), "mate mode is armed after the custom tails");
+        const Camera mateCamera =
+            sideCamera(wb::Vec3(0.5, 0.55, 0.05), std::numbers::pi);
+        const wb::InferQuery mateQuery =
+            queryAt(mateCamera, document, wb::Vec3(0.5, 0.503, 0.05), 6.0);
+        joint.hover(mateQuery);
+        check(joint.patternPolygons().size() == 4,
+              "the mating face takes the four gaps for the three custom tails");
+        check(joint.click(mateQuery), "the mate cuts the custom tails' complement");
+        checkValid(document, "after mating custom dovetail tails cut one by one");
+    }
+
+    {
+        // A single joint cut (a dado across the end face) splits the face into
+        // fragments before a pattern is cut. The pattern must still measure
+        // the board's whole face and lay out in that frame so the mate matches
+        // the other board.
+        wb::Document document;
+        const auto addBoard = [&](const std::vector<wb::Vec3>& base, double height) {
+            check(document.addFaceAndExtrude(base, height), "a split-face board is built");
+        };
+        addBoard({{0.0, 0.0, 0.0}, {0.1, 0.0, 0.0}, {0.1, 0.01, 0.0}, {0.0, 0.01, 0.0}},
+                 0.1);
+        addBoard({{0.5, 0.5, 0.0}, {0.51, 0.5, 0.0}, {0.51, 0.6, 0.0}, {0.5, 0.6, 0.0}},
+                 0.1);
+        const auto sideCamera = [](const wb::Vec3& target, double yaw) {
+            Camera viewCamera;
+            viewCamera.setViewport(1000, 800);
+            CameraView view;
+            view.target = target;
+            view.distance = 1.0;
+            view.yaw = yaw;
+            view.pitch = 0.0;
+            view.orthoHeight = 0.2;
+            view.orthographic = true;
+            check(viewCamera.setView(view), "the split-face camera is set");
+            return viewCamera;
+        };
+        const Camera front = sideCamera(wb::Vec3(0.1, 0.005, 0.05), 0.0);
+        wb::JointTool joint(document);
+        joint.setPreset(wb::JointPreset::Dado);
+        check(joint.previewDimensions(0.010, 0.010), "the split-face dado dimensions are taken");
+        const wb::InferQuery dadoQuery =
+            queryAt(front, document, wb::Vec3(0.1, 0.005, 0.05), 6.0);
+        joint.hover(dadoQuery);
+        check(!joint.previewLines().empty(), "the dado previews on the end face");
+        check(joint.click(dadoQuery), "the dado splits the end face");
+        checkValid(document, "after the single dado on the end face");
+
+        joint.setFamily(wb::JointFamily::ThroughDovetail);
+        check(joint.previewPattern(1, 0.010, 0.002, 5.0, 0.010, false),
+              "the split-face dovetail settings are taken");
+        const wb::InferQuery patternQuery =
+            queryAt(front, document, wb::Vec3(0.1, 0.001, 0.08), 6.0);
+        joint.hover(patternQuery);
+        check(joint.patternPolygons().size() == 1,
+              "the pattern previews on the leftover end-face fragment");
+        check(joint.click(patternQuery), "the pattern cuts the leftover end-face fragment");
+        checkValid(document, "after a pattern cut on a face split by a dado");
+
+        joint.setMateMode(true);
+        check(joint.mateMode(), "mate mode is armed after the split-face pattern");
+        const Camera mateCamera =
+            sideCamera(wb::Vec3(0.5, 0.55, 0.05), std::numbers::pi);
+        const wb::InferQuery mateQuery =
+            queryAt(mateCamera, document, wb::Vec3(0.5, 0.503, 0.05), 6.0);
+        joint.hover(mateQuery);
+        check(joint.patternPolygons().size() == 2,
+              "the mate matches the full-board frame measured across the fragments");
+        const double beforeMate = volume(document);
+        check(joint.click(mateQuery), "the mate cuts the complementary gaps");
+        checkValid(document, "after mating a pattern cut on a split end face");
+        check(volume(document) < beforeMate, "the mate removes the board material");
+    }
+
+    {
+        // A pattern on an end face with an opening: crossing the opening is
+        // refused before preview, while a pattern that stays clear of it cuts
+        // and leaves the opening intact.
+        wb::Document document;
+        check(document.addFaceAndExtrude(
+                  {{0.0, 0.0, 0.0}, {0.1, 0.0, 0.0}, {0.1, 0.01, 0.0}, {0.0, 0.01, 0.0}},
+                  0.1),
+              "the opening board is built");
+        Camera front;
+        front.setViewport(1000, 800);
+        CameraView view;
+        view.target = wb::Vec3(0.1, 0.005, 0.05);
+        view.distance = 1.0;
+        view.yaw = 0.0;
+        view.pitch = 0.0;
+        view.orthoHeight = 0.2;
+        view.orthographic = true;
+        check(front.setView(view), "the opening camera is set");
+
+        wb::JointTool joint(document);
+        joint.setPreset(wb::JointPreset::Groove);
+        check(joint.previewDimensions(0.006, 0.006), "the opening groove dimensions are taken");
+        const wb::InferQuery grooveQuery =
+            queryAt(front, document, wb::Vec3(0.1, 0.005, 0.05), 6.0);
+        check(joint.click(grooveQuery), "a groove opens the end face");
+        checkValid(document, "after grooving the end face");
+
+        joint.setFamily(wb::JointFamily::ThroughDovetail);
+        check(joint.previewPattern(1, 0.008, 0.002, 5.0, 0.010, false),
+              "the opening dovetail settings are taken");
+        const double beforeRefused = volume(document);
+        const wb::InferQuery crossing =
+            queryAt(front, document, wb::Vec3(0.1, 0.001, 0.03), 6.0);
+        joint.hover(crossing);
+        check(joint.patternPolygons().empty(),
+              "a pattern crossing the opening is not previewed");
+        const std::string refusalText = joint.prompt(wb::Unit::Millimeter).text;
+        check(refusalText.find("refused") != std::string::npos,
+              "the crossing pattern refusal is explained, got: " + refusalText);
+        check(!joint.click(crossing), "a pattern crossing the opening is refused");
+        check(near(volume(document), beforeRefused, 1e-9),
+              "the refused pattern changes nothing");
+
+        const wb::InferQuery clear =
+            queryAt(front, document, wb::Vec3(0.1, 0.001, 0.096), 6.0);
+        joint.hover(clear);
+        check(joint.patternPolygons().size() == 1,
+              "a pattern clear of the opening previews");
+        check(joint.click(clear), "a pattern clear of the opening cuts");
+        checkValid(document, "after a pattern cut beside an opening");
+    }
+}
+
+/// A saved board whose face was left as a free inward-facing cap used to open
+/// the mesh and refuse a dovetail mate after reload. The loader has to weld
+/// that cap back on, recognise the existing primary cut from the geometry, and
+/// let the mating board take the through complement.
+void reopenedJointRepairsDetachedBoardAndFindsMate()
+{
+    wb::Document document;
+    check(document.addFaceAndExtrude(
+              {{0.0, 0.0, 0.0}, {0.01, 0.0, 0.0}, {0.01, 0.1, 0.0}, {0.0, 0.1, 0.0}}, 0.1),
+          "the primary board is built");
+    check(document.addFaceAndExtrude(
+              {{0.025, 0.0, 0.0}, {0.106, 0.0, 0.0}, {0.106, 0.01, 0.0}, {0.025, 0.01, 0.0}},
+              0.1),
+          "the mating board is built");
+
+    const auto sideCamera = [](const wb::Vec3& target, double yaw) {
+        Camera viewCamera;
+        viewCamera.setViewport(1000, 800);
+        CameraView view;
+        view.target = target;
+        view.distance = 1.0;
+        view.yaw = yaw;
+        view.pitch = 0.0;
+        view.orthoHeight = 0.2;
+        view.orthographic = true;
+        check(viewCamera.setView(view), "the reopened joint camera is set");
+        return viewCamera;
+    };
+
+    wb::JointTool joint(document);
+    joint.setFamily(wb::JointFamily::ThroughDovetail);
+    check(joint.previewPattern(4, 0.02, 0.02, 10.0, 0.012, true),
+          "the dovetail settings are taken");
+    const wb::Vec3 primaryPoint(0.005, 0.0, 0.05);
+    const Camera primaryCamera = sideCamera(primaryPoint, -std::numbers::pi / 2);
+    check(joint.click(queryAt(primaryCamera, document, primaryPoint, 6.0)),
+          "the first board takes the stopped dovetail tails");
+    check(joint.hasPrimaryCut(), "the primary dovetail cut is remembered");
+
+    int baseFace = -1;
+    for (int face = 0; face < document.mesh().faceCount(); ++face) {
+        const wb::Vec3 center = document.mesh().faceCenter(face);
+        if (center.x > 0.02 && std::abs(center.y) < 1e-6 &&
+            document.mesh().faceNormal(face).y < -0.99) {
+            baseFace = face;
+            break;
+        }
+    }
+    check(baseFace >= 0, "the mating board's side face is found");
+    if (baseFace < 0) return;
+
+    const std::vector<int> loop = document.mesh().faceLoop(baseFace);
+    check(document.mesh().removeFace(baseFace), "the mating board's side is left open");
+    std::vector<int> detached;
+    for (int vertex : loop)
+        detached.push_back(
+            document.mesh().addVertex(document.mesh().vertices()[static_cast<std::size_t>(vertex)].position));
+    std::reverse(detached.begin(), detached.end());
+    check(document.mesh().addFace(detached) >= 0,
+          "a free inward-facing cap sits over the open rim");
+
+    std::stringstream stream;
+    std::string error;
+    check(wb::saveDocument(document, stream, &error), "the detached cap saves: " + error);
+    wb::Document loaded;
+    check(wb::loadDocument(loaded, stream, &error), "the saved boards reopen: " + error);
+    checkValid(loaded, "after reopening a detached cap");
+    bool closed = true;
+    for (const wb::HalfEdge& edge : loaded.mesh().halfEdges())
+        if (edge.twin < 0) closed = false;
+    check(closed, "the reopened board is closed again");
+    bool outward = false;
+    for (int face = 0; face < loaded.mesh().faceCount(); ++face) {
+        const wb::Vec3 center = loaded.mesh().faceCenter(face);
+        if (center.x > 0.02 && std::abs(center.y) < 1e-6 &&
+            loaded.mesh().faceNormal(face).y < -0.99)
+            outward = true;
+    }
+    check(outward, "the repaired mating face faces outward");
+
+    wb::JointTool reopened(loaded);
+    check(reopened.detectPrimaryCut(), "the reopened primary dovetail cut is recognised");
+    check(reopened.family() == wb::JointFamily::ThroughDovetail,
+          "the reopened cut selects its dovetail family");
+    check(reopened.mateAvailable(), "mate mode is available for the reopened primary");
+    reopened.setMateMode(true);
+    const wb::Vec3 matePoint(0.03, 0.0, 0.05);
+    const Camera mateCamera = sideCamera(matePoint, -std::numbers::pi / 2);
+    reopened.hover(queryAt(mateCamera, loaded, matePoint, 6.0));
+    check(reopened.patternPolygons().size() == 5,
+          "the reopened mate previews the complementary gaps, got " +
+              std::to_string(reopened.patternPolygons().size()));
+    check(reopened.patternThrough(), "the reopened mate is a through cut");
+    const double before = volume(loaded);
+    check(reopened.click(queryAt(mateCamera, loaded, matePoint, 6.0)),
+          "the reopened mate cuts the second board");
+    checkValid(loaded, "after the reopened dovetail mate cut");
+    check(volume(loaded) < before, "the reopened mate removes material");
+}
+
+/// A small closed box made from four walls with a repeated joint at every
+/// corner. The boards are cut on a non-overlapping rack through the Joint
+/// tool, moved into place, and then checked as an assembly: each primary and
+/// mate removes the whole corner block between them, and no sample point in a
+/// corner block lies in both boards or in neither.
+void repeatedJointBoxAssembly()
+{
+    const double W = 0.12;
+    const double D = 0.08;
+    const double H = 0.06;
+    const double T = 0.012;
+    const double rackK = 0.30;
+    const double rackL = 0.60;
+    const double rackR = 0.90;
+    const double blockVolume = T * T * H;
+
+    const auto runBox = [&](wb::JointFamily family, const std::string& label) {
+        wb::Document document;
+        const auto groupFaces = [](const wb::Document& doc, int groupId) {
+            std::vector<int> faces;
+            for (const wb::Group& group : doc.groups()) {
+                if (group.id != groupId) continue;
+                for (int id : group.faceIds) {
+                    const int index = doc.mesh().faceIndexById(id);
+                    if (index >= 0) faces.push_back(index);
+                }
+            }
+            return faces;
+        };
+        const auto groupVertices = [&](int groupId) {
+            std::vector<int> vertices;
+            for (int face : groupFaces(document, groupId)) {
+                for (int vertex : document.mesh().faceLoop(face)) {
+                    if (std::find(vertices.begin(), vertices.end(), vertex) == vertices.end())
+                        vertices.push_back(vertex);
+                }
+            }
+            return vertices;
+        };
+        const auto addWall = [&](double x0, double x1, double y0, double y1,
+                                 const std::string& name) {
+            const int before = document.mesh().faceCount();
+            check(document.addFaceAndExtrude(
+                      {{x0, y0, 0.0}, {x1, y0, 0.0}, {x1, y1, 0.0}, {x0, y1, 0.0}}, H),
+                  label + ": a box wall is built");
+            std::vector<int> faces;
+            for (int face = before; face < document.mesh().faceCount(); ++face)
+                faces.push_back(face);
+            const int group = document.createGroup(faces, name);
+            check(group > 0 && document.setGroupBoardTag(group, true),
+                  label + ": the box wall is a grouped board");
+            return group;
+        };
+
+        // Front and back run along X at their rack Y strips; left and right run
+        // along Y, offset in Y so the side camera never rests on another board.
+        const int front = addWall(0.0, W, 0.0, T, "Front");
+        const int back = addWall(0.0, W, rackK, rackK + T, "Back");
+        const int left = addWall(0.0, T, rackL, rackL + D, "Left");
+        const int right = addWall(0.0, T, rackR, rackR + D, "Right");
+
+        const auto sideCamera = [](const wb::Vec3& target, double yaw) {
+            Camera camera;
+            camera.setViewport(800, 600);
+            CameraView view;
+            view.target = target;
+            view.distance = 1.0;
+            view.yaw = yaw;
+            view.pitch = 0.0;
+            view.orthoHeight = 0.25;
+            view.orthographic = true;
+            check(camera.setView(view), "the box joint camera is set");
+            return camera;
+        };
+
+        wb::JointTool joint(document);
+        joint.setFamily(family);
+        check(joint.previewPattern(3, 0.02, 0.02, 10.0, T, true),
+              label + ": the box joint pattern settings are taken");
+
+        const auto cutPair = [&](const wb::Vec3& primaryPoint, const wb::Vec3& matePoint,
+                                 const char* corner) {
+            const double beforePrimary = volume(document);
+            joint.setMateMode(false);
+            check(joint.click(queryAt(
+                      sideCamera(primaryPoint, primaryPoint.x < 1e-9 ? std::numbers::pi : 0.0),
+                      document, primaryPoint)),
+                  label + ": the " + corner + " primary joint is cut");
+            const double afterPrimary = volume(document);
+            joint.setMateMode(true);
+            check(joint.mateMode(), label + ": the " + corner + " mate is armed");
+            const Camera mateCamera = sideCamera(matePoint, std::numbers::pi);
+            joint.hover(queryAt(mateCamera, document, matePoint));
+            const bool dovetail = family == wb::JointFamily::ThroughDovetail;
+            check(!joint.patternPolygons().empty() && joint.patternThrough() == dovetail,
+                  label + ": the " + corner + " mate previews the complementary sockets");
+            check(joint.click(queryAt(mateCamera, document, matePoint)),
+                  label + ": the " + corner + " mate joint is cut");
+            checkValid(document, "after a box corner joint pair");
+            check(near(beforePrimary - volume(document), blockVolume, 1e-7),
+                  label + ": the " + corner + " pair removes exactly the corner block");
+            check(volume(document) < afterPrimary, label + ": the mate removes material");
+        };
+
+        // Front wall: reference edge at the outer front face (y = 0), inward +Y.
+        cutPair(wb::Vec3(0.0, 0.001, 0.5 * H), wb::Vec3(0.0, rackL + 0.002, 0.5 * H),
+                "front-left");
+        cutPair(wb::Vec3(W, 0.001, 0.5 * H), wb::Vec3(0.0, rackR + 0.002, 0.5 * H),
+                "front-right");
+        // Back wall: reference edge at the outer back face (rack max Y), inward -Y.
+        cutPair(wb::Vec3(0.0, rackK + T - 0.001, 0.5 * H),
+                wb::Vec3(0.0, rackL + D - 0.002, 0.5 * H), "back-left");
+        cutPair(wb::Vec3(W, rackK + T - 0.001, 0.5 * H),
+                wb::Vec3(0.0, rackR + D - 0.002, 0.5 * H), "back-right");
+
+        const double expectedAfterCuts =
+            2.0 * W * T * H + 2.0 * D * T * H - 4.0 * blockVolume;
+        check(near(volume(document), expectedAfterCuts, 1e-7),
+              label + ": the four jointed walls remove the four corner blocks in total");
+
+        // Seat every wall into its box position (the front wall already is).
+        check(document.moveVertices(groupVertices(back), wb::Vec3(0.0, (D - T) - rackK, 0.0)),
+              label + ": the back wall seats");
+        check(document.moveVertices(groupVertices(left), wb::Vec3(0.0, -rackL, 0.0)),
+              label + ": the left wall seats");
+        check(document.moveVertices(groupVertices(right), wb::Vec3(W - T, -rackR, 0.0)),
+              label + ": the right wall seats");
+        checkValid(document, "after seating the jointed box");
+
+        const auto buildTriangles = [&](int groupId) {
+            std::vector<int> faces = groupFaces(document, groupId);
+            std::vector<bool> member(document.mesh().faceCount(), false);
+            for (int face : faces) member[static_cast<std::size_t>(face)] = true;
+            const wb::RenderMesh render = wb::triangulate(document.mesh());
+            std::vector<std::array<wb::Vec3, 3>> triangles;
+            for (int t = 0; t < render.triangleCount(); ++t) {
+                const int face = render.triangleFaces[static_cast<std::size_t>(t)];
+                if (face < 0 || face >= static_cast<int>(member.size()) || !member[face]) continue;
+                const std::size_t base = static_cast<std::size_t>(t) * 9;
+                const auto& p = render.trianglePositions;
+                triangles.push_back({wb::Vec3(p[base], p[base + 1], p[base + 2]),
+                                     wb::Vec3(p[base + 3], p[base + 4], p[base + 5]),
+                                     wb::Vec3(p[base + 6], p[base + 7], p[base + 8])});
+            }
+            return triangles;
+        };
+        const auto inside = [](const std::vector<std::array<wb::Vec3, 3>>& triangles,
+                               const wb::Vec3& p) {
+            const wb::Vec3 dir = glm::normalize(wb::Vec3(0.3721, 0.5417, 0.7531));
+            bool odd = false;
+            for (const auto& tri : triangles) {
+                const wb::Vec3& a = tri[0];
+                const wb::Vec3& b = tri[1];
+                const wb::Vec3& c = tri[2];
+                const wb::Vec3 e1 = b - a;
+                const wb::Vec3 e2 = c - a;
+                const wb::Vec3 h = glm::cross(dir, e2);
+                const double det = glm::dot(e1, h);
+                if (std::abs(det) < 1e-14) continue;
+                const double f = 1.0 / det;
+                const wb::Vec3 s = p - a;
+                const double u = f * glm::dot(s, h);
+                if (u < -1e-9 || u > 1.0 + 1e-9) continue;
+                const wb::Vec3 q = glm::cross(s, e1);
+                const double v = f * glm::dot(dir, q);
+                if (v < -1e-9 || u + v > 1.0 + 1e-9) continue;
+                const double t = f * glm::dot(e2, q);
+                if (t > 1e-9) odd = !odd;
+            }
+            return odd;
+        };
+
+        const int groups[4] = {front, back, left, right};
+        std::vector<std::vector<std::array<wb::Vec3, 3>>> boardTris;
+        for (int group : groups) boardTris.push_back(buildTriangles(group));
+
+        struct Corner {
+            const char* name;
+            int primary;
+            int mate;
+            double x0;
+            double x1;
+            double y0;
+            double y1;
+        };
+        const Corner corners[4] = {
+            {"front-left", 0, 2, 0.0, T, 0.0, T},
+            {"front-right", 0, 3, W - T, W, 0.0, T},
+            {"back-left", 1, 2, 0.0, T, D - T, D},
+            {"back-right", 1, 3, W - T, W, D - T, D},
+        };
+        const double fractions[6] = {0.113, 0.287, 0.431, 0.569, 0.743, 0.881};
+        for (const Corner& corner : corners) {
+            int overlaps = 0;
+            int gaps = 0;
+            int samples = 0;
+            for (double fx : fractions) {
+                for (double fy : fractions) {
+                    for (double fz : fractions) {
+                        const wb::Vec3 p(corner.x0 + (corner.x1 - corner.x0) * fx,
+                                         corner.y0 + (corner.y1 - corner.y0) * fy, H * fz);
+                        const bool inPrimary = inside(boardTris[corner.primary], p);
+                        const bool inMate = inside(boardTris[corner.mate], p);
+                        ++samples;
+                        if (inPrimary && inMate) ++overlaps;
+                        if (!inPrimary && !inMate) ++gaps;
+                    }
+                }
+            }
+            check(samples == 216 && overlaps == 0 && gaps == 0,
+                  label + ": the " + corner.name +
+                      " corner tiles the block with no overlap or gap (overlaps " +
+                      std::to_string(overlaps) + ", gaps " + std::to_string(gaps) + ")");
+        }
+    };
+
+    runBox(wb::JointFamily::ThroughDovetail, "dovetails");
+    runBox(wb::JointFamily::BoxJoint, "box joint");
+}
+
+/// Scale handle mode knows its axis and span, accepts an absolute target size
+/// (`900mm`, or a bare number in the project unit) while keeping `1.5x` as
+/// factor syntax, reports the live axis and size in the prompt, snaps the
+/// reference point, and explains a refused planar edit.
+void scaleTypedTargetSizeAndSnapping()
+{
+    Camera camera = testCamera();
+    wb::Document document;
+    document.addFace({wb::Vec3(0.0, 0.0, 0.0), wb::Vec3(2.0, 0.0, 0.0),
+                      wb::Vec3(2.0, 2.0, 0.0), wb::Vec3(0.0, 2.0, 0.0)});
+    check(document.extrudeFace(0, 2.0) >= 0, "the plate becomes a box");
+
+    const auto allFaces = [&document]() {
+        std::vector<int> faces;
+        for (int face = 0; face < document.mesh().faceCount(); ++face) faces.push_back(face);
+        return faces;
+    };
+    const auto extents = [&document](wb::Vec3& low, wb::Vec3& high) {
+        low = wb::Vec3(std::numeric_limits<double>::max());
+        high = wb::Vec3(-std::numeric_limits<double>::max());
+        for (const wb::Vertex& vertex : document.mesh().vertices())
+            for (int axis = 0; axis < 3; ++axis) {
+                low[axis] = std::min(low[axis], vertex.position[axis]);
+                high[axis] = std::max(high[axis], vertex.position[axis]);
+            }
+    };
+
+    wb::ScaleTool tool(document);
+    tool.activate();
+    tool.setSelection(allFaces(), {}, {});
+
+    // The reference point snaps to geometry, exposed for the on-canvas marker.
+    tool.hover(queryAt(camera, document, wb::Vec3(0.0, 0.0, 2.0)));
+    check(tool.snap().valid && tool.snap().kind == wb::SnapKind::Endpoint,
+          "the scale reference point snaps to a vertex");
+
+    check(tool.beginHandle(wb::Vec3(0.0, 0.0, 0.0), 0, 2.0),
+          "an X handle drag starts with its axis and span");
+    check(tool.handleMode() && tool.handleAxis() == 0 && near(tool.handleSpan(), 2.0),
+          "handle mode knows the axis and full span");
+    check(near(tool.currentSize(), 2.0), "the live size starts at the box extent");
+
+    bool isLength = false;
+    double value = 0.0;
+    check(wb::ScaleTool::parseHandleTyped("900mm", wb::Unit::Millimeter, &isLength, &value) &&
+              isLength && near(value, 0.9),
+          "a unit suffix in handle mode is an absolute target size");
+    check(wb::ScaleTool::parseHandleTyped("900", wb::Unit::Millimeter, &isLength, &value) &&
+              isLength && near(value, 0.9),
+          "a bare number in handle mode is a size in the project unit");
+    check(wb::ScaleTool::parseHandleTyped("1.5x", wb::Unit::Millimeter, &isLength, &value) &&
+              !isLength && near(value, 1.5),
+          "a trailing x is a factor, keeping the factor syntax unambiguous");
+    check(!wb::ScaleTool::parseHandleTyped("2,3", wb::Unit::Millimeter, &isLength, &value),
+          "per-axis factors are not a handle-mode size");
+
+    check(tool.previewHandleLength(0.9), "typing a target size previews on the handle axis");
+    check(near(tool.currentSize(), 0.9, 1e-9), "the preview updates the live resulting size");
+    const wb::Prompt sizing = tool.prompt(wb::Unit::Millimeter);
+    check(std::string(sizing.text).find("Scale %1") != std::string::npos && sizing.name != nullptr &&
+              sizing.name[0] == 'X' && sizing.first.find("900") != std::string::npos,
+          "the prompt names the axis and the live size");
+    check(tool.commitHandle(), "the typed target size commits");
+    {
+        wb::Vec3 low;
+        wb::Vec3 high;
+        extents(low, high);
+        check(near(high.x - low.x, 0.9, 1e-9), "the box is now 900 mm wide, got " +
+                                                     std::to_string(high.x - low.x));
+        check(near(high.y - low.y, 2.0, 1e-9) && near(high.z - low.z, 2.0, 1e-9),
+              "the other axes keep their size");
+        checkValid(document, "after a typed target size");
+    }
+    check(document.undo(), "the typed target size is one undo step");
+    checkValid(document, "after undoing the typed target size");
+
+    // Factor syntax in handle mode still scales the single axis.
+    tool.activate();
+    tool.setSelection(allFaces(), {}, {});
+    check(tool.beginHandle(wb::Vec3(0.0, 0.0, 0.0), 0, 2.0), "a factor handle drag starts");
+    check(tool.previewHandleFactor(0, 2.0), "a factor still previews in handle mode");
+    check(near(tool.currentSize(), 4.0, 1e-9), "the live size follows the factor");
+    check(tool.commitHandle(), "the factor handle scale commits");
+    check(document.undo(), "the factor handle scale is one undo step");
+
+    // Scaling one corner of the box off the faces' plane bends those faces and
+    // must be refused with an explanation rather than silently doing nothing.
+    int cornerVertex = -1;
+    for (int index = 0; index < document.mesh().vertexCount(); ++index) {
+        const wb::Vec3& position = document.mesh().vertices()[static_cast<std::size_t>(index)].position;
+        if (near(position.x, 0.0, 1e-9) && near(position.y, 0.0, 1e-9) &&
+            near(position.z, 0.0, 1e-9))
+            cornerVertex = index;
+    }
+    check(cornerVertex >= 0, "the bottom corner is found");
+    if (cornerVertex >= 0) {
+        wb::ScaleTool bent(document);
+        bent.activate();
+        bent.setSelection({}, {}, {cornerVertex});
+        check(!bent.click(queryAt(camera, document, wb::Vec3(0.0, 0.0, 2.0))),
+              "the pivot click arms the vertex scale");
+        const std::uint64_t revision = document.revision();
+        check(!bent.applyFactors(wb::Vec3(1.0, 1.0, 2.0)),
+              "scaling one corner out of the faces' plane is refused");
+        check(document.revision() == revision, "the refused scale records nothing");
+        const wb::Prompt refused = bent.prompt(wb::Unit::Millimeter);
+        check(refused.alert && std::string(refused.text).find("plane") != std::string::npos,
+              "the refusal explains that the face would leave its plane");
+        checkValid(document, "after the refused planar scale");
+    }
+
+    // A scale that changes nothing is refused with its own explanation.
+    {
+        wb::ScaleTool unchanged(document);
+        unchanged.activate();
+        unchanged.setSelection(allFaces(), {}, {});
+        check(!unchanged.click(queryAt(camera, document, wb::Vec3(0.0, 0.0, 2.0))),
+              "the identity test picks a pivot");
+        check(unchanged.applyFactor(1.0) == false, "an identity scale is refused");
+        const wb::Prompt refused = unchanged.prompt(wb::Unit::Millimeter);
+        check(refused.alert && std::string(refused.text).find("not change") != std::string::npos,
+              "the identity refusal says the size would not change");
+    }
+}
+
+/// Board snapping: grouped boards are recognised by shape or by the Add Board
+/// tag, Move offers end-to-end, face-to-face, flush-side, joint-seat and
+/// corner candidates near another board, free dragging still works, and each
+/// snapped move is one undo step that leaves the target alone.
+/// A single Dovetail must look like a dovetail at any board size. The socket
+/// used to span the whole face with a fixed 2 mm flare, which on a 400 mm face
+/// made its walls 0.3 degrees apart and read as a straight slot. It now stops
+/// one cut depth in and tapers at the documented 12 -> 16 mm over 25 mm.
+void singleDovetailIsBoundedOnALargeFace()
+{
+    Camera camera = testCamera();
+    wb::Document document;
+    check(document.addFace({{0.0, 0.0, 0.0}, {0.4, 0.0, 0.0}, {0.4, 0.4, 0.0}, {0.0, 0.4, 0.0}}),
+          "the 400 mm plate is drawn");
+    check(document.extrudeFace(0, 0.4) >= 0, "the 400 mm cube is built");
+    const double before = volume(document);
+
+    wb::JointTool tool(document);
+    tool.setPreset(wb::JointPreset::Dovetail);
+    const wb::Vec3 point(0.2, 0.004, 0.4);
+    tool.hover(queryAt(camera, document, point));
+    check(tool.click(queryAt(camera, document, point)),
+          "the single dovetail cuts a large face");
+    checkValid(document, "after the large-face dovetail");
+    check(near(before - volume(document), 0.014 * 0.025 * 0.025, 1e-8),
+          "the socket removes its 12-16 mm trapezoid 25 mm in and 25 mm deep, got " +
+              std::to_string(before - volume(document)));
+
+    // The flare lives in the walls: at the socket's far edge the opening is the
+    // full 16 mm, while the whole socket stays 25 mm from the reference edge.
+    double farY = 0.0;
+    double farMinX = 1e9;
+    double farMaxX = -1e9;
+    for (const wb::Vertex& vertex : document.mesh().vertices()) {
+        const wb::Vec3& p = vertex.position;
+        if (p.z < 0.36 || p.z > 0.4001) continue;
+        if (p.x < 0.18 || p.x > 0.22) continue;
+        if (p.y > farY + 1e-9) {
+            farY = p.y;
+            farMinX = p.x;
+            farMaxX = p.x;
+        } else if (std::abs(p.y - farY) <= 1e-9) {
+            farMinX = std::min(farMinX, p.x);
+            farMaxX = std::max(farMaxX, p.x);
+        }
+    }
+    check(farY <= 0.026, "the socket stays within its 25 mm reach of the edge");
+    check(farMaxX - farMinX >= 0.0155, "the socket flares to 16 mm at its floor");
+}
+
+void boardSnappingAssemblesBoards()
+{
+    Camera camera = testCamera();
+    const auto groupFaces = [](const wb::Document& document, int groupId) {
+        std::vector<int> faces;
+        for (const wb::Group& group : document.groups()) {
+            if (group.id != groupId) continue;
+            for (int id : group.faceIds) {
+                const int index = document.mesh().faceIndexById(id);
+                if (index >= 0) faces.push_back(index);
+            }
+        }
+        return faces;
+    };
+    const auto groupBounds = [&](const wb::Document& document, int groupId, wb::Vec3& low,
+                                 wb::Vec3& high) {
+        low = wb::Vec3(1e9);
+        high = wb::Vec3(-1e9);
+        for (int face : groupFaces(document, groupId)) {
+            for (int vertex : document.mesh().faceLoop(face)) {
+                const wb::Vec3& point = document.mesh().vertices()[vertex].position;
+                for (int axis = 0; axis < 3; ++axis) {
+                    low[axis] = std::min(low[axis], point[axis]);
+                    high[axis] = std::max(high[axis], point[axis]);
+                }
+            }
+        }
+    };
+
+    wb::Document document;
+    const int target = document.addBoard(wb::Vec3(0.0, 0.0, 0.0), 1.0, 0.05, 0.10, "Target");
+    const int moving = document.addBoard(wb::Vec3(0.3, 0.55, 0.0), 0.6, 0.05, 0.10, "Moving");
+    check(target > 0 && moving > 0, "two boards are added");
+    wb::Vec3 targetLow;
+    wb::Vec3 targetHigh;
+    groupBounds(document, target, targetLow, targetHigh);
+
+    const wb::BoardShape shape =
+        wb::boardShapeForSelection(document, groupFaces(document, moving));
+    check(shape.valid && near(shape.half[0], 0.3) && near(shape.half[1], 0.05) &&
+              near(shape.half[2], 0.025),
+          "the grouped board is recognised with its length, width and thickness");
+    check(near(shape.center.x, 0.6) && near(shape.center.y, 0.6) && near(shape.center.z, 0.025),
+          "the board bounds give the right centre");
+
+    const wb::Vec3 basePoint(0.3, 0.55, 0.05);
+    const auto startDrag = [&](wb::MoveTool& tool) {
+        tool.activate();
+        tool.setSelection(groupFaces(document, moving));
+        tool.hover(queryAt(camera, document, basePoint));
+        check(!tool.click(queryAt(camera, document, basePoint)), "the board base is set");
+    };
+    const auto targetUnchanged = [&]() {
+        wb::Vec3 low;
+        wb::Vec3 high;
+        groupBounds(document, target, low, high);
+        return near(low.x, targetLow.x) && near(low.y, targetLow.y) && near(low.z, targetLow.z) &&
+               near(high.x, targetHigh.x) && near(high.y, targetHigh.y) &&
+               near(high.z, targetHigh.z);
+    };
+
+    // End-to-end: the moving board meets the target's +X end, centred on width
+    // and thickness.
+    {
+        wb::MoveTool move(document);
+        startDrag(move);
+        const wb::Vec3 targetEnd(1.0, 0.05, 0.025);
+        move.hover(queryAt(camera, document, targetEnd));
+        check(move.boardSnap().valid && move.boardSnap().kind == wb::BoardSnapKind::EndToEnd &&
+                  move.boardSnap().targetGroup == target,
+              "moving near a board end offers the end-to-end candidate");
+        check(!move.boardSnapPreview().empty(),
+              "the board snap previews the landing box before the click");
+        check(near(move.boardSnap().offset, glm::length(move.boardSnap().translation)),
+              "the board snap reports its offset");
+        check(move.click(queryAt(camera, document, targetEnd)), "the end-to-end move commits");
+        wb::Vec3 low;
+        wb::Vec3 high;
+        groupBounds(document, moving, low, high);
+        check(near(low.x, 1.0, 1e-6) && near(high.x, 1.6, 1e-6) && near(low.y, 0.0, 1e-6) &&
+                  near(high.y, 0.1, 1e-6) && near(low.z, 0.0, 1e-6) && near(high.z, 0.05, 1e-6),
+              "the moving board lands exactly end to end");
+        check(targetUnchanged(), "only the selected board moves");
+        checkValid(document, "after an end-to-end board move");
+        check(document.undo(), "the board snap move is one undo step");
+        groupBounds(document, moving, low, high);
+        check(near(low.x, 0.3, 1e-6) && near(low.y, 0.55, 1e-6),
+              "undo restores the moving board to its start");
+    }
+
+    // Area selection adds the board's border edges and vertices to its faces;
+    // those picks must not turn off board snapping.
+    {
+        const std::vector<int> pickedFaces = groupFaces(document, moving);
+        std::vector<int> pickedEdges;
+        std::vector<int> pickedVertices;
+        for (int face : pickedFaces) {
+            for (int vertex : document.mesh().faceLoop(face)) {
+                if (std::find(pickedVertices.begin(), pickedVertices.end(), vertex) ==
+                    pickedVertices.end())
+                    pickedVertices.push_back(vertex);
+            }
+        }
+        for (int edge = 0; edge < document.mesh().halfEdgeCount(); ++edge) {
+            const wb::HalfEdge& half = document.mesh().halfEdges()[edge];
+            if (std::find(pickedFaces.begin(), pickedFaces.end(), half.face) != pickedFaces.end() ||
+                (half.twin >= 0 &&
+                 std::find(pickedFaces.begin(), pickedFaces.end(),
+                           document.mesh().halfEdges()[half.twin].face) != pickedFaces.end()))
+                pickedEdges.push_back(edge);
+        }
+        check(!pickedEdges.empty() && !pickedVertices.empty(),
+              "the area selection brings the board's edges and vertices");
+        wb::MoveTool move(document);
+        move.activate();
+        move.setSelection(pickedFaces, pickedEdges, pickedVertices);
+        move.hover(queryAt(camera, document, basePoint));
+        check(!move.click(queryAt(camera, document, basePoint)),
+              "the area-selected board base is set");
+        const wb::Vec3 targetEnd(1.0, 0.05, 0.025);
+        move.hover(queryAt(camera, document, targetEnd));
+        check(move.boardSnap().valid && move.boardSnap().kind == wb::BoardSnapKind::EndToEnd &&
+                  move.boardSnap().targetGroup == target,
+              "an area-selected board offers the end-to-end snap");
+        check(move.click(queryAt(camera, document, targetEnd)),
+              "the area-selected board snap commits");
+        wb::Vec3 low;
+        wb::Vec3 high;
+        groupBounds(document, moving, low, high);
+        check(near(low.x, 1.0, 1e-6) && near(high.x, 1.6, 1e-6) &&
+                  near(low.y, 0.0, 1e-6) && near(high.y, 0.1, 1e-6),
+              "the area-selected board lands end to end");
+        checkValid(document, "after an area-selected board move");
+        check(document.undo(), "the area-selected board move is one undo step");
+    }
+
+    // Shift suspends board snapping, so a board can be placed over a snap
+    // target without being grabbed.
+    {
+        wb::MoveTool move(document);
+        startDrag(move);
+        const wb::Vec3 targetEnd(1.0, 0.05, 0.025);
+        move.setSuspendBoardSnap(true);
+        move.hover(queryAt(camera, document, targetEnd));
+        check(!move.boardSnap().valid,
+              "with Shift held the board does not snap over the target end");
+        move.setSuspendBoardSnap(false);
+        move.hover(queryAt(camera, document, targetEnd));
+        check(move.boardSnap().valid && move.boardSnap().kind == wb::BoardSnapKind::EndToEnd,
+              "releasing Shift offers the board snap again");
+        move.activate();
+    }
+
+    // Face-to-face stacking: the moving board sits centred on the target top.
+    {
+        wb::MoveTool move(document);
+        startDrag(move);
+        const wb::Vec3 topCenter(0.5, 0.05, 0.05);
+        move.hover(queryAt(camera, document, topCenter));
+        check(move.boardSnap().valid && move.boardSnap().kind == wb::BoardSnapKind::FaceToFace,
+              "moving near a board top offers face-to-face stacking");
+        check(move.click(queryAt(camera, document, topCenter)), "the stacking move commits");
+        wb::Vec3 low;
+        wb::Vec3 high;
+        groupBounds(document, moving, low, high);
+        check(near(low.x, 0.2, 1e-6) && near(high.x, 0.8, 1e-6) && near(low.y, 0.0, 1e-6) &&
+                  near(high.y, 0.1, 1e-6) && near(low.z, 0.05, 1e-6) &&
+                  near(high.z, 0.10, 1e-6),
+              "the moving board stacks face to face, centred on the target");
+        check(targetUnchanged(), "stacking leaves the target alone");
+        checkValid(document, "after a stacked board move");
+        check(document.undo(), "the stack move is one undo step");
+    }
+
+    // Flush-side alignment: pointing at a side face puts the moving board
+    // beside the target, side faces touching and bottom faces flush.
+    {
+        wb::MoveTool move(document);
+        startDrag(move);
+        const wb::Vec3 sideCenter(0.5, 0.0, 0.025);
+        move.hover(queryAt(camera, document, sideCenter));
+        check(move.boardSnap().valid && move.boardSnap().kind == wb::BoardSnapKind::FlushSide,
+              "moving near a board side offers flush-side alignment");
+        check(move.click(queryAt(camera, document, sideCenter)), "the flush-side move commits");
+        wb::Vec3 low;
+        wb::Vec3 high;
+        groupBounds(document, moving, low, high);
+        check(near(low.x, 0.2, 1e-6) && near(high.x, 0.8, 1e-6) && near(low.y, -0.1, 1e-6) &&
+                  near(high.y, 0.0, 1e-6) && near(low.z, 0.0, 1e-6) && near(high.z, 0.05, 1e-6),
+              "the moving board lands side by side with flush bottoms");
+        check(targetUnchanged(), "flush-side alignment leaves the target alone");
+        checkValid(document, "after a flush-side board move");
+        check(document.undo(), "the flush-side move is one undo step");
+    }
+
+    // Joint seat needs real complementary cuts: plain boards whose groups
+    // carry a matching pitch in their metadata must not offer it.
+    {
+        check(document.setGroupJointPitch(target, 0.04), "the target board records its joint pitch");
+        check(document.setGroupJointPitch(moving, 0.04), "the moving board records its joint pitch");
+        document.clearHistory();
+        wb::MoveTool move(document);
+        startDrag(move);
+        const wb::Vec3 targetEnd(1.0, 0.05, 0.025);
+        move.hover(queryAt(camera, document, targetEnd));
+        check(!(move.boardSnap().valid && move.boardSnap().kind == wb::BoardSnapKind::JointSeat),
+              "matching pitch metadata without matching cuts does not offer the joint seat");
+        check(document.setGroupJointPitch(target, 0.0) &&
+                  document.setGroupJointPitch(moving, 0.0),
+              "the test boards drop their joint pitch");
+        document.clearHistory();
+    }
+
+    // Joint seat with a real matched pair: two boards get one box-joint cut
+    // each, then the moving board snaps onto the target with its cut pattern
+    // interlocked and no lateral offset.
+    {
+        wb::Document cut;
+        cut.addFaceAndExtrude(
+            {{0.0, 0.0, 0.0}, {0.05, 0.0, 0.0}, {0.05, 0.1, 0.0}, {0.0, 0.1, 0.0}}, 0.02);
+        cut.addFaceAndExtrude(
+            {{0.0, 0.2, 0.0}, {0.05, 0.2, 0.0}, {0.05, 0.3, 0.0}, {0.0, 0.3, 0.0}}, 0.02);
+        const auto sideCamera = [](const wb::Vec3& center, double yaw) {
+            Camera view;
+            view.setViewport(1000, 800);
+            CameraView data;
+            data.target = center;
+            data.distance = 1.0;
+            data.yaw = yaw;
+            data.pitch = 0.0;
+            data.orthoHeight = 0.1;
+            data.orthographic = true;
+            check(view.setView(data), "the box joint camera is set");
+            return view;
+        };
+        wb::JointTool joint(cut);
+        joint.setFamily(wb::JointFamily::BoxJoint);
+        check(joint.previewPattern(4, 0.01, 0.01, 10.0, 0.01, true),
+              "the box joint pattern settings are taken");
+        joint.hover(queryAt(sideCamera(wb::Vec3(0.025, 0.0, 0.01), -std::numbers::pi * 0.5),
+                            cut, wb::Vec3(0.025, 0.0, 0.01), 6.0));
+        check(joint.click(queryAt(sideCamera(wb::Vec3(0.025, 0.0, 0.01), -std::numbers::pi * 0.5),
+                                   cut, wb::Vec3(0.025, 0.0, 0.01), 6.0)),
+              "the target board takes its box-joint cut");
+        joint.setMateMode(true);
+        joint.hover(queryAt(sideCamera(wb::Vec3(0.025, 0.3, 0.01), std::numbers::pi * 0.5),
+                            cut, wb::Vec3(0.025, 0.3, 0.01), 6.0));
+        check(joint.click(queryAt(sideCamera(wb::Vec3(0.025, 0.3, 0.01), std::numbers::pi * 0.5),
+                                   cut, wb::Vec3(0.025, 0.3, 0.01), 6.0)),
+              "the moving board takes its matching box-joint cut");
+        checkValid(cut, "after cutting the matched box-joint pair");
+
+        int movingFace = -1;
+        for (int face = 1; face < cut.mesh().faceCount(); ++face)
+            if (cut.mesh().faceCenter(face).y > 0.15) {
+                movingFace = face;
+                break;
+            }
+        check(movingFace >= 0, "the moving cut board is found");
+        std::vector<int> movingFaces = wb::closedSolidFacesAt(cut.mesh(), movingFace);
+        Camera moveCamera;
+        moveCamera.setViewport(1000, 800);
+        {
+            CameraView data;
+            data.target = wb::Vec3(0.025, 0.15, 0.01);
+            data.distance = 1.0;
+            data.yaw = -0.8;
+            data.pitch = 0.0;
+            data.orthoHeight = 0.35;
+            data.orthographic = true;
+            check(moveCamera.setView(data), "the joint move camera is set");
+        }
+        wb::MoveTool move(cut);
+        move.activate();
+        move.setSelection(movingFaces);
+        const wb::Vec3 cutBasePoint(0.05, 0.25, 0.01);
+        move.hover(queryAt(moveCamera, cut, cutBasePoint, 6.0));
+        check(!move.click(queryAt(moveCamera, cut, cutBasePoint, 6.0)),
+              "the cut board base is set");
+        const wb::Vec3 targetEnd(0.025, 0.0, 0.01);
+        move.hover(queryAt(moveCamera, cut, targetEnd, 6.0));
+        check(move.boardSnap().valid && move.boardSnap().kind == wb::BoardSnapKind::JointSeat,
+              "two boards with complementary cuts offer the joint-seat candidate");
+        check(move.click(queryAt(moveCamera, cut, targetEnd, 6.0)),
+              "the joint-seat move commits");
+        wb::Vec3 low(1e9);
+        wb::Vec3 high(-1e9);
+        for (int face : wb::closedSolidFacesAt(cut.mesh(), movingFace)) {
+            for (int vertex : cut.mesh().faceLoop(face)) {
+                const wb::Vec3& point = cut.mesh().vertices()[vertex].position;
+                for (int axis = 0; axis < 3; ++axis) {
+                    low[axis] = std::min(low[axis], point[axis]);
+                    high[axis] = std::max(high[axis], point[axis]);
+                }
+            }
+        }
+        check(near(low.x, 0.0, 1e-6) && near(high.x, 0.05, 1e-6) &&
+                  near(low.y, -0.09, 1e-6) && near(high.y, 0.01, 1e-6) &&
+                  near(low.z, 0.0, 1e-6) && near(high.z, 0.02, 1e-6),
+              "the cut ends interlock at the joint with no lateral shift");
+        checkValid(cut, "after the joint-seat board move");
+        check(cut.undo(), "the joint-seat move is one undo step");
+    }
+
+    // Corner joint with a matched dovetail pair: the target end is cut with
+    // through dovetails and the upright board's broad face takes the mate cut.
+    // The corner snap lands the pieces interlocked in the corner cube.
+    {
+        wb::Document cornerCut;
+        cornerCut.addFaceAndExtrude(
+            {{0.0, 0.0, 0.0}, {0.2, 0.0, 0.0}, {0.2, 0.1, 0.0}, {0.0, 0.1, 0.0}}, 0.012);
+        cornerCut.addFaceAndExtrude(
+            {{0.5, 0.2, 0.0}, {0.8, 0.2, 0.0}, {0.8, 0.3, 0.0}, {0.5, 0.3, 0.0}}, 0.012);
+        int movingStart = -1;
+        for (int face = 0; face < cornerCut.mesh().faceCount(); ++face)
+            if (cornerCut.mesh().faceCenter(face).y > 0.15) {
+                movingStart = face;
+                break;
+            }
+        std::vector<int> movingStartFaces = wb::closedSolidFacesAt(cornerCut.mesh(), movingStart);
+        std::vector<int> turnVertices;
+        for (int face : movingStartFaces)
+            for (int vertex : cornerCut.mesh().faceLoop(face))
+                if (std::find(turnVertices.begin(), turnVertices.end(), vertex) ==
+                    turnVertices.end())
+                    turnVertices.push_back(vertex);
+        const wb::BoardShape beforeTurn = wb::boardShapeForSelection(cornerCut, movingStartFaces);
+        check(beforeTurn.valid &&
+                  cornerCut.rotateVertices(turnVertices, beforeTurn.center, wb::Vec3(0.0, 1.0, 0.0),
+                                           std::numbers::pi * 0.5),
+              "the corner moving board turns upright");
+        const auto endCamera = [](const wb::Vec3& center, double yaw) {
+            Camera view;
+            view.setViewport(1000, 800);
+            CameraView data;
+            data.target = center;
+            data.distance = 1.0;
+            data.yaw = yaw;
+            data.pitch = 0.0;
+            data.orthoHeight = 0.2;
+            data.orthographic = true;
+            check(view.setView(data), "the corner dovetail camera is set");
+            return view;
+        };
+        wb::JointTool joint(cornerCut);
+        joint.setFamily(wb::JointFamily::ThroughDovetail);
+        check(joint.previewPattern(4, 0.02, 0.02, 10.0, 0.012, true),
+              "the corner dovetail pattern settings are taken");
+        const wb::Vec3 primaryPoint(0.2, 0.05, 0.006);
+        joint.hover(queryAt(endCamera(primaryPoint, 0.0), cornerCut, primaryPoint, 6.0));
+        check(joint.click(queryAt(endCamera(primaryPoint, 0.0), cornerCut, primaryPoint, 6.0)),
+              "the corner target end takes its dovetails");
+        joint.setMateMode(true);
+        const wb::Vec3 matePoint(0.656, 0.25, -0.13);
+        joint.hover(queryAt(endCamera(matePoint, 0.0), cornerCut, matePoint, 6.0));
+        check(!joint.patternPolygons().empty() &&
+                  joint.click(queryAt(endCamera(matePoint, 0.0), cornerCut, matePoint, 6.0)),
+              "the corner mate cut is taken on the upright board");
+        checkValid(cornerCut, "after cutting the corner dovetail pair");
+
+        int movingNow = -1;
+        for (int face = 0; face < cornerCut.mesh().faceCount(); ++face)
+            if (cornerCut.mesh().faceCenter(face).x > 0.3) {
+                movingNow = face;
+                break;
+            }
+        check(movingNow >= 0, "the cut moving board is found");
+        std::vector<int> movingFaces = wb::closedSolidFacesAt(cornerCut.mesh(), movingNow);
+        int baseFace = -1;
+        for (int face : movingFaces) {
+            const wb::Vec3 normal = cornerCut.mesh().faceNormal(face);
+            const wb::Vec3 centre = cornerCut.mesh().faceCenter(face);
+            if (normal.x > 0.99 && centre.x > 0.6) {
+                baseFace = face;
+                break;
+            }
+        }
+        check(baseFace >= 0, "the corner moving board has a visible broad face");
+        const wb::Vec3 cornerBasePoint = cornerCut.mesh().faceCenter(baseFace);
+        Camera moveCamera;
+        moveCamera.setViewport(1000, 800);
+        {
+            CameraView data;
+            data.target = wb::Vec3(0.4, 0.1, 0.1);
+            data.distance = 1.0;
+            data.yaw = -0.8;
+            data.pitch = 0.0;
+            data.orthoHeight = 0.4;
+            data.orthographic = true;
+            check(moveCamera.setView(data), "the corner dovetail move camera is set");
+        }
+        wb::MoveTool move(cornerCut);
+        move.activate();
+        move.setSelection(movingFaces);
+        move.hover(queryAt(moveCamera, cornerCut, cornerBasePoint, 6.0));
+        check(!move.click(queryAt(moveCamera, cornerCut, cornerBasePoint, 6.0)),
+              "the corner moving board base is set");
+        const wb::Vec3 targetEnd(0.2, 0.05, 0.006);
+        move.hover(queryAt(moveCamera, cornerCut, targetEnd, 6.0));
+        check(move.boardSnap().valid && move.boardSnap().kind == wb::BoardSnapKind::Corner,
+              "matched corner dovetails offer the corner-joint candidate");
+        check(move.click(queryAt(moveCamera, cornerCut, targetEnd, 6.0)),
+              "the corner dovetail move commits");
+        wb::Vec3 low(1e9);
+        wb::Vec3 high(-1e9);
+        for (int face : wb::closedSolidFacesAt(cornerCut.mesh(), movingNow)) {
+            for (int vertex : cornerCut.mesh().faceLoop(face)) {
+                const wb::Vec3& point = cornerCut.mesh().vertices()[vertex].position;
+                for (int axis = 0; axis < 3; ++axis) {
+                    low[axis] = std::min(low[axis], point[axis]);
+                    high[axis] = std::max(high[axis], point[axis]);
+                }
+            }
+        }
+        check(near(low.x, 0.188, 1e-6) && near(high.x, 0.2, 1e-6) &&
+                  near(low.y, 0.0, 1e-6) && near(high.y, 0.1, 1e-6) &&
+                  near(low.z, 0.0, 1e-6) && near(high.z, 0.3, 1e-6),
+              "the corner dovetail board lands fitted in the corner");
+        checkValid(cornerCut, "after the corner dovetail move");
+        check(cornerCut.undo(), "the corner dovetail move is one undo step");
+    }
+
+    // Dovetails on a 10 mm thick board mate from either primary direction and
+    // from either end of the mating board's broad face, with Fit evenly on or
+    // off. The mate is always the exact complement, so the corner snap lands
+    // the cut pair fitted for all four combinations.
+    for (bool fitEvenly : {true, false}) {
+        for (bool primaryLow : {true, false}) {
+            for (bool mateLow : {true, false}) {
+                wb::Document matePair;
+                matePair.addFaceAndExtrude(
+                    {{0.0, 0.0, 0.0}, {0.1, 0.0, 0.0}, {0.1, 0.01, 0.0}, {0.0, 0.01, 0.0}}, 0.1);
+                matePair.addFaceAndExtrude(
+                    {{0.5, 0.5, 0.0}, {0.51, 0.5, 0.0}, {0.51, 0.6, 0.0}, {0.5, 0.6, 0.0}}, 0.1);
+                const auto pairCamera = [](const wb::Vec3& target, double yaw, double ortho) {
+                    Camera viewCamera;
+                    viewCamera.setViewport(1000, 800);
+                    CameraView view;
+                    view.target = target;
+                    view.distance = 1.0;
+                    view.yaw = yaw;
+                    view.pitch = 0.0;
+                    view.orthoHeight = ortho;
+                    view.orthographic = true;
+                    check(viewCamera.setView(view), "the dovetail mate pair camera is set");
+                    return viewCamera;
+                };
+                const Camera pairFront = pairCamera(wb::Vec3(0.1, 0.005, 0.05), 0.0, 0.2);
+                const Camera pairBack =
+                    pairCamera(wb::Vec3(0.5, 0.55, 0.05), std::numbers::pi, 0.2);
+                wb::JointTool pairJoint(matePair);
+                pairJoint.setFamily(wb::JointFamily::ThroughDovetail);
+                check(pairJoint.previewPattern(4, 0.008, 0.005, 10.0, 0.010, fitEvenly),
+                      "the 4-dovetail mate pair settings are taken");
+                const wb::Vec3 primaryPoint = primaryLow ? wb::Vec3(0.1, 0.001, 0.05)
+                                                         : wb::Vec3(0.1, 0.009, 0.05);
+                const wb::InferQuery primaryQuery =
+                    queryAt(pairFront, matePair, primaryPoint, 6.0);
+                pairJoint.hover(primaryQuery);
+                check(pairJoint.click(primaryQuery),
+                      "the first piece takes its 4 dovetails in either direction");
+                pairJoint.setMateMode(true);
+                const wb::Vec3 matePoint =
+                    mateLow ? wb::Vec3(0.5, 0.501, 0.05) : wb::Vec3(0.5, 0.599, 0.05);
+                const wb::InferQuery mateQuery = queryAt(pairBack, matePair, matePoint, 6.0);
+                pairJoint.hover(mateQuery);
+                check(pairJoint.patternPolygons().size() == 5,
+                      "the mate preview has the five complementary gaps at either end");
+                check(pairJoint.click(mateQuery),
+                      "the second piece takes the complementary dovetails at either end");
+                checkValid(matePair, "after cutting both dovetail halves in either direction");
+
+                int pairMovingStart = -1;
+                for (int face = 0; face < matePair.mesh().faceCount(); ++face)
+                    if (matePair.mesh().faceCenter(face).x > 0.3) {
+                        pairMovingStart = face;
+                        break;
+                    }
+                check(pairMovingStart >= 0, "the cut second piece is found");
+                const std::vector<int> pairMovingFaces =
+                    wb::closedSolidFacesAt(matePair.mesh(), pairMovingStart);
+                int pairBaseFace = -1;
+                for (int face : pairMovingFaces) {
+                    const wb::Vec3 normal = matePair.mesh().faceNormal(face);
+                    const wb::Vec3 centre = matePair.mesh().faceCenter(face);
+                    if (normal.x > 0.99 && centre.x > 0.505) {
+                        pairBaseFace = face;
+                        break;
+                    }
+                }
+                check(pairBaseFace >= 0, "the cut second piece has a visible broad face");
+                const Camera pairMoveCamera =
+                    pairCamera(wb::Vec3(0.3, 0.25, 0.05), -0.8, 0.4);
+                wb::MoveTool pairMove(matePair);
+                pairMove.activate();
+                pairMove.setSelection(pairMovingFaces);
+                const wb::Vec3 pairBasePoint = matePair.mesh().faceCenter(pairBaseFace);
+                pairMove.hover(queryAt(pairMoveCamera, matePair, pairBasePoint, 6.0));
+                check(!pairMove.click(queryAt(pairMoveCamera, matePair, pairBasePoint, 6.0)),
+                      "the cut second piece base is set");
+                const wb::Vec3 pairTarget(0.1, 0.005, 0.05);
+                pairMove.hover(queryAt(pairMoveCamera, matePair, pairTarget, 6.0));
+                check(pairMove.boardSnap().valid &&
+                          pairMove.boardSnap().kind == wb::BoardSnapKind::Corner,
+                      "the complementary 4-dovetail pair offers the corner snap in either direction");
+                check(pairMove.click(queryAt(pairMoveCamera, matePair, pairTarget, 6.0)),
+                      "the complementary 4-dovetail move commits");
+                wb::Vec3 pairLow(1e9);
+                wb::Vec3 pairHigh(-1e9);
+                for (int face : wb::closedSolidFacesAt(matePair.mesh(), pairMovingStart))
+                    for (int vertex : matePair.mesh().faceLoop(face)) {
+                        const wb::Vec3& point = matePair.mesh().vertices()[vertex].position;
+                        for (int axis = 0; axis < 3; ++axis) {
+                            pairLow[axis] = std::min(pairLow[axis], point[axis]);
+                            pairHigh[axis] = std::max(pairHigh[axis], point[axis]);
+                        }
+                    }
+                const double mateLowY = mateLow ? 0.0 : -0.09;
+                const double mateHighY = mateLow ? 0.1 : 0.01;
+                check(near(pairLow.x, 0.09, 1e-6) && near(pairHigh.x, 0.1, 1e-6) &&
+                          near(pairLow.y, mateLowY, 1e-6) && near(pairHigh.y, mateHighY, 1e-6) &&
+                          near(pairLow.z, 0.0, 1e-6) && near(pairHigh.z, 0.1, 1e-6),
+                      "the complementary 4-dovetail pair lands fitted in the corner");
+                int pairTargetFace = -1;
+                for (int face = 0; face < matePair.mesh().faceCount(); ++face) {
+                    const wb::Vec3 normal = matePair.mesh().faceNormal(face);
+                    const wb::Vec3 centre = matePair.mesh().faceCenter(face);
+                    if (normal.x < -0.99 && std::abs(centre.x) < 1e-6) {
+                        pairTargetFace = face;
+                        break;
+                    }
+                }
+                check(pairTargetFace >= 0, "the cut first piece keeps its far end face");
+                if (pairTargetFace >= 0)
+                    checkFittedJointSeam(matePair, pairTargetFace, pairMovingStart, 0.1, 0.0,
+                                         0.01, 0.0, 0.1,
+                                         "for the 4-dovetail mate pair");
+                checkValid(matePair, "after snapping the complementary 4-dovetail pair");
+                check(matePair.undo(), "the complementary 4-dovetail move is one undo step");
+
+                // Moving the stopped-socket first board onto the through-cut
+                // second board must offer the fitted corner snap too.
+                int pairFirstStart = -1;
+                for (int face = 0; face < matePair.mesh().faceCount(); ++face)
+                    if (matePair.mesh().faceCenter(face).x < 0.2) {
+                        pairFirstStart = face;
+                        break;
+                    }
+                check(pairFirstStart >= 0, "the cut first piece is found");
+                const std::vector<int> pairFirstFaces =
+                    wb::closedSolidFacesAt(matePair.mesh(), pairFirstStart);
+                int pairFirstBase = -1;
+                for (int face : pairFirstFaces) {
+                    const wb::Vec3 normal = matePair.mesh().faceNormal(face);
+                    const wb::Vec3 centre = matePair.mesh().faceCenter(face);
+                    if (normal.y < -0.99 && std::abs(centre.y) < 1e-6) {
+                        pairFirstBase = face;
+                        break;
+                    }
+                }
+                check(pairFirstBase >= 0, "the cut first piece has a visible broad face");
+                wb::MoveTool firstMove(matePair);
+                firstMove.activate();
+                firstMove.setSelection(pairFirstFaces);
+                const wb::Vec3 firstBasePoint = matePair.mesh().faceCenter(pairFirstBase);
+                firstMove.hover(queryAt(pairMoveCamera, matePair, firstBasePoint, 6.0));
+                check(!firstMove.click(queryAt(pairMoveCamera, matePair, firstBasePoint, 6.0)),
+                      "the cut first piece base is set");
+                const wb::Vec3 reverseTarget(0.51, mateLow ? 0.5 : 0.6, 0.05);
+                firstMove.hover(queryAt(pairMoveCamera, matePair, reverseTarget, 6.0));
+                check(firstMove.boardSnap().valid &&
+                          firstMove.boardSnap().kind == wb::BoardSnapKind::Corner,
+                      "the complementary 4-dovetail pair offers the corner snap when the "
+                      "socket board moves");
+                check(firstMove.click(queryAt(pairMoveCamera, matePair, reverseTarget, 6.0)),
+                      "the complementary 4-dovetail reverse move commits");
+                wb::Vec3 firstLow(1e9);
+                wb::Vec3 firstHigh(-1e9);
+                for (int face : wb::closedSolidFacesAt(matePair.mesh(), pairFirstStart))
+                    for (int vertex : matePair.mesh().faceLoop(face)) {
+                        const wb::Vec3& point = matePair.mesh().vertices()[vertex].position;
+                        for (int axis = 0; axis < 3; ++axis) {
+                            firstLow[axis] = std::min(firstLow[axis], point[axis]);
+                            firstHigh[axis] = std::max(firstHigh[axis], point[axis]);
+                        }
+                    }
+                const double firstLowY = mateLow ? 0.5 : 0.59;
+                const double firstHighY = mateLow ? 0.51 : 0.6;
+                check(near(firstLow.x, 0.41, 1e-6) && near(firstHigh.x, 0.51, 1e-6) &&
+                          near(firstLow.y, firstLowY, 1e-6) &&
+                          near(firstHigh.y, firstHighY, 1e-6) &&
+                          near(firstLow.z, 0.0, 1e-6) && near(firstHigh.z, 0.1, 1e-6),
+                      "the reverse 4-dovetail move lands fitted in the corner");
+                checkValid(matePair, "after snapping the reverse 4-dovetail pair");
+                check(matePair.undo(), "the reverse 4-dovetail move is one undo step");
+            }
+        }
+    }
+
+    // A custom dovetail row that exactly fills the face between its two far
+    // flares has no edge pin and cannot be cut cleanly: it must be refused
+    // with a message, not abort the process in std::clamp.
+    {
+        wb::Document exactFit;
+        exactFit.addFaceAndExtrude(
+            {{0.0, 0.0, 0.0}, {0.1, 0.0, 0.0}, {0.1, 0.01, 0.0}, {0.0, 0.01, 0.0}}, 0.1);
+        Camera exactCamera;
+        exactCamera.setViewport(1000, 800);
+        CameraView exactView;
+        exactView.target = wb::Vec3(0.1, 0.005, 0.05);
+        exactView.distance = 1.0;
+        exactView.yaw = 0.0;
+        exactView.pitch = 0.0;
+        exactView.orthoHeight = 0.2;
+        exactView.orthographic = true;
+        check(exactCamera.setView(exactView), "the exact-fit dovetail camera is set");
+        wb::JointTool exactJoint(exactFit);
+        exactJoint.setFamily(wb::JointFamily::ThroughDovetail);
+        check(exactJoint.previewPattern(4, 0.002, 0.024, 45.0, 0.010, false),
+              "the exact-fit 45 degree dovetail settings are taken");
+        exactJoint.hover(queryAt(exactCamera, exactFit, wb::Vec3(0.1, 0.001, 0.05), 6.0));
+        check(exactJoint.patternPolygons().empty(),
+              "an exact-fit custom dovetail row with no edge pin is refused");
+        check(std::string(exactJoint.prompt(wb::Unit::Millimeter).text).find("refused") !=
+                  std::string::npos,
+              "the exact-fit dovetail row reports a refusal");
+    }
+
+    // A custom dovetail row whose one far flare touches the face edge still
+    // cuts, and its mate cuts the triangular end gap instead of refusing.
+    {
+        wb::Document edgeTouch;
+        edgeTouch.addFaceAndExtrude(
+            {{0.0, 0.0, 0.0}, {0.1, 0.0, 0.0}, {0.1, 0.01, 0.0}, {0.0, 0.01, 0.0}}, 0.1);
+        edgeTouch.addFaceAndExtrude(
+            {{0.5, 0.5, 0.0}, {0.51, 0.5, 0.0}, {0.51, 0.6, 0.0}, {0.5, 0.6, 0.0}}, 0.1);
+        const auto edgeCamera = [](const wb::Vec3& target, double yaw) {
+            Camera viewCamera;
+            viewCamera.setViewport(1000, 800);
+            CameraView view;
+            view.target = target;
+            view.distance = 1.0;
+            view.yaw = yaw;
+            view.pitch = 0.0;
+            view.orthoHeight = 0.2;
+            view.orthographic = true;
+            check(viewCamera.setView(view), "the edge-touch dovetail camera is set");
+            return viewCamera;
+        };
+        const Camera edgeFront = edgeCamera(wb::Vec3(0.1, 0.005, 0.05), 0.0);
+        const Camera edgeBack = edgeCamera(wb::Vec3(0.5, 0.55, 0.05), std::numbers::pi);
+        wb::JointTool edgeJoint(edgeTouch);
+        edgeJoint.setFamily(wb::JointFamily::ThroughDovetail);
+        check(edgeJoint.previewPattern(4, 0.008, 0.005, 10.0, 0.010, false),
+              "the edge-touch custom dovetail settings are taken");
+        const wb::InferQuery edgePrimary =
+            queryAt(edgeFront, edgeTouch, wb::Vec3(0.1, 0.001, 0.02), 6.0);
+        edgeJoint.hover(edgePrimary);
+        check(edgeJoint.patternPolygons().size() == 4,
+              "the row pushed to the face edge still shows four sockets");
+        check(edgeJoint.click(edgePrimary), "the edge-touch dovetail row cuts");
+        edgeJoint.setMateMode(true);
+        const wb::InferQuery edgeMate =
+            queryAt(edgeBack, edgeTouch, wb::Vec3(0.5, 0.501, 0.05), 6.0);
+        edgeJoint.hover(edgeMate);
+        check(edgeJoint.patternPolygons().size() == 5,
+              "the mate preview includes the triangular edge gap");
+        check(edgeJoint.click(edgeMate), "the edge-touch mate cut succeeds");
+        checkValid(edgeTouch, "after cutting an edge-touch dovetail pair");
+
+        int edgeMovingStart = -1;
+        for (int face = 0; face < edgeTouch.mesh().faceCount(); ++face)
+            if (edgeTouch.mesh().faceCenter(face).x > 0.3) {
+                edgeMovingStart = face;
+                break;
+            }
+        check(edgeMovingStart >= 0, "the edge-touch second piece is found");
+        const std::vector<int> edgeMovingFaces =
+            wb::closedSolidFacesAt(edgeTouch.mesh(), edgeMovingStart);
+        int edgeBaseFace = -1;
+        for (int face : edgeMovingFaces) {
+            const wb::Vec3 normal = edgeTouch.mesh().faceNormal(face);
+            const wb::Vec3 centre = edgeTouch.mesh().faceCenter(face);
+            if (normal.x > 0.99 && centre.x > 0.505) {
+                edgeBaseFace = face;
+                break;
+            }
+        }
+        check(edgeBaseFace >= 0, "the edge-touch second piece has a visible broad face");
+        const Camera edgeMoveCamera = edgeCamera(wb::Vec3(0.3, 0.25, 0.05), -0.8);
+        wb::MoveTool edgeMove(edgeTouch);
+        edgeMove.activate();
+        edgeMove.setSelection(edgeMovingFaces);
+        const wb::Vec3 edgeBasePoint = edgeTouch.mesh().faceCenter(edgeBaseFace);
+        edgeMove.hover(queryAt(edgeMoveCamera, edgeTouch, edgeBasePoint, 6.0));
+        check(!edgeMove.click(queryAt(edgeMoveCamera, edgeTouch, edgeBasePoint, 6.0)),
+              "the edge-touch second piece base is set");
+        const wb::Vec3 edgeTarget(0.1, 0.005, 0.05);
+        edgeMove.hover(queryAt(edgeMoveCamera, edgeTouch, edgeTarget, 6.0));
+        check(edgeMove.boardSnap().valid &&
+                  edgeMove.boardSnap().kind == wb::BoardSnapKind::Corner,
+              "the edge-touch dovetail pair offers the corner snap");
+        check(edgeMove.click(queryAt(edgeMoveCamera, edgeTouch, edgeTarget, 6.0)),
+              "the edge-touch corner move commits");
+        wb::Vec3 edgeLow(1e9);
+        wb::Vec3 edgeHigh(-1e9);
+        for (int face : wb::closedSolidFacesAt(edgeTouch.mesh(), edgeMovingStart))
+            for (int vertex : edgeTouch.mesh().faceLoop(face)) {
+                const wb::Vec3& point = edgeTouch.mesh().vertices()[vertex].position;
+                for (int axis = 0; axis < 3; ++axis) {
+                    edgeLow[axis] = std::min(edgeLow[axis], point[axis]);
+                    edgeHigh[axis] = std::max(edgeHigh[axis], point[axis]);
+                }
+            }
+        check(near(edgeLow.x, 0.09, 1e-6) && near(edgeHigh.x, 0.1, 1e-6) &&
+                  near(edgeLow.y, 0.0, 1e-6) && near(edgeHigh.y, 0.1, 1e-6) &&
+                  near(edgeLow.z, 0.0, 1e-6) && near(edgeHigh.z, 0.1, 1e-6),
+              "the edge-touch board lands fitted in the corner");
+        int edgeTargetFace = -1;
+        for (int face = 0; face < edgeTouch.mesh().faceCount(); ++face) {
+            const wb::Vec3 normal = edgeTouch.mesh().faceNormal(face);
+            const wb::Vec3 centre = edgeTouch.mesh().faceCenter(face);
+            if (normal.x < -0.99 && std::abs(centre.x) < 1e-6) {
+                edgeTargetFace = face;
+                break;
+            }
+        }
+        check(edgeTargetFace >= 0, "the edge-touch first piece keeps its far end face");
+        if (edgeTargetFace >= 0)
+            checkFittedJointSeam(edgeTouch, edgeTargetFace, edgeMovingStart, 0.1, 0.0, 0.01,
+                                 0.0, 0.1, "for the edge-touch dovetail pair");
+        checkValid(edgeTouch, "after snapping the edge-touch dovetail pair");
+    }
+
+    // Three custom dovetails cut one at a time (count 1, Fit evenly off) at
+    // 45 degrees. The repeated slanted walls must not fool board recognition
+    // into a 45-degree frame, and the corner snap must seat the mate pair.
+    {
+        wb::Document sequence;
+        sequence.addFaceAndExtrude(
+            {{0.0, 0.0, 0.0}, {0.1, 0.0, 0.0}, {0.1, 0.01, 0.0}, {0.0, 0.01, 0.0}}, 0.1);
+        sequence.addFaceAndExtrude(
+            {{0.5, 0.5, 0.0}, {0.51, 0.5, 0.0}, {0.51, 0.6, 0.0}, {0.5, 0.6, 0.0}}, 0.1);
+        const auto sequenceCamera = [](const wb::Vec3& target, double yaw) {
+            Camera viewCamera;
+            viewCamera.setViewport(1000, 800);
+            CameraView view;
+            view.target = target;
+            view.distance = 1.0;
+            view.yaw = yaw;
+            view.pitch = 0.0;
+            view.orthoHeight = 0.2;
+            view.orthographic = true;
+            check(viewCamera.setView(view), "the sequential dovetail camera is set");
+            return viewCamera;
+        };
+        const Camera sequenceFront = sequenceCamera(wb::Vec3(0.1, 0.005, 0.05), 0.0);
+        const Camera sequenceBack =
+            sequenceCamera(wb::Vec3(0.5, 0.55, 0.05), std::numbers::pi);
+        wb::JointTool sequenceJoint(sequence);
+        sequenceJoint.setFamily(wb::JointFamily::ThroughDovetail);
+        check(sequenceJoint.previewPattern(1, 0.008, 0.005, 45.0, 0.010, false),
+              "the single-dovetail settings are taken");
+        for (double z : {0.02, 0.05, 0.08}) {
+            const wb::InferQuery primary = queryAt(sequenceFront, sequence, wb::Vec3(0.1, 0.001, z), 6.0);
+            sequenceJoint.hover(primary);
+            check(sequenceJoint.click(primary), "a single dovetail cut is added to the face");
+        }
+        checkValid(sequence, "after cutting three single dovetails");
+        sequenceJoint.setMateMode(true);
+        const wb::InferQuery sequenceMate =
+            queryAt(sequenceBack, sequence, wb::Vec3(0.5, 0.501, 0.05), 6.0);
+        sequenceJoint.hover(sequenceMate);
+        check(sequenceJoint.patternPolygons().size() == 4,
+              "the mate of three single dovetails shows the four gaps");
+        check(sequenceJoint.click(sequenceMate), "the mate of three single dovetails cuts");
+        checkValid(sequence, "after cutting the mate of three single dovetails");
+
+        int sequenceMovingStart = -1;
+        for (int face = 0; face < sequence.mesh().faceCount(); ++face)
+            if (sequence.mesh().faceCenter(face).x > 0.3) {
+                sequenceMovingStart = face;
+                break;
+            }
+        check(sequenceMovingStart >= 0, "the sequential second piece is found");
+        const std::vector<int> sequenceMovingFaces =
+            wb::closedSolidFacesAt(sequence.mesh(), sequenceMovingStart);
+        int sequenceBaseFace = -1;
+        for (int face : sequenceMovingFaces) {
+            const wb::Vec3 normal = sequence.mesh().faceNormal(face);
+            const wb::Vec3 centre = sequence.mesh().faceCenter(face);
+            if (normal.x > 0.99 && centre.x > 0.505) {
+                sequenceBaseFace = face;
+                break;
+            }
+        }
+        check(sequenceBaseFace >= 0, "the sequential second piece has a visible broad face");
+        const Camera sequenceMoveCamera =
+            sequenceCamera(wb::Vec3(0.3, 0.25, 0.05), -0.8);
+        wb::MoveTool sequenceMove(sequence);
+        sequenceMove.activate();
+        sequenceMove.setSelection(sequenceMovingFaces);
+        const wb::Vec3 sequenceBasePoint = sequence.mesh().faceCenter(sequenceBaseFace);
+        sequenceMove.hover(queryAt(sequenceMoveCamera, sequence, sequenceBasePoint, 6.0));
+        check(!sequenceMove.click(queryAt(sequenceMoveCamera, sequence, sequenceBasePoint, 6.0)),
+              "the sequential second piece base is set");
+        const wb::Vec3 sequenceTarget(0.1, 0.005, 0.05);
+        sequenceMove.hover(queryAt(sequenceMoveCamera, sequence, sequenceTarget, 6.0));
+        check(sequenceMove.boardSnap().valid &&
+                  sequenceMove.boardSnap().kind == wb::BoardSnapKind::Corner,
+              "the three single-dovetail pair offers the corner snap");
+        check(sequenceMove.click(queryAt(sequenceMoveCamera, sequence, sequenceTarget, 6.0)),
+              "the sequential corner move commits");
+        wb::Vec3 sequenceLow(1e9);
+        wb::Vec3 sequenceHigh(-1e9);
+        for (int face : wb::closedSolidFacesAt(sequence.mesh(), sequenceMovingStart))
+            for (int vertex : sequence.mesh().faceLoop(face)) {
+                const wb::Vec3& point = sequence.mesh().vertices()[vertex].position;
+                for (int axis = 0; axis < 3; ++axis) {
+                    sequenceLow[axis] = std::min(sequenceLow[axis], point[axis]);
+                    sequenceHigh[axis] = std::max(sequenceHigh[axis], point[axis]);
+                }
+            }
+        check(near(sequenceLow.x, 0.09, 1e-6) && near(sequenceHigh.x, 0.1, 1e-6) &&
+                  near(sequenceLow.y, 0.0, 1e-6) && near(sequenceHigh.y, 0.1, 1e-6) &&
+                  near(sequenceLow.z, 0.0, 1e-6) && near(sequenceHigh.z, 0.1, 1e-6),
+              "the three single-dovetail board lands fitted in the corner");
+        int sequenceTargetFace = -1;
+        for (int face = 0; face < sequence.mesh().faceCount(); ++face) {
+            const wb::Vec3 normal = sequence.mesh().faceNormal(face);
+            const wb::Vec3 centre = sequence.mesh().faceCenter(face);
+            if (normal.x < -0.99 && std::abs(centre.x) < 1e-6) {
+                sequenceTargetFace = face;
+                break;
+            }
+        }
+        check(sequenceTargetFace >= 0, "the sequential first piece keeps its far end face");
+        if (sequenceTargetFace >= 0)
+            checkFittedJointSeam(sequence, sequenceTargetFace, sequenceMovingStart, 0.1, 0.0, 0.01,
+                                 0.0, 0.1, "for the three single-dovetail pair");
+        checkValid(sequence, "after snapping the three single-dovetail pair");
+    }
+
+    // The corner snap also triggers from over the target's cut end face when
+    // the view is zoomed in so much that the face middle is more than 24 px
+    // from the corner edge: the pointer no longer has to sit on that edge.
+    {
+        wb::Document zoomed;
+        zoomed.addFaceAndExtrude(
+            {{0.0, 0.0, 0.0}, {0.1, 0.0, 0.0}, {0.1, 0.01, 0.0}, {0.0, 0.01, 0.0}}, 0.1);
+        zoomed.addFaceAndExtrude(
+            {{0.5, 0.5, 0.0}, {0.51, 0.5, 0.0}, {0.51, 0.6, 0.0}, {0.5, 0.6, 0.0}}, 0.1);
+        const auto zoomCamera = [](const wb::Vec3& target, double yaw, double ortho) {
+            Camera viewCamera;
+            viewCamera.setViewport(1000, 800);
+            CameraView view;
+            view.target = target;
+            view.distance = 1.0;
+            view.yaw = yaw;
+            view.pitch = 0.0;
+            view.orthoHeight = ortho;
+            view.orthographic = true;
+            check(viewCamera.setView(view), "the zoomed corner camera is set");
+            return viewCamera;
+        };
+        const Camera zoomFront = zoomCamera(wb::Vec3(0.1, 0.005, 0.05), 0.0, 0.2);
+        const Camera zoomBack = zoomCamera(wb::Vec3(0.5, 0.55, 0.05), std::numbers::pi, 0.2);
+        wb::JointTool zoomJoint(zoomed);
+        zoomJoint.setFamily(wb::JointFamily::ThroughDovetail);
+        zoomJoint.previewPattern(4, 0.008, 0.005, 10.0, 0.010, true);
+        const wb::InferQuery zoomPrimary =
+            queryAt(zoomFront, zoomed, wb::Vec3(0.1, 0.001, 0.05), 6.0);
+        zoomJoint.hover(zoomPrimary);
+        check(zoomJoint.click(zoomPrimary), "the zoomed pair takes its primary dovetails");
+        zoomJoint.setMateMode(true);
+        const wb::InferQuery zoomMate =
+            queryAt(zoomBack, zoomed, wb::Vec3(0.5, 0.501, 0.05), 6.0);
+        zoomJoint.hover(zoomMate);
+        check(zoomJoint.click(zoomMate), "the zoomed pair takes its mate dovetails");
+        checkValid(zoomed, "after cutting the zoomed dovetail pair");
+        int zoomMovingStart = -1;
+        for (int face = 0; face < zoomed.mesh().faceCount(); ++face)
+            if (zoomed.mesh().faceCenter(face).x > 0.3) {
+                zoomMovingStart = face;
+                break;
+            }
+        check(zoomMovingStart >= 0, "the zoomed second piece is found");
+        const std::vector<int> zoomMovingFaces =
+            wb::closedSolidFacesAt(zoomed.mesh(), zoomMovingStart);
+        int zoomBaseFace = -1;
+        for (int face : zoomMovingFaces) {
+            const wb::Vec3 normal = zoomed.mesh().faceNormal(face);
+            const wb::Vec3 centre = zoomed.mesh().faceCenter(face);
+            if (normal.x > 0.99 && centre.x > 0.505) {
+                zoomBaseFace = face;
+                break;
+            }
+        }
+        check(zoomBaseFace >= 0, "the zoomed second piece has a visible broad face");
+        const Camera zoomMoveCamera =
+            zoomCamera(wb::Vec3(0.1, 0.005, 0.05), -0.8, 0.10);
+        wb::MoveTool zoomMove(zoomed);
+        zoomMove.activate();
+        zoomMove.setSelection(zoomMovingFaces);
+        const wb::Vec3 zoomBasePoint = zoomed.mesh().faceCenter(zoomBaseFace);
+        zoomMove.hover(queryAt(zoomMoveCamera, zoomed, zoomBasePoint, 6.0));
+        check(!zoomMove.click(queryAt(zoomMoveCamera, zoomed, zoomBasePoint, 6.0)),
+              "the zoomed second piece base is set");
+        const wb::Vec3 zoomTarget(0.1, 0.005, 0.05);
+        const wb::InferQuery zoomTargetQuery =
+            queryAt(zoomMoveCamera, zoomed, zoomTarget, 6.0);
+        zoomMove.hover(zoomTargetQuery);
+        check(zoomMove.boardSnap().valid &&
+                  zoomMove.boardSnap().kind == wb::BoardSnapKind::Corner,
+              "the corner snap triggers from over the target end face at close zoom");
+        glm::dvec2 zoomAnchorScreen{0.0};
+        check(zoomMoveCamera.project(zoomMove.boardSnap().anchor, zoomAnchorScreen),
+              "the corner edge anchor projects at close zoom");
+        check(glm::distance(zoomAnchorScreen, zoomTargetQuery.screen) > 24.0,
+              "the cursor is more than 24 px from the corner edge at close zoom");
+        check(zoomMove.click(zoomTargetQuery), "the zoomed corner move commits");
+        wb::Vec3 zoomLow(1e9);
+        wb::Vec3 zoomHigh(-1e9);
+        for (int face : wb::closedSolidFacesAt(zoomed.mesh(), zoomMovingStart))
+            for (int vertex : zoomed.mesh().faceLoop(face)) {
+                const wb::Vec3& point = zoomed.mesh().vertices()[vertex].position;
+                for (int axis = 0; axis < 3; ++axis) {
+                    zoomLow[axis] = std::min(zoomLow[axis], point[axis]);
+                    zoomHigh[axis] = std::max(zoomHigh[axis], point[axis]);
+                }
+            }
+        check(near(zoomLow.x, 0.09, 1e-6) && near(zoomHigh.x, 0.1, 1e-6) &&
+                  near(zoomLow.y, 0.0, 1e-6) && near(zoomHigh.y, 0.1, 1e-6) &&
+                  near(zoomLow.z, 0.0, 1e-6) && near(zoomHigh.z, 0.1, 1e-6),
+              "the zoomed corner board lands fitted in the corner");
+        checkValid(zoomed, "after the zoomed corner move");
+        check(zoomed.undo(), "the zoomed corner move is one undo step");
+    }
+
+    // Away from the other board, dragging is still free.
+    {
+        document.clearHistory();
+        wb::MoveTool move(document);
+        startDrag(move);
+        const wb::Vec3 farPoint(0.3, 2.0, 0.0);
+        move.hover(queryAt(camera, document, farPoint));
+        check(!move.boardSnap().valid, "far from another board the drag is free");
+        check(move.click(queryAt(camera, document, farPoint)), "the free move commits");
+        wb::Vec3 low;
+        wb::Vec3 high;
+        groupBounds(document, moving, low, high);
+        check(!near(low.y, 0.55, 1e-6), "the free move actually moved the board");
+        check(document.undo(), "the free move is one undo step");
+    }
+
+    // Grouped non-board solids and open geometry keep their ordinary behaviour.
+    {
+        wb::Document other;
+        Camera otherCamera = testCamera();
+        other.addBoard(wb::Vec3(0.0, 0.0, 0.0), 1.0, 0.05, 0.10, "Target");
+        check(other.addFace({wb::Vec3(2.0, 0.0, 0.0), wb::Vec3(3.0, 0.0, 0.0),
+                             wb::Vec3(3.0, 0.5, 0.0), wb::Vec3(2.0, 0.5, 0.0)}),
+              "the non-board panel is drawn");
+        const int panel = other.createGroup({0}, "Panel");
+        check(panel > 0 && !wb::boardShapeForGroup(other, panel).valid,
+              "a grouped flat panel is not recognised as a board");
+        check(!wb::boardShapeForSelection(other, {0}).valid,
+              "open geometry is not recognised as a board");
+        wb::MoveTool plain(other);
+        plain.activate();
+        plain.setSelection({0});
+        const wb::Vec3 panelPoint(2.5, 0.25, 0.0);
+        plain.hover(queryAt(otherCamera, other, panelPoint));
+        check(!plain.click(queryAt(otherCamera, other, panelPoint)), "the panel base is set");
+        plain.hover(queryAt(otherCamera, other, wb::Vec3(1.0, 0.05, 0.025)));
+        check(!plain.boardSnap().valid, "a grouped panel does not board-snap");
+    }
+
+    // Corner seating: a board turned upright around the shared width axis lands
+    // at the target's end with each end face flush to the other's outer face.
+    {
+        wb::Document corner;
+        Camera cornerCamera = testCamera();
+        const int cornerTarget =
+            corner.addBoard(wb::Vec3(0.0, 0.0, 0.0), 1.0, 0.05, 0.10, "Target");
+        const int cornerMoving =
+            corner.addBoard(wb::Vec3(0.3, 0.55, 0.5), 0.6, 0.05, 0.10, "Moving");
+        wb::Vec3 targetLowBefore;
+        wb::Vec3 targetHighBefore;
+        groupBounds(corner, cornerTarget, targetLowBefore, targetHighBefore);
+        std::vector<int> vertices;
+        for (int face : groupFaces(corner, cornerMoving)) {
+            for (int vertex : corner.mesh().faceLoop(face)) {
+                if (std::find(vertices.begin(), vertices.end(), vertex) == vertices.end())
+                    vertices.push_back(vertex);
+            }
+        }
+        const wb::BoardShape beforeTurn = wb::boardShapeForGroup(corner, cornerMoving);
+        check(beforeTurn.valid, "the moving board is recognised before turning");
+        check(corner.rotateVertices(vertices, beforeTurn.center, wb::Vec3(0.0, 1.0, 0.0),
+                                    std::numbers::pi * 0.5),
+              "the moving board is turned upright");
+        wb::MoveTool move(corner);
+        move.activate();
+        move.setSelection(groupFaces(corner, cornerMoving));
+        move.hover(queryAt(cornerCamera, corner, beforeTurn.center));
+        check(!move.click(queryAt(cornerCamera, corner, beforeTurn.center)),
+              "the upright board base is set");
+        const wb::Vec3 targetCorner(1.0, 0.05, 0.01);
+        move.hover(queryAt(cornerCamera, corner, targetCorner));
+        check(move.boardSnap().valid && move.boardSnap().kind == wb::BoardSnapKind::Corner &&
+                  move.boardSnap().targetGroup == cornerTarget,
+              "a board turned upright offers the corner-joint candidate");
+        check(move.click(queryAt(cornerCamera, corner, targetCorner)),
+              "the corner move commits");
+        wb::Vec3 low;
+        wb::Vec3 high;
+        groupBounds(corner, cornerMoving, low, high);
+        check(near(low.x, 0.95, 1e-6) && near(high.x, 1.0, 1e-6) && near(low.y, 0.0, 1e-6) &&
+                  near(high.y, 0.1, 1e-6) && near(low.z, 0.0, 1e-6) &&
+                  near(high.z, 0.6, 1e-6),
+              "the upright board seats into the corner");
+        wb::Vec3 targetLowAfter;
+        wb::Vec3 targetHighAfter;
+        groupBounds(corner, cornerTarget, targetLowAfter, targetHighAfter);
+        check(near(targetLowAfter.x, targetLowBefore.x) &&
+                  near(targetHighAfter.x, targetHighBefore.x) &&
+                  near(targetHighAfter.z, targetHighBefore.z),
+              "corner seating leaves the target board alone");
+        checkValid(corner, "after a corner-joint board move");
+        check(corner.undo(), "the corner move is one undo step");
+    }
+
+    // Equal long axes: two 10 x 100 x 100 upright boards forming an L from
+    // above. The second board is turned a quarter turn around Z, so both boxes
+    // have equal long axes and the corner pose needs axis 0 and axis 1 read
+    // either way. The corner edge is tall, so aiming anywhere along it snaps.
+    {
+        wb::Document equal;
+        Camera equalCamera = testCamera();
+        const int equalTarget =
+            equal.addBoard(wb::Vec3(0.0, 0.0, 0.0), 0.1, 0.1, 0.01, "A");
+        const int equalMoving =
+            equal.addBoard(wb::Vec3(0.5, 0.5, 0.0), 0.1, 0.1, 0.01, "B");
+        check(equalTarget > 0 && equalMoving > 0, "the two L boards are added");
+        wb::Vec3 targetLowBefore;
+        wb::Vec3 targetHighBefore;
+        groupBounds(equal, equalTarget, targetLowBefore, targetHighBefore);
+        const wb::BoardShape beforeTurn = wb::boardShapeForGroup(equal, equalMoving);
+        std::vector<int> equalVertices;
+        for (int face : groupFaces(equal, equalMoving)) {
+            for (int vertex : equal.mesh().faceLoop(face)) {
+                if (std::find(equalVertices.begin(), equalVertices.end(), vertex) ==
+                    equalVertices.end())
+                    equalVertices.push_back(vertex);
+            }
+        }
+        check(equal.rotateVertices(equalVertices, beforeTurn.center, wb::Vec3(0.0, 0.0, 1.0),
+                                   std::numbers::pi * 0.5),
+              "the second L board turns a quarter turn");
+        wb::MoveTool move(equal);
+        move.activate();
+        move.setSelection(groupFaces(equal, equalMoving));
+        const wb::Vec3 equalBasePoint(0.55, 0.505, 0.1);
+        move.hover(queryAt(equalCamera, equal, equalBasePoint));
+        check(!move.click(queryAt(equalCamera, equal, equalBasePoint)),
+              "the quarter-turned L board base is set");
+        const wb::Vec3 targetCorner(0.1, 0.0, 0.09);
+        move.hover(queryAt(equalCamera, equal, targetCorner));
+        check(move.boardSnap().valid && move.boardSnap().kind == wb::BoardSnapKind::Corner &&
+                  move.boardSnap().targetGroup == equalTarget,
+              "equal-extent boards offer the corner snap along the tall corner edge");
+        check(move.click(queryAt(equalCamera, equal, targetCorner)),
+              "the equal-extent corner move commits");
+        wb::Vec3 low;
+        wb::Vec3 high;
+        groupBounds(equal, equalMoving, low, high);
+        check(near(low.x, 0.09, 1e-6) && near(high.x, 0.10, 1e-6) &&
+                  near(low.y, 0.0, 1e-6) && near(high.y, 0.1, 1e-6) &&
+                  near(low.z, 0.0, 1e-6) && near(high.z, 0.1, 1e-6),
+              "the equal-extent board seats in the L corner");
+        wb::Vec3 targetLowAfter;
+        wb::Vec3 targetHighAfter;
+        groupBounds(equal, equalTarget, targetLowAfter, targetHighAfter);
+        check(near(targetLowAfter.x, targetLowBefore.x) &&
+                  near(targetHighAfter.y, targetHighBefore.y) &&
+                  near(targetHighAfter.z, targetHighBefore.z),
+              "equal-extent corner seating leaves the target board alone");
+        checkValid(equal, "after an equal-extent corner board move");
+        check(equal.undo(), "the equal-extent corner move is one undo step");
+    }
+
+    // A rotated board keeps its principal axes: length is still the long axis.
+    {
+        wb::Document turned;
+        const int id = turned.addBoard(wb::Vec3(0.0, 0.0, 0.0), 1.0, 0.05, 0.10, "Turning");
+        std::vector<int> vertices;
+        for (int face : groupFaces(turned, id)) {
+            for (int vertex : turned.mesh().faceLoop(face)) {
+                if (std::find(vertices.begin(), vertices.end(), vertex) == vertices.end())
+                    vertices.push_back(vertex);
+            }
+        }
+        check(turned.rotateVertices(vertices, wb::Vec3(0.0), wb::Vec3(0.0, 0.0, 1.0),
+                                    std::numbers::pi * 0.5),
+              "the board is turned a quarter turn");
+        const wb::BoardShape turnedShape = wb::boardShapeForGroup(turned, id);
+        check(turnedShape.valid && near(turnedShape.half[0], 0.5) &&
+                  near(turnedShape.half[1], 0.05) && near(turnedShape.half[2], 0.025) &&
+                  std::abs(turnedShape.axis[0].y) > 0.99,
+              "a rotated board is recognised with its rotated principal axes");
+    }
+}
+
+/// Ungrouped closed boards are picked whole by Move, Rotate and Scale unless
+/// the user already selected part of that board, and Move's board snaps work
+/// on ungrouped targets too. Two ungrouped cut dovetail boards, one turned a
+/// quarter turn, mate end to end even when the short piece's width is longer
+/// than its cut length.
+void movingUngroupedBoardsAndFittingCutPieces()
+{
+    Camera camera = testCamera();
+
+    // Clicking an ungrouped box-like solid with Move takes every face. A face
+    // the user selected on purpose stays a face edit.
+    {
+        wb::Document document;
+        check(document.addFaceAndExtrude(
+                  {{0.0, 0.0, 0.0}, {4.0, 0.0, 0.0}, {4.0, 1.0, 0.0}, {0.0, 1.0, 0.0}},
+                  0.2),
+              "the ungrouped board is drawn");
+        check(document.mesh().faceCount() == 6, "the ungrouped board is a six-face solid");
+        const auto findTop = [&document]() {
+            for (int face = 0; face < document.mesh().faceCount(); ++face)
+                if (document.mesh().faceNormal(face).z > 0.9) return face;
+            return -1;
+        };
+        int top = findTop();
+        check(top >= 0, "the ungrouped board has a top face");
+        const wb::Vec3 topPoint(2.0, 0.5, 0.2);
+
+        wb::MoveTool move(document);
+        move.activate();
+        check(!move.click(queryAt(camera, document, topPoint)),
+              "clicking the ungrouped board with Move sets its base");
+        check(move.faces().size() == 6,
+              "Move picks the whole ungrouped board, got " +
+                  std::to_string(move.faces().size()) + " faces");
+        std::vector<wb::Vec3> beforeCenters;
+        for (int face = 0; face < document.mesh().faceCount(); ++face)
+            beforeCenters.push_back(document.mesh().faceCenter(face));
+        const wb::Vec3 base = move.base();
+        const wb::InferQuery dragQuery =
+            queryAt(camera, document, wb::Vec3(3.5, 2.5, 0.2));
+        move.hover(dragQuery);
+        const wb::Vec3 drag = move.snap().point - base;
+        check(glm::length(drag) > 0.05, "the ungrouped board drags away from its start");
+        check(move.click(dragQuery), "the ungrouped board move commits");
+        bool movedTogether = beforeCenters.size() ==
+                                 static_cast<std::size_t>(document.mesh().faceCount());
+        for (int face = 0; movedTogether && face < document.mesh().faceCount(); ++face) {
+            const wb::Vec3 expected =
+                beforeCenters[static_cast<std::size_t>(face)] + drag;
+            const wb::Vec3 actual = document.mesh().faceCenter(face);
+            if (!near(actual.x, expected.x, 1e-6) || !near(actual.y, expected.y, 1e-6) ||
+                !near(actual.z, expected.z, 1e-6))
+                movedTogether = false;
+        }
+        check(movedTogether, "every face of the ungrouped board moves with the drag");
+        check(near(volume(document), 4.0 * 1.0 * 0.2, 1e-9),
+              "the moved ungrouped board keeps its volume");
+        checkValid(document, "after moving an ungrouped board");
+        check(document.undo(), "the ungrouped board move undoes");
+        top = findTop();
+        check(top >= 0 && near(document.mesh().faceCenter(top).x, 2.0, 1e-9),
+              "undo restores the ungrouped board");
+
+        // A single face selected on purpose stays a face edit.
+        wb::MoveTool faceMove(document);
+        faceMove.activate();
+        faceMove.setSelection({top});
+        check(!faceMove.click(queryAt(camera, document, topPoint)),
+              "the explicit face selection starts its drag");
+        check(faceMove.faces().size() == 1,
+              "an explicit face selection is not widened to the ungrouped board");
+        wb::InferQuery faceQuery =
+            queryAt(camera, document, wb::Vec3(3.0, 0.5, 0.2));
+        faceQuery.lockedAxis = 0;
+        faceMove.hover(faceQuery);
+        check(faceMove.click(faceQuery), "the explicit face move commits");
+        int bottom = -1;
+        for (int face = 0; face < document.mesh().faceCount(); ++face) {
+            if (document.mesh().faceNormal(face).z > -0.5) continue;
+            bool onGround = true;
+            for (int vertex : document.mesh().faceLoop(face))
+                if (std::abs(document.mesh().vertices()[vertex].position.z) > 1e-9)
+                    onGround = false;
+            if (onGround) bottom = face;
+        }
+        check(bottom >= 0 && near(document.mesh().faceCenter(bottom).x, 2.0, 1e-9) &&
+                  near(document.mesh().faceCenter(bottom).y, 0.5, 1e-9),
+              "the board's bottom stays planted while its top face moves");
+        check(document.undo(), "the explicit face move undoes");
+
+        wb::RotateTool rotate(document);
+        rotate.activate();
+        rotate.click(queryAt(camera, document, topPoint));
+        check(rotate.faces().size() == 6, "Rotate picks the whole ungrouped board");
+        wb::ScaleTool scale(document);
+        scale.activate();
+        scale.click(queryAt(camera, document, topPoint));
+        check(scale.faces().size() == 6, "Scale picks the whole ungrouped board");
+    }
+
+    const auto runCutPair = [&](double targetLength, const std::string& label) {
+        wb::Document document;
+        check(document.addFaceAndExtrude({{0.0, 0.0, 0.0}, {0.01, 0.0, 0.0},
+                                          {0.01, targetLength, 0.0}, {0.0, targetLength, 0.0}},
+                                         0.1),
+              label + ": the uncut target board is built");
+        check(document.addFaceAndExtrude({{0.2, 0.0, 0.0}, {0.2811, 0.0, 0.0},
+                                          {0.2811, 0.01, 0.0}, {0.2, 0.01, 0.0}},
+                                         0.1),
+              label + ": the uncut mating board is built");
+        check(document.mesh().faceCount() == 12, label + ": both boards are closed solids");
+        const auto viewAt = [&](const wb::Vec3& target, double yaw, double orthoHeight) {
+            Camera view;
+            view.setViewport(1000, 800);
+            CameraView data;
+            data.target = target;
+            data.distance = 1.0;
+            data.yaw = yaw;
+            data.pitch = 0.0;
+            data.orthoHeight = orthoHeight;
+            data.orthographic = true;
+            check(view.setView(data), label + ": the cut camera is set");
+            return view;
+        };
+        const auto boundsOf = [&](const std::vector<int>& faces, wb::Vec3& low, wb::Vec3& high) {
+            low = wb::Vec3(1e9);
+            high = wb::Vec3(-1e9);
+            for (int face : faces) {
+                for (int vertex : document.mesh().faceLoop(face)) {
+                    const wb::Vec3& point = document.mesh().vertices()[vertex].position;
+                    for (int axis = 0; axis < 3; ++axis) {
+                        low[axis] = std::min(low[axis], point[axis]);
+                        high[axis] = std::max(high[axis], point[axis]);
+                    }
+                }
+            }
+        };
+
+        wb::JointTool joint(document);
+        joint.setFamily(wb::JointFamily::ThroughDovetail);
+        check(joint.previewPattern(4, 0.02, 0.02, 10.0, 0.012, true),
+              label + ": the dovetail pattern is configured");
+        const Camera primaryCamera =
+            viewAt(wb::Vec3(0.005, 0.0, 0.05), -std::numbers::pi * 0.5, 0.25);
+        const wb::Vec3 primaryPoint(0.005, 0.0, 0.05);
+        const double beforePrimary = volume(document);
+        joint.hover(queryAt(primaryCamera, document, primaryPoint, 6.0));
+        check(joint.patternPolygons().size() == 4,
+              label + ": the primary end previews four sockets");
+        check(joint.click(queryAt(primaryCamera, document, primaryPoint, 6.0)),
+              label + ": the primary dovetails are cut");
+        check(volume(document) < beforePrimary, label + ": the primary cut removes material");
+        joint.setMateMode(true);
+        check(joint.mateMode(), label + ": mate mode is armed");
+        const Camera mateCamera = viewAt(wb::Vec3(0.2, 0.005, 0.05), std::numbers::pi, 0.25);
+        const wb::Vec3 matePoint(0.2, 0.005, 0.05);
+        const double afterPrimary = volume(document);
+        joint.hover(queryAt(mateCamera, document, matePoint, 6.0));
+        check(!joint.patternPolygons().empty(), label + ": the mate previews its complement");
+        check(joint.click(queryAt(mateCamera, document, matePoint, 6.0)),
+              label + ": the mating dovetails are cut");
+        check(volume(document) < afterPrimary, label + ": the mate cut removes material");
+        checkValid(document, label + ": after cutting both halves");
+
+        int mateFace = -1;
+        for (int face = 0; face < document.mesh().faceCount(); ++face)
+            if (document.mesh().faceCenter(face).x > 0.1) {
+                mateFace = face;
+                break;
+            }
+        check(mateFace >= 0, label + ": the cut mating board is found");
+        std::vector<int> mateFaces = wb::closedSolidFacesAt(document.mesh(), mateFace);
+        const wb::BoardShape beforeTurn = wb::boardShapeForSelection(document, mateFaces);
+        check(beforeTurn.valid && mateFaces.size() > 6,
+              label + ": the cut mating board is recognised as a board");
+        int targetFace = -1;
+        for (int face = 0; face < document.mesh().faceCount(); ++face)
+            if (document.mesh().faceCenter(face).x < 0.05) {
+                targetFace = face;
+                break;
+            }
+        check(targetFace >= 0, label + ": the cut target board is found");
+        std::vector<int> targetFaces = wb::closedSolidFacesAt(document.mesh(), targetFace);
+        wb::Vec3 targetLowBefore;
+        wb::Vec3 targetHighBefore;
+        boundsOf(targetFaces, targetLowBefore, targetHighBefore);
+
+        std::vector<int> vertices;
+        for (int face : mateFaces) {
+            for (int vertex : document.mesh().faceLoop(face)) {
+                if (std::find(vertices.begin(), vertices.end(), vertex) == vertices.end())
+                    vertices.push_back(vertex);
+            }
+        }
+        check(document.rotateVertices(vertices, beforeTurn.center, wb::Vec3(0.0, 0.0, 1.0),
+                                      -std::numbers::pi * 0.5),
+              label + ": the cut mating board turns a quarter turn");
+        checkValid(document, label + ": after turning the mating board");
+        mateFaces = wb::closedSolidFacesAt(document.mesh(), mateFace);
+        check(mateFaces.size() > 6, label + ": the turned board stays one closed solid");
+        wb::Vec3 mateLowBefore;
+        wb::Vec3 mateHighBefore;
+        boundsOf(mateFaces, mateLowBefore, mateHighBefore);
+
+        int clickFace = -1;
+        for (int face : mateFaces)
+            if (document.mesh().faceNormal(face).x > 0.99) {
+                clickFace = face;
+                break;
+            }
+        check(clickFace >= 0, label + ": the turned board has a visible +X face");
+        const wb::Vec3 clickPoint = document.mesh().faceCenter(clickFace);
+
+        Camera moveCamera = viewAt(wb::Vec3(0.12, 0.0, 0.05), -0.8, 0.45);
+        wb::MoveTool move(document);
+        move.activate();
+        check(!move.click(queryAt(moveCamera, document, clickPoint, 6.0)),
+              label + ": clicking the turned ungrouped board sets its base");
+        check(move.faces().size() == mateFaces.size(),
+              label + ": Move picks the whole ungrouped cut board");
+        const wb::Vec3 targetEnd(0.005, 0.0, 0.05);
+        const wb::Vec3 movingCutCenter(0.5 * (mateLowBefore.x + mateHighBefore.x),
+                                       mateHighBefore.y,
+                                       0.5 * (mateLowBefore.z + mateHighBefore.z));
+        const wb::Vec3 rawDelta =
+            targetEnd - movingCutCenter + wb::Vec3(0.002, 0.003, 0.0);
+        const wb::Vec3 cursor = clickPoint + rawDelta;
+        move.hover(queryAt(moveCamera, document, cursor, 6.0));
+        check(move.boardSnap().valid &&
+                  move.boardSnap().kind == wb::BoardSnapKind::EndToEnd &&
+                  move.boardSnap().targetGroup == -1,
+              label + ": the ungrouped cut edges offer an end-to-end snap");
+        check(near(move.boardSnap().anchor.x, targetEnd.x, 1e-5) &&
+                  near(move.boardSnap().anchor.y, targetEnd.y, 1e-5) &&
+                  near(move.boardSnap().anchor.z, targetEnd.z, 1e-5),
+              label + ": the snap anchor is the target's cut end centre");
+        check(move.click(queryAt(moveCamera, document, cursor, 6.0)),
+              label + ": the snapped cut-board move commits");
+        wb::Vec3 mateLowAfter;
+        wb::Vec3 mateHighAfter;
+        boundsOf(wb::closedSolidFacesAt(document.mesh(), mateFace), mateLowAfter, mateHighAfter);
+        // The cut boards overlap by the depth of the mating strip (the target
+        // board thickness, 10 mm) so each piece's pins fill the other's
+        // sockets instead of butting on their bounding end planes.
+        check(near(mateLowAfter.x, 0.0, 1e-5) && near(mateHighAfter.x, 0.01, 1e-5) &&
+                  near(mateLowAfter.y, 0.010 - 0.0811, 1e-5) &&
+                  near(mateHighAfter.y, 0.010, 1e-5) && near(mateLowAfter.z, 0.0, 1e-5) &&
+                  near(mateHighAfter.z, 0.1, 1e-5),
+              label + ": the rotated cut board seats into the target sockets, got y " +
+                  std::to_string(mateLowAfter.y) + " .. " + std::to_string(mateHighAfter.y));
+        wb::Vec3 targetLowAfter;
+        wb::Vec3 targetHighAfter;
+        boundsOf(wb::closedSolidFacesAt(document.mesh(), targetFace), targetLowAfter,
+                 targetHighAfter);
+        check(near(targetLowAfter.x, targetLowBefore.x, 1e-9) &&
+                  near(targetLowAfter.y, targetLowBefore.y, 1e-9) &&
+                  near(targetLowAfter.z, targetLowBefore.z, 1e-9) &&
+                  near(targetHighAfter.x, targetHighBefore.x, 1e-9) &&
+                  near(targetHighAfter.y, targetHighBefore.y, 1e-9) &&
+                  near(targetHighAfter.z, targetHighBefore.z, 1e-9),
+              label + ": the cut target board stays put");
+        checkValid(document, label + ": after fitting the cut boards");
+        check(document.undo(), label + ": the cut-board fit is one undo step");
+        wb::Vec3 mateLowUndone;
+        wb::Vec3 mateHighUndone;
+        boundsOf(wb::closedSolidFacesAt(document.mesh(), mateFace), mateLowUndone,
+                 mateHighUndone);
+        check(near(mateLowUndone.x, mateLowBefore.x, 1e-9) &&
+                  near(mateHighUndone.y, mateHighBefore.y, 1e-9),
+              label + ": undo puts the turned cut board back");
+
+        // Making each cut board a component must not stop board snapping: the
+        // pieces are still boards after Make Component.
+        const int componentTarget =
+            document.createComponent(wb::closedSolidFacesAt(document.mesh(), targetFace),
+                                     "Target component");
+        const int componentMate =
+            document.createComponent(wb::closedSolidFacesAt(document.mesh(), mateFace),
+                                     "Mate component");
+        check(componentTarget > 0 && componentMate > 0,
+              label + ": both cut boards become components");
+        check(document.groups().empty() && document.components().size() == 2,
+              label + ": the cut boards now belong to components, not groups");
+        const std::vector<int> componentTargetFaces =
+            wb::closedSolidFacesAt(document.mesh(), targetFace);
+        const std::vector<int> componentMateFaces =
+            wb::closedSolidFacesAt(document.mesh(), mateFace);
+        check(wb::boardShapeForSelection(document, componentTargetFaces).valid &&
+                  wb::boardShapeForSelection(document, componentMateFaces).valid,
+              label + ": component cut boards are recognised as boards");
+        int componentClickFace = -1;
+        for (int face : componentMateFaces)
+            if (document.mesh().faceNormal(face).x > 0.99) {
+                componentClickFace = face;
+                break;
+            }
+        check(componentClickFace >= 0,
+              label + ": the turned component board has a visible +X face");
+        const wb::Vec3 componentClickPoint =
+            document.mesh().faceCenter(componentClickFace);
+        wb::MoveTool componentMove(document);
+        componentMove.activate();
+        check(!componentMove.click(queryAt(moveCamera, document, componentClickPoint, 6.0)),
+              label + ": clicking the turned component sets its base");
+        check(componentMove.faces().size() == componentMateFaces.size(),
+              label + ": Move picks the whole component cut board, got " +
+                  std::to_string(componentMove.faces().size()));
+        componentMove.hover(queryAt(moveCamera, document, componentClickPoint + rawDelta, 6.0));
+        check(componentMove.boardSnap().valid &&
+                  componentMove.boardSnap().kind == wb::BoardSnapKind::EndToEnd,
+              label + ": component cut edges still offer an end-to-end snap, got kind " +
+                  std::to_string(static_cast<int>(componentMove.boardSnap().kind)) +
+                  " valid " + std::to_string(componentMove.boardSnap().valid));
+        check(componentMove.click(queryAt(moveCamera, document, componentClickPoint + rawDelta,
+                                          6.0)),
+              label + ": the snapped component move commits");
+        checkValid(document, label + ": after fitting component cut boards");
+    };
+
+    // The target is square in plan while the mating piece is a short offcut;
+    // then both are the same short offcut. The second pair makes the cut end
+    // distinguish itself from the longer width side.
+    runCutPair(0.1, "cut pair");
+    runCutPair(0.0811, "short cut pair");
+}
+
+/// Boards created with Add Board carry the board tag; making each a component
+/// has to keep that tag and the board snapping working.
+void groupedBoardsMadeComponentsStillSnap()
+{
+    wb::Document document;
+    const int target = document.addBoard(wb::Vec3(0.0, 0.0, 0.0), 1.0, 0.05, 0.10, "Target");
+    const int moving = document.addBoard(wb::Vec3(0.3, 0.55, 0.0), 0.6, 0.05, 0.10, "Moving");
+    check(target > 0 && moving > 0, "the two boards are added");
+    const auto groupFaces = [&](int groupId) {
+        std::vector<int> faces;
+        for (const wb::Group& group : document.groups()) {
+            if (group.id != groupId) continue;
+            for (int id : group.faceIds) {
+                const int face = document.mesh().faceIndexById(id);
+                if (face >= 0) faces.push_back(face);
+            }
+        }
+        return faces;
+    };
+    const std::vector<int> targetFaces = groupFaces(target);
+    const std::vector<int> movingFaces = groupFaces(moving);
+    check(!targetFaces.empty() && !movingFaces.empty(), "the board groups hold their faces");
+    const int componentTarget = document.createComponent(targetFaces, "Target component");
+    const int componentMoving = document.createComponent(movingFaces, "Moving component");
+    check(componentTarget > 0 && componentMoving > 0,
+          "both boards become components");
+    check(document.groups().empty() && document.components().size() == 2,
+          "the boards are components now, with no groups left");
+    const wb::BoardShape shape = wb::boardShapeForSelection(document, movingFaces);
+    check(shape.valid, "the component board is recognised as a board");
+
+    Camera camera = testCamera();
+    const wb::Vec3 basePoint(0.3, 0.55, 0.05);
+    const wb::Vec3 targetEnd(1.0, 0.05, 0.025);
+    wb::MoveTool move(document);
+    move.activate();
+    move.setSelection(movingFaces);
+    move.hover(queryAt(camera, document, basePoint));
+    check(!move.click(queryAt(camera, document, basePoint)),
+          "the component board base is set");
+    move.hover(queryAt(camera, document, targetEnd));
+    check(move.boardSnap().valid && move.boardSnap().kind == wb::BoardSnapKind::EndToEnd,
+          "component boards still offer the end-to-end snap, got kind " +
+              std::to_string(static_cast<int>(move.boardSnap().kind)) + " valid " +
+              std::to_string(move.boardSnap().valid));
+    check(move.click(queryAt(camera, document, targetEnd)),
+          "the component board snap commits");
+    wb::Vec3 low(1e9);
+    wb::Vec3 high(-1e9);
+    for (int face : movingFaces)
+        for (int vertex : document.mesh().faceLoop(face)) {
+            const wb::Vec3& point = document.mesh().vertices()[vertex].position;
+            low = glm::min(low, point);
+            high = glm::max(high, point);
+        }
+    check(near(low.x, 1.0, 1e-6) && near(high.x, 1.6, 1e-6) && near(low.y, 0.0, 1e-6) &&
+              near(high.y, 0.1, 1e-6) && near(low.z, 0.0, 1e-6) && near(high.z, 0.05, 1e-6),
+          "the component board lands exactly end to end");
+    checkValid(document, "after a component board snap move");
+    check(document.undo(), "the component board snap move undoes");
+}
+
+/// Two equal drawn boxes stack with one drag: ungrouped closed cubes are picked
+/// whole as boards, and pointing near the target's top face centre snaps the
+/// moving box centred on top of it; points far from that centre do not snap,
+/// and the board snap can be turned off.
+void stackingBoxesIsStraightforward()
+{
+    wb::Document document;
+    check(document.addFaceAndExtrude(
+              {{0.0, 0.0, 0.0}, {0.04, 0.0, 0.0}, {0.04, 0.04, 0.0}, {0.0, 0.04, 0.0}}, 0.04),
+          "the lower 40 mm box is built");
+    check(document.addFaceAndExtrude(
+              {{0.2, 0.2, 0.0}, {0.24, 0.2, 0.0}, {0.24, 0.24, 0.0}, {0.2, 0.24, 0.0}}, 0.04),
+          "the upper 40 mm box is built");
+    check(document.mesh().faceCount() == 12, "two closed boxes, twelve faces");
+
+    const auto boundsOf = [&](int firstFace, wb::Vec3& low, wb::Vec3& high) {
+        low = wb::Vec3(1e9);
+        high = wb::Vec3(-1e9);
+        const std::vector<int> faces = wb::closedSolidFacesAt(document.mesh(), firstFace);
+        check(faces.size() == 6, "the box is one closed solid");
+        for (int face : faces) {
+            for (int vertex : document.mesh().faceLoop(face)) {
+                const wb::Vec3& point = document.mesh().vertices()[vertex].position;
+                for (int axis = 0; axis < 3; ++axis) {
+                    low[axis] = std::min(low[axis], point[axis]);
+                    high[axis] = std::max(high[axis], point[axis]);
+                }
+            }
+        }
+    };
+
+    Camera view;
+    view.setViewport(1000, 800);
+    CameraView data;
+    data.target = wb::Vec3(0.1, 0.1, 0.04);
+    data.distance = 1.0;
+    data.yaw = -0.8;
+    data.pitch = 0.6;
+    data.orthoHeight = 0.3;
+    data.orthographic = true;
+    check(view.setView(data), "the stacking camera is set");
+
+    const wb::BoardShape lower =
+        wb::boardShapeForSelection(document, wb::closedSolidFacesAt(document.mesh(), 0));
+    check(lower.valid && lower.groupId == -1,
+          "an ungrouped cube is recognised as an ungrouped board");
+
+    wb::MoveTool move(document);
+    move.activate();
+    // Pick the upper box whole by clicking its top face.
+    const wb::Vec3 grab(0.22, 0.22, 0.04);
+    check(!move.click(queryAt(view, document, grab, 4.0)),
+          "clicking the upper box sets the move base");
+    check(move.faces().size() == 6,
+          "Move picks the whole ungrouped cube, got " + std::to_string(move.faces().size()) +
+              " faces");
+
+    // Board snapping can be turned off in Preferences: the same point then
+    // leaves the move free.
+    const wb::InferQuery centreQuery = queryAt(view, document, wb::Vec3(0.02, 0.02, 0.04), 4.0);
+    move.setBoardSnapping(false);
+    move.hover(centreQuery);
+    check(!move.boardSnap().valid, "turning board snapping off leaves the move free");
+    move.setBoardSnapping(true);
+
+    // A point far from the face centre does not snap either: the trigger is
+    // bounded so a board passing over the face does not jump into place.
+    const wb::InferQuery farQuery = queryAt(view, document, wb::Vec3(0.002, 0.002, 0.04), 4.0);
+    move.hover(farQuery);
+    check(!move.boardSnap().valid, "a point far from the face centre does not snap");
+
+    // Near the face centre the box stacks centred on top.
+    wb::Vec3 lowerLowBefore;
+    wb::Vec3 lowerHighBefore;
+    boundsOf(0, lowerLowBefore, lowerHighBefore);
+    move.hover(centreQuery);
+    check(move.boardSnap().valid && move.boardSnap().kind == wb::BoardSnapKind::FaceToFace &&
+              move.boardSnap().targetGroup == -1,
+          "pointing near the lower box's top face centre offers face-to-face stacking, got kind " +
+              std::to_string(static_cast<int>(move.boardSnap().kind)) + " valid " +
+              std::to_string(move.boardSnap().valid));
+    check(move.click(centreQuery), "the stacking move commits");
+
+    wb::Vec3 upperLow;
+    wb::Vec3 upperHigh;
+    boundsOf(6, upperLow, upperHigh);
+    check(near(upperLow.x, 0.0, 1e-6) && near(upperHigh.x, 0.04, 1e-6) &&
+              near(upperLow.y, 0.0, 1e-6) && near(upperHigh.y, 0.04, 1e-6) &&
+              near(upperLow.z, 0.04, 1e-6) && near(upperHigh.z, 0.08, 1e-6),
+          "the upper box lands centred on top of the lower box");
+    wb::Vec3 lowerLowAfter;
+    wb::Vec3 lowerHighAfter;
+    boundsOf(0, lowerLowAfter, lowerHighAfter);
+    check(near(lowerLowAfter.x, lowerLowBefore.x, 1e-9) &&
+              near(lowerLowAfter.z, lowerLowBefore.z, 1e-9) &&
+              near(lowerHighAfter.z, lowerHighBefore.z, 1e-9),
+          "stacking leaves the lower box alone");
+    checkValid(document, "after stacking two boxes");
+    check(document.undo(), "the stacked move is one undo step");
+    wb::Vec3 undoneLow;
+    wb::Vec3 undoneHigh;
+    boundsOf(6, undoneLow, undoneHigh);
+    check(near(undoneLow.z, 0.0, 1e-9) && near(undoneHigh.z, 0.04, 1e-9),
+          "undo lifts the upper box back off the lower one");
+}
+
+/// Paint fills a whole component definition on a click outside component edit,
+/// including a linked placement; inside the edit it fills only the clicked face.
+void paintToolFillsWholeComponent()
+{
+    wb::Document document;
+    Camera camera = testCamera();
+    check(document.addFaceAndExtrude(
+              {{-0.5, -0.5, 0.0}, {0.5, -0.5, 0.0}, {0.5, 0.5, 0.0}, {-0.5, 0.5, 0.0}},
+              1.0),
+          "a box is drawn for painting a component");
+    std::vector<int> boxFaces;
+    for (int face = 0; face < document.mesh().faceCount(); ++face)
+        boxFaces.push_back(face);
+    const int component = document.createComponent(boxFaces, "Painted box");
+    check(component > 0 && document.componentFaces(component).size() == boxFaces.size(),
+          "the box becomes one component");
+
+    const auto paintedEveryFace = [&document, component](wb::Material material) {
+        for (int face : document.componentFaces(component)) {
+            const wb::Mesh& mesh = document.mesh();
+            if (material.kind == wb::Material::Kind::Finish) {
+                if (mesh.faceFinish(face) != material.finish || mesh.hasFaceColor(face))
+                    return false;
+            } else if (material.kind == wb::Material::Kind::Color) {
+                if (!mesh.hasFaceColor(face) || mesh.faceColor(face) != material.color ||
+                    mesh.faceFinish(face) != wb::FaceFinish::Plain)
+                    return false;
+            } else if (mesh.hasFaceColor(face) ||
+                       mesh.faceFinish(face) != wb::FaceFinish::Plain) {
+                return false;
+            }
+        }
+        return true;
+    };
+
+    const wb::Vec3 topCentre(0.0, 0.0, 1.0);
+    wb::PaintTool paint(document);
+    paint.activate();
+    paint.setMaterial(wb::Material::finishOf(wb::FaceFinish::Oak));
+    check(paint.click(queryAt(camera, document, topCentre)),
+          "a Paint click on the component fills it");
+    check(paintedEveryFace(wb::Material::finishOf(wb::FaceFinish::Oak)),
+          "every face of the component takes the finish");
+    check(document.undo(), "the component paint is one undo step");
+    check(paintedEveryFace(wb::Material::none()),
+          "undo clears every painted face of the component");
+
+    const int copy = document.addComponentInstance(component, wb::Vec3(2.0, 0.0, 0.0));
+    check(copy > 0, "a linked placement is added for painting");
+    paint.setMaterial(wb::Material::finishOf(wb::FaceFinish::Brick));
+    check(paint.click(queryAt(camera, document, topCentre + wb::Vec3(2.0, 0.0, 0.0))),
+          "a Paint click on a linked placement fills its component");
+    check(paintedEveryFace(wb::Material::finishOf(wb::FaceFinish::Brick)),
+          "the linked placement paints the shared definition");
+    check(document.undo() && paintedEveryFace(wb::Material::none()),
+          "undo clears the placement paint too");
+
+    // Inside a component edit, the click stays on the face under the cursor.
+    const wb::InferQuery topQuery = queryAt(camera, document, topCentre);
+    const int topFace = wb::pickFace(document.mesh(), camera, topQuery.screen);
+    check(topFace >= 0 && document.componentIdForFace(topFace) == component,
+          "the top face of the component is picked for editing");
+    document.setActiveComponent(component);
+    const wb::Vec3 red(0.8, 0.2, 0.2);
+    paint.setMaterial(wb::Material::colorOf(red));
+    check(paint.click(topQuery), "a Paint click inside the component edit fills one face");
+    bool onlyTop = true;
+    for (int face : document.componentFaces(component)) {
+        const bool painted = document.mesh().hasFaceColor(face) &&
+                             document.mesh().faceColor(face) == red;
+        if ((face == topFace) != painted) onlyTop = false;
+    }
+    check(onlyTop, "the component edit leaves the other faces plain");
+    check(document.undo() && paintedEveryFace(wb::Material::none()),
+          "undo clears the single face painted in the edit");
+    document.setActiveComponent(-1);
+
+    paint.setMaterial(wb::Material::finishOf(wb::FaceFinish::Oak));
+    check(paint.click(topQuery), "Oak fills the component again");
+    paint.setMaterial(wb::Material::none());
+    check(paint.click(topQuery), "Plain clears the whole component");
+    check(paintedEveryFace(wb::Material::none()),
+          "Plain leaves every face of the component bare");
+}
+
+/// A mate cut must still find a mating board that was drawn after the primary
+/// dovetail pattern was cut.
+void dovetailMateAfterNewBoard()
+{
+    wb::Document document;
+    check(document.addFaceAndExtrude(
+              {{0.0, 0.0, 0.0}, {0.1, 0.0, 0.0}, {0.1, 0.01, 0.0}, {0.0, 0.01, 0.0}},
+              0.1),
+          "the primary board is built before the pattern cut");
+    const auto sideCamera = [](const wb::Vec3& target, double yaw) {
+        Camera viewCamera;
+        viewCamera.setViewport(1000, 800);
+        CameraView view;
+        view.target = target;
+        view.distance = 1.0;
+        view.yaw = yaw;
+        view.pitch = 0.0;
+        view.orthoHeight = 0.2;
+        view.orthographic = true;
+        check(viewCamera.setView(view), "the mate-after-add camera is set");
+        return viewCamera;
+    };
+    wb::JointTool joint(document);
+    joint.setFamily(wb::JointFamily::ThroughDovetail);
+    check(joint.previewPattern(4, 0.008, 0.005, 10.0, 0.010, true),
+          "the 4-dovetail settings are taken before adding the mate board");
+    const wb::Vec3 primaryPoint(0.1, 0.001, 0.05);
+    const Camera primaryCamera = sideCamera(wb::Vec3(0.1, 0.005, 0.05), 0.0);
+    const wb::InferQuery primaryQuery = queryAt(primaryCamera, document, primaryPoint, 6.0);
+    joint.hover(primaryQuery);
+    check(joint.click(primaryQuery), "the primary dovetails are cut before adding the mate board");
+    const double afterPrimary = volume(document);
+
+    check(document.addFaceAndExtrude(
+              {{0.5, 0.5, 0.0}, {0.51, 0.5, 0.0}, {0.51, 0.6, 0.0}, {0.5, 0.6, 0.0}},
+              0.1),
+          "a second board is drawn after the primary cut");
+    const double beforeMate = volume(document);
+    const wb::Vec3 matePoint(0.5, 0.501, 0.05);
+    const Camera mateCamera = sideCamera(wb::Vec3(0.5, 0.55, 0.05), std::numbers::pi);
+    const wb::InferQuery mateQuery = queryAt(mateCamera, document, matePoint, 6.0);
+    joint.setMateMode(true);
+    check(joint.mateMode(), "mate mode arms for the new board");
+    joint.hover(mateQuery);
+    check(joint.patternPolygons().size() == 5,
+          "mate mode previews the complement on the board added after the cut, got " +
+              std::to_string(joint.patternPolygons().size()));
+    check(joint.patternFace() >= 0 &&
+              document.mesh().faceCenter(joint.patternFace()).x > 0.4,
+          "the mate preview targets the board added after the cut, x " +
+              std::to_string(joint.patternFace() >= 0
+                                 ? document.mesh().faceCenter(joint.patternFace()).x
+                                 : -99.0));
+    check(joint.click(mateQuery), "the board added after the cut takes the mate cut");
+    checkValid(document, "after cutting a mate board added after the primary");
+    const double afterMate = volume(document);
+    check(afterMate < beforeMate,
+          "the mate cut on the newly added board removes material (before " +
+              std::to_string(beforeMate) + ", after " + std::to_string(afterMate) + ")");
+    check(afterPrimary < beforeMate, "the primary cut left material removed before the mate");
+}
+
 int main()
 {
+    mortiseJointCutsAPocket();
+    routerToolCutsEdgeProfiles();
+    woodworkingDemoWalkthrough();
+    jointPatternsCutAndMate();
+    dovetailMateAfterNewBoard();
+    reopenedJointRepairsDetachedBoardAndFindsMate();
+    repeatedJointBoxAssembly();
+    boardToolPlacesQuickStock();
     jointCutsADadoOnACtrlExtrudedFoot();
     jointsOnACtrlExtrudedFootOpenAtTheRim();
     moveCommitsAtTheCursorsHeight();
@@ -9171,8 +17209,24 @@ int main()
     pushPullKeepsTrackingTheCursorAfterAZoom();
     pushPullSnapsToAParallelPlane();
     pushPullWorksAtCloseZoom();
+    pushPullIgnoresNonParallelFaces();
+    pushPullTracksThePointerInPerspective();
+    pushPullIgnoresCameraPanDrag();
+    pushPullTracksThePointerAfterAnOrbit();
+    pushPullFollowsSidewaysPointerMotion();
     circleAndPolygon();
-    curvesAreBornSoft();
+    curvesStayVisibleWhenDrawn();
+    linesBetweenFacesCloseTheLoop();
+    pushPullAndNewBoxWorkWithFlaps();
+    connectingLinesJoinABraceAsASolid();
+    editsWorkOnAModelWithFlaps();
+    lineThroughACircleStaysAndSplitsIt();
+    linesAcrossACircleCutBothWays();
+    erasingLinesInsideACircleKeepsTheMeshValid();
+    curveSelectionTakesWholeCircle();
+    extrudedCircleWallsSoften();
+    smoothCircleSurfaceIsOneFace();
+    pushPullRefusesCurvedSurface();
     eraserRemovesGeometry();
     undoAndRedo();
     copyAndPasteGeometry();
@@ -9183,6 +17237,7 @@ int main()
     selectionPicksAndBoxes();
     boxSelectTakesWhatItTouches();
     selectionPicksEdgesAndVertices();
+    selectionBoxesLooseLinesAndVertices();
     moveTranslatesFaces();
     aMoveDragsTheObjectWithTheCursor();
     altCopiesWhileMoving();
@@ -9191,7 +17246,10 @@ int main()
     moveFollowsThePointerInHeight();
     moveIsNotCapturedByAWorldAxis();
     moveWorksInALevelView();
+    moveClickAtBaseAcceptsTheMove();
     offsetKeepsThePlaneTiled();
+    circleOffsetAndEnclosingCircle();
+    drillAndFillOpening();
     pushPullToFace();
     nonUniformScale();
     rotateAndScaleSelection();
@@ -9206,8 +17264,9 @@ int main()
     lineReferenceLinesShowThePerpendicular();
     lineSplitsTheTopOfABox();
     theFaceUnderTheCursorBeatsHiddenGeometry();
-    shapeOverASolidEdgeKeepsTheSolidClosed();
+    shapeOverASolidEdgeKeepsTheOverhang();
     hiddenGeometryIsNotPicked();
+    hiddenGeometryIsNotPickedByRouterFilletRotateAndScale();
     xraySnapsThroughTheGlass();
     toolsAbandonAHalfFinishedAction();
     pushPullOnHalfADividedTop();
@@ -9226,6 +17285,7 @@ int main()
     deletingACutEndpointDissolvesTheLine();
     groupingMovesFacesBetweenGroups();
     componentEditScopesSelection();
+    hideRestOfModelFiltersRenderToTheComponent();
     objectToolsTakeTheWholeComponent();
     componentEdgesPickTheWholeObject();
     pointsFromTheLineToolAreTheirOwnEntity();
@@ -9233,6 +17293,22 @@ int main()
     lineSnapsToAStandalonePoint();
     pointsOnAnEdgeCanBeDeleted();
     editingAComponentCapturesNewFaces();
+    componentInstancesShareTheDefinition();
+    linkedPlacementsCopyAppearance();
+    linkedPlacementsPickAndTransform();
+    linkedPlacementHandlesAndEraser();
+    placementsCanBeRenamedAndExploded();
+    placementsCanBeCopied();
+    arraysRepeatFacesAndPlacements();
+    rotatedArraysRepeatAroundPivot();
+    copyingEdgesAndVerticesRepeatsThem();
+    scenesAreSavedRenamedAndRemovedWithUndo();
+    makingAPlacementUniqueLeavesTheOriginalAlone();
+    nestedAssembliesCanBeMadeUnique();
+    hidingPlacementsIsUndoableAndScenesCaptureIt();
+    nestedComponentTreeRendersAndPicks();
+    nestedPlacementsCopyExplodeAndPrune();
+    facelessAssemblyLifecycle();
     lineSpansSeamsToTheFarEdge();
     redrawingADeletedEdgeRestoresBothFaces();
     lineAcrossAStackedSeamReachesTheTopEdge();
@@ -9254,6 +17330,12 @@ int main()
     rectangleFromASharedCornerStaysOnTheFace();
     rectangleStartedFromAHoveredFaceStaysOnIt();
     addFaceReportsOnlyWhatItAdds();
+    rectangleRecoversFromARefusedClick();
+    typedBoxRefusalClearsWhenAFlatRectangleReplacesIt();
+    rectangleBesideARecessMouthAddsAFace();
+    adjacentRectanglesOnAWallEachAddOneFace();
+    recessMouthAcrossASeamAddsOneFace();
+    faceGrainOverrideWinsOverCollectionGrain();
     typedRectangleMakesABox();
     pushThroughAnotherSolidIsRefused();
     eyeballedLengthsLandOnWholeMillimetres();
@@ -9265,6 +17347,7 @@ int main()
     rectangleFillsARecessOpening();
     jointCutsOpenThroughTheEdge();
     jointPresetsCutBoards();
+    tenonJointLeavesACenteredTongue();
     dadoOnANarrowPost();
     jointPreviewShowsItsPlacement();
     jointTurnsItsReferenceEdge();
@@ -9281,6 +17364,7 @@ int main()
     selectionSurvivesUndo();
     coplanarOverlapAndSpanningLine();
     arcAndEditableLabels();
+    paintToolFillsWholeComponent();
     filletToolRoundsAnEdge();
     shapesDrawOnFaces();
     faceInferenceIsDepthOrdered();
@@ -9306,6 +17390,12 @@ int main()
     offsetCanBeCorrectedAfterCommit();
     scaleHandleCanMirrorThroughThePivot();
     scaleHandleScalesOneAxis();
+    scaleTypedTargetSizeAndSnapping();
+    singleDovetailIsBoundedOnALargeFace();
+    boardSnappingAssemblesBoards();
+    movingUngroupedBoardsAndFittingCutPieces();
+    groupedBoardsMadeComponentsStillSnap();
+    stackingBoxesIsStraightforward();
     aCameraMoveDoesNotChangeALiveDrag();
     drawnLinesTransformWithTheSelection();
     typedArcBulge();

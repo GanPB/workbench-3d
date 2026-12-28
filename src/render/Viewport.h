@@ -12,7 +12,7 @@
 class QContextMenuEvent;
 class QMenu;
 
-#include "Camera.h"
+#include "model/camera.h"
 #include "Grid.h"
 #include "MeshRenderer.h"
 #include "model/document.h"
@@ -34,9 +34,11 @@ enum class ToolKind {
     PushPull,
     Offset,
     Fillet,
+    Router,
     TapeMeasure,
     Protractor,
     Joint,
+    Board,
     Paint,
     Text
 };
@@ -66,6 +68,11 @@ public:
     void setLengthRounding(bool on) { lengthRounding_ = on; lineTool_.setLengthRounding(on); }
     bool lengthRounding() const { return lengthRounding_; }
 
+    /// Whether a board dragged with Move snaps to other boards. On by default;
+    /// Preferences can turn it off for free placement.
+    void setBoardSnapping(bool on) { moveTool_.setBoardSnapping(on); }
+    bool boardSnapping() const { return moveTool_.boardSnapping(); }
+
     /// What an unmodified two-finger swipe does. Shift and Ctrl take the other
     /// two motions: for an orbit base Shift pans and Ctrl zooms, for a pan base
     /// Shift orbits and Ctrl zooms, and for a zoom base Shift orbits and Ctrl
@@ -87,6 +94,16 @@ public:
     /// Rebuilds the screen-sized overlay after the camera changed from outside
     /// the viewport (projection switch, Reset View) and repaints.
     void refreshView();
+
+    /// Rebuilds the model buffers after a visibility change made outside the
+    /// viewport (Hide, Unhide All, restoring a scene) and repaints.
+    void refreshModel()
+    {
+        rebuildModel();
+        updateOverlay();
+        emitToolStatus();
+        update();
+    }
 
     /// Rebuilds every buffer after the document was replaced (New, Open), and
     /// frames the new contents.
@@ -123,6 +140,9 @@ public:
     /// Replaces the selection with these faces, as the group inspector does.
     /// Does not change the active tool.
     void selectFaces(const std::vector<int>& faces);
+    /// Replaces the selection with these linked component placements, as the
+    /// Groups & Components panel does. Does not change the active tool.
+    void selectInstances(const std::vector<int>& instances);
 
     /// Unit used for typed input, prompts and readouts. Geometry is always in
     /// metres, so changing this never moves anything.
@@ -137,6 +157,31 @@ public:
     double jointWidth() const;
     double jointDepth() const;
     void setJointDimensions(double width, double depth);
+    wb::JointFamily jointFamily() const;
+    void setJointFamily(wb::JointFamily family);
+    int jointPatternCount() const;
+    double jointTailWidth() const;
+    double jointPinWidth() const;
+    double jointAngleDegrees() const;
+    bool jointFitEvenly() const;
+    void setJointPatternSettings(int count, double tailWidth, double pinWidth,
+                                 double angleDegrees, double depth, bool fitEvenly);
+    bool jointMateMode() const;
+    bool jointMateAvailable() const;
+    void setJointMateMode(bool on);
+
+    /// Router bit settings for the router card. Setting them updates a live
+    /// preview and tells the shell to keep the card in step.
+    wb::RouterBit routerBit() const;
+    void setRouterBitKind(wb::RouterBitKind kind);
+    void setRouterBitBearing(bool bearing);
+    void setRouterBitDimensions(double size, double depth, double angleDegrees);
+    void setRouterBitInset(double inset);
+
+    wb::BoardPreset boardPreset() const { return boardTool_.preset(); }
+    void setBoardPreset(wb::BoardPreset preset);
+    double boardLength() const { return boardTool_.length(); }
+    void setBoardLength(double length);
 
     /// The material the Paint tool applies, chosen in the materials panel.
     void setPaintMaterial(const wb::Material& material) { paintTool_.setMaterial(material); }
@@ -144,6 +189,45 @@ public:
     /// X-ray drawing: glassy faces with every edge of the model visible.
     bool xray() const { return xray_; }
     void setXray(bool on);
+
+    /// Sketchy edges: hand-wobbled edge strokes instead of straight lines.
+    bool sketchyEdges() const { return meshRenderer_.sketchyEdges(); }
+    void setSketchyEdges(bool on)
+    {
+        if (meshRenderer_.sketchyEdges() == on) return;
+        meshRenderer_.setSketchyEdges(on);
+        rebuildModel();
+        update();
+    }
+
+    /// Sun and shadows: shade from a directional sun and cast shadows.
+    bool sunShadows() const { return meshRenderer_.sunShadows(); }
+    void setSunShadows(bool on)
+    {
+        if (meshRenderer_.sunShadows() == on) return;
+        meshRenderer_.setSunShadows(on);
+        update();
+    }
+
+    /// Hide Rest of Model: while a component edit is open, draw only the open
+    /// definition's own faces and edges. A render/picking cue only; the model,
+    /// visibility and undo history are untouched.
+    bool hideRestOfModel() const { return hideRest_; }
+    void setHideRestOfModel(bool on)
+    {
+        if (hideRest_ == on) return;
+        hideRest_ = on;
+        rebuildModel();
+        updateOverlay();
+        emitToolStatus();
+        update();
+    }
+    /// The component id the render filter is reducing the view to, or -1 when
+    /// the whole model is drawn.
+    int hiddenRestComponent() const
+    {
+        return hideRest_ && editComponent_ >= 0 ? editComponent_ : -1;
+    }
 
     /// Section plane: `axis` is 0 for a plane facing X, 1 for Y, 2 for Z, and
     /// -1 turns it off. `position` is the world coordinate along that axis. The
@@ -234,6 +318,10 @@ signals:
     /// The Joint tool's preset or dimensions changed, including from a bracket
     /// key, so the joints card can follow it.
     void jointSettingsChanged();
+    /// The Board tool's stock or length changed, including from a bracket key.
+    void boardSettingsChanged();
+    /// The Router tool's bit or dimensions changed, including from a bracket key.
+    void routerSettingsChanged();
 
     /// Keystrokes typed over the canvas while a tool is active. The shell feeds
     /// them to the measurements box, so dimensions can be typed without
@@ -310,10 +398,13 @@ private:
     /// the hover cue so an annotation reads as a pickable target.
     int hoveredDimension_ = -1;
 
-    void hoverTool(const QPointF& position);
+    /// `cameraGesture` marks a hover refresh caused by a pan or orbit drag,
+    /// which moves both the camera and the pointer and must not pull an active
+    /// extrusion along with it.
+    void hoverTool(const QPointF& position, bool cameraGesture = false);
     /// Re-runs inference at the cursor after the camera changed, so the stored
     /// snap belongs to the current view rather than the previous zoom level.
-    void refreshHoverAtCursor();
+    void refreshHoverAtCursor(bool cameraGesture = false);
     void updateOverlay();
     void scheduleSnapLabel();
     /// Whether the active tool places points, so an arrow key can lock it to an
@@ -330,6 +421,10 @@ private:
     /// Faces the active tool would act on, drawn as hover rather than selection.
     std::vector<int> hoverFaces() const;
     std::vector<int> dangerFaces() const;
+    /// Linked placements the eraser has marked, drawn as erase-marked.
+    std::vector<int> dangerInstances() const;
+    /// Linked placements the active tool hovers, drawn with the hover cue.
+    std::vector<int> hoveredInstances() const;
     /// World point under the cursor on the plane through the camera target.
     /// Used to draw the selection box at the right place on screen.
     wb::Vec3 viewPlanePoint(const QPointF& position) const;
@@ -343,6 +438,7 @@ private:
     /// Index of the dimension whose drawn line, extension lines or value is
     /// under `position`, or -1.
     int dimensionAt(const QPointF& position) const;
+    int guideLabelAt(const QPointF& position) const;
     /// A grab point on a selected dimension: its line or one of its ends.
     struct DimensionGrip {
         int index = -1;
@@ -398,7 +494,9 @@ private:
     wb::PushPullTool pushPullTool_;
     wb::OffsetTool offsetTool_;
     wb::FilletTool filletTool_;
+    wb::RouterTool routerTool_;
     wb::JointTool jointTool_;
+    wb::BoardTool boardTool_;
     wb::Unit unit_ = wb::Unit::Millimeter;
     ToolKind tool_ = ToolKind::None;
     wb::SnapHit hoverSnap_;
@@ -412,6 +510,8 @@ private:
     std::vector<int> highlightedFaces_;
     std::vector<int> hoveredFaces_;
     std::vector<int> dangerFaces_;
+    std::vector<int> hoveredInstances_;
+    std::vector<int> dangerInstances_;
     QTimer snapLabelTimer_;
     bool snapLabelVisible_ = false;
     /// Frame-rate window for the FPS indicator. Only frames that follow the
@@ -428,6 +528,9 @@ private:
     /// the cursor), so a hover compares this and rebuilds.
     std::uint64_t renderedRevision_ = 0;
     bool xray_ = false;
+    /// Hide Rest of Model: when true and a component edit is open, only the
+    /// open definition renders. Not stored in the document.
+    bool hideRest_ = false;
     /// Section plane axis (-1 off) and its world coordinate on that axis.
     int sectionAxis_ = -1;
     double sectionPosition_ = 0.0;
@@ -436,6 +539,12 @@ private:
     int editComponent_ = -1;
     PointerDevice pointerDevice_ = PointerDevice::Mouse;
     SwipeAction swipeAction_ = SwipeAction::Orbit;
+    /// Fractional joint-sizing steps, in wheel or swipe notches, not yet spent
+    /// on a whole 1 mm step.
+    double jointSizeRemainder_ = 0.0;
+    /// Which joint dimension the partial steps belong to (0 none, 1 depth,
+    /// 2 pattern count, 3 pattern finger and gap, 4 single-cut width).
+    int jointSizeMode_ = 0;
     bool lengthRounding_ = false;
     bool referenceLines_ = false;
     int axisLock_ = -1;
@@ -458,6 +567,9 @@ private:
     // Selection box drag in widget coordinates.
     bool selecting_ = false;
     bool boxSelecting_ = false;
+    int movingText_ = -1;
+    wb::Vec3 movingTextBase_{0.0};
+    wb::Vec3 movingTextStart_{0.0};
     bool boxAdditive_ = false;
     QPointF boxStart_;
     QPointF boxCurrent_;

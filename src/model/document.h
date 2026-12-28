@@ -1,9 +1,12 @@
 #pragma once
 
+#include <array>
 #include <cstdint>
+#include <map>
 #include <string>
 #include <vector>
 
+#include "camera.h"
 #include "kernel/mesh.h"
 
 namespace wb {
@@ -32,11 +35,16 @@ struct Selection {
     /// label, a dimension has no pickable geometry of its own in the mesh, so
     /// this is how one is selected and deleted.
     std::vector<int> dimensions;
+    /// Linked component placements, by stable component-instance id. Selecting
+    /// a placement selects the copy itself, not the definition's faces, so
+    /// moving or deleting it leaves the definition and other copies alone.
+    std::vector<int> instances;
 
     bool empty() const
     {
         return faces.empty() && edges.empty() && vertices.empty() && points.empty() &&
-               segments.empty() && texts.empty() && guides.empty() && dimensions.empty();
+               segments.empty() && texts.empty() && guides.empty() && dimensions.empty() &&
+               instances.empty();
     }
     void clear()
     {
@@ -48,8 +56,33 @@ struct Selection {
         texts.clear();
         guides.clear();
         dimensions.clear();
+        instances.clear();
     }
 };
+
+/// The edges of the curve that `halfEdge` belongs to, as half-edge indices.
+///
+/// Circles and arcs are stored as plain runs of short edges. A run counts as
+/// one curve when the hard edges join end to end through vertices that carry
+/// exactly those two hard edges, every join turns the same way, and each turn
+/// is gentle but not straight. Soft edges are ignored, so a cylinder wall's
+/// vertical seams do not cut the circle around its cap. Another edge meeting a
+/// vertex (a crossing line, or a split) stops the run there: a split circle is
+/// one run per arc. A run shorter than a handful of segments is an ordinary
+/// edge chain, and returns `{halfEdge}`.
+std::vector<int> curveEdgeRun(const Mesh& mesh, int halfEdge);
+
+/// The curve edges reached from `seeds` that are not already in `seeds`. It
+/// builds the curve lookup once for the whole list, so box selection on a
+/// many-edged cut board does not rebuild it for every edge.
+std::vector<int> curveEdgeRunParts(const Mesh& mesh, const std::vector<int>& seeds);
+
+/// True when the boundary loop of `face` is one closed curve: at least six
+/// hard edges, every join gentle and turning the same way. It reads the face's
+/// own loop, so another edge touching a rim vertex (a drawn line left outside
+/// the circle) does not split the loop. A half circle, whose loop includes the
+/// straight diameter, is not a closed curve.
+bool faceBoundaryIsClosedCurve(const Mesh& mesh, int face);
 
 /// A screen-facing text label. `position` is where the text sits; `anchor` is the
 /// point in the model it describes, joined to the text by a leader line when
@@ -59,10 +92,23 @@ struct TextLabel {
     std::string text;
     Vec3 anchor{0.0};
     bool hasLeader = false;
+    AnnotationOwner owner;
 
     /// Where the leader starts: the point being described, or the text itself
     /// for a label that sits on its point and has no line.
     const Vec3& leaderStart() const { return hasLeader ? anchor : position; }
+};
+
+/// A named camera view saved with the document. Restoring a scene only moves
+/// the camera, which is not undoable; adding, renaming and removing scenes are
+/// document edits and each is one undo step.
+struct Scene {
+    int id = -1;
+    std::string name;
+    CameraView view;
+    /// Hidden component placements (stable instance ids) at the moment the
+    /// scene was saved, so restoring the scene also restores what was hidden.
+    std::vector<int> hiddenInstances;
 };
 
 /// A flat group: a named set of faces that select, move, rotate and scale as
@@ -78,11 +124,64 @@ struct Group {
     /// one connected solid with no single long axis, so this is how it gets the
     /// grain of the boards it was made from.
     Vec3 grain{0.0};
+    /// Set when Add Board made the group, so a board keeps being recognised
+    /// after a joint or router cut gives it more than six faces.
+    bool isBoard = false;
+    /// Full pitch of the last repeated joint pattern cut on this board, zero
+    /// when none. Used to seat two cut ends at the matching half-pitch position.
+    double jointPitch = 0.0;
 };
 
-/// A named component instance. Reusable copies are not implemented yet, but
-/// component membership is kept separate from ordinary groups.
+/// A component definition: one named face set in the shared mesh, which is the
+/// definition's own geometry. Extra placements are `ComponentInstance` entries
+/// below; they render and export through the definition, so editing any face of
+/// the definition updates every placement.
 using Component = Group;
+
+/// A rigid/affine placement of a component definition. The 3x4 matrix is
+/// row-major: three rows of (linear part x, y, z, translation). Keeping doubles
+/// here means the same transform can feed the renderer, picking and the saved
+/// file without a float round trip in the model.
+struct InstanceTransform {
+    std::array<double, 12> matrix{1.0, 0.0, 0.0, 0.0,
+                                  0.0, 1.0, 0.0, 0.0,
+                                  0.0, 0.0, 1.0, 0.0};
+
+    static InstanceTransform identity() { return {}; }
+    static InstanceTransform translated(const Vec3& offset);
+    /// Compose two placements: `outer` is applied in world space after `inner`,
+    /// so the result maps a local point through inner and then outer.
+    static InstanceTransform compose(const InstanceTransform& outer,
+                                     const InstanceTransform& inner);
+
+    Vec3 applyPoint(const Vec3& point) const;
+    Vec3 applyDirection(const Vec3& direction) const;
+    bool operator==(const InstanceTransform& other) const { return matrix == other.matrix; }
+    bool operator!=(const InstanceTransform& other) const { return !(*this == other); }
+};
+
+/// One extra placement of a component definition. The definition's own faces
+/// in the mesh are the base placement at identity; entries here are the linked
+/// copies (id is stable and never reused, so undo can restore one exactly).
+struct ComponentInstance {
+    int id = -1;
+    int componentId = -1;
+    /// Component definition that contains this placement in its body, or -1
+    /// for a top-level placement. A nested placement's transform maps the child
+    /// definition's base face coordinates into the parent definition's base
+    /// coordinates; a top-level placement's transform maps them into the world.
+    int parentId = -1;
+    /// True when this nested placement is the occurrence represented by the
+    /// child definition's base faces in the shared mesh. Its geometry is
+    /// already rendered at identity, so only explicit parent placements add a
+    /// transformed copy of it; the occurrence itself still travels with the
+    /// parent and is written to `.wb` and `.skp`.
+    bool baseOccurrence = false;
+    InstanceTransform transform;
+    /// Optional name for this placement, shown instead of the panel's default
+    /// "Linked copy N" label. The component definition keeps its own name.
+    std::string name;
+};
 
 /// What the paint tool puts on a face: a flat colour, one of the procedural
 /// finishes, or nothing at all. A face carries one of them, never both, so the
@@ -135,11 +234,13 @@ struct SelectionIds {
     std::vector<int> texts;
     std::vector<int> guides;
     std::vector<int> dimensions;
+    std::vector<int> instances;
 
     bool empty() const
     {
         return faces.empty() && edges.empty() && vertices.empty() && points.empty() &&
-               segments.empty() && texts.empty() && guides.empty() && dimensions.empty();
+               segments.empty() && texts.empty() && guides.empty() && dimensions.empty() &&
+               instances.empty();
     }
 };
 
@@ -168,6 +269,12 @@ public:
     /// refused.
     bool addFaceAndExtrude(const std::vector<Vec3>& polygon, double height,
                            PushPullRefusal* refusal = nullptr);
+
+    /// Adds a quick axis-aligned board as a grouped solid in one undo step.
+    /// `origin` is the near bottom corner; `length` runs along +X, `width` along
+    /// +Y and `thickness` up +Z. Returns the new group id, or -1 on failure.
+    int addBoard(const Vec3& origin, double length, double thickness, double width,
+                 const std::string& name = {});
 
     /// Closes an open rim of the mesh as one undo step: an opening that no face
     /// stands behind, such as the hole a deleted face leaves. `rim` is the
@@ -235,8 +342,47 @@ public:
     int cutJoint(int face, const std::vector<Vec3>& footprint, double depth,
                  PushPullRefusal* refusal = nullptr);
 
-    /// Offset: replaces `face` with an inner face and a ring of quads between
-    /// the old and new boundary, as one undo step.
+    /// Cuts a tenon on `face`: the board face is pushed in by `depth` around
+    /// the centred `footprint`, and that footprint is pushed back out by the
+    /// same distance, leaving a raised tongue. The footprint must be in the
+    /// face's plane and strictly inside it. Returns the tenon's end face, or -1
+    /// with `refusal` explaining why. One undo step.
+    int cutTenon(int face, const std::vector<Vec3>& footprint, double depth,
+                 PushPullRefusal* refusal = nullptr);
+
+    /// Cuts several sockets on `face` as one command and one undo step. All
+    /// footprints are in the face's plane; if any one cannot be cut the whole
+    /// edit is abandoned, so a pattern is never half cut. Returns the floor
+    /// face of each cut in order, or an empty list on refusal. When
+    /// `isolateVertices` is given, those vertices (another board's solid) are
+    /// moved by `isolateDelta` for the cut and put back inside the same edit,
+    /// so they cannot block or weld into the cut; `isolateDelta` must move them
+    /// clear along +X.
+    std::vector<int> cutJoints(int face, const std::vector<std::vector<Vec3>>& footprints,
+                               double depth, PushPullRefusal* refusal = nullptr,
+                               bool through = false,
+                               const std::vector<int>& isolateVertices = {},
+                               const Vec3& isolateDelta = Vec3(0.0));
+
+    /// Drill: cuts the material directly behind `face` all the way out the far
+    /// side, leaving a through hole with walls and no cap (a tunnel). Intended
+    /// for a circular face drawn on a solid. Returns the first wall face, or -1
+    /// with `refusal` saying why. One undo step.
+    int drillFace(int face, PushPullRefusal* refusal = nullptr);
+
+    /// True when `face` has an opening whose rim is free (no geometry stands
+    /// behind it), such as the circular rim left when an extruded cylinder is
+    /// deleted. Filled openings and recess rims with walls behind them are not
+    /// free.
+    bool faceHasFreeOpening(int face) const;
+
+    /// Fills every free opening of `face` with a new face, as one undo step.
+    /// Returns the last cap face, or -1 when there is no free opening or the
+    /// rebuild fails.
+    int fillOpenings(int face);
+
+    /// Offset: replaces `face` with an inner face and a ring face between the
+    /// old and new boundary, as one undo step.
     int offsetFace(int face, double distance);
 
     /// Rounds the edge at `halfEdge` by replacing it with a strip of `segments`
@@ -244,6 +390,11 @@ public:
     /// `refusal`, when given, says why the kernel said no.
     int filletEdge(int halfEdge, double radius, int segments = 4,
                    FilletRefusal* refusal = nullptr);
+
+    /// Router: sweeps `bit`'s profile along the edge at `halfEdge`, where the
+    /// half-edge's face is the reference face, as one undo step. `refusal`
+    /// says why a cut was refused.
+    int routerEdge(int halfEdge, const RouterBit& bit, RouterRefusal* refusal = nullptr);
 
     /// Move: translates the given faces by `delta` as one undo step. False when
     /// the kernel refuses it (a neighbour would be left non-planar).
@@ -259,7 +410,8 @@ public:
     /// started — but nothing is recorded until `endMove`, so one drag is one
     /// undo step; `cancelMove` puts every vertex back where it was.
     bool beginMove(const std::vector<int>& vertices, const std::vector<int>& segments = {},
-                   const std::vector<int>& points = {});
+                   const std::vector<int>& points = {},
+                   const std::vector<int>& instances = {});
     bool updateMove(const Vec3& totalDelta);
     bool endMove();
     void cancelMove();
@@ -308,31 +460,95 @@ public:
     /// independent topology and become the new selection.
     bool copyFaces(const std::vector<int>& faces, const Vec3& delta);
 
+    /// Copies the named linked placements by `delta`, as one undo step. Each
+    /// copy refers to the same component definition and keeps the source's
+    /// optional placement name; the copies become the selection.
+    bool copyComponentInstances(const std::vector<int>& instanceIds, const Vec3& delta);
+
+    /// Repeats the already-placed first copy of `faces` at 2*delta, 3*delta,
+    /// ... up to `totalCount` copies in one undoable edit. The source faces and
+    /// the new copies together become the selection.
+    bool arrayFaces(const std::vector<int>& faces, const Vec3& delta, int totalCount);
+
+    /// Repeats already-placed linked placements at multiples of `delta` up to
+    /// `totalCount` copies in one undo step, sharing the definition and name
+    /// like copyComponentInstances. The sources and copies become the selection.
+    bool arrayComponentInstances(const std::vector<int>& instanceIds, const Vec3& delta,
+                                 int totalCount);
+
+    /// Polar counterparts: repeats the already-placed first copy by rotating it
+    /// around `pivot`/`axis` at multiples of `step` radians up to `totalCount`
+    /// copies in one undoable edit.
+    bool arrayFacesRotated(const std::vector<int>& faces, const Vec3& pivot, const Vec3& axis,
+                           double step, int totalCount);
+    bool arrayComponentInstancesRotated(const std::vector<int>& instanceIds, const Vec3& pivot,
+                                        const Vec3& axis, double step, int totalCount);
+
+    /// Rotated copy of the selected faces or placements by `radians` about
+    /// `pivot`/`axis`, one undo step; the copies become the selection.
+    bool copyFacesRotated(const std::vector<int>& faces, const Vec3& pivot, const Vec3& axis,
+                          double radians);
+    bool copyComponentInstancesRotated(const std::vector<int>& instanceIds, const Vec3& pivot,
+                                       const Vec3& axis, double radians);
+
+    /// Copy and linear array for drawn lines given as world segments: the copies
+    /// are added to `looseEdges()` at the offset (or rotated about pivot/axis)
+    /// and become the selected segments, one undo step.
+    bool copySegments(const std::vector<Segment>& segments, const Vec3& delta);
+    bool arraySegments(const std::vector<int>& segments, const Vec3& delta, int totalCount);
+    bool copySegmentsRotated(const std::vector<Segment>& segments, const Vec3& pivot,
+                             const Vec3& axis, double radians);
+    bool arraySegmentsRotated(const std::vector<int>& segments, const Vec3& pivot,
+                              const Vec3& axis, double step, int totalCount);
+
+    /// Copy and linear array for vertices given as world positions: the copies
+    /// become standalone point markers and the selection, one undo step.
+    bool copyPoints(const std::vector<Vec3>& positions, const Vec3& delta);
+    bool arrayPoints(const std::vector<int>& points, const Vec3& delta, int totalCount);
+
     /// One face held on the clipboard: its boundary loops as world positions,
     /// plus the colour and finish a pasted copy should keep. Positions rather
     /// than vertex indices, so a copy survives edits and undo between the copy
     /// and the paste.
     struct ClipboardFace {
         std::vector<Vec3> outer;
+        std::vector<int> outerVertices;
         std::vector<std::vector<Vec3>> holes;
+        std::vector<std::vector<int>> holeVertices;
         bool hasColor = false;
         Vec3 color{1.0};
         FaceFinish finish = FaceFinish::Plain;
+        Vec3 grain{0.0};
     };
 
-    /// Copies the selected faces into an internal clipboard (not the system
-    /// clipboard) and returns how many it took. Not an undo step: nothing in
-    /// the model changes.
+    /// One linked placement held on the clipboard. It names the shared
+    /// definition by id, because the definition stays in the document; the
+    /// transform and optional placement name are copied as they stood.
+    struct ClipboardInstance {
+        int componentId = -1;
+        int parentId = -1;
+        InstanceTransform transform;
+        std::string name;
+    };
+
+    /// Copies the selected faces and linked placements into an internal
+    /// clipboard (not the system clipboard) and returns how many it took. Not
+    /// an undo step: nothing in the model changes.
     int copySelectionToClipboard();
-    bool clipboardEmpty() const { return clipboard_.empty(); }
+    bool clipboardEmpty() const { return clipboard_.empty() && clipboardInstances_.empty(); }
     int clipboardFaceCount() const { return static_cast<int>(clipboard_.size()); }
+    int clipboardInstanceCount() const
+    {
+        return static_cast<int>(clipboardInstances_.size());
+    }
     /// The clipboard's bounds in world space, so a paste can be placed beside
     /// the original. False when it is empty.
     bool clipboardBounds(Vec3& low, Vec3& high) const;
     /// Pastes the clipboard offset by `delta` as one undo step; the copies
     /// become the selection. Refuses an empty clipboard, and an offset no
     /// larger than the weld tolerance, which would paste a copy on top of the
-    /// geometry it came from.
+    /// geometry it came from. A placement whose component was removed before
+    /// the paste is skipped.
     bool pasteClipboard(const Vec3& delta);
 
     /// Tape Measure and Protractor: a guide line. Guides are reference geometry
@@ -341,7 +557,13 @@ public:
     /// the selection, and Delete removes it in one step.
     /// `dotted` draws the guide dashed: a protractor's angle line is reference
     /// geometry like any other guide, but it should not read as an edge.
-    bool addGuide(const Vec3& a, const Vec3& b, bool dotted = false);
+    /// Adds loose segments straight into `looseEdges()` without splitting,
+    /// cutting, healing or merging existing geometry. Used when restoring a
+    /// file whose loose edges are already known not to bound a face.
+    bool addLooseSegments(const std::vector<Segment>& segments);
+
+    bool addGuide(const Vec3& a, const Vec3& b, bool dotted = false,
+                  const AnnotationOwner& owner = {});
     bool eraseGuide(int index);
     const std::vector<Segment>& guides() const { return guides_; }
 
@@ -349,7 +571,8 @@ public:
     /// `offset`. Reference geometry like a guide: it never cuts or pushes, and
     /// it is drawn at the labels' pass with its length in the project unit.
     /// Returns false for a span no longer than the weld tolerance.
-    bool addDimension(const Vec3& a, const Vec3& b, const Vec3& offset);
+    bool addDimension(const Vec3& a, const Vec3& b, const Vec3& offset,
+                      const AnnotationOwner& owner = {});
     bool eraseDimension(int index);
     /// Replaces a dimension's anchors and lift as one undo step. Returns false
     /// for an unknown index, a span no longer than the weld tolerance, or a
@@ -360,23 +583,30 @@ public:
     /// A point on its own, as one undo step. Returns its index, or -1 when a
     /// point is already at that position (within the weld tolerance) or when
     /// the position is not finite.
-    int addPoint(const Vec3& position);
+    int addPoint(const Vec3& position, const AnnotationOwner& owner = {});
     /// Moves the given points by `delta`, as one undo step.
     bool movePoints(const std::vector<int>& points, const Vec3& delta);
     bool erasePoint(int index);
     const std::vector<PointMarker>& points() const { return points_; }
 
     /// Text: a screen-facing label anchored at a model point.
-    bool addText(const Vec3& position, const std::string& text);
+    bool addText(const Vec3& position, const std::string& text,
+                 const AnnotationOwner& owner = {});
     /// A label whose text sits at `position` and is joined to `anchor` by a
     /// leader line, so it can stand clear of the geometry it names. Coincident
     /// points make an ordinary label with no line.
-    bool addText(const Vec3& anchor, const Vec3& position, const std::string& text);
+    bool addText(const Vec3& anchor, const Vec3& position, const std::string& text,
+                 const AnnotationOwner& owner = {});
     bool eraseText(int index);
     /// Rewrites a label's text or moves its anchor, as one undo step.
     bool setText(int index, const std::string& text);
     bool moveText(int index, const Vec3& position);
     const std::vector<TextLabel>& texts() const { return texts_; }
+
+    /// Attaches an annotation to its owning group or component definition.
+    /// Restoring a saved file uses this after the collections exist; interactive
+    /// annotations are created with the owner already set.
+    bool setAnnotationOwner(AnnotationKind kind, int index, const AnnotationOwner& owner);
 
     /// Groups. `createGroup` takes face indices and records one undo step;
     /// `removeGroup` ungroups without touching the faces themselves.
@@ -398,21 +628,99 @@ public:
     /// is unknown or already carries that direction.
     bool setGroupGrain(int id, const Vec3& direction);
     bool setComponentGrain(int id, const Vec3& direction);
+    /// Records the repeated joint pattern pitch on a group after a multi-socket
+    /// cut. Zero clears it. One undo step with the cut when called inside it.
+    bool setGroupJointPitch(int id, double pitch);
+    /// Marks a group as a board, keeping it recognisable after joints or router
+    /// cuts add faces. One undo step.
+    bool setGroupBoardTag(int id, bool isBoard);
 
     /// The grain direction the face's group or component carries, zero when it
-    /// has none or the face is in no collection. This is what the materials card
-    /// reads back.
+    /// has none or the face is in no collection. A face override is separate;
+    /// use `faceGrainOverride` to read that. This is what the materials card
+    /// reads back for the object scope.
     Vec3 grainForFace(int face) const;
 
-    /// The grain direction every face inherits from its group or component, one
-    /// entry per face, zero where there is none. This is what the renderer hands
-    /// to `triangulate`, so a stored direction reaches the finish shader.
+    /// An optional grain direction stored on this face's stable id, overriding
+    /// its group's or component's direction. Zero means no override, so the
+    /// object's direction and then the shape still decide. `direction` is
+    /// normalised; a zero vector clears the override. Returns false for an
+    /// unknown face, a non-finite direction, or when nothing changed.
+    bool setFaceGrain(int face, const Vec3& direction);
+    /// Applies one face override to several selected faces in one undo step; a
+    /// zero direction clears each face's override.
+    bool setFaceGrains(const std::vector<int>& faces, const Vec3& direction);
+    /// The face's own override, zero when it has none.
+    Vec3 faceGrainOverride(int face) const;
+
+    /// The grain direction every face uses, one entry per face: the face's own
+    /// override when it has one, otherwise its group or component direction,
+    /// zero where neither is stored. This is what the renderer hands to
+    /// `triangulate`, so stored directions reach the finish shader.
     std::vector<Vec3> faceGrainAxes() const;
 
     int createComponent(const std::vector<int>& faces, const std::string& name);
+    /// Creates a component definition with no faces of its own, for an assembly
+    /// that only contains nested component placements.
+    int createEmptyComponent(const std::string& name);
     bool renameComponent(int id, const std::string& name);
     bool removeComponent(int id);
     const std::vector<Component>& components() const { return components_; }
+
+    /// Linked copies: an extra transformed placement of a component definition.
+    /// The definition's own faces remain the base placement; an instance only
+    /// stores the transform, so edits to the definition appear in every copy and
+    /// deleting a placement leaves the definition and its other copies alone.
+    /// Returns the new instance id, or -1 for an unknown component or a
+    /// non-finite or singular transform.
+    int addComponentInstance(int componentId, const InstanceTransform& transform);
+    int addComponentInstance(int componentId, const Vec3& offset);
+    /// Adds a placement of `componentId` inside the body of `parentId`'s
+    /// definition. Its transform maps the child's base geometry into the
+    /// parent's base coordinates. Returns -1 for unknown components, a
+    /// non-finite or singular transform, a direct self-reference, or a nesting
+    /// that would make the definition graph cyclic. `baseOccurrence` marks the
+    /// placement already represented by the child's base faces in the mesh.
+    int addNestedComponentInstance(int parentId, int componentId,
+                                   const InstanceTransform& transform,
+                                   bool baseOccurrence = false);
+    /// True when any component placement is nested inside another definition.
+    bool hasNestedComponentInstances() const;
+    bool setComponentInstanceTransform(int instanceId, const InstanceTransform& transform);
+    /// Renames one placement (SketchUp's instance name); the definition keeps
+    /// its own name. An empty name clears it back to the panel's default label.
+    bool renameComponentInstance(int instanceId, const std::string& name);
+    /// Applies `worldTransform` in world space to each named placement
+    /// (new = worldTransform composed with the placement's transform), as one
+    /// undo step. Used by Rotate and Scale to turn or resize linked copies
+    /// about a world-space pivot without touching the definition.
+    bool transformComponentInstances(const std::vector<int>& instanceIds,
+                                     const InstanceTransform& worldTransform);
+    bool removeComponentInstance(int instanceId);
+    /// Makes one placement independent: clones its definition's own faces at the
+    /// placement's transform into a new component definition ("<name> copy"),
+    /// rewires its nested child placements into that definition's frame, removes
+    /// the original placement and selects the new geometry, as one undo step.
+    /// Nested child definitions stay shared with the original. A nested placement
+    /// clones into its parent's frame rather than world space; a face-less
+    /// assembly still gets its own definition and cloned children. Refused during
+    /// a component edit and for a base occurrence.
+    bool makeComponentInstanceUnique(int instanceId);
+    /// Explodes one placement: materialises the transformed definition faces
+    /// as independent ungrouped geometry in the mesh (keeping holes, colour or
+    /// finish, grain and softened edges) and removes the placement, as one undo
+    /// step. The definition and its other placements stay. Refused while a
+    /// component edit is open, since the new faces would join that component.
+    bool explodeComponentInstance(int instanceId);
+    const std::vector<ComponentInstance>& componentInstances() const
+    {
+        return componentInstances_;
+    }
+    /// The placement with this stable id, or nullptr when it no longer exists.
+    const ComponentInstance* componentInstance(int instanceId) const;
+    /// Total placements of a component, including its base definition geometry:
+    /// 1 when it has no linked copies, 0 for an unknown component.
+    int componentInstanceCount(int componentId) const;
     /// Faces of the component with this id, as current indices. Empty when it no
     /// longer exists (for example after undo removed it).
     std::vector<int> componentFaces(int id) const;
@@ -420,6 +728,26 @@ public:
     int componentIdForFace(int face) const;
     /// Display name of the component with this id, empty when there is none.
     std::string componentName(int id) const;
+
+    /// Saved camera views, in the order they were added.
+    const std::vector<Scene>& scenes() const { return scenes_; }
+    /// Saves `view` as a scene and returns its id, or -1 when the view is
+    /// unusable (non-finite) or could not be added. An empty name gets the next
+    /// free "Scene N" label; a duplicate is made unique like group names.
+    int addScene(const std::string& name, const CameraView& view);
+    bool renameScene(int id, const std::string& name);
+    bool removeScene(int id);
+    /// The scene with this stable id, or nullptr when it no longer exists.
+    const Scene* scene(int id) const;
+
+    /// Hidden component placements. Hiding is a document edit (one undo step);
+    /// hidden placements are neither drawn nor picked, and scenes capture the
+    /// hidden set so restoring one brings its visibility back.
+    bool hideComponentInstances(const std::vector<int>& instanceIds);
+    bool unhideAll();
+    bool setHiddenInstances(const std::vector<int>& instanceIds);
+    bool isInstanceHidden(int instanceId) const;
+    std::vector<int> hiddenComponentInstances() const;
 
     /// The component whose insides are being edited, or -1. While one is open,
     /// every face created by an edit joins it: that is what editing a component
@@ -460,30 +788,90 @@ public:
     bool historySuspended() const { return historySuspended_; }
 
 private:
-    /// The whole model. Snapshots are cheap enough at sketch scale, and they are
-    /// the one representation that cannot drift out of sync with the mesh.
-    struct Snapshot {
-        Mesh mesh;
-        std::vector<Segment> looseEdges;
-        std::vector<Segment> guides;
-        std::vector<Dimension> dimensions;
-        std::vector<TextLabel> texts;
-        std::vector<PointMarker> points;
-        std::vector<Group> groups;
-        std::vector<Component> components;
-        Selection selection;
-        int nextGroupId = 1;
-        int nextComponentId = 1;
+    enum EditMask : unsigned {
+        EditMesh = 1u << 0,
+        EditLooseEdges = 1u << 1,
+        EditGuides = 1u << 2,
+        EditDimensions = 1u << 3,
+        EditTexts = 1u << 4,
+        EditPoints = 1u << 5,
+        EditGroups = 1u << 6,
+        EditComponents = 1u << 7,
+        EditSelection = 1u << 8,
+        EditFaceGrain = 1u << 9,
+        EditScenes = 1u << 10,
+        EditHidden = 1u << 11,
+        EditAll = 0xfffu,
     };
 
-    /// History is bounded by steps and by memory. Whole-model snapshots are
-    /// cheap at sketch scale, but at tens of thousands of faces one step is
-    /// tens of megabytes, so the oldest are dropped until the stack fits.
+    /// Per-command undo delta: records only the mesh changes and document fields
+    /// that an edit actually touched, and toggles in place on undo/redo.
+    struct UndoEntry {
+        bool hasMeshDelta = false;
+        Mesh::Delta meshDelta;
+        int firstNewFaceId = 0;
+
+        bool looseEdgesChanged = false;
+        std::vector<Segment> looseEdges;
+        bool guidesChanged = false;
+        std::vector<Segment> guides;
+        bool dimensionsChanged = false;
+        std::vector<Dimension> dimensions;
+        bool textsChanged = false;
+        std::vector<TextLabel> texts;
+        bool pointsChanged = false;
+        std::vector<PointMarker> points;
+        bool groupsChanged = false;
+        std::vector<Group> groups;
+        int nextGroupId = 1;
+        bool componentsChanged = false;
+        std::vector<Component> components;
+        int nextComponentId = 1;
+        bool instancesChanged = false;
+        std::vector<ComponentInstance> instances;
+        int nextInstanceId = 1;
+        bool selectionChanged = false;
+        Selection selection;
+        bool faceGrainChanged = false;
+        std::map<int, Vec3> faceGrain;
+        bool scenesChanged = false;
+        std::vector<Scene> scenes;
+        int nextSceneId = 1;
+        bool hiddenChanged = false;
+        std::vector<int> hiddenInstances;
+    };
+
+    struct ScopedEdit {
+        Document& doc;
+        UndoEntry entry;
+        bool finished = false;
+
+        ScopedEdit(Document& document, unsigned mask) : doc(document)
+        {
+            doc.beginEdit(entry, mask);
+        }
+        ~ScopedEdit()
+        {
+            if (!finished) doc.abortEdit(entry);
+        }
+        void commit()
+        {
+            doc.commitEdit(entry);
+            finished = true;
+        }
+        void abort()
+        {
+            doc.abortEdit(entry);
+            finished = true;
+        }
+    };
+
+    /// History is bounded by steps and by memory.
     static constexpr std::size_t kMaxUndo = 100;
     static constexpr std::size_t kMaxUndoBytes = 256u * 1024u * 1024u;
 
-    /// Heap the snapshot holds, near enough to decide what to drop.
-    static std::size_t snapshotBytes(const Snapshot& state);
+    /// Heap the delta holds, near enough to decide what to drop.
+    static std::size_t entryBytes(const UndoEntry& entry);
 
     SelectionIds selectionIds() const;
     /// Stores `direction` on the collection with `id`, normalised, or clears it
@@ -495,23 +883,19 @@ private:
     void reconcileEntities(const SelectionIds& ids);
 
     /// Adds the faces the edit just created to the open component, if any.
-    void captureIntoActiveComponent(const Snapshot& before);
+    void captureIntoActiveComponent(int firstNewFaceId);
+    /// Drops placements whose component or parent definition no longer exists.
+    void dropOrphanComponentInstances();
+    /// Removes component definitions left with no faces and no nested child
+    /// placements, repeating until stable, and drops placements whose parent or
+    /// component disappeared. An assembly that only contains child placements
+    /// survives with no faces of its own.
+    void pruneEmptyComponents();
+    /// True when another component's nested placement references `componentId`
+    /// as its parent definition.
+    bool componentHasChildren(int componentId) const;
 
     void touch() { ++revision_; }
-    Snapshot snapshot() const
-    {
-        // The mesh's edge-slot and spatial-hash maps are derived from the
-        // topology, so the snapshot leaves them out and `undo`/`redo` rebuild
-        // them. At 20k faces the maps were most of the copy, and every edit
-        // pays for that copy.
-        return Snapshot{mesh_.copyWithoutIndices(), looseEdges_,     guides_,
-                        dimensions_,               texts_,          points_,
-                        groups_,                   components_,     selection_,
-                        nextGroupId_,              nextComponentId_};
-    }
-    /// The state to record before an edit, or an empty state while history is
-    /// suspended (the loader rebuilds a whole file without per-face undo steps).
-    Snapshot capture() const { return historySuspended_ ? Snapshot{} : snapshot(); }
     /// Softens the mesh edges that run between consecutive points of a just
     /// drawn curve. Matching by position is what lets a shape that was welded
     /// onto existing geometry take the edges it actually got, wherever its
@@ -519,19 +903,18 @@ private:
     /// the first, which a circle has and an arc does not.
     void softenCurveEdges(const std::vector<Vec3>& points, bool closed);
 
-    /// Records the state before an edit. Call only once the edit is committed,
-    /// so a refused operation never leaves an undo step behind.
-    void record(const Snapshot& before);
+    void beginEdit(UndoEntry& entry, unsigned mask);
+    void commitEdit(UndoEntry& entry);
+    void abortEdit(UndoEntry& entry);
+    void applyUndoEntry(UndoEntry& entry, bool touchRevision = true);
 
-    /// Puts a snapshot back over the model, as undo and an abandoned drag do.
-    void applyState(Snapshot state);
-
-    /// The drag in progress, if any: the state before it began, what it moves,
+    /// The drag in progress, if any: the delta since it began, what it moves,
     /// and how far it has moved so far.
-    Snapshot moveBefore_;
+    UndoEntry moveEntry_;
     std::vector<int> moveVertices_;
     std::vector<int> moveSegments_;
     std::vector<int> movePoints_;
+    std::vector<int> moveInstances_;
     Vec3 moveApplied_{0.0};
     bool moveInProgress_ = false;
     bool moveChanged_ = false;
@@ -565,8 +948,26 @@ private:
     /// just closed) keeps its own single step.
     bool addFaceInternal(const std::vector<Vec3>& polygon);
 
+    /// Cuts one footprint within an edit already open by the caller. Does not
+    /// consume loose edges, reconcile entities or record history.
+    int cutJointFootprint(const std::vector<Vec3>& footprint, double depth,
+                          const Vec3& faceNormal, PushPullRefusal* refusal, bool through = false);
+
     /// Cuts `face` with an edge between two points already on its boundary.
     bool cutFace(int face, const Vec3& a, const Vec3& b);
+    /// Cuts every coplanar face along the part of segment a-b inside it, one at
+    /// a time. Returns the parameter ranges [t0, t1] along a-b that became real
+    /// mesh edges.
+    std::vector<std::pair<double, double>> cutFacesAlongSegment(const Vec3& start,
+                                                                const Vec3& end);
+    /// Adds the parts of segment a-b not covered by `cutIntervals` as drawn
+    /// lines, so a line across a circle still shows the pieces outside it.
+    void addLooseRemainders(const Vec3& start, const Vec3& end,
+                            const std::vector<std::pair<double, double>>& cutIntervals);
+    /// Cuts existing drawn lines where they cross a face that was just added
+    /// (a circle drawn over a loose line): the part inside becomes a mesh edge
+    /// and the parts outside stay drawn lines.
+    void cutLooseEdgesAcrossFaces();
     bool addEdgeInternal(const Vec3& a, const Vec3& b);
 
     /// Turns the loose edges into faces wherever they now form a closed loop.
@@ -614,16 +1015,26 @@ private:
     std::vector<PointMarker> points_;
     std::vector<Group> groups_;
     std::vector<Component> components_;
+    std::vector<ComponentInstance> componentInstances_;
+    std::vector<Scene> scenes_;
+    std::vector<int> hiddenInstances_;
+    /// Per-face grain overrides by stable face id. A zero direction is never
+    /// stored; absent means the face inherits its object's direction.
+    std::map<int, Vec3> faceGrains_;
     Selection selection_;
-    /// Copied geometry, in world positions. Not part of the document, the undo
-    /// history or the saved file: it is a place to paste from.
+    /// Copied geometry, in world positions, and copied placements. Not part of
+    /// the document, the undo history or the saved file: it is a place to paste
+    /// from.
     std::vector<ClipboardFace> clipboard_;
+    std::vector<ClipboardInstance> clipboardInstances_;
     int nextGroupId_ = 1;
     int nextComponentId_ = 1;
+    int nextInstanceId_ = 1;
+    int nextSceneId_ = 1;
     int activeComponent_ = -1;
     std::uint64_t revision_ = 1;
-    std::vector<Snapshot> undo_;
-    std::vector<Snapshot> redo_;
+    std::vector<UndoEntry> undo_;
+    std::vector<UndoEntry> redo_;
     bool historySuspended_ = false;
 };
 

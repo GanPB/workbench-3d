@@ -9,6 +9,7 @@
 
 #include <cstdint>
 
+#include "io/document_io.h"
 #include "model/document.h"
 #include "units/units.h"
 #include "ui/AppStyle.h"
@@ -35,8 +36,11 @@ class QToolButton;
 class QVBoxLayout;
 class PropertiesPanel;
 class CollectionsPanel;
+class ScenesPanel;
 class FinishPanel;
 class JointsPanel;
+class BoardsPanel;
+class RouterPanel;
 
 enum class ToolKind;
 
@@ -55,6 +59,22 @@ public:
     /// recent-projects list. Offers to save the current model first. Returns
     /// false (and leaves the model alone) when the file cannot be read.
     bool openProject(const QString& path);
+
+    /// The per-user directory that autosave recovery snapshots are kept in.
+    QString recoveryDirectory() const;
+    /// Every recovery snapshot currently on disk.
+    std::vector<wb::RecoverySnapshot> recoverySnapshots() const;
+    /// Replaces the open document with a recovery snapshot, marking it modified
+    /// and reattaching the original path; removes the snapshot once loaded.
+    /// Returns false and leaves the open document untouched for a malformed
+    /// snapshot.
+    bool restoreRecoverySnapshot(const wb::RecoverySnapshot& snapshot,
+                                 QString* error = nullptr);
+    /// Deletes one recovery snapshot (never the user's original file).
+    void discardRecoverySnapshot(const wb::RecoverySnapshot& snapshot);
+    /// Offers to restore every recovery snapshot found on disk. Called once at
+    /// startup after the window is shown.
+    void offerRecovery();
 
     /// Draws the window in `choice` from now on and stores it, which is what
     /// accepting a theme in Preferences does. The icons are redrawn with it,
@@ -96,8 +116,8 @@ private slots:
     void openDocument();
     bool saveDocument();
     bool saveDocumentAs();
-    /// Writes the model out as STL or OBJ. Export only: there is no importer,
-    /// so the project stays the document.
+    /// Writes the model out as STL or OBJ. SketchUp `.skp` files open through
+    /// File > Open and become an unsaved Workbench document.
     void exportGeometry();
     void makeGroup();
     void makeComponent();
@@ -115,8 +135,8 @@ private slots:
     /// like the ordinary grey prompt.
     void showStatusMessage(const QString& text, int milliseconds, bool alert = false);
     void editPreferences();
-    /// Writes a modified document to its own file on the auto-save timer. Silent
-    /// on failure: a background save must not put a dialog over the canvas.
+    /// Writes a modified document's recovery snapshot on the auto-save timer.
+    /// Silent on failure: a background save must not put a dialog over the canvas.
     void autoSave();
     void toolGuide();
     void about();
@@ -148,8 +168,11 @@ private:
     void toggleSidePanels();
     void setPropertiesVisible(bool visible);
     void setCollectionsVisible(bool visible);
+    void setScenesVisible(bool visible);
     void setFinishVisible(bool visible);
     void setJointsVisible(bool visible);
+    void setBoardsVisible(bool visible);
+    void setRouterVisible(bool visible);
     void refreshCollections();
     /// Copy is offered when a face is selected, paste when the clipboard holds
     /// something; both are re-read whenever the selection or the model changes.
@@ -183,10 +206,6 @@ private:
     void updateSectionStrip();
     /// Starts, restarts or stops the auto-save timer to match the preference.
     void applyAutoSaveInterval();
-    /// Keeps the version an auto-save is about to overwrite beside the document,
-    /// as `<name>.bak`, so the background write is never the only copy of the
-    /// work. Best effort: a folder that refuses the copy simply has no backup.
-    void keepPreviousVersion(const QString& path);
     /// Applies tool keys to the palette actions and keeps their tooltips in
     /// step. `shortcuts` is (tool name, key sequence) in palette order.
     void applyToolShortcuts(const QVector<QPair<QString, QString>>& shortcuts);
@@ -203,12 +222,17 @@ private:
     /// effort: a context that is not up yet simply leaves the old preview.
     void capturePreview();
     void updateWindowTitle();
+    /// Brings the Joints card's fields and mate box in line with the tool.
+    void syncJointsPanel();
 
     Viewport* viewport_ = nullptr;
     PropertiesPanel* propertiesPanel_ = nullptr;
     CollectionsPanel* collectionsPanel_ = nullptr;
+    ScenesPanel* scenesPanel_ = nullptr;
     FinishPanel* finishPanel_ = nullptr;
     JointsPanel* jointsPanel_ = nullptr;
+    BoardsPanel* boardsPanel_ = nullptr;
+    RouterPanel* routerPanel_ = nullptr;
     /// The material the Paint tool applies and the materials panel shows as
     /// checked. Kept by the shell so switching tools or documents does not lose
     /// the user's choice.
@@ -222,6 +246,10 @@ private:
     /// Document revision at the last save, so "modified" is a comparison rather
     /// than a flag that some code path forgets to clear.
     std::uint64_t savedRevision_ = 0;
+    /// Document revision the last recovery snapshot was written at, so an
+    /// unchanged modified document is neither written nor announced again on
+    /// every timer tick. Zero whenever the snapshot is cleared.
+    std::uint64_t autoSavedRevision_ = 0;
     QGridLayout* paletteLayout_ = nullptr;
     QList<QToolButton*> paletteButtons_;
     QToolButton* moreToolsButton_ = nullptr;
@@ -292,9 +320,15 @@ private:
     QAction* sidePanelsAct_ = nullptr;
     QAction* propertiesAct_ = nullptr;
     QAction* collectionsAct_ = nullptr;
+    QAction* scenesAct_ = nullptr;
     QAction* finishAct_ = nullptr;
     QAction* jointsAct_ = nullptr;
+    QAction* boardsAct_ = nullptr;
+    QAction* routerAct_ = nullptr;
     QAction* xrayAct_ = nullptr;
+    QAction* sketchyEdgesAct_ = nullptr;
+    QAction* sunShadowsAct_ = nullptr;
+    QAction* hideRestAct_ = nullptr;
     QAction* referenceLinesAct_ = nullptr;
     QAction* cursorDotAct_ = nullptr;
     QAction* preferencesAct_ = nullptr;
@@ -308,8 +342,8 @@ private:
     QString language_ = QStringLiteral("en");
 
     /// Which side card the panel key reopens: 0 Properties, 1 Groups &
-    /// Components, 2 Materials, 3 Joints. Properties is the default, since it
-    /// is also the card that starts open.
+    /// Components, 2 Materials, 3 Joints, 4 Scenes, 5 Boards. Properties is
+    /// the default, since it is also the card that starts open.
     int lastSidePanel_ = 0;
     /// The project unit read from the settings, applied once the bottom bar and
     /// its unit list exist.

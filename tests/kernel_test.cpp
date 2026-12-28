@@ -12,6 +12,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <numbers>
 #include <limits>
 #include <random>
 #include <string>
@@ -1409,8 +1410,8 @@ void testOffsetWithAFilledOpening()
     check(plate.offsetFace(0, 0.5) >= 0, "a plate with a filled opening offsets outward");
     check(plate.faceHasHoles(0) && plate.faceLoops(0).size() == 2,
           "the ring keeps its opening");
-    check(plate.faceCount() == 6,
-          "only the outer boundary gains ring quads, got " + topology(plate));
+    check(plate.faceCount() == 3,
+          "only the outer boundary gains one ring face, got " + topology(plate));
     check(near(areaOf(wb::triangulate(plate)), 121.0, 1e-9),
           "the plate covers 11x11 with the drawn square in place, got " +
               std::to_string(areaOf(wb::triangulate(plate))));
@@ -1462,6 +1463,69 @@ void testPolygonCrossingAFaceBoundary()
           "a wholly inside polygon is left to the inner-loop split");
     check(inside.faceCount() == 1 && near(areaOf(wb::triangulate(inside)), 100.0, 1e-9),
           "the refused crossing split changes nothing");
+}
+
+/// A polygon that touches an opening's rim becomes a face of its own and the
+/// ring's hole becomes the union outline of the opening and the shape, so the
+/// sheet stays covered once. The shape touches the opening's rim, where the rim
+/// already carries the ring and nothing behind it here.
+void testPolygonTouchingAnOpeningRimSucceeds()
+{
+    wb::Mesh ring;
+    check(ring.addFaceWelded(
+              {wb::Vec3(0.0, 0.0, 0.0), wb::Vec3(4.0, 0.0, 0.0),
+               wb::Vec3(4.0, 4.0, 0.0), wb::Vec3(0.0, 4.0, 0.0)},
+              {{wb::Vec3(1.0, 1.0, 0.0), wb::Vec3(3.0, 1.0, 0.0),
+                wb::Vec3(3.0, 3.0, 0.0), wb::Vec3(1.0, 3.0, 0.0)}}) >= 0,
+          "the holed sheet is built");
+    const int freeBefore = freeHalfEdges(ring);
+    check(near(areaOf(wb::triangulate(ring)), 12.0, 1e-9),
+          "the ring covers 16 minus the 2x2 opening");
+
+    const int split = ring.splitFaceByPolygon(
+        0, {wb::Vec3(3.0, 0.5, 0.0), wb::Vec3(3.8, 0.5, 0.0),
+            wb::Vec3(3.8, 3.5, 0.0), wb::Vec3(3.0, 3.5, 0.0)});
+    check(split >= 0, "a polygon touching the opening rim succeeds");
+    check(ring.faceCount() == 2, "the split adds one face, got " + topology(ring));
+    check(ring.faceHasHoles(0), "the ring keeps an opening around the shape");
+    check(near(areaOf(wb::triangulate(ring)), 12.0, 1e-9),
+          "the split covers the same area once, got " +
+              std::to_string(areaOf(wb::triangulate(ring))));
+    check(freeHalfEdges(ring) == freeBefore,
+          "the split keeps the sheet's free rim, got " +
+              std::to_string(freeHalfEdges(ring)) + " free half-edges");
+    checkValid(ring, "after a polygon touching an opening rim");
+}
+
+/// A shape that spans a face with an opening but stays clear of the opening
+/// splits the face into cells and leaves the opening on the cell containing it.
+void testPolygonCrossingAHoledFaceKeepsOpening()
+{
+    wb::Mesh mesh;
+    check(mesh.addFaceWelded(
+              {wb::Vec3(0.0, 0.0, 0.0), wb::Vec3(10.0, 0.0, 0.0),
+               wb::Vec3(10.0, 10.0, 0.0), wb::Vec3(0.0, 10.0, 0.0)},
+              {{wb::Vec3(4.0, 4.0, 0.0), wb::Vec3(6.0, 4.0, 0.0),
+                wb::Vec3(6.0, 6.0, 0.0), wb::Vec3(4.0, 6.0, 0.0)}}) >= 0,
+          "the holed sheet is built for a clear crossing split");
+    check(near(areaOf(wb::triangulate(mesh)), 96.0, 1e-9),
+          "the ring covers 100 minus the 4 square opening");
+
+    const int split = mesh.splitFaceByPolygon(
+        0, {wb::Vec3(0.0, 1.0, 0.0), wb::Vec3(10.0, 1.0, 0.0),
+            wb::Vec3(10.0, 2.0, 0.0), wb::Vec3(0.0, 2.0, 0.0)});
+    check(split >= 0, "a shape crossing the face clear of its opening splits it");
+    check(mesh.faceCount() == 3, "the holed sheet splits into three cells, got " +
+                                     topology(mesh));
+    check(near(areaOf(wb::triangulate(mesh)), 96.0, 1e-9),
+          "the split covers the holed sheet once, got " +
+              std::to_string(areaOf(wb::triangulate(mesh))));
+    bool openingKept = false;
+    for (int face = 0; face < mesh.faceCount(); ++face) {
+        if (mesh.faceHasHoles(face) && mesh.faceLoops(face).size() == 2) openingKept = true;
+    }
+    check(openingKept, "the opening stays on the cell that contains it");
+    checkValid(mesh, "after splitting a face clear of its opening");
 }
 
 /// A cut across a holed face keeps each opening on the half that contains it,
@@ -1560,6 +1624,354 @@ void testErasingASplitVertex()
     // the box.
     check(!box.eraseSplitVertex(0), "a box corner is not a split vertex");
     checkValid(box, "a refused erase leaves the box alone");
+}
+
+/// Router profiles and edge sweeps: round-over, chamfer and rabbet each remove
+/// their own cross-section, refuse edges they cannot ride, and leave a valid
+/// closed solid behind.
+/// Adjacent router cuts: every bit cuts both edges at a shared corner and
+/// leaves a valid closed solid behind.
+void routerCornersStayClosed()
+{
+    const double s = 0.1;
+    const auto topEdge = [&](const wb::Mesh& mesh, const wb::Vec3& mid,
+                             const wb::Vec3& along) {
+        int best = -1;
+        double bestDistance = 1e9;
+        for (int h = 0; h < mesh.halfEdgeCount(); ++h) {
+            const wb::HalfEdge& edge = mesh.halfEdges()[h];
+            if (edge.twin < h || edge.next < 0) continue;
+            const wb::Vec3 a = mesh.vertices()[edge.origin].position;
+            const wb::Vec3 b = mesh.vertices()[mesh.halfEdges()[edge.next].origin].position;
+            if (std::abs(a.z - s) > 1e-6 || std::abs(b.z - s) > 1e-6) continue;
+            if (std::abs(glm::dot(glm::normalize(b - a), along)) < 0.98) continue;
+            const double distance = glm::length((a + b) * 0.5 - mid);
+            if (distance < bestDistance) {
+                bestDistance = distance;
+                best = h;
+            }
+        }
+        return bestDistance < 0.03 ? best : -1;
+    };
+    const wb::RouterBitKind kinds[] = {
+        wb::RouterBitKind::RoundOver,  wb::RouterBitKind::Chamfer,
+        wb::RouterBitKind::Rabbet,     wb::RouterBitKind::Mortise,
+        wb::RouterBitKind::Straight,   wb::RouterBitKind::Dovetail,
+        wb::RouterBitKind::RoundNose,  wb::RouterBitKind::VGroove,
+        wb::RouterBitKind::Cove,       wb::RouterBitKind::RomanOgee,
+        wb::RouterBitKind::DoubleRoman,
+    };
+    for (wb::RouterBitKind kind : kinds) {
+        wb::Mesh mesh = wb::makeBox(s);
+        const int edgeA = topEdge(mesh, wb::Vec3(s * 0.5, 0.0, s), wb::Vec3(1.0, 0.0, 0.0));
+        const wb::RouterBit bit{kind, 0.02, 0.015, 45.0, false};
+        wb::RouterRefusal refusal = wb::RouterRefusal::None;
+        check(edgeA >= 0 && mesh.routerEdge(edgeA, bit, &refusal) >= 0,
+              "the first router corner edge cuts");
+        checkValid(mesh, "after the first router corner cut");
+        check(freeHalfEdges(mesh) == 0, "the first cut leaves a closed solid");
+        const int edgeB = topEdge(mesh, wb::Vec3(s, s * 0.5, s), wb::Vec3(0.0, 1.0, 0.0));
+        refusal = wb::RouterRefusal::None;
+        const int second = edgeB >= 0 ? mesh.routerEdge(edgeB, bit, &refusal) : -1;
+        check(second >= 0, "the adjacent corner cut succeeds");
+        checkValid(mesh, "after the second router corner cut");
+        check(freeHalfEdges(mesh) == 0, "the corner is a closed solid");
+        check(volumeOf(wb::triangulate(mesh)) < s * s * s &&
+                  volumeOf(wb::triangulate(mesh)) > 0.0,
+              "the corner cut removes material and keeps the box solid");
+        check(mesh.mergeCoplanarFaces() == 0,
+              "the corner cut leaves no hidden coplanar seam");
+    }
+
+    // Double Roman at two adjacent edges removes exactly the union of the two
+    // swept profiles: no fan filling the miter gap and no unclipped strip left
+    // in the matching corner.
+    {
+        wb::Mesh corner = wb::makeBox(s);
+        const int edgeA = topEdge(corner, wb::Vec3(s * 0.5, 0.0, s), wb::Vec3(1.0, 0.0, 0.0));
+        const wb::RouterBit doubleRoman{wb::RouterBitKind::DoubleRoman, 0.02, 0.02, 45.0, false};
+        check(edgeA >= 0 && corner.routerEdge(edgeA, doubleRoman) >= 0,
+              "the Double Roman corner first edge cuts");
+        const int edgeB = topEdge(corner, wb::Vec3(s, s * 0.5, s), wb::Vec3(0.0, 1.0, 0.0));
+        check(edgeB >= 0 && corner.routerEdge(edgeB, doubleRoman) >= 0,
+              "the Double Roman corner second edge cuts");
+        std::vector<glm::dvec2> profile = wb::routerProfile(doubleRoman);
+        std::sort(profile.begin(), profile.end(), [](const glm::dvec2& a, const glm::dvec2& b) {
+            return a.x < b.x;
+        });
+        double area = 0.0;
+        double overlap = 0.0;
+        for (std::size_t i = 0; i + 1 < profile.size(); ++i) {
+            const glm::dvec2 p = profile[i];
+            const glm::dvec2 q = profile[i + 1];
+            const double width = q.x - p.x;
+            if (width <= 0.0) continue;
+            const double slope = (q.y - p.y) / width;
+            const double intercept = p.y - slope * p.x;
+            area += 0.5 * (p.y + q.y) * width;
+            const auto integral = [&](double x) {
+                return 2.0 * slope * x * x * x / 3.0 + intercept * x * x;
+            };
+            overlap += integral(q.x) - integral(p.x);
+        }
+        const double expected = s * s * s - 2.0 * s * area + overlap;
+        const double actual = volumeOf(wb::triangulate(corner));
+        check(std::abs(actual - expected) < 1e-10,
+              "the Double Roman corner removes only the union of both profiles");
+    }
+
+    // The cut records belong to their vertices: clearing the mesh drops them,
+    // and an over-large bit is still refused at a corner.
+    wb::Mesh cleared = wb::makeBox(s);
+    const int clearEdge = topEdge(cleared, wb::Vec3(s * 0.5, 0.0, s), wb::Vec3(1.0, 0.0, 0.0));
+    const wb::RouterBit chamfer{wb::RouterBitKind::Chamfer, 0.02, 0.015, 45.0, false};
+    check(clearEdge >= 0 && cleared.routerEdge(clearEdge, chamfer) >= 0,
+          "the edge cuts before the clear check");
+    check(!cleared.routerCuts().empty(), "a router cut is recorded");
+    cleared.clear();
+    check(cleared.routerCuts().empty(), "clearing a mesh drops its router cut records");
+
+    // Records follow the vertices they name when the geometry moves.
+    wb::Mesh moved = wb::makeBox(s);
+    const int moveEdgeA = topEdge(moved, wb::Vec3(s * 0.5, 0.0, s), wb::Vec3(1.0, 0.0, 0.0));
+    check(moveEdgeA >= 0 && moved.routerEdge(moveEdgeA, chamfer) >= 0,
+          "the edge cuts before the move check");
+    std::vector<int> allVertices(static_cast<std::size_t>(moved.vertexCount()));
+    for (int i = 0; i < moved.vertexCount(); ++i) allVertices[static_cast<std::size_t>(i)] = i;
+    check(moved.moveVertices(allVertices, wb::Vec3(0.3, 0.0, 0.0)),
+          "the routed box moves");
+    const int moveEdgeB =
+        topEdge(moved, wb::Vec3(s + 0.3, s * 0.5, s), wb::Vec3(0.0, 1.0, 0.0));
+    check(moveEdgeB >= 0 && moved.routerEdge(moveEdgeB, chamfer) >= 0,
+          "the adjacent cut still succeeds after the move");
+    check(freeHalfEdges(moved) == 0, "the moved corner stays a closed solid");
+
+    wb::Mesh oversized = wb::makeBox(s);
+    const int smallEdge =
+        topEdge(oversized, wb::Vec3(s * 0.5, 0.0, s), wb::Vec3(1.0, 0.0, 0.0));
+    const wb::RouterBit smallBit{wb::RouterBitKind::Chamfer, 0.005, 0.005, 45.0, false};
+    check(smallEdge >= 0 && oversized.routerEdge(smallEdge, smallBit) >= 0,
+          "the small corner cut succeeds");
+    const int bigEdge =
+        topEdge(oversized, wb::Vec3(s, s * 0.5, s), wb::Vec3(0.0, 1.0, 0.0));
+    const wb::RouterBit bigBit{wb::RouterBitKind::Chamfer, 0.15, 0.15, 45.0, false};
+    wb::RouterRefusal bigRefusal = wb::RouterRefusal::None;
+    check(bigEdge >= 0 && oversized.routerEdge(bigEdge, bigBit, &bigRefusal) < 0 &&
+              bigRefusal == wb::RouterRefusal::RadiusTooLarge,
+          "an over-large bit is refused at a small cut corner");
+    check(freeHalfEdges(oversized) == 0, "the refused corner leaves the mesh closed");
+}
+
+/// A router bit set in from the edge cuts a closed groove inside the reference
+/// face: the edge stays sharp, the mouth moves in by the inset, and the groove
+/// removes exactly the swept profile. A profile that does not end on the
+/// reference face cannot be set in.
+void routerInsetMovesTheCut()
+{
+    const double s = 0.1;
+    // The half-edge of the top face, so the bit rides the top face as its
+    // reference face and the groove lands there.
+    const auto topEdge = [&](const wb::Mesh& mesh, const wb::Vec3& mid,
+                             const wb::Vec3& along) {
+        int best = -1;
+        double bestDistance = 1e9;
+        for (int h = 0; h < mesh.halfEdgeCount(); ++h) {
+            const wb::HalfEdge& edge = mesh.halfEdges()[h];
+            if (edge.twin < 0 || edge.next < 0) continue;
+            if (edge.face < 0 || mesh.faces()[edge.face].normal.z <= 0.99) continue;
+            const wb::Vec3 a = mesh.vertices()[edge.origin].position;
+            const wb::Vec3 b = mesh.vertices()[mesh.halfEdges()[edge.next].origin].position;
+            if (std::abs(a.z - s) > 1e-6 || std::abs(b.z - s) > 1e-6) continue;
+            if (std::abs(glm::dot(glm::normalize(b - a), along)) < 0.98) continue;
+            const double distance = glm::length((a + b) * 0.5 - mid);
+            if (distance < bestDistance) {
+                bestDistance = distance;
+                best = h;
+            }
+        }
+        return bestDistance < 0.03 ? best : -1;
+    };
+    const auto onSomeFace = [](const wb::Mesh& mesh, const wb::Vec3& point) {
+        for (int f = 0; f < mesh.faceCount(); ++f)
+            if (mesh.pointWithinFace(f, point)) return true;
+        return false;
+    };
+
+    wb::Mesh mesh = wb::makeBox(s);
+    const int edge = topEdge(mesh, wb::Vec3(s * 0.5, 0.0, s), wb::Vec3(1.0, 0.0, 0.0));
+    const double inset = 0.015;
+    const wb::RouterBit bit{wb::RouterBitKind::RoundNose, 0.02, 0.01, 45.0, false, inset};
+    wb::RouterRefusal refusal = wb::RouterRefusal::None;
+    check(edge >= 0 && mesh.routerEdge(edge, bit, &refusal) >= 0,
+          "a round nose set in from the edge cuts");
+    checkValid(mesh, "after an inset round nose cut");
+    check(freeHalfEdges(mesh) == 0, "the inset cut leaves a closed solid");
+
+    // The cut removes exactly the swept profile over the whole edge length.
+    const std::vector<glm::dvec2> profile = wb::routerProfile(bit);
+    double area = 0.0;
+    for (std::size_t i = 0; i < profile.size(); ++i) {
+        const glm::dvec2& p = profile[i];
+        const glm::dvec2& q = profile[(i + 1) % profile.size()];
+        area += p.x * q.y - q.x * p.y;
+    }
+    area = std::abs(area) * 0.5;
+    const double actual = volumeOf(wb::triangulate(mesh));
+    check(std::abs(actual - (s * s * s - area * s)) < 1e-10,
+          "the inset groove removes only the swept profile");
+
+    // The edge is untouched, the mouth starts at the inset and the face before
+    // it is still there.
+    check(topEdge(mesh, wb::Vec3(s * 0.5, 0.0, s), wb::Vec3(1.0, 0.0, 0.0)) >= 0,
+          "the routed edge stays in one piece");
+    check(onSomeFace(mesh, wb::Vec3(s * 0.5, 0.005, s)),
+          "the land between the edge and the groove is left");
+    check(!onSomeFace(mesh, wb::Vec3(s * 0.5, inset + 0.01, s)),
+          "the groove opens at the inset");
+    check(onSomeFace(mesh, wb::Vec3(s * 0.5, s * 0.7, s)),
+          "the face beyond the groove is left");
+
+    // The profile has to end on the reference face for the bit to be set in.
+    wb::Mesh stepped = wb::makeBox(s);
+    const int stepEdge = topEdge(stepped, wb::Vec3(s * 0.5, 0.0, s), wb::Vec3(1.0, 0.0, 0.0));
+    const wb::RouterBit straight{wb::RouterBitKind::Straight, 0.02, 0.01, 45.0, false, inset};
+    refusal = wb::RouterRefusal::None;
+    check(stepEdge >= 0 && stepped.routerEdge(stepEdge, straight, &refusal) < 0 &&
+              refusal == wb::RouterRefusal::InvalidEdge,
+          "a step bit cannot be set in from the edge");
+    check(freeHalfEdges(stepped) == 0, "the refused inset leaves the box closed");
+
+    // A bit set in so far that its mouth leaves the face is refused.
+    wb::Mesh tooWide = wb::makeBox(s);
+    const int wideEdge = topEdge(tooWide, wb::Vec3(s * 0.5, 0.0, s), wb::Vec3(1.0, 0.0, 0.0));
+    const wb::RouterBit far{wb::RouterBitKind::RoundNose, 0.02, 0.01, 45.0, false, 0.09};
+    refusal = wb::RouterRefusal::None;
+    check(wideEdge >= 0 && tooWide.routerEdge(wideEdge, far, &refusal) < 0,
+          "an inset that leaves the face is refused");
+    check(freeHalfEdges(tooWide) == 0, "the refused wide inset leaves the box closed");
+}
+
+void testRoutingEdges()
+{
+    const auto profileContains = [](const std::vector<glm::dvec2>& points, double x, double y) {
+        for (const glm::dvec2& point : points) {
+            if (near(point.x, x, 1e-9) && near(point.y, y, 1e-9)) return true;
+        }
+        return false;
+    };
+
+    wb::RouterBit round;
+    round.kind = wb::RouterBitKind::RoundOver;
+    round.size = 0.1;
+    round.depth = 0.1;
+    const std::vector<glm::dvec2> roundProfile = wb::routerProfile(round);
+    check(roundProfile.size() == 9, "a full round-over sweeps its quarter circle in eight steps");
+    check(profileContains(roundProfile, 0.1, 0.0) &&
+              profileContains(roundProfile, 0.0, 0.1),
+          "the round-over runs between both faces at the radius");
+    bool quarterCircle = true;
+    for (const glm::dvec2& point : roundProfile) {
+        const double a = point.x - 0.1;
+        const double b = point.y - 0.1;
+        if (std::abs(std::hypot(a, b) - 0.1) > 1e-9) quarterCircle = false;
+    }
+    check(quarterCircle, "every round-over point sits on the quarter circle");
+    check(profileContains(wb::routerProfile({wb::RouterBitKind::RoundOver, 0.1, 0.04, 45.0, true}),
+                          0.0, 0.04),
+          "a shallow round-over stops at its depth with a land to the bearing face");
+    check(profileContains(wb::routerProfile({wb::RouterBitKind::RoundOver, 0.1, 0.16, 45.0, true}),
+                          0.0, 0.16),
+          "a deeper round-over leaves a straight land below the radius");
+
+    const std::vector<glm::dvec2> chamferProfile =
+        wb::routerProfile({wb::RouterBitKind::Chamfer, 0.1, 0.1, 45.0, true});
+    check(chamferProfile.size() == 2 && profileContains(chamferProfile, 0.1, 0.0) &&
+              profileContains(chamferProfile, 0.0, 0.1),
+          "a 45-degree chamfer reaches equal legs");
+
+    const std::vector<glm::dvec2> rabbetProfile =
+        wb::routerProfile({wb::RouterBitKind::Rabbet, 0.1, 0.05, 45.0, true});
+    check(rabbetProfile.size() == 3 && profileContains(rabbetProfile, 0.1, 0.0) &&
+              profileContains(rabbetProfile, 0.1, 0.05) &&
+              profileContains(rabbetProfile, 0.0, 0.05),
+          "a rabbet cuts a rectangular step");
+
+    const auto findVerticalEdge = [](const wb::Mesh& box, double x, double y) {
+        for (int h = 0; h < box.halfEdgeCount(); ++h) {
+            const wb::HalfEdge& edge = box.halfEdges()[h];
+            if (edge.twin < 0) continue;
+            const wb::Vec3& p0 = box.vertices()[edge.origin].position;
+            const wb::Vec3& p1 = box.vertices()[box.halfEdges()[edge.twin].origin].position;
+            if (near(p0.x, x) && near(p0.y, y) && near(p0.z, 0.0) &&
+                near(p1.x, x) && near(p1.y, y) && near(p1.z, 1.0))
+                return h;
+        }
+        return -1;
+    };
+
+    wb::Mesh box = wb::makeBox(1.0);
+    const int edge = findVerticalEdge(box, 1.0, 0.0);
+    check(edge >= 0, "found the vertical edge to route");
+    wb::RouterRefusal refusal = wb::RouterRefusal::None;
+    check(box.routerEdge(edge, {wb::RouterBitKind::RoundOver, 1.5, 1.5, 45.0, true}, &refusal) == -1,
+          "a bit larger than the faces is refused");
+    check(refusal == wb::RouterRefusal::RadiusTooLarge, "the refusal names the bit size");
+    checkValid(box, "after a refused router cut");
+    check(box.faceCount() == 6, "a refused router cut leaves the box alone");
+
+    check(box.routerEdge(edge, round, &refusal) >= 0, "the round-over edge cut succeeds");
+    check(refusal == wb::RouterRefusal::None, "the round-over has no refusal");
+    checkValid(box, "after a round-over");
+    check(box.faceCount() == 14, "six faces plus eight round-over strips");
+    const double roundVolume = volumeOf(wb::triangulate(box));
+    const double expected = 1.0 - (1.0 - std::numbers::pi / 4.0) * 0.1 * 0.1;
+    check(near(roundVolume, expected, 1e-4),
+          "the round-over removes the corner's square less its quarter circle, got " +
+              std::to_string(roundVolume));
+
+    wb::Mesh chamfered = wb::makeBox(1.0);
+    const int chamferEdge = findVerticalEdge(chamfered, 1.0, 0.0);
+    check(chamfered.routerEdge(chamferEdge, {wb::RouterBitKind::Chamfer, 0.1, 0.1, 45.0, true}) >= 0,
+          "the chamfer edge cut succeeds");
+    checkValid(chamfered, "after a chamfer");
+    check(near(volumeOf(wb::triangulate(chamfered)), 1.0 - 0.5 * 0.1 * 0.1, 1e-6),
+          "the chamfer removes a triangular prism");
+
+    wb::Mesh rabbeted = wb::makeBox(1.0);
+    const int rabbetEdge = findVerticalEdge(rabbeted, 1.0, 0.0);
+    check(rabbeted.routerEdge(rabbetEdge, {wb::RouterBitKind::Rabbet, 0.1, 0.05, 45.0, true}) >= 0,
+          "the rabbet edge cut succeeds");
+    checkValid(rabbeted, "after a rabbet");
+    check(near(volumeOf(wb::triangulate(rabbeted)), 1.0 - 0.1 * 0.05, 1e-6),
+          "the rabbet removes a rectangular step");
+
+    wb::Mesh sheet;
+    sheet.addFaceWelded({wb::Vec3(0.0, 0.0, 0.0), wb::Vec3(1.0, 0.0, 0.0),
+                         wb::Vec3(1.0, 1.0, 0.0), wb::Vec3(0.0, 1.0, 0.0)});
+    // The rest of the catalogue: each bit cuts its own profile and leaves a
+    // valid, closed solid behind.
+    for (wb::RouterBitKind kind :
+         {wb::RouterBitKind::Dovetail, wb::RouterBitKind::RoundNose,
+          wb::RouterBitKind::VGroove, wb::RouterBitKind::Cove,
+          wb::RouterBitKind::Straight, wb::RouterBitKind::RomanOgee,
+          wb::RouterBitKind::DoubleRoman, wb::RouterBitKind::Mortise}) {
+        wb::Mesh shaped = wb::makeBox(1.0);
+        const int shapedEdge = findVerticalEdge(shaped, 1.0, 0.0);
+        check(shapedEdge >= 0, "the edge to profile is found");
+        wb::RouterRefusal shapedRefusal = wb::RouterRefusal::None;
+        const int cut = shaped.routerEdge(shapedEdge, {kind, 0.05, 0.03, 45.0, false},
+                                          &shapedRefusal);
+        check(cut >= 0, "router bit " + std::to_string(static_cast<int>(kind)) +
+                            " cuts its profile");
+        check(shapedRefusal == wb::RouterRefusal::None, "the bit cut has no refusal");
+        checkValid(shaped, "after a catalogued router bit");
+        check(volumeOf(wb::triangulate(shaped)) < 1.0, "the bit removes material");
+    }
+
+    refusal = wb::RouterRefusal::None;
+    check(sheet.routerEdge(0, round, &refusal) == -1,
+          "an open border edge cannot be routed");
+    check(refusal == wb::RouterRefusal::BorderEdge, "the refusal names the border edge");
 }
 
 /// A face with an opening can be filleted on its outer boundary; the opening
@@ -1705,11 +2117,23 @@ void testShapeTouchingAFaceBoundaryStaysWatertight()
     check(top >= 0, "the box has a top face");
 
     // Both right-hand corners of the rectangle sit on the top face's +X edge.
+    const int topId = box.faceId(top);
     const int first = box.splitFaceByPolygon(
         top, {wb::Vec3(1.0, 0.5, 2.0), wb::Vec3(2.0, 0.5, 2.0), wb::Vec3(2.0, 1.5, 2.0),
               wb::Vec3(1.0, 1.5, 2.0)});
     check(first >= 0, "a rectangle touching the top edge splits the top face");
     check(box.faceCount() == 7, "the top becomes two faces, got " + topology(box));
+    const int keptTop = box.faceIndexById(topId);
+    check(keptTop >= 0, "the top face keeps its stable id on a split piece");
+    bool onOldRemainder = keptTop >= 0;
+    if (keptTop >= 0) {
+        bool reachesLeft = false;
+        for (int vertex : box.faceLoop(keptTop))
+            if (box.vertices()[static_cast<std::size_t>(vertex)].position.x < 0.5)
+                reachesLeft = true;
+        onOldRemainder = reachesLeft;
+    }
+    check(onOldRemainder, "the stable id stays on the old face outside the drawn shape");
     check(freeHalfEdges(box) == 0, "the wall is split with the top, " +
                                        std::to_string(freeHalfEdges(box)) + " free half-edges");
     check(near(volumeOf(wb::triangulate(box)), 8.0, 1e-9),
@@ -1718,11 +2142,11 @@ void testShapeTouchingAFaceBoundaryStaysWatertight()
     checkValid(box, "after a rectangle touching a face boundary");
 }
 
-/// A shape drawn across the edge of a solid cannot hang off it: the wall's edge
-/// already has two faces, so an overhanging cell would need a third and the
-/// half-edge structure cannot hold one. Such a cell used to be kept, leaving
-/// the solid torn open at the wall; the shape is cut at the edge instead.
-void testShapeOverASolidEdgeIsCutAtTheEdge()
+/// A shape drawn across the edge of a solid keeps its overhang: the drawn
+/// rectangle becomes a patch on the top and an open overhang sheet past the
+/// edge, and the box edge under the join carries a third face. The closed solid
+/// part stays closed; only the overhang has a free border.
+void testShapeOverASolidEdgeKeepsTheOverhang()
 {
     wb::Mesh box = wb::makeBox(wb::Vec3(0.0, 0.0, 0.0), wb::Vec3(2.0, 2.0, 2.0));
     int top = -1;
@@ -1735,23 +2159,54 @@ void testShapeOverASolidEdgeIsCutAtTheEdge()
         top, {wb::Vec3(0.5, 0.5, 2.0), wb::Vec3(1.5, 0.5, 2.0), wb::Vec3(1.5, 2.5, 2.0),
               wb::Vec3(0.5, 2.5, 2.0)});
     check(first >= 0, "a rectangle over the edge splits the top face");
-    check(box.faceCount() == 7, "the top is cut in two and the overhang is dropped, got " +
+    check(box.faceCount() == 8, "the top is split into a patch and an overhang, got " +
                                     topology(box));
-    check(freeHalfEdges(box) == 0, "the solid is watertight, " +
-                                       std::to_string(freeHalfEdges(box)) + " free half-edges");
-    check(near(areaOf(wb::triangulate(box)), 24.0, 1e-9),
-          "the surface is the box's own, got " +
+    check(near(areaOf(wb::triangulate(box)), 24.5, 1e-9),
+          "the surface is the box plus the 0.5 m2 overhang, got " +
               std::to_string(areaOf(wb::triangulate(box))));
-    check(near(volumeOf(wb::triangulate(box)), 8.0, 1e-9),
-          "the solid keeps its volume, got " +
-              std::to_string(volumeOf(wb::triangulate(box))));
+
+    int borderFree = 0;
+    int extraFree = 0;
+    int solidFree = 0;
+    int nonManifoldHalfEdges = 0;
+    for (int h = 0; h < box.halfEdgeCount(); ++h) {
+        const wb::HalfEdge& edge = box.halfEdges()[h];
+        const int faces = box.edgeFaceCount(h);
+        if (faces > 2) ++nonManifoldHalfEdges;
+        if (edge.twin >= 0) continue;
+        if (box.faceCenter(edge.face).y <= 2.0 + 1e-9) ++solidFree;
+        if (faces == 1) ++borderFree;
+        else if (faces > 2) ++extraFree;
+    }
+    check(solidFree == 0, "the closed solid part has no free half-edges, got " +
+                              std::to_string(solidFree));
+    check(borderFree == 3, "the overhang has three open border edges, got " +
+                               std::to_string(borderFree));
+    check(extraFree == 1, "the join edge has one extra unpaired half-edge, got " +
+                              std::to_string(extraFree));
+    check(nonManifoldHalfEdges == 3, "the join edge carries three faces, got " +
+                                         std::to_string(nonManifoldHalfEdges) + " half-edges");
+    check(freeHalfEdges(box) == 4, "the overhang reports four free half-edges, got " +
+                                       std::to_string(freeHalfEdges(box)));
     checkValid(box, "after a rectangle across a solid's edge");
 
-    // What is left of the drawn shape is its own face, so it can be pushed.
+    // The part on the top and the overhang are separate faces of their own.
     int patch = -1;
-    for (int face = 0; face < box.faceCount(); ++face)
-        if (box.faceNormal(face).z > 0.99 && box.faceLoop(face).size() == 4) patch = face;
-    check(patch >= 0, "the drawn patch is its own face");
+    int overhang = -1;
+    for (int face = 0; face < box.faceCount(); ++face) {
+        if (box.faceNormal(face).z < 0.99 || box.faceLoop(face).size() != 4) continue;
+        const wb::Vec3 centre = box.faceCenter(face);
+        if (centre.y < 2.0 - 1e-9) patch = face;
+        if (centre.y > 2.0 + 1e-9) overhang = face;
+    }
+    check(patch >= 0, "the drawn patch on the top is its own face");
+    check(overhang >= 0, "the overhang past the edge is its own face");
+    bool joinNonManifold = false;
+    for (int h = 0; h < box.halfEdgeCount(); ++h) {
+        if (box.halfEdges()[h].face != overhang || !box.isNonManifoldEdge(h)) continue;
+        joinNonManifold = true;
+    }
+    check(joinNonManifold, "the overhang joins the box along a non-manifold edge");
 }
 
 }  // namespace
@@ -2156,9 +2611,14 @@ void testFinishScaleFollowsTheObject()
         for (int face = 0; face < post.faceCount(); ++face)
             post.setFaceFinish(face, wb::FaceFinish::Oak);
         const wb::RenderMesh render = wb::triangulate(post);
-        check(std::abs(render.triangleFinishParams[2]) > 0.99f &&
-                  render.triangleFinishParams[3] > 5.0f,
-              "vertical post aligns grain along Z with cross-grain compensation");
+        const std::vector<float>& params = render.triangleFinishParams;
+        const bool hasParams = params.size() >= 4;
+        const float axisZ = hasParams ? params[2] : 0.0f;
+        const float crossScale = hasParams ? params[3] : 0.0f;
+        check(hasParams && std::abs(axisZ) > 0.99f && crossScale > 5.0f,
+              "vertical post aligns grain along Z with cross-grain compensation (params " +
+                  std::to_string(params.size()) + ", axis z " + std::to_string(axisZ) +
+                  ", cross " + std::to_string(crossScale) + ")");
     }
 
     // A cube has no long axis to call the grain. Its faces must not be split
@@ -2223,6 +2683,57 @@ void testFinishScaleFollowsTheObject()
     }
 }
 
+/// A per-face grain direction reaches only the face that carries it: the face's
+/// own override wins over the object's axis while its neighbour keeps the
+/// object's stored direction.
+void testPerFaceGrainOverride()
+{
+    wb::Mesh box = wb::makeBox(wb::Vec3(0.0, 0.0, 0.0), wb::Vec3(2.0, 1.0, 1.0));
+    for (int face = 0; face < box.faceCount(); ++face)
+        box.setFaceFinish(face, wb::FaceFinish::Oak);
+
+    int right = -1;
+    int front = -1;
+    for (int face = 0; face < box.faceCount(); ++face) {
+        const wb::Vec3 normal = box.faceNormal(face);
+        if (normal.x > 0.99) right = face;
+        if (normal.y < -0.99) front = face;
+    }
+    check(right >= 0 && front >= 0, "the box has a right and a front face");
+
+    std::vector<wb::Vec3> grain(static_cast<std::size_t>(box.faceCount()), wb::Vec3(1.0, 0.0, 0.0));
+    grain[static_cast<std::size_t>(right)] = wb::Vec3(0.0, 0.0, 1.0);
+    const wb::RenderMesh render = wb::triangulate(box, grain);
+
+    int rightTriangles = 0;
+    int frontTriangles = 0;
+    bool rightUsesOverride = true;
+    bool frontKeepsObject = true;
+    for (int triangle = 0; triangle < render.triangleCount(); ++triangle) {
+        const int face = render.triangleFaces[static_cast<std::size_t>(triangle)];
+        if (face != right && face != front) continue;
+        if (face == right) ++rightTriangles;
+        else ++frontTriangles;
+        for (int corner = 0; corner < 3; ++corner) {
+            const std::size_t vertex = static_cast<std::size_t>(triangle) * 3 + corner;
+            const float ax = render.triangleFinishParams[vertex * 4 + 0];
+            const float ay = render.triangleFinishParams[vertex * 4 + 1];
+            const float az = render.triangleFinishParams[vertex * 4 + 2];
+            if (face == right) {
+                if (std::abs(ax) > 1e-4f || std::abs(ay) > 1e-4f || std::abs(az - 1.0f) > 1e-4f)
+                    rightUsesOverride = false;
+            } else if (std::abs(ax - 1.0f) > 1e-4f || std::abs(ay) > 1e-4f ||
+                       std::abs(az) > 1e-4f) {
+                frontKeepsObject = false;
+            }
+        }
+    }
+    check(rightTriangles > 0 && frontTriangles > 0,
+          "both faces are tessellated with their finish");
+    check(rightUsesOverride, "the overridden face takes the face's own grain direction");
+    check(frontKeepsObject, "the neighbouring face keeps the object's grain direction");
+}
+
 /// A seeded run of pushes, on whatever face the sequence lands on. Every
 /// accepted edit has to leave a valid half-edge structure and a closed surface:
 /// starting from a box, a push may be refused, but a success must not open a
@@ -2254,9 +2765,206 @@ void testRandomPushesKeepTheSurfaceClosed()
     check(accepted > 0, "the random push sequence was refused entirely");
 }
 
+/// A free cap face left by an old detached push can be saved apart from the
+/// shell behind it. Repairing the file has to weld it onto that open rim and
+/// flip it outward so the box is a closed solid again.
+void testRepairingDetachedCaps()
+{
+    wb::Mesh mesh = wb::makeBox(wb::Vec3(0.02, 0.0, 0.0), wb::Vec3(0.12, 0.01, 0.1));
+    int left = -1;
+    for (int face = 0; face < mesh.faceCount(); ++face)
+        if (mesh.faceNormal(face).x < -0.99) left = face;
+    check(left >= 0, "the box's left face is found");
+    if (left < 0) return;
+
+    const std::vector<int> loop = mesh.faceLoop(left);
+    check(mesh.removeFace(left), "the left face is left open for the detached cap");
+    std::vector<int> detached;
+    for (int vertex : loop)
+        detached.push_back(mesh.addVertex(mesh.vertices()[static_cast<std::size_t>(vertex)].position));
+    std::reverse(detached.begin(), detached.end());
+    check(mesh.addFace(detached) >= 0, "an inward-facing free cap is added");
+    check(freeHalfEdges(mesh) == 8, "the free cap and the open rim are both open, got " +
+                                         std::to_string(freeHalfEdges(mesh)) + " free half-edges");
+
+    check(mesh.repairDetachedCaps(), "the detached cap is welded onto its rim");
+    check(mesh.faceCount() == 6 && mesh.vertexCount() == 8,
+          "the box is whole again, got " + topology(mesh));
+    check(freeHalfEdges(mesh) == 0, "the repaired box has no open rim, got " +
+                                        std::to_string(freeHalfEdges(mesh)) + " free half-edges");
+    check(near(volumeOf(wb::triangulate(mesh)), 0.0001, 1e-9),
+          "the repaired box has its full volume, got " +
+              std::to_string(volumeOf(wb::triangulate(mesh))));
+    bool outward = false;
+    for (int face = 0; face < mesh.faceCount(); ++face)
+        if (mesh.faceNormal(face).x < -0.99 && mesh.faceCenter(face).x < 0.03) outward = true;
+    check(outward, "the repaired cap faces outward");
+    checkValid(mesh, "after repairing a detached cap");
+}
+
+/// Adjacent router cuts on a box: each cut must trim the earlier strips
+/// cleanly. The second edge used to reuse the first chamfer face as its end
+/// cap and bend that face into a non-planar polygon, breaking the first cut.
+void testRoutingAdjacentBoxEdges()
+{
+    const auto topEdgeFacing = [](const wb::Mesh& mesh, wb::Vec3 sideNormal) {
+        for (int h = 0; h < mesh.halfEdgeCount(); ++h) {
+            const wb::HalfEdge& edge = mesh.halfEdges()[h];
+            if (edge.twin < 0 || edge.face < 0) continue;
+            if (mesh.faces()[edge.face].normal.z < 0.99) continue;
+            const wb::HalfEdge& twin = mesh.halfEdges()[edge.twin];
+            if (twin.face < 0) continue;
+            if (glm::dot(mesh.faces()[twin.face].normal, sideNormal) < 0.99) continue;
+            const wb::Vec3& p0 = mesh.vertices()[edge.origin].position;
+            const wb::Vec3& p1 = mesh.vertices()[mesh.halfEdges()[edge.next].origin].position;
+            if (near(p0.z, 1.0, 1e-6) && near(p1.z, 1.0, 1e-6)) return h;
+        }
+        return -1;
+    };
+    const auto facesArePlanar = [](const wb::Mesh& mesh) {
+        for (int f = 0; f < mesh.faceCount(); ++f) {
+            const std::vector<int> loop = mesh.faceLoop(f);
+            if (loop.size() < 3) return false;
+            const wb::Vec3 normal = mesh.faceNormal(f);
+            const wb::Vec3& origin = mesh.vertices()[loop.front()].position;
+            for (int vertex : loop) {
+                if (std::abs(glm::dot(mesh.vertices()[vertex].position - origin, normal)) > 1e-6)
+                    return false;
+            }
+        }
+        return true;
+    };
+    const std::vector<wb::Vec3> sides = {{0.0, -1.0, 0.0}, {1.0, 0.0, 0.0},
+                                         {0.0, 1.0, 0.0}, {-1.0, 0.0, 0.0}};
+
+    // Four chamfered top edges: each edge loses its own wedge and the ones
+    // beside it shorten it, so the volume steps are 0.005, 0.004667,
+    // 0.004667, 0.004667. Adjacent chamfer faces meet in a straight miter
+    // edge at every shared corner; no extra flat cap face is needed.
+    {
+        const wb::RouterBit chamfer{wb::RouterBitKind::Chamfer, 0.1, 0.1, 45.0, true};
+        const double expectedVolume[] = {0.995, 0.990333, 0.985667, 0.981333};
+        const int expectedFaces[] = {7, 8, 9, 10};
+        wb::Mesh box = wb::makeBox(1.0);
+        for (std::size_t i = 0; i < sides.size(); ++i) {
+            const int edge = topEdgeFacing(box, sides[i]);
+            wb::RouterRefusal refusal = wb::RouterRefusal::None;
+            const int first = edge >= 0 ? box.routerEdge(edge, chamfer, &refusal) : -1;
+            const std::string step = " on chamfer " + std::to_string(i + 1);
+            check(first >= 0 && refusal == wb::RouterRefusal::None,
+                  "the chamfer cut succeeds" + step);
+            checkValid(box, "after an adjacent chamfer");
+            check(facesArePlanar(box), "every face stays planar" + step);
+            check(box.faceCount() == expectedFaces[i],
+                  "the chamfer face count is right" + step + ", got " +
+                      std::to_string(box.faceCount()));
+            const double volume = volumeOf(wb::triangulate(box));
+            check(near(volume, expectedVolume[i], 1e-5),
+                  "the chamfer removes the right volume" + step + ", got " +
+                      std::to_string(volume));
+            check(freeHalfEdges(box) == 0, "the solid stays closed" + step);
+        }
+    }
+
+    // The same adjacent-edge case for round-over and rabbeting bits.
+    for (const wb::RouterBit& bit :
+         {wb::RouterBit{wb::RouterBitKind::RoundOver, 0.1, 0.1, 45.0, true},
+          wb::RouterBit{wb::RouterBitKind::Rabbet, 0.1, 0.05, 45.0, true}}) {
+        wb::Mesh box = wb::makeBox(1.0);
+        for (std::size_t i = 0; i < 2; ++i) {
+            const int edge = topEdgeFacing(box, sides[i]);
+            wb::RouterRefusal refusal = wb::RouterRefusal::None;
+            const int first = edge >= 0 ? box.routerEdge(edge, bit, &refusal) : -1;
+            const std::string step = std::string(bit.kind == wb::RouterBitKind::RoundOver
+                                                     ? "round-over "
+                                                     : "rabbet ") +
+                                     std::to_string(i + 1);
+            check(first >= 0 && refusal == wb::RouterRefusal::None,
+                  step + " succeeds (edge " + std::to_string(edge) + " refusal " +
+                      std::to_string(static_cast<int>(refusal)) + ")");
+            checkValid(box, "after an adjacent router cut");
+            check(facesArePlanar(box), "every face stays planar after " + step);
+            check(freeHalfEdges(box) == 0, "the solid stays closed after " + step);
+            const double volume = volumeOf(wb::triangulate(box));
+            check(volume > 0.9 && volume < 1.0, "the volume drops after " + step);
+        }
+        check(box.faceCount() > 8, "both edges add their profiled faces");
+    }
+
+    // A round-over on all twelve edges of a box. A small bit leaves thin
+    // slivers where two round-over strips meet near a corner. Trimming one
+    // takes a split with a temporary open boundary that the new profile face
+    // fills later; the split guard used to refuse it once a side face already
+    // carried a round-over from the bottom edge.
+    {
+        const wb::RouterBit round{wb::RouterBitKind::RoundOver, 0.01, 0.01, 45.0, true};
+        wb::Mesh box = wb::makeBox(1.0);
+        const auto edgeBetween = [&](wb::Vec3 nA, wb::Vec3 nB, wb::Vec3 axis, double coord) {
+            for (int h = 0; h < box.halfEdgeCount(); ++h) {
+                const wb::HalfEdge& edge = box.halfEdges()[h];
+                if (edge.twin < 0 || edge.face < 0 || edge.twin <= h) continue;
+                const wb::HalfEdge& twin = box.halfEdges()[edge.twin];
+                if (twin.face < 0) continue;
+                const wb::Vec3 fa = box.faces()[edge.face].normal;
+                const wb::Vec3 fb = box.faces()[twin.face].normal;
+                const bool match = (glm::dot(fa, nA) > 0.99 && glm::dot(fb, nB) > 0.99) ||
+                                   (glm::dot(fa, nB) > 0.99 && glm::dot(fb, nA) > 0.99);
+                if (!match) continue;
+                const wb::Vec3 p0 = box.vertices()[edge.origin].position;
+                const wb::Vec3 p1 = box.vertices()[twin.origin].position;
+                if (std::abs(glm::dot(p0, axis) - coord) > 1e-6) continue;
+                if (std::abs(glm::dot(p1, axis) - coord) > 1e-6) continue;
+                return fa.z >= fb.z ? h : edge.twin;
+            }
+            return -1;
+        };
+        struct RouteSpec {
+            const char* name;
+            wb::Vec3 first;
+            wb::Vec3 second;
+            wb::Vec3 axis;
+            double coord;
+        };
+        const std::vector<RouteSpec> edges = {
+            {"bottom front", {0.0, 0.0, -1.0}, {0.0, -1.0, 0.0}, {0.0, 0.0, 1.0}, 0.0},
+            {"bottom right", {0.0, 0.0, -1.0}, {1.0, 0.0, 0.0}, {0.0, 0.0, 1.0}, 0.0},
+            {"bottom back", {0.0, 0.0, -1.0}, {0.0, 1.0, 0.0}, {0.0, 0.0, 1.0}, 0.0},
+            {"bottom left", {0.0, 0.0, -1.0}, {-1.0, 0.0, 0.0}, {0.0, 0.0, 1.0}, 0.0},
+            {"top front", {0.0, 0.0, 1.0}, {0.0, -1.0, 0.0}, {0.0, 0.0, 1.0}, 1.0},
+            {"top right", {0.0, 0.0, 1.0}, {1.0, 0.0, 0.0}, {0.0, 0.0, 1.0}, 1.0},
+            {"top back", {0.0, 0.0, 1.0}, {0.0, 1.0, 0.0}, {0.0, 0.0, 1.0}, 1.0},
+            {"top left", {0.0, 0.0, 1.0}, {-1.0, 0.0, 0.0}, {0.0, 0.0, 1.0}, 1.0},
+            {"side x1y0", {1.0, 0.0, 0.0}, {0.0, -1.0, 0.0}, {0.0, 1.0, 0.0}, 0.0},
+            {"side x1y1", {1.0, 0.0, 0.0}, {0.0, 1.0, 0.0}, {1.0, 0.0, 0.0}, 1.0},
+            {"side x0y1", {-1.0, 0.0, 0.0}, {0.0, 1.0, 0.0}, {0.0, 1.0, 0.0}, 1.0},
+            {"side x0y0", {-1.0, 0.0, 0.0}, {0.0, -1.0, 0.0}, {1.0, 0.0, 0.0}, 0.0},
+        };
+        for (const RouteSpec& spec : edges) {
+            const int edge = edgeBetween(spec.first, spec.second, spec.axis, spec.coord);
+            wb::RouterRefusal refusal = wb::RouterRefusal::None;
+            const int first = edge >= 0 ? box.routerEdge(edge, round, &refusal) : -1;
+            const std::string step = std::string(" on the ") + spec.name + " edge";
+            check(first >= 0 && refusal == wb::RouterRefusal::None,
+                  std::string("the round-over succeeds") + step +
+                      " (edge " + std::to_string(edge) + " refusal " +
+                      std::to_string(static_cast<int>(refusal)) + ")");
+            const std::string after = std::string("after rounding") + step;
+            checkValid(box, after.c_str());
+            check(facesArePlanar(box), std::string("every face stays planar") + step);
+            check(freeHalfEdges(box) == 0, std::string("the solid stays closed") + step);
+        }
+        const double volume = volumeOf(wb::triangulate(box));
+        check(near(volume, 0.999743817, 1e-5),
+              "all twelve round-overs remove the right volume, got " +
+                  std::to_string(volume));
+        check(box.faceCount() > 90, "all twelve round-overs add their profiled faces");
+    }
+}
+
 int main()
 {
     testBoxTopology();
+    testRoutingAdjacentBoxEdges();
     testBoxOrientation();
     testSegmentCollisionAndSupport();
     testStickyGeometry();
@@ -2280,24 +2988,31 @@ int main()
     testMovingFacesFreely();
     testSplittingAFaceWithAnInnerLoop();
     testFilletingEdges();
+    routerCornersStayClosed();
+    routerInsetMovesTheCut();
+    testRoutingEdges();
     testNoOpEditsAndRefusedFaces();
     testMultipleHoles();
     testOffsetAndPushOnAHoledFace();
     testOffsetWithAFilledOpening();
     testPolygonCrossingAFaceBoundary();
+    testPolygonTouchingAnOpeningRimSucceeds();
+    testPolygonCrossingAHoledFaceKeepsOpening();
     testSplittingAndErasingHoleBoundaries();
     testFilletingAHoledFace();
     testErasingASplitVertex();
     testMergingCoplanarFacesWithHoles();
     testPushingAFaceDrawnInsideAnother();
     testShapeTouchingAFaceBoundaryStaysWatertight();
-    testShapeOverASolidEdgeIsCutAtTheEdge();
+    testShapeOverASolidEdgeKeepsTheOverhang();
     testRecessIntoASolid();
     testPushPastAStep();
     testPushPastTheWallsAroundARecess();
     testPushPastTwoWallsAtOnce();
     testFinishScaleFollowsTheObject();
+    testPerFaceGrainOverride();
     testRandomPushesKeepTheSurfaceClosed();
+    testRepairingDetachedCaps();
 
     if (g_failures == 0) {
         std::printf("kernel_test: PASS\n");

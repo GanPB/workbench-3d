@@ -11,7 +11,7 @@
 
 #include <glm/glm.hpp>
 
-#include "render/Camera.h"
+#include "model/camera.h"
 
 namespace {
 
@@ -220,6 +220,49 @@ void testPanMovesExactlyByPixels()
           "pan moves the view horizontally by the drag distance in pixels");
     check(std::abs((after.y - before.y) - dy) <= 1.0,
           "pan moves the view vertically by the drag distance in pixels");
+}
+
+void testPanCanAnchorAtAPointDepth()
+{
+    Camera camera;
+    camera.setViewport(kWidth, kHeight);
+
+    // A point nearer than the orbit target, so ordinary target-depth panning
+    // would slide it by a different number of pixels than the drag.
+    const glm::dvec3 forward = glm::normalize(camera.target() - camera.eye());
+    const glm::dvec3 anchor = camera.eye() + forward * (camera.distance() * 0.4);
+
+    glm::dvec2 before{0.0};
+    check(camera.project(anchor, before), "the pan anchor projects");
+
+    const double dx = 91.0;
+    const double dy = -47.0;
+    camera.pan(dx, dy, &anchor);
+
+    glm::dvec2 after{0.0};
+    check(camera.project(anchor, after), "the pan anchor still projects");
+    check(std::abs((after.x - before.x) - dx) <= 1e-6,
+          "an anchored pan moves the anchor horizontally by the drag distance");
+    check(std::abs((after.y - before.y) - dy) <= 1e-6,
+          "an anchored pan moves the anchor vertically by the drag distance");
+
+    // A grabbed point follows the pointer even when ordinary panning is sped
+    // up or inverted from Preferences.
+    Camera tuned;
+    tuned.setViewport(kWidth, kHeight);
+    tuned.setPanSpeed(0.85);
+    tuned.setInvertPan(true);
+    const glm::dvec3 tunedForward = glm::normalize(tuned.target() - tuned.eye());
+    const glm::dvec3 tunedAnchor =
+        tuned.eye() + tunedForward * (tuned.distance() * 0.4);
+    glm::dvec2 tunedBefore{0.0};
+    check(tuned.project(tunedAnchor, tunedBefore), "the tuned pan anchor projects");
+    tuned.pan(dx, dy, &tunedAnchor);
+    glm::dvec2 tunedAfter{0.0};
+    check(tuned.project(tunedAnchor, tunedAfter), "the tuned pan anchor still projects");
+    check(std::abs((tunedAfter.x - tunedBefore.x) - dx) <= 1e-6 &&
+              std::abs((tunedAfter.y - tunedBefore.y) - dy) <= 1e-6,
+          "an anchored pan ignores pan speed and inversion");
 }
 
 void testZoomKeepsTheCursorAnchored(bool orthographic)
@@ -651,11 +694,61 @@ void testInvertedGesturesReverseTheirDirection()
           "inverting zoom turns a notch in into a notch out");
 }
 
+void testViewSnapshotRestoresTheCamera()
+{
+    Camera camera;
+    camera.setViewport(kWidth, kHeight);
+    camera.setTarget({1.5, -2.25, 0.75});
+    camera.setDistance(4.2);
+    camera.orbit(120.0, -35.0);
+    camera.setOrthographic(true);
+    camera.zoom(-2.0, {kWidth * 0.5, kHeight * 0.5});
+
+    const CameraView saved = camera.view();
+
+    Camera restored;
+    restored.setViewport(kWidth, kHeight);
+    check(restored.setView(saved), "a saved view restores on another camera");
+    check(glm::length(restored.target() - camera.target()) < 1e-9,
+          "the restored camera looks at the same target");
+    check(near(restored.distance(), camera.distance(), 1e-9),
+          "the restored camera stands at the same distance");
+    check(restored.orthographic() == camera.orthographic(),
+          "the restored camera keeps its projection");
+    const glm::mat4 before = camera.viewProjection();
+    const glm::mat4 after = restored.viewProjection();
+    for (int column = 0; column < 4; ++column) {
+        for (int row = 0; row < 4; ++row) {
+            check(near(before[column][row], after[column][row], 1e-9),
+                  "the restored camera projects the scene identically");
+        }
+    }
+
+    // A non-finite view is refused and leaves the camera as it was.
+    CameraView broken = saved;
+    broken.distance = std::nan("1");
+    check(!restored.setView(broken), "a non-finite view is refused");
+    check(near(restored.distance(), camera.distance(), 1e-9),
+          "a refused view leaves the camera untouched");
+
+    // Out-of-range angles are clamped into the turntable's own limits.
+    CameraView extreme = saved;
+    extreme.yaw = 30.0;
+    extreme.pitch = 10.0;
+    check(restored.setView(extreme), "an out-of-range view restores with clamped angles");
+    const double maxPitch = 89.0 * 3.14159265358979323846 / 180.0;
+    check(near(restored.view().pitch, maxPitch, 1e-9),
+          "the clamped pitch stops at the turntable limit");
+    check(std::abs(restored.view().yaw) <= 3.14159265358979323846 + 1e-9,
+          "the wrapped yaw stays within one turn");
+}
+
 }  // namespace
 
 int main()
 {
     testInvertedGesturesReverseTheirDirection();
+    testViewSnapshotRestoresTheCamera();
     testDefaults();
     testCameraSpeedsScaleTheDrag();
     testOrbitKeepsTheTarget();
@@ -663,6 +756,7 @@ int main()
     testPositionCameraStandsOnThePoint();
     testMovingTheEyeKeepsTheDirection();
     testPanMovesExactlyByPixels();
+    testPanCanAnchorAtAPointDepth();
     testZoomKeepsTheCursorAnchored(false);
     testZoomKeepsTheCursorAnchored(true);
     testZoomKeepsNearbyGeometryUnderTheCursor();

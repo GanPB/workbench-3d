@@ -39,6 +39,8 @@ enum class LucideGlyph {
     Ruler,
     Protractor,
     Joint,
+    Board,
+    Router,
     Copy,
     CornerDownRight,
     Type,

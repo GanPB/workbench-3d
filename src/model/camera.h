@@ -8,6 +8,17 @@ struct Ray {
     glm::dvec3 dir{0.0, 1.0, 0.0};
 };
 
+/// A saved turntable view: the complete camera state a scene restores. Angles
+/// are radians and lengths metres, matching the camera's internals.
+struct CameraView {
+    glm::dvec3 target{0.0};
+    double distance = 2.4;
+    double yaw = -0.7853981633974483;    // -45 degrees
+    double pitch = 0.5235987755982988;   // +30 degrees
+    double orthoHeight = 1.5;
+    bool orthographic = false;
+};
+
 /// Turntable camera with a pivot (orbit target), Z-up world, matching the
 /// SketchUp convention. All math is double precision; matrices are cast to
 /// float only when handed to the GPU.
@@ -44,6 +55,18 @@ public:
     void setOrthographic(bool on);
     bool orthographic() const { return ortho_; }
 
+    /// Counter bumped by every change of view state. Picking and inference
+    /// keep their vertex projection while this stays the same, so a hover
+    /// that does not move the camera skips reprojecting the mesh.
+    unsigned long long revision() const { return revision_; }
+
+    /// Snapshot of the camera state for a saved scene, and the inverse that
+    /// restores it. `setView` refuses non-finite values and clamps the angles,
+    /// distance and height into the same range the mouse interactions use,
+    /// leaving the camera untouched when the view is unusable.
+    CameraView view() const;
+    bool setView(const CameraView& view);
+
     /// Rotate about the target. Deltas are in pixels.
     void orbit(double dxPixels, double dyPixels);
     /// Turn the view in place: the eye stays where it is and the view
@@ -55,8 +78,13 @@ public:
     /// close to the target or almost straight above or below it, where the
     /// turntable could not keep the eye on the point.
     bool standAt(const glm::dvec3& point);
-    /// Slide the target in the view plane. Deltas are in pixels.
-    void pan(double dxPixels, double dyPixels);
+    /// Slide the target in the view plane. Deltas are in pixels. When
+    /// `anchor` is given it is a grabbed point: the pan scale is taken at that
+    /// point's depth and follows the drag one pixel to one pixel, independent
+    /// of the pan speed and inversion preferences, so a camera pan during a
+    /// live drag keeps the grabbed preview under the pointer.
+    void pan(double dxPixels, double dyPixels,
+             const glm::dvec3* anchor = nullptr);
     /// Zoom by `steps` wheel notches while keeping the world point under
     /// `cursorPixels` stationary on screen. When `surfaceAnchor` is given it is
     /// the geometry point the cursor is over, and the zoom dollies toward that
@@ -79,7 +107,11 @@ public:
     glm::dvec3 target() const { return target_; }
     double distance() const { return distance_; }
 
-    void setTarget(const glm::dvec3& target) { target_ = target; }
+    void setTarget(const glm::dvec3& target)
+    {
+        target_ = target;
+        ++revision_;
+    }
     void setDistance(double distance);
     /// Move the eye to `point` without changing the view direction or the
     /// distance to the target. Walk uses this to follow the ground under it.
@@ -164,6 +196,9 @@ private:
     bool invertOrbit_ = false;
     bool invertPan_ = false;
     bool invertZoom_ = false;
+
+    void touch() { ++revision_; }
+    unsigned long long revision_ = 0;
 
     mutable bool basisValid_ = false;
     mutable glm::dvec3 basisOffset_{0.0};

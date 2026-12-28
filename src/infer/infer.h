@@ -5,7 +5,7 @@
 #include <vector>
 
 #include "kernel/mesh.h"
-#include "render/Camera.h"
+#include "model/camera.h"
 
 namespace wb {
 
@@ -62,23 +62,51 @@ int worldAxisOfDirection(const Vec3& direction);
 struct PickCache {
     const Mesh* mesh = nullptr;
     const Camera* camera = nullptr;
+    unsigned long long cameraRevision = 0;
     std::vector<glm::dvec2> screen;
     std::vector<unsigned char> visible;
 
     const Mesh* faceMesh = nullptr;
     const Camera* faceCamera = nullptr;
+    unsigned long long faceCameraRevision = 0;
+    int faceCount = -1;
     glm::dvec2 faceScreen{0.0};
     int face = -1;
     bool hasFace = false;
+
+    /// The edges whose projection passes within the cursor's snap budget, so
+    /// inference and the select tool share one scan of the mesh per query.
+    const Mesh* edgeMesh = nullptr;
+    const Camera* edgeCamera = nullptr;
+    unsigned long long edgeCameraRevision = 0;
+    int edgeVertexCount = -1;
+    int edgeHalfEdgeCount = -1;
+    glm::dvec2 edgeScreen{0.0};
+    /// The tolerance the list was built with. A caller asking for a smaller
+    /// budget reads the same list and filters by `nearbyEdgeDistances`.
+    double edgeTolerance = -1.0;
+    std::vector<int> nearbyEdges;
+    std::vector<double> nearbyEdgeDistances;
 
     void clear()
     {
         mesh = nullptr;
         camera = nullptr;
+        cameraRevision = 0;
         faceMesh = nullptr;
         faceCamera = nullptr;
+        faceCameraRevision = 0;
+        faceCount = -1;
         hasFace = false;
         face = -1;
+        edgeMesh = nullptr;
+        edgeCamera = nullptr;
+        edgeCameraRevision = 0;
+        edgeVertexCount = -1;
+        edgeHalfEdgeCount = -1;
+        edgeTolerance = -1.0;
+        nearbyEdges.clear();
+        nearbyEdgeDistances.clear();
     }
 };
 
@@ -119,6 +147,10 @@ struct InferQuery {
     /// picks and snaps may take geometry a face would otherwise hide. Without
     /// it a face covers everything behind it.
     bool seeThrough = false;
+    /// A camera gesture (pan or orbit drag) moved both the view and the
+    /// pointer. Tools that track a live drag by pointer steps must update
+    /// their pointer baseline without treating the gesture as drag input.
+    bool cameraGesture = false;
 };
 
 /// Finds the most specific piece of geometry under the cursor, falling back to

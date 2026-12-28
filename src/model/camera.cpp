@@ -1,4 +1,4 @@
-#include "Camera.h"
+#include "camera.h"
 
 #include <algorithm>
 #include <cmath>
@@ -32,11 +32,53 @@ Camera::Camera() = default;
 
 void Camera::setViewport(int width, int height)
 {
-    width_ = std::max(1, width);
-    height_ = std::max(1, height);
+    const int w = std::max(1, width);
+    const int h = std::max(1, height);
+    if (w == width_ && h == height_) return;
+    width_ = w;
+    height_ = h;
+    touch();
 }
 
-void Camera::setOrthographic(bool on) { ortho_ = on; }
+void Camera::setOrthographic(bool on)
+{
+    if (on == ortho_) return;
+    ortho_ = on;
+    touch();
+}
+
+CameraView Camera::view() const
+{
+    CameraView view;
+    view.target = target_;
+    view.distance = distance_;
+    view.yaw = yaw_;
+    view.pitch = pitch_;
+    view.orthoHeight = orthoHeight_;
+    view.orthographic = ortho_;
+    return view;
+}
+
+bool Camera::setView(const CameraView& view)
+{
+    if (!std::isfinite(view.target.x) || !std::isfinite(view.target.y) ||
+        !std::isfinite(view.target.z) || !std::isfinite(view.distance) ||
+        !std::isfinite(view.yaw) || !std::isfinite(view.pitch) ||
+        !std::isfinite(view.orthoHeight))
+        return false;
+
+    target_ = view.target;
+    distance_ = std::clamp(view.distance, kMinDistance, kMaxDistance);
+    orthoHeight_ = std::clamp(view.orthoHeight, kMinOrthoHeight, kMaxOrthoHeight);
+    yaw_ = view.yaw;
+    while (yaw_ > kPi) yaw_ -= 2.0 * kPi;
+    while (yaw_ < -kPi) yaw_ += 2.0 * kPi;
+    pitch_ = std::clamp(view.pitch, -kMaxPitch, kMaxPitch);
+    ortho_ = view.orthographic;
+    basisValid_ = false;
+    touch();
+    return true;
+}
 
 void Camera::updateBasis() const
 {
@@ -99,6 +141,7 @@ void Camera::orbit(double dxPixels, double dyPixels)
     while (yaw_ > kPi) yaw_ -= 2.0 * kPi;
     while (yaw_ < -kPi) yaw_ += 2.0 * kPi;
     basisValid_ = false;
+    touch();
 }
 
 void Camera::lookAround(double dxPixels, double dyPixels)
@@ -121,6 +164,7 @@ void Camera::lookAround(double dxPixels, double dyPixels)
     basisValid_ = false;
 
     target_ = fixedEye - offsetDirection() * distance_;
+    touch();
 }
 
 bool Camera::standAt(const glm::dvec3& point)
@@ -145,17 +189,23 @@ bool Camera::standAt(const glm::dvec3& point)
     pitch_ = std::asin(direction.z);
     distance_ = newDistance;
     basisValid_ = false;
+    touch();
     return true;
 }
 
-void Camera::pan(double dxPixels, double dyPixels)
+void Camera::pan(double dxPixels, double dyPixels, const glm::dvec3* anchor)
 {
-    if (invertPan_) {
+    // An anchored pan is a grabbed point rather than free camera motion: it
+    // must stay under the dragged pointer even when pan speed or inversion
+    // would scale or reverse an ordinary view pan.
+    if (invertPan_ && !anchor) {
         dxPixels = -dxPixels;
         dyPixels = -dyPixels;
     }
-    const double scale = worldPerPixel() * panSpeed_;
+    const double scale =
+        anchor ? worldPerPixelAt(*anchor) : worldPerPixel() * panSpeed_;
     target_ += (-right() * dxPixels + up() * dyPixels) * scale;
+    touch();
 }
 
 void Camera::zoom(double steps, const glm::dvec2& cursorPixels,
@@ -173,6 +223,7 @@ void Camera::zoom(double steps, const glm::dvec2& cursorPixels,
         const glm::dvec3 before = viewPlanePoint(cursorPixels);
         orthoHeight_ = std::clamp(orthoHeight_ * factor, kMinOrthoHeight, kMaxOrthoHeight);
         target_ += before - viewPlanePoint(cursorPixels);
+        touch();
         return;
     }
 
@@ -223,11 +274,13 @@ void Camera::zoom(double steps, const glm::dvec2& cursorPixels,
     // eye with the model a hand's width away.
     distance_ = newDepth;
     target_ = newEye - offsetDirection() * distance_;
+    touch();
 }
 
 void Camera::setDistance(double distance)
 {
     distance_ = std::clamp(distance, kMinDistance, kMaxDistance);
+    touch();
 }
 
 void Camera::moveEyeTo(const glm::dvec3& point)
@@ -237,6 +290,7 @@ void Camera::moveEyeTo(const glm::dvec3& point)
     // Carrying the target along by the same delta keeps yaw, pitch and distance
     // exactly as they were; only the standpoint changes.
     target_ += point - eye();
+    touch();
 }
 
 void Camera::reset()
@@ -247,6 +301,7 @@ void Camera::reset()
     yaw_ = -0.7853981633974483;
     pitch_ = 0.5235987755982988;
     basisValid_ = false;
+    touch();
 }
 
 void Camera::frame(const glm::dvec3& center, double radius)
@@ -255,6 +310,7 @@ void Camera::frame(const glm::dvec3& center, double radius)
     radius = std::max(radius, 0.5);
     distance_ = std::clamp(radius / std::tan(fovY_ * 0.5) * 1.3, kMinDistance, kMaxDistance);
     orthoHeight_ = std::clamp(radius * 2.6, kMinOrthoHeight, kMaxOrthoHeight);
+    touch();
 }
 
 void Camera::focus(const glm::dvec3& center, double radius)
@@ -263,6 +319,7 @@ void Camera::focus(const glm::dvec3& center, double radius)
     radius = std::max(radius, 1e-4);
     distance_ = std::clamp(radius / std::tan(fovY_ * 0.5) * 1.3, kMinDistance, kMaxDistance);
     orthoHeight_ = std::clamp(radius * 2.6, kMinOrthoHeight, kMaxOrthoHeight);
+    touch();
 }
 
 void Camera::groundFrame(glm::dvec3& focus, double& height) const

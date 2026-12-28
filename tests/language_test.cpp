@@ -51,6 +51,16 @@ int main(int argc, char** argv)
               "an unknown string falls back");
     }
 
+    // A reworded guide sentence must keep its Spanish: the table is keyed by the
+    // English text exactly as it is written in the code.
+    check(wb::spanishText("ToolGuideDialog",
+                          QStringLiteral("Pick a tool or window to see its gesture and settings. "
+                                         "Shortcuts follow Settings → Preferences → Key bindings."),
+                          -1) == QStringLiteral("Elige una herramienta o una ventana para ver su gesto y "
+                                                "sus ajustes. Los atajos vienen de Ajustes → Preferencias → "
+                                                "Atajos."),
+          "the guide's introduction translates");
+
     // Counts: Spanish inflects at one, and the number takes the `%n` place.
     check(wb::spanishText("Viewport", QStringLiteral("Grouped %n face(s)."), 1) ==
               QStringLiteral("Se agrupó 1 cara."),

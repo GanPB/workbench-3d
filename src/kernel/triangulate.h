@@ -29,6 +29,9 @@ struct RenderMesh {
     /// no face carries a finish.
     std::vector<float> triangleFinishParams;
     std::vector<int> triangleFaces;         // face index per triangle, for highlighting
+    /// Component-instance id per triangle, when linked placements exist. Empty
+    /// or a missing entry means the base definition geometry.
+    std::vector<int> triangleInstances;
     std::vector<double> linePositions;      // 3 doubles per vertex, two vertices per edge
 
     int triangleCount() const { return static_cast<int>(trianglePositions.size()) / 9; }

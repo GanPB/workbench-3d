@@ -5,7 +5,7 @@
 #include <vector>
 
 #include "kernel/types.h"
-#include "render/Camera.h"
+#include "model/camera.h"
 #include "units/units.h"
 
 namespace wb {

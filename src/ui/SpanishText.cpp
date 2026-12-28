@@ -59,6 +59,30 @@ const Entry kSpanish[] = {
     {"Type a factor, or x,y,z for per-axis scaling.",
      "Escribe un factor, o x,y,z para escalar por ejes.", nullptr},
     {"That factor was not usable.", "Ese factor no era válido.", nullptr},
+    {"Type a target size like 900 mm, or a factor like 1.5x.",
+     "Escribe una medida objetivo como 900 mm, o un factor como 1.5x.", nullptr},
+    {"That size was not usable.", "Esa medida no era válida.", nullptr},
+    {"Scale refused: select something to scale first.",
+     "Escalado rechazado: selecciona primero algo que escalar.", nullptr},
+    {"Scale refused: a factor must be finite and not zero.",
+     "Escalado rechazado: el factor debe ser finito y distinto de cero.", nullptr},
+    {"Scale refused: that scale would not change the size.",
+     "Escalado rechazado: ese escalado no cambiaría el tamaño.", nullptr},
+    {"Scale refused: that scale would bend a face out of its plane. Scale along the face's own "
+     "axes or uniformly.",
+     "Escalado rechazado: ese escalado deformaría una cara fuera de su plano. Escala según los "
+     "ejes propios de la cara o de forma uniforme.",
+     nullptr},
+    {"Scale refused: the handle has no length along that axis.",
+     "Escalado rechazado: el tirador no tiene longitud en ese eje.", nullptr},
+    {"Scale %1: %2 (%3x) — drag, or type a target size like 900 mm or a factor like 1.5x",
+     "Escalar %1: %2 (%3x) — arrastra, o escribe una medida objetivo como 900 mm o un factor "
+     "como 1.5x",
+     nullptr},
+    {"Scale: %1x, size %2 — click a point to set the size, or type a factor (x,y,z for per-axis)",
+     "Escalar: %1x, tamaño %2 — haz clic en un punto para fijar el tamaño, o escribe un factor "
+     "(x,y,z para por ejes)",
+     nullptr},
     {"Type a number first.", "Escribe primero un número.", nullptr},
     {"\"%1\" is not a usable length in %2.", "«%1» no es una longitud válida en %2.", nullptr},
     {"The line tool takes a single length.", "La herramienta de línea acepta una sola longitud.",
@@ -100,17 +124,20 @@ const Entry kSpanish[] = {
     {"&Copy", "&Copiar", nullptr},
     {"&Paste", "&Pegar", nullptr},
     {"Paste", "Pegar", nullptr},
-    {"Copy the selected faces so they can be pasted.",
-     "Copiar las caras seleccionadas para poder pegarlas.", nullptr},
-    {"Paste the copied faces as a new, selected copy.",
-     "Pegar las caras copiadas como una copia nueva y seleccionada.", nullptr},
-    {"Select a face to copy first.", "Selecciona una cara para copiar.", nullptr},
+    {"Copy the selected faces or placements so they can be pasted.",
+     "Copiar las caras o colocaciones seleccionadas para poder pegarlas.", nullptr},
+    {"Paste the copied faces or placements as a new, selected copy.",
+     "Pegar las caras o colocaciones copiadas como una copia nueva y seleccionada.", nullptr},
+    {"Select a face or placement to copy first.",
+     "Selecciona una cara o colocación para copiar.", nullptr},
     {"Copied the selection.", "Se copió la selección.", nullptr},
     {"Nothing to paste.", "No hay nada que pegar.", nullptr},
     {"Pasted the copy.", "Se pegó la copia.", nullptr},
     {"Delete", "Eliminar", nullptr},
     {"Move", "Mover", nullptr},
     {"Push/Pull", "Empujar/Tirar", nullptr},
+    {"Drill", "Perforar", nullptr},
+    {"Fill Opening", "Rellenar abertura", nullptr},
     {"Colour…", "Color…", nullptr},
     {"Face Colour", "Color de cara", nullptr},
     {"Clear Colour", "Quitar color", nullptr},
@@ -118,6 +145,10 @@ const Entry kSpanish[] = {
     {"Plain Finish", "Acabado liso", nullptr},
     {"Clear Selection", "Quitar selección", nullptr},
     {"Edit Component “%1”", "Editar componente “%1”", nullptr},
+    {"Make Unique", "Crear única", nullptr},
+    {"Hide", "Ocultar", nullptr},
+    {"Unhide All", "Mostrar todo", nullptr},
+    {"Showing all hidden placements.", "Mostrando todas las copias ocultas.", nullptr},
     {"Make Group", "Crear grupo", nullptr},
     {"Make Component…", "Crear componente…", nullptr},
     {"Zoom Extents", "Encuadrar todo", nullptr},
@@ -132,9 +163,25 @@ const Entry kSpanish[] = {
     {"Remove", "Quitar", nullptr},
     {"Rename Component", "Cambiar nombre del componente", nullptr},
     {"Rename Group", "Cambiar nombre del grupo", nullptr},
+    {"Rename Placement", "Cambiar nombre de la colocación", nullptr},
     {"Name:", "Nombre:", nullptr},
     {"Group · %1 — %n face(s)", "Grupo · %1 — %n cara", "Grupo · %1 — %n caras"},
     {"Component · %1 — %n face(s)", "Componente · %1 — %n cara", "Componente · %1 — %n caras"},
+    {"%n placement(s)", "%n colocación", "%n colocaciones"},
+    {"Linked copy %1", "Copia vinculada %1", nullptr},
+    {"Click to select, double-click to rename.",
+     "Haz clic para seleccionar; haz doble clic para cambiar el nombre.", nullptr},
+    {"Click to select this placement; double-click to rename, use × to remove it.",
+     "Haz clic para seleccionar esta colocación; haz doble clic para cambiarle el nombre "
+     "y usa × para quitarla.",
+     nullptr},
+    {"Add a linked copy", "Añadir una copia vinculada", nullptr},
+    {"Explode placement", "Explotar colocación", nullptr},
+    {"Remove %1", "Quitar %1", nullptr},
+    {"Linked placement selected", "Colocación vinculada seleccionada", nullptr},
+    {"%1 linked placements selected", "%1 colocaciones vinculadas seleccionadas", nullptr},
+    {"STL, binary (*.stl);;Wavefront OBJ (*.obj);;SketchUp model (*.skp)",
+     "STL, binario (*.stl);;Wavefront OBJ (*.obj);;Modelo de SketchUp (*.skp)", nullptr},
 
     // --- The shell: menus, actions and messages ----------------------------
     {"The 3D viewport could not start.\n\n%1\n\nUpdate your graphics driver, or run on a machine "
@@ -146,6 +193,8 @@ const Entry kSpanish[] = {
     {"Start an empty document.", "Empezar un documento vacío.", nullptr},
     {"&Open…", "&Abrir…", nullptr},
     {"Open a Workbench 3D document.", "Abrir un documento de Workbench 3D.", nullptr},
+    {"Open a Workbench 3D document or a SketchUp model.",
+     "Abrir un documento de Workbench 3D o un modelo de SketchUp.", nullptr},
     {"&Save", "&Guardar", nullptr},
     {"Save", "Guardar", nullptr},
     {"Discard", "Descartar", nullptr},
@@ -215,6 +264,21 @@ const Entry kSpanish[] = {
     {"Reference lines on", "Líneas de referencia activadas", nullptr},
     {"Reference lines off", "Líneas de referencia desactivadas", nullptr},
     {"Cursor &Dot", "Punto del &cursor", nullptr},
+    {"Sketchy &Edges", "&Aristas a lápiz", nullptr},
+    {"Draw edges as slightly hand-wobbled strokes instead of straight lines.",
+     "Dibuja las aristas como trazos ligeramente temblorosos en vez de líneas rectas.", nullptr},
+    {"Sketchy edges on", "Aristas a lápiz activadas", nullptr},
+    {"Sketchy edges off", "Aristas a lápiz desactivadas", nullptr},
+    {"Sun and &Shadows", "Sol y &sombras", nullptr},
+    {"Cast shadows from a directional sun across the model.",
+     "Proyecta sombras de un sol direccional sobre el modelo.", nullptr},
+    {"Sun and shadows on", "Sol y sombras activados", nullptr},
+    {"Sun and shadows off", "Sol y sombras desactivados", nullptr},
+    {"Hide &Rest of Model", "Ocultar el &resto del modelo", nullptr},
+    {"While editing a component, show only its own geometry.",
+     "Al editar un componente, mostrar solo su propia geometría.", nullptr},
+    {"Hide rest of model on", "Resto del modelo oculto", nullptr},
+    {"Hide rest of model off", "Resto del modelo visible", nullptr},
     {"Put a small dot at the drawing cursor's hotspot for precise aiming.",
      "Poner un punto pequeño en el punto activo del cursor de dibujo para apuntar con precisión.",
      nullptr},
@@ -227,12 +291,92 @@ const Entry kSpanish[] = {
     {"&Help", "A&yuda", nullptr},
     {"Tool &Guide…", "&Guía de herramientas…", nullptr},
     {"Tool Guide", "Guía de herramientas", nullptr},
-    {"Pick a tool icon to see its gesture and how to use it. Shortcuts come from Settings → Preferences → Key bindings.",
-     "Elige el icono de una herramienta para ver su gesto y cómo usarla. Los atajos vienen de "
-     "Ajustes → Preferencias → Atajos.", nullptr},
-    {"Search tools…", "Buscar herramientas…", nullptr},
-    {"Search tools", "Buscar herramientas", nullptr},
-    {"No tools match your search.", "Ninguna herramienta coincide con tu búsqueda.", nullptr},
+    {"Pick a tool or window to see its gesture and settings. Shortcuts follow Settings → "
+     "Preferences → Key bindings.",
+     "Elige una herramienta o una ventana para ver su gesto y sus ajustes. Los atajos vienen "
+     "de Ajustes → Preferencias → Atajos.", nullptr},
+    {"Search the guide…", "Buscar en la guía…", nullptr},
+    {"Search the guide", "Buscar en la guía", nullptr},
+    {"Nothing matches your search.", "Nada coincide con tu búsqueda.", nullptr},
+    {"Tools", "Herramientas", nullptr},
+    {"Joints", "Ensambles", nullptr},
+    {"Router bit", "Fresa", nullptr},
+    {"Board stock", "Tablas", nullptr},
+    {"Round nose", "Nariz redonda", nullptr},
+    {"120 V-groove", "Ranura en V de 120", nullptr},
+    {"Cove", "Gola", nullptr},
+    {"Straight", "Recta", nullptr},
+    {"Roman ogee", "Gola romana", nullptr},
+    {"Double Roman", "Romano doble", nullptr},
+    {"Mortising", "Mortaja", nullptr},
+    {"Mortise", "Mortaja", nullptr},
+    {"Tenon", "Espiga", nullptr},
+    {"Diameter", "Diámetro", nullptr},
+    {"Hover a straight convex edge to see the router base and its bit, then click to cut. Tab "
+     "swaps the reference face, [ and ] change bit; type a depth in the measurements box.",
+     "Pasa sobre una arista convexa recta para ver la base de la fresadora y su fresa, luego "
+     "haz clic para cortar. Tab cambia la cara de referencia, [ y ] cambian la fresa; escribe "
+     "una profundidad en la caja de medidas.",
+     nullptr},
+    {"Materials and Paint", "Materiales y pintura", nullptr},
+    {"Groups and Components", "Grupos y componentes", nullptr},
+    {"Rabbet joint", "Ensambles: rebaje", nullptr},
+    {"Groove joint", "Ensambles: ranura", nullptr},
+    {"Dado joint", "Ensambles: mortaja pasante", nullptr},
+    {"Half lap", "Media madera", nullptr},
+    {"Dovetails, repeated", "Cola de milano repetida", nullptr},
+    {"Router: round-over", "Fresa: redondeo", nullptr},
+    {"Router: chamfer", "Fresa: chaflán", nullptr},
+    {"Router: rabbeting", "Fresa: rebaje", nullptr},
+    {"J opens the Joints card beside the canvas. It lists the seven single presets and the "
+     "Dovetails and Box joint families with the socket count, widths, depth, flare angle and Fit "
+     "evenly. Cut matching (or M) unlocks after a primary cut and arms the pins on the mating "
+     "board, and [ or ] cycle the presets. Shift+wheel sets the width or the count and Ctrl+wheel "
+     "the depth without leaving the canvas. Choosing the Joint tool brings the card back if it "
+     "was closed.",
+     "J abre la tarjeta de ensambles junto al lienzo. Lista los siete preajustes simples y las "
+     "familias de cola de milano y caja con el número de muescas, anchos, profundidad, ángulo y "
+     "Ajustar uniformemente. Cortar correspondientes (o M) se desbloquea tras un corte primario "
+     "y arma las espigas en la tabla pareja, y [ o ] cambian el preajuste. Shift+rueda ajusta el "
+     "ancho o el número y "
+     "Ctrl+rueda la profundidad sin salir del lienzo. Elegir la herramienta Ensamble trae la "
+     "tarjeta de vuelta si estaba cerrada.", nullptr},
+    {"U opens the Router bit card. Choose Round-over, Chamfer or Rabbeting, set the size, depth "
+     "and angle, and turn the Bearing face cue on or off; [ or ] cycle the bits. Hover a convex "
+     "edge for the sweep preview, Tab swaps the reference face, and a click cuts the profile as "
+     "ordinary face geometry. A bit or depth that does not fit the two faces is refused, and the "
+     "status line says why.",
+     "U abre la tarjeta de fresa. Elige Redondeo, Chaflán o Rebaje, ajusta el tamaño, la "
+     "profundidad y el ángulo, y activa o desactiva la guía de cara de apoyo; [ o ] cambian la "
+     "fresa. Pasa sobre una arista convexa para ver el barrido, Tab cambia la cara de "
+     "referencia, y un clic corta el perfil como geometría normal. Una fresa o profundidad que "
+     "no cabe en las dos caras se rechaza y la barra de estado explica por qué.", nullptr},
+    {"K opens the Board stock card with the nine dressed stock sizes and a length field. Clicking "
+     "a size or editing the length moves the preview, and [ or ] cycle the presets. Each placed "
+     "board is a closed grouped solid, so it moves, rotates, scales and snaps as one piece. The "
+     "tool stays armed with the last size for laying out several pieces in a row.",
+     "K abre la tarjeta de tablas con las nueve medidas cepilladas y un campo de longitud. "
+     "Elegir una medida o editar la longitud mueve la vista previa, y [ o ] cambian el "
+     "preajuste. Cada tabla colocada es un sólido cerrado agrupado, así que se mueve, gira, "
+     "escala y ajusta como una pieza. La herramienta sigue armada con la última medida para "
+     "colocar varias seguidas.", nullptr},
+    {"The Materials panel (the right rail's third icon, or View > Materials) holds Colors, Wood, "
+     "Surfaces and Patterns. Clicking a swatch fills the selection and arms Paint (B), so the next "
+     "face clicked takes the same material. Grain sets the direction for an object or for a single "
+     "face, and Plain clears both colour and texture.",
+     "El panel de materiales (el tercer icono de la barra derecha, o Ver > Materiales) contiene "
+     "Colores, Madera, Superficies y Patrones. Un clic en una muestra rellena la selección y "
+     "arma Pintura (B), así que la siguiente cara recibe el mismo material. Veta fija la "
+     "dirección para un objeto o para una cara, y Liso quita el color y la textura.", nullptr},
+    {"The Groups & Components panel lists every group and component with its face count and lets "
+     "you select, rename or remove it. Linked copies share a definition, have their own rows, and "
+     "can be made unique or exploded; Make Group is Ctrl+G and Ungroup is Ctrl+Shift+G. The "
+     "Properties panel beside it measures whatever is selected.",
+     "El panel de grupos y componentes lista cada grupo y componente con su número de caras y "
+     "permite seleccionarlo, renombrarlo o quitarlo. Las copias vinculadas comparten definición, "
+     "tienen su propia fila y se pueden hacer únicas o explotar; Crear grupo es Ctrl+G y "
+     "Desagrupar Ctrl+Shift+G. El panel de propiedades de al lado mide lo que esté seleccionado.",
+     nullptr},
     {"%1 demonstration", "Demostración de %1", nullptr},
     {"Show a card for each tool with an animated example and how to use it.",
      "Mostrar una tarjeta por herramienta con un ejemplo animado y cómo usarla.", nullptr},
@@ -303,10 +447,12 @@ const Entry kSpanish[] = {
      "ángulo y haz clic en un punto de la segunda arista para dejar la lectura y una línea de "
      "guía.", nullptr},
     {"Hover a face to preview a joint cut at the nearest edge. Click to cut, [ or ] cycles presets, "
-     "and the Joints card sets width and depth; Shift+wheel changes width and Ctrl+wheel depth.",
+     "and the Joints card sets width and depth; Shift+wheel changes width and Ctrl+wheel depth, "
+     "and on a touchpad Alt + swipe changes width and Alt + Ctrl + swipe depth.",
      "Pasa el puntero por una cara para previsualizar un corte de unión en la arista más cercana. "
      "Haz clic para cortar, [ o ] cambian el preajuste y la tarjeta Uniones fija ancho y "
-     "profundidad; Mayús+rueda cambia el ancho y Ctrl+rueda la profundidad.", nullptr},
+     "profundidad; Mayús+rueda cambia el ancho y Ctrl+rueda la profundidad, y en un panel táctil, "
+     "Alt + gesto cambia el ancho y Alt + Ctrl + gesto la profundidad.", nullptr},
     {"Click a face, then click again or type a distance. Positive grows the boundary, negative "
      "shrinks it, and every opening on the face offsets with it.",
      "Haz clic en una cara y luego otra vez o escribe una distancia. Positiva agranda el borde, "
@@ -372,11 +518,25 @@ const Entry kSpanish[] = {
     {"Could not open that document.\n\n%1", "No se pudo abrir ese documento.\n\n%1", nullptr},
     {"Could not create that project.\n\n%1", "No se pudo crear ese proyecto.\n\n%1", nullptr},
     {"Open Workbench 3D Document", "Abrir documento de Workbench 3D", nullptr},
+    {"Open Workbench 3D or SketchUp Document",
+     "Abrir documento de Workbench 3D o SketchUp", nullptr},
     {"Workbench 3D documents (*.wb);;All files (*)",
      "Documentos de Workbench 3D (*.wb);;Todos los archivos (*)", nullptr},
+    {"Workbench 3D documents (*.wb);;SketchUp models (*.skp);;All files (*)",
+     "Documentos de Workbench 3D (*.wb);;Modelos de SketchUp (*.skp);;Todos los archivos (*)",
+     nullptr},
+    {"Workbench & SketchUp (*.wb *.skp);;Workbench 3D documents (*.wb);;SketchUp models (*.skp);;All files (*)",
+     "Workbench y SketchUp (*.wb *.skp);;Documentos de Workbench 3D (*.wb);;Modelos de SketchUp (*.skp);;Todos los archivos (*)",
+     nullptr},
     {"Could not save the document.\n\n%1", "No se pudo guardar el documento.\n\n%1", nullptr},
     {"Saved %1", "Guardado %1", nullptr},
     {"Auto-saved %1", "Guardado automático de %1", nullptr},
+    {"Auto-saved a recovery copy of %1", "Se guardó una copia de recuperación de %1", nullptr},
+    {"Restore", "Restaurar", nullptr},
+    {"Restored unsaved changes for %1", "Se restauraron los cambios sin guardar de %1", nullptr},
+    {"Workbench 3D found unsaved work for %1 from a previous session. Restore it?",
+     "Workbench 3D encontró trabajo sin guardar de %1 en una sesión anterior. ¿Restaurarlo?",
+     nullptr},
     {"Show auto-save notification", "Mostrar notificación de guardado automático", nullptr},
     {"Show a green message after the document is saved automatically.",
      "Mostrar un mensaje verde después de guardar el documento automáticamente.", nullptr},
@@ -451,9 +611,30 @@ const Entry kSpanish[] = {
      "velocidades escalan cada gesto; no cambian qué hace cada gesto.",
      nullptr},
     {"Scene", "Escena", nullptr},
+    {"Scenes", "Escenas", nullptr},
+    {"&Scenes", "&Escenas", nullptr},
+    {"Minimize scenes", "Minimizar escenas", nullptr},
+    {"Add scene", "Añadir escena", nullptr},
+    {"Save the current camera view as a scene.",
+     "Guarda la vista actual de la cámara como escena.", nullptr},
+    {"Rename Scene", "Renombrar escena", nullptr},
+    {"Click to restore this view; double-click to rename, use × to remove.",
+     "Haz clic para restaurar esta vista; doble clic para renombrarla, usa × para quitarla.",
+     nullptr},
+    {"Show the document's saved camera views.",
+     "Muestra las vistas de cámara guardadas del documento.", nullptr},
+    {"Scene added.", "Escena añadida.", nullptr},
+    {"Restored scene “%1”.", "Escena “%1” restaurada.", nullptr},
     {"X-ray: draw faces as glass (Ctrl+Shift+X)",
      "Rayos X: dibujar las caras como cristal (Ctrl+Shift+X)", nullptr},
     {"Reference lines while drawing", "Líneas de referencia al dibujar", nullptr},
+    {"Snap boards to other boards while moving",
+     "Ajustar tableros a otros tableros al moverlos", nullptr},
+    {"Moving a board near another board snaps it to the matching face, end "
+     "or side.\nTurn this off to move boards freely without board snaps.",
+     "Mover un tablero cerca de otro lo ajusta a la cara, extremo o lado "
+     "correspondiente.\nDesactívalo para mover tableros libremente sin ajustes.",
+     nullptr},
     {"Cursor dot at the drawing hotspot", "Punto del cursor en el punto activo", nullptr},
     {"Face highlight:", "Resalte de caras:", nullptr},
     {"Cyan selection, teal hover", "Cian al seleccionar, verde azulado al pasar", nullptr},
@@ -463,12 +644,24 @@ const Entry kSpanish[] = {
     {"Light", "Claro", nullptr},
     {"Dark", "Oscuro", nullptr},
     {"Follow the system", "Seguir el sistema", nullptr},
+    {"Palette:", "Paleta:", nullptr},
+    {"Classic", "Clásico", nullptr},
+    {"Studio", "Estudio", nullptr},
+    {"Forest", "Bosque", nullptr},
+    {"Plum", "Ciruela", nullptr},
+    {"Amber", "Ámbar", nullptr},
+    {"Rose", "Rosa", nullptr},
     {"Draws the menus, bars, panels and dialogs in this theme, as soon as\n"
      "it is chosen. Follow the system uses the operating system's light\n"
      "or dark setting. The editor keeps its own colours.",
      "Dibuja los menús, las barras, los paneles y los diálogos con este tema, en cuanto\n"
      "se elige. Seguir el sistema usa el ajuste claro u oscuro del sistema operativo.\n"
      "El editor conserva sus propios colores.",
+     nullptr},
+    {"Chooses the colour palette for the interface, as soon as\n"
+     "it is chosen. The editor keeps its own colours.",
+     "Elige la paleta de colores de la interfaz, en cuanto\nse elige. El editor conserva sus "
+     "propios colores.",
      nullptr},
     {"Bar translucency:", "Transparencia de las barras:", nullptr},
     {"How much of what is behind the command bar and the tool palette shows through.\n"
@@ -499,13 +692,14 @@ const Entry kSpanish[] = {
     {"Language", "Idioma", nullptr},
     {"Saving", "Guardado", nullptr},
     {"Auto-save the document", "Guardado automático del documento", nullptr},
-    {"Writes a modified document to its own file while you work.\n"
-     "An untitled document is never written automatically.",
-     "Escribe en su propio archivo un documento con cambios mientras trabajas.\n"
-     "Un documento sin título nunca se escribe automáticamente.",
+    {"Writes a recovery copy of a modified document while you work.\n"
+     "The saved document file is only replaced by Save.",
+     "Escribe una copia de recuperación de un documento con cambios mientras trabajas.\n"
+     "El archivo guardado solo se reemplaza al guardar.",
      nullptr},
     {"Every:", "Cada:", nullptr},
-    {"How often the document is written.", "Cada cuánto se escribe el documento.", nullptr},
+    {"How often the recovery copy is written.",
+     "Cada cuánto se escribe la copia de recuperación.", nullptr},
     {"Interface language:", "Idioma de la interfaz:", nullptr},
     {"The interface language changes the next time Workbench 3D starts.",
      "El idioma de la interfaz cambia la próxima vez que se inicie Workbench 3D.", nullptr},
@@ -578,6 +772,8 @@ const Entry kSpanish[] = {
     {"Colors", "Colores", nullptr},
     {"Wood", "Madera", nullptr},
     {"Surfaces", "Superficies", nullptr},
+    {"Preview", "Vista previa", nullptr},
+    {"Hover a swatch to preview.", "Pasa el cursor por una muestra para verla.", nullptr},
     {"Plain", "Liso", nullptr},
     {"Oak", "Roble", nullptr},
     {"Walnut", "Nogal", nullptr},
@@ -618,6 +814,9 @@ const Entry kSpanish[] = {
      "Da a la selección rayas diagonales verde azulado.", nullptr},
     {"Give the selection a herringbone parquet.",
      "Da a la selección un parqué en espiga.", nullptr},
+    {"Pick a custom colour for the selection.",
+     "Elige un color personalizado para la selección.", nullptr},
+    {"Apply", "Aplicar", nullptr},
     {"Click a swatch to fill the selection, and the Paint tool paints faces with it.",
      "Haz clic en una muestra para rellenar la selección; la herramienta Pintar pinta caras "
      "con ella.", nullptr},
@@ -637,6 +836,11 @@ const Entry kSpanish[] = {
      "Materiales mezclados · %n caras"},
     {"%1 applied.", "%1 aplicado.", nullptr},
     {"Grain", "Veta", nullptr},
+    {"Object", "Objeto", nullptr},
+    {"This face", "Esta cara", nullptr},
+    {"Where the grain choice applies: the group or component, or only the selected faces.",
+     "Dónde se aplica la veta: al grupo o componente, o solo a las caras seleccionadas.",
+     nullptr},
     {"Auto", "Automática", nullptr},
     {"Along X", "A lo largo de X", nullptr},
     {"Along Y", "A lo largo de Y", nullptr},
@@ -644,6 +848,9 @@ const Entry kSpanish[] = {
     {"Which way the grain runs through the selected group or component. Auto follows the "
      "shape.",
      "Hacia dónde corre la veta del grupo o componente seleccionado. Automática sigue la "
+     "forma.", nullptr},
+    {"Which way the grain runs through the selected faces. Auto follows the group or shape.",
+     "Hacia dónde corre la veta de las caras seleccionadas. Automática sigue el grupo o la "
      "forma.", nullptr},
     {"Group the faces or make a component to choose their grain.",
      "Agrupa las caras o crea un componente para elegir su veta.", nullptr},
@@ -686,6 +893,20 @@ const Entry kSpanish[] = {
     {"Remove “%1” from the recent projects?\n\nThe file stays on disk.",
      "¿Quitar «%1» de los proyectos recientes?\n\nEl archivo permanece en el disco.", nullptr},
     {"Could not delete “%1”.", "No se pudo eliminar «%1».", nullptr},
+    {"Select all", "Seleccionar todo", nullptr},
+    {"Clear selection", "Quitar selección", nullptr},
+    {"Remove from List", "Quitar de la lista", nullptr},
+    {"Delete Files…", "Eliminar archivos…", nullptr},
+    {"No projects selected", "Ningún proyecto seleccionado", nullptr},
+    {"%n selected", "%n seleccionado", "%n seleccionados"},
+    {"Remove %n project(s) from the recent projects?\n\nThe files stay on disk.",
+     "¿Quitar %n proyecto de los proyectos recientes?\n\nEl archivo permanece en el disco.",
+     "¿Quitar %n proyectos de los proyectos recientes?\n\nLos archivos permanecen en el disco."},
+    {"Delete Files", "Eliminar archivos", nullptr},
+    {"Delete %n project file(s) from disk?\n\nThis cannot be undone.",
+     "¿Eliminar %n archivo de proyecto del disco?\n\nEsto no se puede deshacer.",
+     "¿Eliminar %n archivos de proyecto del disco?\n\nEsto no se puede deshacer."},
+    {"Could not delete: %1", "No se pudo eliminar: %1", nullptr},
 
     // --- Tool names, also the palette's labels ---------------------------------
     {"View", "Vista", nullptr},
@@ -706,6 +927,7 @@ const Entry kSpanish[] = {
     {"Tape Measure", "Cinta métrica", nullptr},
     {"Protractor", "Transportador", nullptr},
     {"Joint", "Unión", nullptr},
+    {"Board", "Tabla", nullptr},
     {"Offset", "Desfase", nullptr},
     {"Fillet", "Redondeo", nullptr},
     {"Text", "Texto", nullptr},
@@ -725,6 +947,12 @@ const Entry kSpanish[] = {
     {"On Face", "En cara", nullptr},
     {"On Guide", "En guía", nullptr},
     {"Ground Plane", "Plano de suelo", nullptr},
+    {"End to end", "Extremo con extremo", nullptr},
+    {"Face to face", "Cara con cara", nullptr},
+    {"Flush side", "Lado enrasado", nullptr},
+    {"Joint seat", "Asiento de unión", nullptr},
+    {"Corner joint", "Esquina", nullptr},
+    {"%1 · %2", "%1 · %2", nullptr},
 
     // --- Drawing tools' status lines -------------------------------------------
     {"Line: click the start point", "Línea: haz clic en el punto de inicio", nullptr},
@@ -771,6 +999,25 @@ const Entry kSpanish[] = {
      "Mover: haz clic en una cara, arista, vértice, punto o línea dibujada", nullptr},
     {"Copy: click a base point", "Copiar: haz clic en un punto base", nullptr},
     {"Move: click a base point", "Mover: haz clic en un punto base", nullptr},
+    {"Array: type *N to repeat the last copy (for example *5), or click a base point to move",
+     "Matriz: escribe *N para repetir la última copia (por ejemplo *5) o haz clic en un punto "
+     "base para mover",
+     nullptr},
+    {"Type *N with a whole number of at least 2, for example *5.",
+     "Escribe *N con un número entero de al menos 2, por ejemplo *5.", nullptr},
+    {"An array can have at most %1 copies.", "Una matriz puede tener como máximo %1 copias.",
+     nullptr},
+    {"Place a copy with Alt first, then type *N to array it.",
+     "Coloca primero una copia con Alt, luego escribe *N para repetirla en matriz.", nullptr},
+    {"Array: type *N to repeat the last rotated copy (for example *5), or click a pivot to "
+     "rotate",
+     "Matriz: escribe *N para repetir la última copia girada (por ejemplo *5) o haz clic en un "
+     "pivote para girar",
+     nullptr},
+    {"Rotate copy: click the pivot (an edge or face sets the axis)",
+     "Girar copia: haz clic en el pivote (una arista o una cara fija el eje)", nullptr},
+    {"Rotate copy: %1 - click a point to set the angle, or type degrees",
+     "Girar copia: %1 - haz clic en un punto para fijar el ángulo o escribe grados", nullptr},
     {"Copy %1 freely, below the ground included - click the target point, or type a distance",
      "Copiar %1 libremente, incluso bajo el suelo - haz clic en el punto de destino o escribe "
      "una distancia",
@@ -779,6 +1026,14 @@ const Entry kSpanish[] = {
      "or hold Alt to copy",
      "Mover %1 libremente, incluso bajo el suelo - haz clic en el punto de destino, escribe "
      "una distancia o mantén Alt para copiar",
+     nullptr},
+    {"Copy %1 freely - board snaps are off while Shift is held",
+     "Copiar %1 libremente - los ajustes a tableros están desactivados mientras mantienes "
+     "Shift",
+     nullptr},
+    {"Move %1 freely - board snaps are off while Shift is held",
+     "Mover %1 libremente - los ajustes a tableros están desactivados mientras mantienes "
+     "Shift",
      nullptr},
     {"Copy %1 down - click to drop it, type a distance, or hold Ctrl to go below the ground",
      "Copiar %1 hacia abajo - haz clic para dejarlo, escribe una distancia o mantén Ctrl "
@@ -847,6 +1102,9 @@ const Entry kSpanish[] = {
      nullptr},
     {"Push/Pull: refused - a face with an opening cannot be stepped yet",
      "Empujar/Tirar: rechazado - una cara con un hueco todavía no se puede escalonar",
+     nullptr},
+    {"Push/Pull: refused - a curved or smoothed surface cannot be pushed or pulled",
+     "Empujar/Tirar: rechazado - una superficie curva o suavizada no se puede empujar ni tirar",
      nullptr},
     {"Push/Pull: refused - the new faces could not be joined to the ones already "
      "there",
@@ -935,6 +1193,13 @@ const Entry kSpanish[] = {
      "Unión: haz clic en el extremo del tablero para cortar una caja de cola de milano - [ ] "
      "cambia el tipo",
      nullptr},
+    {"Joint: click a board face to cut a mortise - [ ] changes the preset",
+     "Unión: haz clic en una cara del tablero para cortar una mortaja - [ ] cambia el tipo",
+     nullptr},
+    {"Joint: click a board end face to cut a centered tenon - [ ] changes the preset",
+     "Unión: haz clic en el extremo del tablero para cortar una espiga centrada - [ ] cambia "
+     "el tipo",
+     nullptr},
     {"Joints", "Uniones", nullptr},
     {"Rabbet", "Rebaje", nullptr},
     {"Groove", "Ranura", nullptr},
@@ -946,10 +1211,14 @@ const Entry kSpanish[] = {
     {"Half", "Mitad", nullptr},
     {"Minimize joints", "Minimizar uniones", nullptr},
     {"Pick a joint, then click a board face. [ and ] cycle presets; while hovering, ← and → "
-     "turn the joint, Shift+wheel sizes it and Ctrl+wheel deepens it.",
+     "turn the joint, Shift+wheel sizes it and Ctrl+wheel deepens it; on a touchpad Alt + swipe "
+     "sizes it and Alt + Ctrl + swipe deepens it. After the first pattern cut, Cut matching "
+     "unlocks; click it or press M to cut the pins on the mating board.",
      "Elige una unión y luego haz clic en una cara del tablero. [ y ] cambian de tipo; con el "
      "cursor sobre la cara, ← y → giran la unión, Mayús+rueda cambia la anchura y Ctrl+rueda la "
-     "profundidad.",
+     "profundidad; en un panel táctil, Alt + gesto cambia el tamaño y Alt + Ctrl + gesto la "
+     "profundidad. Tras el primer patrón, Cortar correspondientes se desbloquea; haz clic o "
+     "pulsa M para cortar las espigas en la tabla pareja.",
      nullptr},
     {"Cut a %1 with the Joint tool.",
      "Corta un %1 con la herramienta Unión.", nullptr},
@@ -959,6 +1228,17 @@ const Entry kSpanish[] = {
      "Cuánto penetra la unión en el tablero.", nullptr},
     {"Show the joint presets for the Joint tool.",
      "Muestra los tipos de unión para la herramienta Unión.", nullptr},
+    {"Board %1, %2 long - move over the ground or a face to place, or type a length",
+     "Tabla %1, %2 de largo - mueve sobre el suelo o una cara para colocarla, o escribe una "
+     "longitud",
+     nullptr},
+    {"Board %1, %2 long - click to place, type length, [ ] changes size",
+     "Tabla %1, %2 de largo - haz clic para colocar, escribe la longitud, [ ] cambia el tamaño",
+     nullptr},
+    {"Board takes a single length.", "Tabla usa una sola longitud.", nullptr},
+    {"Move over the ground or a face to place a board.",
+     "Mueve el cursor sobre el suelo o una cara para colocar una tabla.", nullptr},
+    {"That length was not usable.", "Esa longitud no se pudo usar.", nullptr},
     {"Joint: that joint does not fit on this face - move nearer an edge or type smaller "
      "dimensions",
      "Unión: esa unión no cabe en esta cara - acércate a una arista o escribe medidas menores",
@@ -966,6 +1246,10 @@ const Entry kSpanish[] = {
     {"Joint takes a width, or width,depth.",
      "Unión usa una anchura, o anchura,profundidad.", nullptr},
     {" - centred on the face", " - centrado en la cara", nullptr},
+    {"  ·  on a touchpad, Alt + swipe sizes it and Alt + Ctrl + swipe deepens it",
+     "  ·  en un panel táctil, Alt + gesto cambia el tamaño y Alt + Ctrl + gesto cambia la "
+     "profundidad",
+     nullptr},
     {"Joint: refused - the cut would pass through the board and leave no floor",
      "Unión: rechazada - el corte atravesaría el tablero y no dejaría fondo", nullptr},
     {"Joint: refused - a face with an opening cannot carry this joint",
@@ -1004,6 +1288,147 @@ const Entry kSpanish[] = {
      "Escalar: %1x - haz clic en un punto para fijar el tamaño o escribe un factor "
      "(x,y,z para por eje)",
      nullptr},
+
+    // --- Woodworking cards: boards, router bits, joint families ----------------
+    {"Router", "Fresadora", nullptr},
+    {"&Router", "&Fresadora", nullptr},
+    {"Show the router bits for the Router tool.",
+     "Muestra las fresas para la herramienta Fresadora.", nullptr},
+    {"&Boards", "&Tablas", nullptr},
+    {"Boards", "Tablas", nullptr},
+    {"Show the board stock sizes for the Board tool.",
+     "Muestra las medidas de tablas para la herramienta Tabla.", nullptr},
+    {"Board stock", "Medidas de tabla", nullptr},
+    {"Minimize board stock", "Minimizar medidas de tabla", nullptr},
+    {"Stock", "Medidas", nullptr},
+    {"Length", "Longitud", nullptr},
+    {"How long the board is. The value is remembered for the next board.",
+     "Cuánto mide la tabla. El valor se recuerda para la siguiente tabla.", nullptr},
+    {"Pick stock, then click the ground or a face to place. Type a length or use [ and ] "
+     "to change stock.",
+     "Elige una medida y haz clic en el suelo o en una cara para colocar. Escribe una longitud "
+     "o usa [ y ] para cambiar de medida.",
+     nullptr},
+    {"Place a %1 board.", "Coloca una tabla %1.", nullptr},
+    {"Router bit", "Fresa de fresadora", nullptr},
+    {"Minimize router bit", "Minimizar fresa", nullptr},
+    {"Bit", "Fresa", nullptr},
+    {"Round-over", "Redondeo", nullptr},
+    {"Chamfer", "Chaflán", nullptr},
+    {"Rabbeting", "Rebaje", nullptr},
+    {"Radius", "Radio", nullptr},
+    {"Width / radius", "Anchura / radio", nullptr},
+    {"Leg", "Cateto", nullptr},
+    {"Angle", "Ángulo", nullptr},
+    {"Bearing face cue", "Indicador de cara de rodamiento", nullptr},
+    {"Show the face a bearing would ride on. Use it to set up the same cut in the shop.",
+     "Muestra la cara sobre la que rodaría un rodamiento. Úsala para preparar el mismo corte "
+     "en el taller.", nullptr},
+    {"Hover a straight convex edge, then click to cut. Tab swaps the reference face, "
+     "[ and ] change bit; type a depth in the measurements box.",
+     "Pasa sobre una arista recta convexa y haz clic para cortar. Tab cambia la cara de "
+     "referencia, [ y ] cambian la fresa; escribe una profundidad en el cuadro de medidas.",
+     nullptr},
+    {"Reference face", "Cara de referencia", nullptr},
+    {"Bearing face", "Cara de rodamiento", nullptr},
+    {"Router takes a depth, or size,depth,angle.",
+     "Fresadora usa una profundidad, o tamaño,profundidad,ángulo.", nullptr},
+    {"Those router dimensions were not usable.",
+     "Esas medidas de fresadora no son válidas.", nullptr},
+    {"Router: hover a straight edge to preview a %1 cut - [ ] changes bit",
+     "Fresadora: pasa sobre una arista recta para previsualizar un corte %1 - [ ] cambia la fresa",
+     nullptr},
+    {"Router: %1 at %2 - %3; click to cut, Tab swaps face, [ ] changes bit",
+     "Fresadora: %1 a %2 - %3; haz clic para cortar, Tab cambia de cara, [ ] cambia la fresa",
+     nullptr},
+    {"Router: refused - that edge cannot take a router profile",
+     "Fresadora: rechazada - esa arista no admite un perfil de fresado", nullptr},
+    {"Router: refused - an open edge has no second face to guide the cut",
+     "Fresadora: rechazada - una arista abierta no tiene segunda cara que guíe el corte",
+     nullptr},
+    {"Router: refused - the faces beside that edge are coplanar",
+     "Fresadora: rechazada - las caras junto a esa arista son coplanares", nullptr},
+    {"Router: refused - only a convex edge can be routed",
+     "Fresadora: rechazada - solo se puede fresar una arista convexa", nullptr},
+    {"Router: refused - a curved edge or face cannot be routed",
+     "Fresadora: rechazada - no se puede fresar una arista o cara curva", nullptr},
+    {"Router: refused - that edge is too short for the bit",
+     "Fresadora: rechazada - esa arista es demasiado corta para la fresa", nullptr},
+    {"Router: refused - the bit or depth is too large for the faces beside the edge",
+     "Fresadora: rechazada - la fresa o la profundidad son demasiado grandes para las caras "
+     "junto a la arista",
+     nullptr},
+    {"Router: refused - an edge on an opening cannot be routed",
+     "Fresadora: rechazada - una arista de una abertura no se puede fresar", nullptr},
+    {"Router: refused - the edge ends at a rounded corner",
+     "Fresadora: rechazada - la arista termina en una esquina redondeada", nullptr},
+    {"Router: refused - the profiled faces could not be built",
+     "Fresadora: rechazada - no se pudieron construir las caras perfiladas", nullptr},
+    {"Router: refused - the profile could not be cut",
+     "Fresadora: rechazada - no se pudo cortar el perfil", nullptr},
+    {"One joint", "Una unión", nullptr},
+    {"Dovetails", "Colas de milano", nullptr},
+    {"Box joint", "Unión de caja", nullptr},
+    {"Joint type", "Tipo de unión", nullptr},
+    {"Preset", "Preajuste", nullptr},
+    {"Pattern", "Patrón", nullptr},
+    {"pins", "espigas", nullptr},
+    {"fingers", "dedos", nullptr},
+    {"Count", "Cantidad", nullptr},
+    {"Tail width", "Anchura de cola", nullptr},
+    {"Pin width", "Anchura de espiga", nullptr},
+    {"Finger width", "Anchura de dedo", nullptr},
+    {"Gap width", "Anchura de hueco", nullptr},
+    {"Flare angle", "Ángulo de inclinación", nullptr},
+    {"Fit evenly", "Repartir por igual", nullptr},
+    {"Space the tails and pins automatically across the face. Widths are set automatically; "
+     "uncheck to set them yourself.",
+     "Reparte las colas y espigas automáticamente por la cara. Las anchuras se calculan solas; "
+     "desmarca la casilla para fijarlas.", nullptr},
+    {"Width of each tail or finger. Ignored while Fit evenly is checked.",
+     "Anchura de cada cola o dedo. Se ignora mientras Repartir por igual está marcado.", nullptr},
+    {"Gap between tails or fingers. Ignored while Fit evenly is checked.",
+     "Anchura de cada hueco. Se ignora mientras Repartir por igual está marcado.", nullptr},
+    {"Mate cut", "Corte complementario", nullptr},
+    {"Cut matching %1 (M)", "Cortar %1 correspondientes (M)", nullptr},
+    {"Locked: cut the first pattern. This button then unlocks to cut the matching %1.",
+     "Bloqueado: corta primero el patrón. Este botón se desbloquea después para cortar %1 "
+     "correspondientes.",
+     nullptr},
+    {"On: click the mating board to cut the matching %1. Click again or press M to cut another "
+     "pattern.",
+     "Activado: haz clic en la tabla pareja para cortar %1 correspondientes. Haz clic otra vez o "
+     "pulsa M para cortar otro patrón.",
+     nullptr},
+    {"Ready: click this or press M, then click the mating board to cut the matching %1.",
+     "Listo: haz clic aquí o pulsa M y luego haz clic en la tabla pareja para cortar %1 "
+     "correspondientes.",
+     nullptr},
+    {"Mate cut is on: click the mating board to cut %1",
+     "Corte complementario activado: haz clic en la tabla pareja para cortar %1", nullptr},
+    {"Joint: click a board end to cut a %1 pattern - the Joints card sets sockets "
+     "and spacing",
+     "Unión: haz clic en el extremo del tablero para cortar un patrón %1 - la tarjeta Uniones "
+     "ajusta huecos y separación",
+     nullptr},
+    {"Joint: mate cut - click the mating board end to cut the matching half of the %1 pattern",
+     "Unión: corte complementario - haz clic en el extremo de la tabla pareja para cortar la mitad "
+     "correspondiente del patrón %1",
+     nullptr},
+    {"Joint: refused - the mating face must match the first board's width and height",
+     "Unión: rechazada - la cara pareja debe coincidir en anchura y altura con el primer tablero",
+     nullptr},
+    {"Joint: refused - the pattern needs a positive count and widths",
+     "Unión: rechazada - el patrón necesita una cantidad y anchuras positivas", nullptr},
+    {"Joint: refused - that pattern does not fit across this face - use fewer sockets or "
+     "smaller widths",
+     "Unión: rechazada - ese patrón no cabe en esta cara - usa menos huecos o anchuras menores",
+     nullptr},
+    {"Joint: refused - the sockets would overlap at the far side - reduce the angle or count",
+     "Unión: rechazada - los huecos se solaparían al fondo - reduce el ángulo o la cantidad",
+     nullptr},
+    {"Joint: refused - the pattern could not be laid out",
+     "Unión: rechazada - no se pudo disponer el patrón", nullptr},
 };
 
 /// An English string that means different things in different places, so its
