@@ -1,5 +1,60 @@
 # Workbench — Status
 
+## Session 509 — Parts document prototype, second version with real renders
+
+- **Goal.** After the user's review of Session 508 (the general view did not look
+  like the model, the 2D views read as plain rectangles, and identical pieces
+  should read as "4 × Table leg"), rebuilt the PDF around the app's own rendered
+  view. Still throwaway, all under `build/doc_proto/`; no app source, test or
+  build change.
+- **Rendering (new throwaway tool `build/doc_proto/render_shots.cpp`).** Opens a
+  project in the real `MainWindow` (xcb on `DISPLAY=:1`, fresh
+  `XDG_CONFIG_HOME`/`XDG_DATA_HOME`, or the recovery prompt blocks), frames the
+  document with `Camera::focus` at the centre of the document bounds, waits,
+  grabs `viewport->grabFramebuffer()` and crops to the projected bounds plus a
+  small margin. Built by compiling against the workbench object files from
+  `build/build.ninja` minus `src/main.cpp.o` (script not kept; compile command
+  and link libraries are the four lines below):
+  `g++ -g <workbench objects except main.cpp.o> doc_proto/render_shots.o -o
+  doc_proto/render_shots` then Qt6 OpenGLWidgets/Widgets/OpenGL/Gui/Core,
+  `libwb_model.a libwb_kernel.a libglm.a libTracyClient.a libOpenSkp.a -ldl`.
+  `render_shots <project.wb> <out.png> [yaw pitch padFrac radiusFactor]`.
+- **Models for the renders.** `make_table.cpp` now also writes one `.wb` per
+  unique part (`part_top/leg/long_apron/short_apron.wb`, one piece each) and
+  records `dx/dy/dz` and axis labels `labelX/Y/Z` (which of L/W/T each world
+  axis is) in `parts.json`. `make_locators.cpp` loads `dinner_table.wb`, paints
+  one part type with a flat blue (`applyMaterial` colour 0.16, 0.45, 0.92) and
+  saves `locator_*.wb` (table with that part highlighted). Shots:
+  `shot_table.png`, `shot_<slug>.png` (one piece on its own), and
+  `shot_locator_<slug>.png` (same camera as the table shot).
+- **Clean-up (`report.py`).** The app canvas (background, grid, coloured axes) is
+  whitened: background/grid are neutral blue-grey, axes are near pure red, green
+  or blue. The single-pixel blue Z axis over the model is inpainted from its
+  left and right neighbours; the blue locator colour is told apart because a
+  line is one pixel wide. Shots are trimmed to the model before placement.
+- **New pages.** Page 1: the rendered table, overall size as three values
+  (Length 1600 mm, Width 900 mm, Height 750 mm), and a parts list where each
+  line has a small render, "4 × Table leg", size and material, with the piece
+  names under lines with more than one piece. Pages 2–5: header "4 × Table
+  leg" with the pieces listed; a large render of one piece; "Where it goes"
+  locator with the part painted blue and a caption "Blue marks the 4 table legs
+  in the assembled table."; on the right, Measurements: TOP VIEW (L × W), SIDE
+  VIEW (L × T), END VIEW (W × T) in the piece's own frame (length across), the
+  three dimensions as `L 720 mm`, `W 70 mm`, `T 70 mm` with stronger arrows and
+  a key line, plus the grain arrow.
+- **Checks.** PDF rendered with `pdftoppm` at 80 dpi and every page viewed. The
+  model still opens in the app (`dinner_table.wb`, 9 groups, 54 faces). No
+  tests run (no source change).
+- **Known limits of the prototype.** Thin parts (30 mm or 25 mm thick) still
+  draw as thin strips in their side/end views — true to size, with the render
+  carrying the shape. The report is Python/matplotlib outside the app; an in-app
+  document would need Qt's `QPdfWriter` and a way to render parts offscreen
+  without the canvas grid. The capture tool is left in `build/doc_proto` but not
+  in the repo (build/ is ignored).
+- **Left / next.** Decide whether the app should render parts like this in a
+  document: parts panel, per-part page (render, views, locator), overall
+  dimensions and parts list. The user is reviewing this second version.
+
 ## Session 508 — Prototype parts document from a dinner table (throwaway, outside the app)
 
 - **Goal.** Before any app change, the user asked to see the idea: make a basic
