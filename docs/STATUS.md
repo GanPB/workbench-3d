@@ -1,5 +1,43 @@
 # Workbench — Status
 
+## Session 508 — Prototype parts document from a dinner table (throwaway, outside the app)
+
+- **Goal.** Before any app change, the user asked to see the idea: make a basic
+  dinner table, then export a PDF with a general view of the model and each
+  piece on its own with its measurements. No repo source, test or build change.
+- **What was built (all throwaway under `build/doc_proto/`).**
+  `make_table.cpp` builds the table with `Document::addBoard` (9 groups: Table
+  top 1600×900×30 walnut; 4 legs 720×70×70 oak, grain up; 2 long aprons
+  1360×90×25 pine; 2 short aprons 660×90×25 pine, built along X then turned
+  a quarter turn), sets finishes and grain, saves `dinner_table.wb` and writes
+  `parts.json` (name, role, size from `boardShapeForGroup`, material, bounds).
+  Built with `g++ -std=c++20 -I src build/doc_proto/make_table.cpp
+  build/libwb_model.a build/libwb_kernel.a /usr/lib/libglm.a
+  build/_deps/tracy-build/libTracyClient.a build/libOpenSkp.a -ldl`.
+  `report.py` (matplotlib, A4 landscape) reads `parts.json` and writes
+  `dinner_table_parts.pdf`: page 1 general isometric view of the assembly with
+  overall 1600 / 900 / 750 mm dimensions and a parts list (part, qty, size,
+  material, piece names); pages 2-5 one per unique part (Table top, Table leg
+  ×4, Long apron ×2, Short apron ×2) with top, front and right views, the
+  three dimensions, a grain arrow, and the piece names. Pieces with the same
+  role, size and material are one part, as discussed in Session 507.
+- **Checks.** The `.wb` opened in the app on `DISPLAY=:1`: 54 faces, 9 groups,
+  1600×900×750 mm, walnut top, oak legs, pine aprons. The 5-page PDF was
+  rendered with `pdftoppm` and every page viewed.
+- **Learned.** `Document::addBoard` refuses a board whose faces touch an
+  existing board (`LandsOnFace` / `SweepsIntoNeighbour`), so the generator adds
+  each board 5000 mm away on Y and then moves it into place with
+  `moveVertices` (or rotates and moves it). `addBoard` alone cannot assemble
+  touching parts; that is worth knowing for any future table/cabinet helper.
+  The PDF itself was produced outside the app (matplotlib); an in-app document
+  would need Qt's PDF writer (`QPdfWriter`) or an SVG/print path. Sizes are
+  true bounding boxes, so a 30 mm thick top draws as a thin sliver in its right
+  view.
+- **Left.** Decide the document's real shape: a parts panel plus a printed or
+  exported sheet in the app, per-part pages with views, names, material,
+  grain, and later cut size, kerf and nesting. The user asked to see this first
+  before deciding.
+
 ## Session 507 — Woodworking feature review recorded in the roadmap (no code change)
 
 - **Goal.** The user supplied an earlier conversation that compared a woodworking
