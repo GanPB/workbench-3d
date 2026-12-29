@@ -1,5 +1,45 @@
 # Workbench — Status
 
+## Session 510 — Parts document prototype, third version: cleaner layout, unit choice
+
+- **Goal.** Apply the user's notes on the second PDF: bring back dimension lines
+  on the general view (as in the first PDF), let the user pick mm, cm or m,
+  remove the notes, the "Where it goes" locator and the kerf text, use one or
+  two views per part with all measurements, and keep the project name at the
+  bottom of each page. Still throwaway under `build/doc_proto/`; no app source,
+  test or build change.
+- **General view with dimensions.** `render_shots.cpp` now writes a sidecar
+  `<out>.png.json` with the projected bounding-box corners in image pixels. The
+  table shot was re-rendered with a larger margin (`pad 0.24`). `report.py`
+  draws the overall length, width and height as blue dimension lines with
+  arrows and extension lines along the front edge, right edge and right upright
+  of the render (camera yaw -45, pitch 28). The LENGTH/WIDTH/HEIGHT text row is
+  gone because the view carries the numbers. The overall values come from
+  `document.bounds` written into `parts.json` as `overall`.
+- **Unit choice.** `report.py --unit mm|cm|m` prints all lengths in the chosen
+  unit and strips trailing zeros (1600 mm = 160 cm = 1.6 m; 30 mm = 3 cm =
+  0.03 m). Header and part pages state the unit. Three PDFs were generated:
+  `dinner_table_parts.pdf` (mm), `dinner_table_parts_cm.pdf` (cm) and
+  `dinner_table_parts_m.pdf` (m).
+- **Part pages.** Removed the locator render, the notes, the kerf mention, the
+  "Finished size" wording and the long grain line. Header: "N × Role", size and
+  material on one line (e.g. `720 × 70 × 70 mm · Oak`), piece names only when
+  there is more than one. Left: the large render of one piece. Right:
+  Measurements with two aligned views only — TOP VIEW (L × W) and SIDE VIEW
+  (L × T) — with the L, W and T dimensions; the end view is gone. The grain
+  arrow stays in the top view. Footer on every page: project name left, page
+  number right.
+- **Page 1 layout.** Bigger general view with the dimension lines, parts list
+  on the right with a thumbnail, "N × Role", size and material, and the piece
+  names. Removed the notes block and the repeated overall size row.
+- **Checks.** All three PDFs generated (5 pages each). Pages 1–5 of the mm PDF
+  viewed at 80 dpi, plus the dimension area at 160 dpi, and pages 1–2 of the cm
+  and m PDFs; labels clear the dimension lines. No tests run (no source change).
+- **Open idea.** The user suggested an exploded diagram as the better way to
+  show where each part goes, instead of the locator images. Not built yet.
+- **Left / next.** User to review this third version. After approval, decide the
+  in-app feature: unit choice for the document, a parts table, and export.
+
 ## Session 509 — Parts document prototype, second version with real renders
 
 - **Goal.** After the user's review of Session 508 (the general view did not look
