@@ -1,5 +1,67 @@
 # Workbench — Status
 
+## Session 502 — Tracy performance recheck (live capture, neighborhood.wb)
+
+- **Setup.** Debug build `./build/workbench projects/neighborhood.wb` on `DISPLAY=:1` (Xwayland),
+  with fresh `XDG_*` dirs under `/tmp/wb-prof` so no recovery prompt blocked it. Mouse and key input
+  came from a python-xlib XTEST driver in `/tmp/xvenv`. Tracy connected live as `perfcheck` while the
+  model loaded; the trace is `/home/gan/wb-traces/perf_rerun.tracy` (55 frames, 24k zones, 54.5 MB).
+  The model has 7817 faces, 14438 edges, 8365 points; the window is 667 x 718.
+- **Paint (`Viewport::paintGL`)** 52 calls, avg 11.6 ms, max 73.6 ms. Top costs: `paint::dimensions`
+  avg 7.8 ms (max 54.5 ms) and `paint::textLabels` avg 2.9 ms (max 9.6 ms). The rest is small:
+  `MeshRenderer::draw` avg 0.32 ms, `Grid::draw` 0.14 ms. The dimensions pass is about two thirds of
+  paint time.
+- **Hover (`wb::infer`)** 10 calls, avg 32.6 ms, max 69.7 ms: `infer::edgeScan` avg 16.0 ms,
+  `infer::edges` 10.8 ms, `infer::vertices` 3.4 ms, `infer::projection` 1.3 ms.
+- **Wheel zoom.** 9 events; `Viewport::wheelEvent` avg 20.9 ms, `pickFace` avg 19.8 ms in it, with one
+  177 ms first event.
+- **Edit (`Viewport::rebuildModel`)** 3 calls, avg 444 ms, max 503 ms per rebuild (the whole model):
+  `wb::triangulate` avg 377 ms (`triangulate::finishSpaces` 203 ms, `triangulate::face` 18 us x 7817
+  faces, `triangulate::edges` 14 ms), `rebuild::setMesh` avg 50 ms. The first rebuild happened when
+  Select was activated, the other two during a push/pull drag.
+- **Push/pull attempt was refused** ("the push would pass through another part"), so the trace has no
+  committed edit and no undo. Ctrl+Z typed into the Measurements box while it had focus; the Undo
+  toolbar button did nothing.
+- **Warm hover rerun (same session, `perf_idle.tracy`, 95 hovers).** The first capture had only 10
+  hovers, so the app was launched again and driven through a 96-point hover grid over the houses in
+  the viewport with Select active (Debug, same `neighborhood.wb`, view at distance 122566 mm).
+  `wb::infer` avg 36.7 ms, median 25.5 ms, p90 85.9 ms, max 230.5 ms; `infer::edgeScan` avg 14.7 ms,
+  median 13.2 ms; `infer::edges` avg 12.1 ms, median 4.3 ms; `infer::vertices` avg 4.4 ms;
+  `pickEdge` avg 0.027 ms (was 0.002 ms after Session 477); `SelectTool::hover` avg 1.8 ms;
+  `Viewport::mouseMoveEvent` avg 41.5 ms. Paint: `Viewport::paintGL` avg 6.6 ms, median 4.8 ms;
+  `paint::dimensions` median 3.2 ms, `paint::textLabels` avg 1.7 ms; `updateOverlay` avg 1.0 ms.
+  One `rebuildModel` during setup took 423 ms. The machine was not idle: `freebuff` held one core
+  at 96 % (load 0.8-1.3 on 4 CPUs, governor `powersave`). Against Session 477's record (infer
+  15.8 ms, edgeScan 6.5 ms, edges 5.7 ms, paintGL 3.0 ms) hover inference is still about twice as
+  slow even when warm; `pickEdge` matches its old fast path. Whether the gap comes from later code
+  or from the shared CPU is not settled.
+- **Third run after the user set the CPU governor to performance (`perf_governor.tracy`, 96 hovers).**
+  `wb::infer` avg 16.4 ms, median 13.4 ms, p90 28.9 ms, max 52.4 ms; `infer::edgeScan` avg 6.8 ms,
+  median 6.2 ms; `infer::edges` avg 5.8 ms, median 3.1 ms; `infer::vertices` avg 2.0 ms;
+  `infer::projection` avg 0.05 ms; `pickEdge` avg 0.012 ms; `SelectTool::hover` avg 0.88 ms;
+  `Viewport::mouseMoveEvent` avg 18.9 ms. Paint: `Viewport::paintGL` avg 3.1 ms, median 3.0 ms;
+  `paint::dimensions` avg 2.1 ms, `paint::textLabels` avg 0.77 ms; `updateOverlay` avg 0.52 ms.
+  One `rebuildModel` during setup took 236 ms. These match the Session 477 record (infer 15.8 ms,
+  edgeScan 6.5 ms, edges 5.7 ms, hover 0.9 ms, paintGL 3.0 ms), so the slower numbers in the two
+  earlier runs were machine load, not a code regression. Note: sysfs still reported the `powersave`
+  governor on all four CPUs before and after the run, and the clock sat at its 2.3 GHz maximum; the
+  governor change did not show in this shell, yet `freebuff` load dropped during the run.
+- **Push/pull and undo capture (`perf_pushpull_undo.tracy`, `projects/dovetail_box.wb`, 158 faces).**
+  First, six push attempts on `neighborhood.wb` (two walls, a roof, the road) were all refused with
+  "the push would pass through another part"; `Document::extrudeFace` took 11.5-71.9 ms per refused
+  attempt and the face count stayed 7817. On the box a 6 mm pull of a side wall succeeded: faces
+  158 -> 174, edges 444 -> 492, vertices 296 -> 328. `PushPullTool::click` 104.7 ms,
+  `Document::extrudeFace` 104.7 ms, `Mesh::extrudeFace` 104.4 ms, with `Mesh::eraseEdge` (20 calls)
+  59.7 ms, `Mesh::rebuildFromLoops` (25 calls) 54.5 ms and `Mesh::addFaceImpl` (4595 calls) 39.5 ms
+  inside it. The follow-up rebuild was 8.6 ms (`renderDocument` 6.3 ms, `wb::triangulate` 5.9 ms,
+  `rebuild::setMesh` 1.8 ms) and paint about 0.7 ms. Undo through the toolbar button:
+  `Document::undo` 1.04 ms, then rebuild 11.3 ms and paint 0.4 ms; the model returned to 158 faces.
+  The Pull tool picks the face on the first click and commits with a second click; a drag release
+  alone does not commit.
+- **Left.** `paint::dimensions` is now the largest paint cost; look inside it first. Push/pull on
+  `neighborhood.wb` still has no successful capture: find a face the sweep check accepts, or check
+  whether the refusals are right for that model. No source was changed.
+
 ## Session 501 — App icon on the white tile (logo_03.png)
 
 - **Cause.** The bare mark is black line work on a transparent background, so the window icon
