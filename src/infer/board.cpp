@@ -1504,31 +1504,46 @@ BoardSnapCandidate findBoardSnap(const Document& document, const BoardShape& mov
         return true;
     };
 
-    // True when the cursor ray lands inside the target notch's floor
-    // rectangle, so aiming at the notch itself offers the notch match even when
-    // the board's plain face centre sits closer to the pointer on screen.
+    // True when the cursor is over the target notch: the ray lands inside the
+    // floor rectangle (then `cursorPoint` receives the hit, so the notch fires
+    // right under the pointer), or the floor centre is only a few pixels from
+    // the pointer on screen, so aiming at a small notch does not have to hit
+    // its exact quad. Aiming at the notch offers the notch match even when a
+    // plain face snap is nearer to the pointer.
+    constexpr double kNotchPixels = 12.0;
     const auto cursorOnNotchFloor = [&](const BoardShape& board, const BoardNotch& notch,
                                         const Vec3& floorCentre, Vec3* cursorPoint) {
         const Vec3 normal = board.axis[2];
         const Ray ray = camera.rayThrough(screen);
         const double denominator = glm::dot(ray.dir, normal);
-        if (std::abs(denominator) < 1e-12) return false;
-        const double t = glm::dot(floorCentre - ray.origin, normal) / denominator;
-        if (!(t > 0.0)) return false;
-        const Vec3 hit = ray.origin + ray.dir * t;
-        const Vec3 offset = hit - floorCentre;
-        const double extent = std::max({board.half[0], board.half[1], board.half[2]});
-        const double tolerance = std::max(1e-6, extent * 1e-3);
-        if (std::abs(glm::dot(offset, board.axis[0])) > notch.width * 0.5 + tolerance)
-            return false;
-        if (std::abs(glm::dot(offset, board.axis[1])) > board.half[1] + tolerance) return false;
-        if (cursorPoint) *cursorPoint = hit;
-        return true;
+        if (!(std::abs(denominator) < 1e-12)) {
+            const double t = glm::dot(floorCentre - ray.origin, normal) / denominator;
+            if (t > 0.0) {
+                const Vec3 hit = ray.origin + ray.dir * t;
+                const Vec3 offset = hit - floorCentre;
+                const double extent = std::max({board.half[0], board.half[1], board.half[2]});
+                const double tolerance = std::max(1e-6, extent * 1e-3);
+                if (std::abs(glm::dot(offset, board.axis[0])) <= notch.width * 0.5 + tolerance &&
+                    std::abs(glm::dot(offset, board.axis[1])) <= board.half[1] + tolerance) {
+                    if (cursorPoint) *cursorPoint = hit;
+                    return true;
+                }
+            }
+        }
+        glm::dvec2 projected;
+        if (!camera.project(floorCentre, projected)) return false;
+        return glm::distance(projected, screen) <= kNotchPixels;
     };
 
+    // A `forceCursor` candidate wins the cursor slot whenever it is within
+    // kCursorPixels, even when another candidate is nearer to the pointer. It
+    // is used for a deliberate aim (the pointer is on the notch floor), so a
+    // broad face snap cannot take the slot from under the pointer.
+    bool bestCursorForced = false;
     const auto consider = [&](int targetGroup, BoardSnapKind kind, const Vec3& anchor,
                               const Vec3& translation, const Vec3& movingPoint, int priority,
-                              bool boardProximity, const Vec3* cursorPoint = nullptr) {
+                              bool boardProximity, const Vec3* cursorPoint = nullptr,
+                              bool forceCursor = false) {
         glm::dvec2 projectedAnchor;
         if (!camera.project(cursorPoint ? *cursorPoint : anchor, projectedAnchor)) return;
         const auto fill = [&](BoardSnapCandidate& candidate) {
@@ -1542,12 +1557,16 @@ BoardSnapCandidate findBoardSnap(const Document& document, const BoardShape& mov
         };
 
         const double cursorDistance = glm::distance(projectedAnchor, screen);
-        if (cursorDistance <= kCursorPixels &&
-            (cursorDistance < bestCursorDistance - 1e-6 ||
-             (std::abs(cursorDistance - bestCursorDistance) <= 1e-6 &&
-              priority > bestCursorPriority))) {
+        const bool closer = cursorDistance < bestCursorDistance - 1e-6 ||
+                            (std::abs(cursorDistance - bestCursorDistance) <= 1e-6 &&
+                             priority > bestCursorPriority);
+        const bool cursorWins =
+            cursorDistance <= kCursorPixels &&
+            (forceCursor ? (!bestCursorForced || closer) : (!bestCursorForced && closer));
+        if (cursorWins) {
             bestCursorDistance = cursorDistance;
             bestCursorPriority = priority;
+            bestCursorForced = forceCursor;
             fill(best);
         }
 
@@ -1623,7 +1642,7 @@ BoardSnapCandidate findBoardSnap(const Document& document, const BoardShape& mov
                     cursorOnNotchFloor(target, targetNotch, targetFloorCentre, &notchCursor);
                 consider(targetGroup, BoardSnapKind::NotchSeat, targetFloorCentre,
                          newCenter - moving.center, movingFloorCentre, 7, true,
-                         notchOnCursor ? &notchCursor : nullptr);
+                         notchOnCursor ? &notchCursor : nullptr, notchOnCursor);
             }
         }
 

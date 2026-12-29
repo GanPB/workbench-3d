@@ -17371,6 +17371,40 @@ void notchSnapSeatsHalfLaps()
     check(near(low.x, 0.25, 1e-6) && near(low.y, 0.25, 1e-6),
           "undo restores the rail to its first place");
 
+    // Aiming a few pixels beside the notch floor still counts: the pointer ray
+    // misses the small floor rectangle, yet the notch is the feature under the
+    // pointer and must outrank the plain face snaps.
+    {
+        wb::Document near;
+        int nearA = -1;
+        int nearB = -1;
+        check(build(near, nearA, nearB, 0.025), "near notch: the rails are built");
+        const wb::BoardShape nearShapeA =
+            wb::boardShapeForSelection(near, groupFaces(near, nearA));
+        const std::vector<wb::BoardNotch> notches = wb::boardNotches(near.mesh(), nearShapeA);
+        check(notches.size() == 1, "near notch: the target shows its trench");
+        if (notches.size() == 1) {
+            const wb::BoardNotch& notch = notches.front();
+            const wb::Vec3 floorCentre =
+                nearShapeA.center + nearShapeA.axis[0] * notch.along +
+                nearShapeA.axis[2] * (static_cast<double>(notch.faceSign) *
+                                      (nearShapeA.half[2] - notch.depth));
+            glm::dvec2 projected;
+            check(camera.project(floorCentre, projected), "near notch: the floor projects");
+            wb::MoveTool nearMove(near);
+            nearMove.activate();
+            nearMove.setSelection(groupFaces(near, nearB));
+            nearMove.hover(queryAt(camera, near, basePoint));
+            check(!nearMove.click(queryAt(camera, near, basePoint)),
+                  "near notch: the drag starts");
+            nearMove.hover(queryAtScreen(camera, near, projected + glm::dvec2(4.0, 0.0)));
+            check(nearMove.boardSnap().valid &&
+                      nearMove.boardSnap().kind == wb::BoardSnapKind::NotchSeat,
+                  "near notch: a pointer a few pixels beside the floor still offers the notch match, got " +
+                      std::string(wb::boardSnapLabel(nearMove.boardSnap().kind)));
+        }
+    }
+
     // A trench too shallow to meet the other floor offers no notch match.
     {
         wb::Document shallow;

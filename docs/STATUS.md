@@ -1,5 +1,54 @@
 # Workbench — Status
 
+## Session 506 — Notch match confirmed live and made to win beside the notch
+
+- **What changed.** Closed the open item from Session 505. In
+  `findBoardSnap` (`src/infer/board.cpp`): `cursorOnNotchFloor` now also counts
+  a pointer that is only near the notch: if the ray lands in the floor rectangle
+  the hit is the cursor point; otherwise the projected floor centre within
+  `kNotchPixels` (12 px) of the pointer still counts as aiming at the notch.
+  `consider(...)` gained a trailing `forceCursor` flag: a forced candidate wins
+  the cursor slot whenever it is within `kCursorPixels`, even when another
+  candidate is nearer to the pointer (a closer forced one, or a tie on
+  priority, still wins). Only `BoardSnapKind::NotchSeat` passes `forceCursor`
+  (equal to its `notchOnCursor` result), so no other snap precedence changed.
+- **Cause of the Session 505 failure.** The notch floor is a small quad on
+  screen. At 4 px beside its centre the cursor ray already misses the rectangle
+  in world space, so the notch had no cursor point and the plain face snap
+  ("Face to face") won on pixel distance. The new headless check reproduced
+  exactly that before the fix (got "Face to face").
+- **Test.** `notchSnapSeatsHalfLaps` in `tests/tools_test.cpp` has a new "near
+  notch" block: with the drag running, the pointer is aimed 4 px right of the
+  projected floor centre with `queryAtScreen`; Move must still offer
+  `NotchSeat`. It failed before the fix and passes after.
+- **Checks.** `cmake --build build` clean. Offscreen ctest: `ui_test`,
+  `language_test`, `tools_test`, `io_test`, `camera_test`, `kernel_test`,
+  `units_test`, `fuzz_test`, `perf_test` all pass (9/9). On `DISPLAY=:1` with
+  `QT_QPA_PLATFORM=xcb`: `screenshot_check` and `screenshot_check_2x` pass;
+  **`render_smoke` fails** at the pre-existing grid check "reference at a box
+  centre, 0.05 m" (17 px differ, GRID MOVED); this touches only grid
+  rendering (radeonsi GL on this X server) and is not caused by the board-snap
+  change — it still needs a run where it passes (llvmpipe/xvfb in CI).
+- **Live check (window 8388615, resized with `xdotool windowsize` to
+  1900x1026 at (10,44)`; the resize applies a moment later, give it a second).**
+  The app must be on the visible Wayland workspace: `xdotool set_desktop` does
+  not work here, so ask the user to bring the window to the current desktop.
+  Pointer motion must be paced in small steps (`xdotool mousemove --sync
+  --window $WID X Y`, ~0.1-0.4 s apart); a single jump from far away gave no
+  hover update. A click needs a small move onto the spot, ~0.4 s, then press
+  ~0.3 s. Captures in `/tmp/wb-mate/shots/`:
+  - `s18.png`: Move with Rail B selected and the base point on B, pointer over
+    Rail A's notch: chip "Notch match · 608 mm", status "Move 608 mm - ... ·
+    Notch match", teal ghost crossing Rail A in the notch.
+  - `s20.png`: after the click, Rail B sits crossed in Rail A's notch (Rail B
+    grey, crossing at the trench); the tool went back to Select and the
+    following click selected Rail A (status returned to a new base point).
+  - `s21_undo.png`: one toolbar Undo put Rail B back at its start.
+- **Left.** (1) The Mate first-click miss on an "Intersection" snap is still
+  not investigated. (2) Built-in JointTool HalfLap preset is not detected by
+  `boardNotches`. (3) Mate is translation-only. (4) The parts-list / take-apart
+  idea has no design yet. (5) `render_smoke` should be run on CI or llvmpipe.
+
 ## Session 505 — Mate tool and notch matching for board joins
 
 - **Goal.** Part one of the fix for placing boards on each other: two new ways to
