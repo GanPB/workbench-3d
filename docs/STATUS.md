@@ -1,5 +1,34 @@
 # Workbench — Status
 
+## Session 507 — Woodworking feature review recorded in the roadmap (no code change)
+
+- **Goal.** The user supplied an earlier conversation that compared a woodworking
+  feature list with the repo. It is now written down so the next session does
+  not lose it. No source, test or build change.
+- **What the conversation covered.** (a) An audit of the list: boards, joint
+  presets and families, router bits, grain direction, the fit/depth preview,
+  units toggle, groups/components/scenes, SKP/STL/OBJ export were already
+  present; stock library, photo textures and a physical material model were
+  partly there; cut list, sheet nesting, kerf, SVG/DXF outline export,
+  fractional-inch / standard-size snapping, exploded views, hardware/BOM,
+  grain-conflict warning, wood movement and an assembly check were missing;
+  parametric history, non-destructive joinery modifiers, a cabinet wizard, AR
+  and collaboration do not fit. The top pick was cut list + nesting + kerf,
+  with fractional inches as the cheapest next gain.
+  (b) The half-lap placement problem: hand-cut notches had no snap; this led to
+  the Mate tool and Notch match (Sessions 505-506). (c) The parts-view idea:
+  one part = one group or component; linked copies count once; cut size vs
+  finished size; non-box parts; rename in the list; auto-detecting ungrouped
+  solids is only a hint.
+- **Where it is now written.** `docs/ROADMAP.md` items 25-30: parts list then
+  cut list (25), kerf and sheet-goods nesting (26), standard-size snapping and
+  fractional inches (27), SVG/DXF outline export (28), exploded views and
+  assembly steps (29), material model / wood movement / hardware list as
+  research (30). The "Not planned" section now also names non-destructive
+  joinery modifiers, a cabinet wizard or parametric templates, AR preview,
+  sharing and a template marketplace.
+- **Checks.** Docs only; no build or test run.
+
 ## Session 506 — Notch match confirmed live and made to win beside the notch
 
 - **What changed.** Closed the open item from Session 505. In

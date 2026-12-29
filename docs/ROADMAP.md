@@ -19,6 +19,12 @@ before it ships.
 | 22 | Structural load check (exploratory, not committed) | research | L–XL |
 | 23 | Update the deployed landing page | site | S |
 | 24 | Fix the Release-only CI failure (`linux-release` job) | correctness | S–M |
+| 25 | Parts list, then cut list | planned feature | M |
+| 26 | Cut list reports: kerf and sheet-goods nesting | planned feature | M–L |
+| 27 | Standard-size snapping and fractional inches | planned feature | S |
+| 28 | 2D outline export to SVG and DXF | planned feature | S–M |
+| 29 | Exploded views and assembly steps | planned feature | M–L |
+| 30 | Material model, wood movement and hardware list | research | M–L |
 
 ---
 
@@ -249,9 +255,131 @@ build passes all 12 checks with the `xvfb-run` command from the workflow.
 
 ---
 
+## 25. Parts list, then cut list
+
+**Origin.** A review of the woodworking feature list from an earlier conversation (recorded in
+Session 507). The user's own point started it: a whole sketch cannot be taken apart later to group
+its pieces, so grouping must happen up front and that is frustrating. A parts view that reads the
+existing groups and components answers that without changing the model.
+
+**Why.** It is the clearest next woodworking step and most of the data is already in the model:
+named groups and components, sizes from `BoardShape`, face finish and grain direction.
+
+**What.** A parts list (a panel beside Collections) that reads `Document` groups and components:
+- One part = one group or one component definition. A component with several placements is one
+  line with a count (four legs = one line with count 4), not four lines.
+- Columns: name, length × width × thickness (from the board reading), count, total length or area.
+- Pick a line to select, highlight or hide that part in the canvas; rename it in the list (many
+  hand-made groups have a generic name).
+- Decide what size means: cut size or finished size (a tenon adds length, a dovetail changes the
+  width). Show both, or pick one and say which.
+- A part that is not a box (angled leg, joined frame) gets its name and material, or the box
+  around it, not a fake length × width × thickness.
+- Auto-detecting ungrouped solids is only a hint: a joined frame is one solid, so a closed solid
+  can be offered as a board but naming the group stays the reliable way.
+Then the same list becomes a cut list: part, quantity, size, material/finish and grain direction,
+with a total. Read-only over ordinary geometry; no kernel change.
+
+**Where.** A new panel in `src/ui/` reading `Document` (groups, components, finish, grain) and
+`src/infer/board.h`; no change to `src/kernel/`.
+
+**Verify.** A table with four identical legs from one component shows one line with count 4; a box
+shows its length × width × thickness; picking a line selects the right faces; a rename saves and
+reloads; a non-box group does not claim a board size.
+
+---
+
+## 26. Cut list reports: kerf and sheet-goods nesting
+
+**Why.** Comes directly after the cut list. Kerf only matters once a list exists; nesting matters
+for plywood and sheet goods, which the stock presets do not cover yet.
+
+**What.** Add plywood and sheet presets (sizes and thicknesses) to the stock library. Let a part
+carry a kerf allowance per saw or blade. Add a simple sheet packer for flat parts: place rectangles
+on a sheet size, show the sheets needed, the waste, and any part that does not fit. Keep it a
+report and an export step beside the cut list, not a new modelling tool.
+
+**Where.** Stock presets in the board tool and `.wb` data; report code in `src/ui/` beside item 25.
+
+**Verify.** Two 300 × 200 mm parts on a 1220 × 2440 mm sheet give one sheet; a part larger than the
+sheet is reported as not fitting; changing the kerf changes the packed result; the model is
+unchanged after a report.
+
+---
+
+## 27. Standard-size snapping and fractional inches
+
+**Why.** The cheapest gain after the cut list. Today typed millimetres must be whole numbers, and
+inch input has no 1/16" or 1/32" rounding or fractional display.
+
+**What.** Let inch input accept and show fractions (1/2, 1/4, 1/16, 1/32; e.g. `5 1/2"`), round
+typed inch lengths to a chosen fraction, and show inch readouts as fractions. Add an optional snap
+to standard lumber and sheet sizes so a dragged or typed length can land on the next stock size.
+Units still only affect input and readouts; geometry stays in metres.
+
+**Where.** `src/units/units.{h,cpp}` (`parseLength`, `formatLength`), the Measurements box, and
+board snapping if a stock-size snap is added.
+
+**Verify.** `units_test` covers fraction parsing and formatting, rounding to 1/16 and 1/32, and
+round trips; metre and millimetre behaviour is unchanged.
+
+---
+
+## 28. 2D outline export to SVG and DXF
+
+**Why.** A woodworker with a CNC router or a laser wants a flat outline of a part or a face. Only
+STL, OBJ and SKP export exist. This is a bounded export over ordinary geometry and fits next to
+the existing exporters; G-code is much later.
+
+**What.** Export a selected face or a flat part's outline (outer loop and holes) as SVG and DXF
+2D outlines in the project unit. Keep it a dump of the face loops, like the other exporters.
+
+**Where.** `src/io/` beside `export_mesh`; menu entry under File → Export.
+
+**Verify.** `io_test` exports a rectangle with a hole, checks the loop coordinates and units, and
+checks that a mesh exported from the same model is unchanged.
+
+---
+
+## 29. Exploded views and assembly steps
+
+**Why.** Scenes and hidden placements already give the base: a step sequence can be built by hand
+with Hide. An explode command would complete it.
+
+**What.** An Explode command that moves the selected parts apart along a direction or from a
+centre by a factor, as one undo step (or as a non-destructive scene state if scenes can carry it),
+so scenes can store "exploded" and "assembled" views.
+
+**Where.** A new command in `src/tools/` or `src/model/document`; scene state in `src/ui`.
+
+**Verify.** Explode and undo restore the parts; two scenes show assembled and exploded states.
+
+---
+
+## 30. Material model, wood movement and hardware list — research
+
+**Why.** Finish is only visual today (colour, texture). Density, cost, expansion and hardness need
+a physical material model. Structural load check (item 22) needs the same data.
+
+**What, in order of cost.** (1) A physical material tag on a group or component (species, sheet
+goods, density, cost) beside the visual finish. (2) A hardware/BOM list: screws, hinges, slides per
+part as metadata beside the cut list. (3) A grain-conflict warning when a joint or glue line
+crosses grain. (4) A wood movement calculator (width change from moisture change) using
+species expansion data. Each is optional and read-only over the model; do them one at a time.
+
+**Where.** `src/model/` for the material tag and its save format; reports in `src/ui/` beside
+item 25.
+
+**Verify.** A tagged part shows its density and cost in the cut list; the movement calculator
+matches the published expansion numbers for a known species; a save and reload keeps the tag.
+
+---
+
 ## Not planned
 
 Kept here so the same ground is not re-argued: textures and a material library, follow-me,
 constraints and parametric history, a plugin API, multi-document tabs, cloud storage and
-collaboration, an organic/NURBS modeller. Each is either a second engine or a distraction from
-the draw → extrude → assemble loop that `docs/PROJECT_GUIDE.md` §1 defines.
+collaboration, an organic/NURBS modeller, non-destructive joinery modifiers, a "build a cabinet"
+wizard or parametric cabinet templates, AR preview, sharing, and a template marketplace. Each is
+either a second engine or a distraction from the draw → extrude → assemble loop that
+`docs/PROJECT_GUIDE.md` §1 defines.
