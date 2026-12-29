@@ -718,6 +718,14 @@ bool MeshRenderer::initialize(QOpenGLFunctions_3_3_Core* gl)
     gl->glVertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, 3 * sizeof(float), nullptr);
     gl->glBindVertexArray(0);
 
+    gl->glGenVertexArrays(1, &looseVao_);
+    gl->glGenBuffers(1, &looseVbo_);
+    gl->glBindVertexArray(looseVao_);
+    gl->glBindBuffer(GL_ARRAY_BUFFER, looseVbo_);
+    gl->glEnableVertexAttribArray(0);
+    gl->glVertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, 3 * sizeof(float), nullptr);
+    gl->glBindVertexArray(0);
+
     // Overlay vertices are position then RGBA: the alpha is what lets a preview
     // fill its walls without hiding the face it stands on.
     constexpr int kOverlayStride = 7;
@@ -863,6 +871,23 @@ void MeshRenderer::setMesh(QOpenGLFunctions_3_3_Core* gl, const wb::RenderMesh& 
     setFaceMarks(gl, selectedFaces, hoveredFaces);
 }
 
+void MeshRenderer::setLooseLines(QOpenGLFunctions_3_3_Core* gl,
+                                 const std::vector<double>& positions)
+{
+    std::vector<float> packed;
+    packed.reserve(positions.size());
+    for (std::size_t i = 0; i + 2 < positions.size(); i += 3) {
+        packed.push_back(static_cast<float>(positions[i + 0] - reference_.x));
+        packed.push_back(static_cast<float>(positions[i + 1] - reference_.y));
+        packed.push_back(static_cast<float>(positions[i + 2] - reference_.z));
+    }
+    looseVertexCount_ = static_cast<int>(packed.size() / 3);
+    gl->glBindBuffer(GL_ARRAY_BUFFER, looseVbo_);
+    gl->glBufferData(GL_ARRAY_BUFFER, static_cast<GLsizeiptr>(packed.size() * sizeof(float)),
+                     packed.empty() ? nullptr : packed.data(), GL_DYNAMIC_DRAW);
+    gl->glBindBuffer(GL_ARRAY_BUFFER, 0);
+}
+
 void MeshRenderer::setFaceMarks(QOpenGLFunctions_3_3_Core* gl,
                                 const std::vector<int>& selectedFaces,
                                 const std::vector<int>& hoveredFaces,
@@ -928,7 +953,7 @@ void MeshRenderer::setFaceMarks(QOpenGLFunctions_3_3_Core* gl,
 void MeshRenderer::draw(QOpenGLFunctions_3_3_Core* gl, const glm::mat4& viewProjection)
 {
     WB_PROFILE_SCOPE("MeshRenderer::draw");
-    if (solidVertexCount_ == 0 && edgeVertexCount_ == 0) return;
+    if (solidVertexCount_ == 0 && edgeVertexCount_ == 0 && looseVertexCount_ == 0) return;
 
     glm::mat4 lightViewProj(1.0f);
     if (sunShadows_ && solidVertexCount_ > 0) {
@@ -1091,7 +1116,7 @@ void MeshRenderer::draw(QOpenGLFunctions_3_3_Core* gl, const glm::mat4& viewProj
     }
 
     // --- Edges -------------------------------------------------------------
-    if (edgeVertexCount_ > 0) {
+    if (edgeVertexCount_ > 0 || looseVertexCount_ > 0) {
         WB_PROFILE_SCOPE("MeshRenderer::edges");
         // In x-ray the depth buffer is empty (the faces above did not write it),
         // so the far side of the model draws too; in the solid view it is tested
@@ -1108,8 +1133,6 @@ void MeshRenderer::draw(QOpenGLFunctions_3_3_Core* gl, const glm::mat4& viewProj
         edgeProgram_.bind();
         gl->glUniformMatrix4fv(edgeProgram_.uniformLocation("uViewProj"), 1, GL_FALSE,
                                glm::value_ptr(viewProjection));
-        edgeProgram_.setUniformValue(
-            "uColor", xray_ ? QVector3D(0.30f, 0.33f, 0.38f) : QVector3D(0.16f, 0.18f, 0.22f));
         const glm::dvec3 sectionN = glm::normalize(sectionNormal_);
         edgeProgram_.setUniformValue(
             "uClipPlane",
@@ -1118,9 +1141,22 @@ void MeshRenderer::draw(QOpenGLFunctions_3_3_Core* gl, const glm::mat4& viewProj
                       static_cast<float>(glm::dot(sectionN, sectionPosition_ - reference_))));
         edgeProgram_.setUniformValue("uClipOn", sectionOn_ ? 1.0f : 0.0f);
 
-        gl->glBindVertexArray(edgeVao_);
-        gl->glDrawArrays(GL_LINES, 0, edgeVertexCount_);
-        gl->glBindVertexArray(0);
+        if (edgeVertexCount_ > 0) {
+            edgeProgram_.setUniformValue(
+                "uColor", xray_ ? QVector3D(0.30f, 0.33f, 0.38f) : QVector3D(0.16f, 0.18f, 0.22f));
+            gl->glBindVertexArray(edgeVao_);
+            gl->glDrawArrays(GL_LINES, 0, edgeVertexCount_);
+            gl->glBindVertexArray(0);
+        }
+        if (looseVertexCount_ > 0) {
+            // Loose lines and solid guides sit on the canvas, not on a face, so
+            // they take their own colour and stay readable on a dark canvas.
+            edgeProgram_.setUniformValue("uColor", QVector3D(looseEdgeColor_.r, looseEdgeColor_.g,
+                                                             looseEdgeColor_.b));
+            gl->glBindVertexArray(looseVao_);
+            gl->glDrawArrays(GL_LINES, 0, looseVertexCount_);
+            gl->glBindVertexArray(0);
+        }
         edgeProgram_.release();
     }
 
@@ -1201,6 +1237,8 @@ void MeshRenderer::destroy(QOpenGLFunctions_3_3_Core* gl)
     if (solidVao_ != 0) gl->glDeleteVertexArrays(1, &solidVao_);
     if (edgeVbo_ != 0) gl->glDeleteBuffers(1, &edgeVbo_);
     if (edgeVao_ != 0) gl->glDeleteVertexArrays(1, &edgeVao_);
+    if (looseVbo_ != 0) gl->glDeleteBuffers(1, &looseVbo_);
+    if (looseVao_ != 0) gl->glDeleteVertexArrays(1, &looseVao_);
     if (shadowTexture_ != 0) gl->glDeleteTextures(1, &shadowTexture_);
     if (shadowFbo_ != 0) gl->glDeleteFramebuffers(1, &shadowFbo_);
     shadowTexture_ = 0;
@@ -1209,12 +1247,13 @@ void MeshRenderer::destroy(QOpenGLFunctions_3_3_Core* gl)
     if (overlayVao_ != 0) gl->glDeleteVertexArrays(1, &overlayVao_);
     if (overlayFillVbo_ != 0) gl->glDeleteBuffers(1, &overlayFillVbo_);
     if (overlayFillVao_ != 0) gl->glDeleteVertexArrays(1, &overlayFillVao_);
-    solidVbo_ = solidVao_ = markVbo_ = edgeVbo_ = edgeVao_ = 0;
+    solidVbo_ = solidVao_ = markVbo_ = edgeVbo_ = edgeVao_ = looseVbo_ = looseVao_ = 0;
     faceIds_.clear();
     overlayVbo_ = overlayVao_ = 0;
     overlayFillVbo_ = overlayFillVao_ = 0;
     solidVertexCount_ = 0;
     edgeVertexCount_ = 0;
+    looseVertexCount_ = 0;
     overlayVertexCount_ = 0;
     overlayFillVertexCount_ = 0;
 }

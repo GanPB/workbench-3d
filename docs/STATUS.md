@@ -1,5 +1,38 @@
 # Workbench — Status
 
+## Session 503 — Dark canvas (theme step 1 and 2)
+
+- **Change (step 1).** `Viewport` has a `CanvasTheme` (background plus the
+  line-work colours); `paintGL` clears to its backdrop instead of the fixed light
+  grey. `MainWindow::applyCanvasTheme()` picks the set from `appTheme()`: light
+  grey `(0.925, 0.945, 0.960)` and the original dark ink in a light theme, a dark
+  slate `(38, 46, 60)` with light line work in a dark one. It is called on
+  startup in `loadPreferences` and from `applyInterfaceTheme`, so a preference
+  change and Follow the system update the canvas too.
+- **Change (step 2).** In a dark theme: loose lines, arcs (drawn lines and solid
+  guides) draw in a light slate through a new `MeshRenderer` loose-line buffer
+  (`setLooseLines` / `setLooseEdgeColor`); non-creation tool previews (push/pull,
+  move, offset, fillet, router...) and the selection box use a light ink; dashed
+  arc chord and text lines use a lighter guide colour; dotted protractor guides,
+  dimension lines/grips and text leaders are lifted. Model mesh edges, grid,
+  axes, faces, label chips and the joint/router previews keep their colours. The
+  right rail of panel icons now uses `toolPaletteStyleSheet`, so the selected
+  panel gets the same `@selected` fill and accent border as the tool palette
+  instead of a translucent blue that vanished on the dark canvas.
+- **Not changed.** `ProjectLibrary.cpp` still clears its preview thumbnail to the
+  light grey; snap marks keep their colours.
+- **Checks.** Debug build clean (the existing `Viewport.cpp:4854` warning only).
+  `ui_test`, `tools_test`, `io_test`, `language_test` pass offscreen. Live
+  captures on `DISPLAY=:1` (`/tmp/wb-canvas/`): dark box + drawn line + push/pull
+  preview (`box-pp2.png`), arc preview (`arc-preview.png`), text preview
+  (`text-preview.png`), lines test with line preview (`line-preview4.png`), and
+  light theme (`light4.png`, `light-line-committed3.png`). Viewed: the dark
+  captures show the light loose line, light push/pull preview lines, white dashed
+  arc chord and text line, and the right rail's selected panel clear against the
+  canvas; the light theme still draws dark edges and dark loose lines on the pale
+  canvas.
+- **Left.** Decide if the project thumbnail follows. Not committed.
+
 ## Session 502 — Tracy performance recheck (live capture, neighborhood.wb)
 
 - **Setup.** Debug build `./build/workbench projects/neighborhood.wb` on `DISPLAY=:1` (Xwayland),

@@ -13,10 +13,11 @@ class QComboBox;
 /// the two bars always agree; see MainWindow::applyChromeTranslucency.
 inline constexpr int kDefaultChromeTranslucency = 20;
 
-/// Which colours the interface is drawn in. This is the chrome only — the
-/// window, menus, bars, panels, dialogs and the floating tool palette. The
-/// canvas keeps its own backdrop and model colours whatever the theme is, so a
-/// theme never reaches the editor.
+/// Which colours the interface is drawn in. This is the chrome — the window,
+/// menus, bars, panels, dialogs and the floating tool palette. The canvas
+/// model and grid keep their own colours; only its backdrop and the line work
+/// drawn over it (loose lines, guides, previews) follow the theme's brightness
+/// (light or dark), set by the shell.
 enum class Theme { Light, Dark };
 
 /// The colour family a choice comes from. `Classic` is the original blue-slate

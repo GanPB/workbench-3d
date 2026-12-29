@@ -1,5 +1,6 @@
 #pragma once
 
+#include <QColor>
 #include <QOpenGLFunctions_3_3_Core>
 #include <QOpenGLWidget>
 #include <QPoint>
@@ -41,6 +42,22 @@ enum class ToolKind {
     Board,
     Paint,
     Text
+};
+
+/// The canvas backdrop and the colours of the line work drawn on it. The shell
+/// picks the whole set from the active theme: a dark backdrop needs light edges
+/// and previews, or dark ink would vanish into the canvas. The defaults are the
+/// light canvas the viewport has always used.
+struct CanvasTheme {
+    QColor background{QColor::fromRgbF(0.925, 0.945, 0.960)};
+    glm::vec3 looseEdge{0.16f, 0.18f, 0.22f};    ///< drawn lines, arcs and solid guides
+    glm::vec3 ink{0.13f, 0.14f, 0.17f};         ///< selection box and ink tool previews
+    glm::vec3 guide{0.45f, 0.52f, 0.66f};       ///< dashed arc chord and text line
+    glm::vec3 angleGuide{0.30f, 0.42f, 0.60f};  ///< dotted protractor guides
+
+    /// True when the backdrop is dark, so painted overlays can pick a light
+    /// line colour for lines that have no themed colour of their own.
+    bool dark() const;
 };
 
 /// The 3D viewport: owns the GL context, the camera, the document and the tool
@@ -87,6 +104,12 @@ public:
 
     /// True once the GL context and shaders are up.
     bool ready() const { return ready_; }
+
+    /// The canvas backdrop and the line colours drawn on it. The shell sets
+    /// the whole set from the active theme so a dark interface does not frame a
+    /// bright drawing area and its line work stays readable.
+    void setCanvasTheme(const CanvasTheme& theme);
+    const CanvasTheme& canvasTheme() const { return canvasTheme_; }
 
     /// Frames the whole document, or the origin when there is nothing in it.
     void zoomExtents();
@@ -626,4 +649,7 @@ private:
     /// the context-menu event that follows, and that click was a cancel, not a
     /// request for a menu.
     bool suppressContextMenu_ = false;
+
+    /// The canvas colours, set by the shell to follow the theme's brightness.
+    CanvasTheme canvasTheme_;
 };

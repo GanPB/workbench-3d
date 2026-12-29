@@ -1342,6 +1342,7 @@ void MainWindow::loadPreferences()
                                                  themeKey(kDefaultThemeChoice))
                                           .toString());
     applyChromeTranslucency();
+    applyCanvasTheme();
 
     // The switch, and one of the intervals the dialog offers or the shipped one:
     // a settings file carrying a number the control no longer lists still starts
@@ -1475,6 +1476,7 @@ void MainWindow::applyInterfaceTheme()
     // itself is repainted.
     if (auto* app = qobject_cast<QApplication*>(QCoreApplication::instance()))
         applyAppStyle(*app, themeChoice_, chromeTranslucency_);
+    applyCanvasTheme();
 
     if (toolPalette_) {
         toolPalette_->setStyleSheet(toolPaletteStyleSheet());
@@ -1483,6 +1485,10 @@ void MainWindow::applyInterfaceTheme()
     if (moreToolsPalette_) {
         moreToolsPalette_->setStyleSheet(toolPaletteStyleSheet());
         moreToolsPalette_->update();
+    }
+    if (sidePalette_) {
+        sidePalette_->setStyleSheet(toolPaletteStyleSheet());
+        sidePalette_->update();
     }
     if (alertLabel_) alertLabel_->setStyleSheet(alertStyleSheet());
     if (propertiesPanel_) propertiesPanel_->restyle();
@@ -1493,6 +1499,23 @@ void MainWindow::applyInterfaceTheme()
     if (boardsPanel_) boardsPanel_->restyle();
     if (routerPanel_) routerPanel_->restyle();
     refreshIcons();
+}
+
+void MainWindow::applyCanvasTheme()
+{
+    if (!viewport_) return;
+    // The whole canvas palette follows the theme: a dark backdrop gets light
+    // line work, so edges, guides and previews do not vanish into it. The
+    // light set is the palette the canvas has always used.
+    CanvasTheme theme;
+    if (appTheme() == Theme::Dark) {
+        theme.background = QColor(38, 46, 60);
+        theme.looseEdge = glm::vec3(0.80f, 0.84f, 0.91f);
+        theme.ink = glm::vec3(0.86f, 0.89f, 0.94f);
+        theme.guide = glm::vec3(0.62f, 0.70f, 0.86f);
+        theme.angleGuide = glm::vec3(0.52f, 0.62f, 0.80f);
+    }
+    viewport_->setCanvasTheme(theme);
 }
 
 void MainWindow::refreshIcons()
@@ -2144,14 +2167,9 @@ void MainWindow::createSidePanels()
     // panels. Minimizing a panel closes it back to its icon; the rail itself
     // stays put.
     sidePalette_ = new ToolPalette(viewport_);
-    sidePalette_->setStyleSheet(QStringLiteral(
-        "QToolButton {"
-        "  border: none;"
-        "  border-radius: 5px;"
-        "  background: transparent;"
-        "}"
-        "QToolButton:hover { background: rgba(58, 96, 168, 32); }"
-        "QToolButton:checked { background: rgba(58, 96, 168, 64); }"));
+    // Same checked state as the tool palette: the selected panel needs a
+    // filled card and an accent edge, or it disappears into the dark canvas.
+    sidePalette_->setStyleSheet(toolPaletteStyleSheet());
 
     auto* shadow = new QGraphicsDropShadowEffect(sidePalette_);
     shadow->setBlurRadius(22);

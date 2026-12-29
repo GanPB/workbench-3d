@@ -63,6 +63,14 @@ public:
     void setXray(bool on) { xray_ = on; }
     bool xray() const { return xray_; }
 
+    /// Loose lines and guides drawn over the canvas: drawn lines, arcs and
+    /// solid guides. They sit on the canvas rather than on a face, so their
+    /// colour is set separately from the model's own edges; the default is the
+    /// dark ink the light canvas has always used.
+    void setLooseLines(QOpenGLFunctions_3_3_Core* gl, const std::vector<double>& positions);
+    void setLooseEdgeColor(const glm::vec3& color) { looseEdgeColor_ = color; }
+    glm::vec3 looseEdgeColor() const { return looseEdgeColor_; }
+
     /// Sketchy edges: draw each edge as two slightly hand-wobbled strokes
     /// instead of a ruler-straight line. Purely a display style; geometry,
     /// picking and the saved file are untouched.
@@ -131,6 +139,9 @@ private:
     unsigned int edgeVao_ = 0;
     unsigned int edgeVbo_ = 0;
     int edgeVertexCount_ = 0;
+    unsigned int looseVao_ = 0;
+    unsigned int looseVbo_ = 0;
+    int looseVertexCount_ = 0;
     bool sketchyEdges_ = false;
     bool sunShadows_ = false;
     double sceneRadius_ = 10.0;
@@ -149,6 +160,7 @@ private:
 
     bool xray_ = false;
     float pixelScale_ = 1.0f;
+    glm::vec3 looseEdgeColor_{0.16f, 0.18f, 0.22f};
     /// The point the packed positions were made relative to, so a model far
     /// from the origin keeps its detail in float. Finishes are sampled in the
     /// solid's own space, which the CPU packs per vertex.

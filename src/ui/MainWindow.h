@@ -196,6 +196,11 @@ private:
     /// Used for a choice made in Preferences and for the system's scheme moving
     /// while the choice is Follow the system.
     void applyInterfaceTheme();
+    /// Hands the canvas its colours for the resolved theme: the light grey
+    /// backdrop and dark line work in a light theme, a dark slate and light
+    /// line work in a dark one. Called from startup and from every theme change,
+    /// because Follow the system can flip it while running.
+    void applyCanvasTheme();
     /// Redraws every icon in the theme's glyph ink. A pixmap icon carries the
     /// colour it was painted with, so the theme cannot reach it any other way.
     void refreshIcons();

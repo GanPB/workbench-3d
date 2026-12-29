@@ -285,6 +285,23 @@ QPolygonF dimensionLabelQuad(const QPointF& midpoint, double angleDegrees, const
 
 }  // namespace
 
+/// Whether the canvas backdrop is dark enough that dark ink would vanish on it.
+bool CanvasTheme::dark() const
+{
+    const double red = background.redF();
+    const double green = background.greenF();
+    const double blue = background.blueF();
+    return 0.2126 * red + 0.7152 * green + 0.0722 * blue < 0.45;
+}
+
+void Viewport::setCanvasTheme(const CanvasTheme& theme)
+{
+    canvasTheme_ = theme;
+    meshRenderer_.setLooseEdgeColor(theme.looseEdge);
+    updateOverlay();
+    update();
+}
+
 Viewport::Viewport(QWidget* parent)
     : QOpenGLWidget(parent),
       selectTool_(document_),
@@ -403,7 +420,9 @@ void Viewport::paintGL()
     const int pixelHeight = static_cast<int>(height() * devicePixelRatioF());
     glViewport(0, 0, std::max(1, pixelWidth), std::max(1, pixelHeight));
 
-    glClearColor(0.925f, 0.945f, 0.960f, 1.0f);
+    glClearColor(static_cast<float>(canvasTheme_.background.redF()),
+                 static_cast<float>(canvasTheme_.background.greenF()),
+                 static_cast<float>(canvasTheme_.background.blueF()), 1.0f);
     glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
 
     glEnable(GL_DEPTH_TEST);
@@ -695,20 +714,26 @@ void Viewport::paintGL()
             const bool hovered =
                 tool_ == ToolKind::Select && index == hoveredDimension_ && !selected;
 
-            QColor lineColour(76, 94, 118, 220);
-            QColor borderColour(67, 91, 126, 210);
+            // The label chip keeps its pale paper and dark ink in every theme,
+            // but the lines have no chip behind them: on a dark canvas they
+            // take a lighter slate so they do not vanish into the backdrop.
+            const bool darkCanvas = canvasTheme_.dark();
+            QColor lineColour = darkCanvas ? QColor(154, 168, 192, 235)
+                                           : QColor(76, 94, 118, 220);
+            QColor borderColour = darkCanvas ? QColor(154, 168, 192, 230)
+                                             : QColor(67, 91, 126, 210);
             QColor textColour(39, 52, 73);
             if (eraseMarked) {
-                lineColour = QColor(220, 38, 38);
-                borderColour = QColor(220, 38, 38);
+                lineColour = darkCanvas ? QColor(255, 120, 120) : QColor(220, 38, 38);
+                borderColour = lineColour;
                 textColour = QColor(153, 27, 27);
             } else if (selected) {
-                lineColour = QColor(37, 99, 235);
-                borderColour = QColor(37, 99, 235);
+                lineColour = darkCanvas ? QColor(125, 165, 255) : QColor(37, 99, 235);
+                borderColour = lineColour;
                 textColour = QColor(23, 63, 153);
             } else if (hovered) {
-                lineColour = QColor(96, 143, 214);
-                borderColour = QColor(96, 143, 214);
+                lineColour = darkCanvas ? QColor(140, 178, 238) : QColor(96, 143, 214);
+                borderColour = lineColour;
                 textColour = QColor(39, 52, 73);
             }
 
@@ -899,7 +924,10 @@ void Viewport::paintGL()
                     const QPointF start(anchorProjected.x * scaleX, anchorProjected.y * scaleY);
                     // Dotted, like the guide the two clicks drew: the leader is an
                     // annotation, not an edge of the model.
-                    QPen leader(QColor(96, 108, 126, 210), 1.2, Qt::DotLine);
+                    const QColor leaderColour = canvasTheme_.dark()
+                                                    ? QColor(154, 172, 205, 220)
+                                                    : QColor(96, 108, 126, 210);
+                    QPen leader(leaderColour, 1.2, Qt::DotLine);
                     leader.setDashPattern({1.5, 2.5});
                     painter.setPen(leader);
                     painter.setBrush(Qt::NoBrush);
@@ -1141,14 +1169,17 @@ void Viewport::rebuildModel()
     // own geometry is drawn; loose edges and guides go with the rest.
     const int onlyComponent = hiddenRestComponent();
     wb::RenderMesh render = wb::renderDocument(document_, onlyComponent);
+    // Drawn lines, arcs and solid guides sit on the canvas rather than on a
+    // face, so they go in their own line buffer and keep their own colour.
+    std::vector<double> looseLines;
     if (onlyComponent < 0) {
         WB_PROFILE_SCOPE("rebuild::looseAndGuides");
         for (const wb::Segment& segment : document_.looseEdges()) {
             const wb::Vec3 points[2] = {segment.a, segment.b};
             for (const wb::Vec3& point : points) {
-                render.linePositions.push_back(point.x);
-                render.linePositions.push_back(point.y);
-                render.linePositions.push_back(point.z);
+                looseLines.push_back(point.x);
+                looseLines.push_back(point.y);
+                looseLines.push_back(point.z);
             }
         }
         // Guides are reference geometry: drawn with the edges, but never in the
@@ -1168,9 +1199,9 @@ void Viewport::rebuildModel()
             const wb::Vec3 end = guide.b + unit * guideReach;
             const wb::Vec3 segments[6] = {start, guide.a, guide.a, guide.b, guide.b, end};
             for (const wb::Vec3& point : segments) {
-                render.linePositions.push_back(point.x);
-                render.linePositions.push_back(point.y);
-                render.linePositions.push_back(point.z);
+                looseLines.push_back(point.x);
+                looseLines.push_back(point.y);
+                looseLines.push_back(point.z);
             }
         }
     }
@@ -1191,6 +1222,9 @@ void Viewport::rebuildModel()
     {
         WB_PROFILE_SCOPE("rebuild::setMesh");
         meshRenderer_.setMesh(this, render, highlightedFaces_, hoveredFaces_, renderReference_);
+        // Loose lines are packed around the same reference as the mesh, so this
+        // must follow setMesh, which records the reference.
+        meshRenderer_.setLooseLines(this, looseLines);
     }
     meshRenderer_.setFaceMarks(this, highlightedFaces_, hoveredFaces_, dangerFaces_,
                                document_.selection().instances, hoveredInstances_,
@@ -2619,7 +2653,7 @@ void Viewport::updateOverlay()
     // constant screen size rather than as a drawn edge. It keeps the guide's
     // usual infinite reach, and snapping along it (On Guide) is unchanged, so
     // the next line or rectangle can be drawn against it.
-    const glm::vec3 angleGuideColor(0.30f, 0.42f, 0.60f);
+    const glm::vec3 angleGuideColor = canvasTheme_.angleGuide;
     for (const wb::Segment& guide : document_.guides()) {
         if (!guide.dotted) continue;
         const wb::Vec3 span = guide.b - guide.a;
@@ -2735,7 +2769,7 @@ void Viewport::updateOverlay()
             const wb::Vec3 bulge = arcTool_.bulgeCursor();
             appendPointMarker(bulge, kAnchorMarkerPixels * camera_.worldPerPixelAt(bulge),
                               viewNormal, glm::vec3(0.86f, 0.47f, 0.10f));
-            appendDashedLine(arcTool_.start(), arcTool_.end(), glm::vec3(0.45f, 0.52f, 0.66f));
+            appendDashedLine(arcTool_.start(), arcTool_.end(), canvasTheme_.guide);
         }
 
         if (tool_ == ToolKind::Scale) {
@@ -2801,7 +2835,7 @@ void Viewport::updateOverlay()
                 textTool_.hasLine() ? textTool_.lineEnd() : textTool_.snap().point;
             if ((textTool_.hasLine() || previewing) &&
                 glm::distance(end, textTool_.anchor()) > wb::kWeldTolerance) {
-                appendDashedLine(textTool_.anchor(), end, glm::vec3(0.45f, 0.52f, 0.66f));
+                appendDashedLine(textTool_.anchor(), end, canvasTheme_.guide);
                 appendPointMarker(end, kAnchorMarkerPixels * camera_.worldPerPixelAt(end),
                                   viewNormal, glm::vec3(0.86f, 0.47f, 0.10f));
             }
@@ -2820,7 +2854,7 @@ void Viewport::updateOverlay()
         glm::vec3 color = tool_ == ToolKind::Eraser
                               ? glm::vec3(0.90f, 0.16f, 0.16f)
                               : (isCreateTool ? wb::overlay::kPreviewAmber
-                                              : glm::vec3(kInk[0], kInk[1], kInk[2]));
+                                              : canvasTheme_.ink);
         // A mate cut draws the complementary pins on the mating board, so its
         // preview switches from amber to an emerald accent that matches the
         // card's button and banner.
@@ -2934,7 +2968,7 @@ void Viewport::updateOverlay()
     // The selection box lives on the view plane through the target, so it reads
     // as a screen-space rectangle in both projections.
     if (selecting_ && boxSelecting_) {
-        const glm::vec3 ink(kInk[0], kInk[1], kInk[2]);
+        const glm::vec3 ink = canvasTheme_.ink;
         const wb::Vec3 p00 = viewPlanePoint(QPointF(boxStart_.x(), boxStart_.y()));
         const wb::Vec3 p10 = viewPlanePoint(QPointF(boxCurrent_.x(), boxStart_.y()));
         const wb::Vec3 p11 = viewPlanePoint(QPointF(boxCurrent_.x(), boxCurrent_.y()));
