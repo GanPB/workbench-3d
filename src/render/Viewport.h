@@ -24,6 +24,7 @@ enum class ToolKind {
     None,
     Select,
     Move,
+    Mate,
     Rotate,
     Scale,
     Eraser,
@@ -501,6 +502,7 @@ private:
     wb::Document document_;
     wb::SelectTool selectTool_;
     wb::MoveTool moveTool_;
+    wb::MateTool mateTool_;
     wb::RotateTool rotateTool_;
     wb::ScaleTool scaleTool_;
     wb::TapeMeasureTool tapeTool_;

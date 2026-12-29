@@ -283,6 +283,23 @@ QPolygonF dimensionLabelQuad(const QPointF& midpoint, double angleDegrees, const
     return quad;
 }
 
+/// Where a text label's leader ends: on the edge of the label's box, in the
+/// direction of the anchor. The leader stops at the box so it always points at
+/// the text, wherever the anchor stands. If the anchor is inside the box there
+/// is no room for a leader, so the anchor itself is returned.
+QPointF textLeaderEnd(const QRectF& box, const QPointF& anchor)
+{
+    const QPointF centre = box.center();
+    const double dx = anchor.x() - centre.x();
+    const double dy = anchor.y() - centre.y();
+    if (dx == 0.0 && dy == 0.0) return centre;
+    double t = std::numeric_limits<double>::max();
+    if (dx != 0.0) t = std::min(t, box.width() * 0.5 / std::abs(dx));
+    if (dy != 0.0) t = std::min(t, box.height() * 0.5 / std::abs(dy));
+    if (t >= 1.0) return anchor;
+    return centre + QPointF(dx * t, dy * t);
+}
+
 }  // namespace
 
 /// Whether the canvas backdrop is dark enough that dark ink would vanish on it.
@@ -306,6 +323,7 @@ Viewport::Viewport(QWidget* parent)
     : QOpenGLWidget(parent),
       selectTool_(document_),
       moveTool_(document_),
+      mateTool_(document_),
       rotateTool_(document_),
       scaleTool_(document_),
       tapeTool_(document_),
@@ -653,22 +671,6 @@ void Viewport::paintGL()
         painter.restore();
     };
 
-    if (!document_.guides().empty() || (tool_ == ToolKind::TapeMeasure && tapeTool_.hasStart())) {
-        WB_PROFILE_SCOPE("paint::guides");
-        QPainter painter(this);
-        painter.setRenderHint(QPainter::Antialiasing, true);
-        // A protractor's angle guide has a direction, not a length worth
-        // reading, so it carries no measurement label.
-        for (const wb::Segment& guide : document_.guides()) {
-            if (guide.dotted) continue;
-            drawMeasurementLabel(painter, guide.a, guide.b, glm::distance(guide.a, guide.b),
-                                 QColor(67, 91, 126, 210), QColor(39, 52, 73));
-        }
-        if (tool_ == ToolKind::TapeMeasure && tapeTool_.hasStart() && snap.valid)
-            drawMeasurementLabel(painter, tapeTool_.start(), snap.point, tapeTool_.distance(),
-                                 QColor(67, 91, 126, 210), QColor(39, 52, 73));
-    }
-
     // Dimensions: the measured span lifted clear of the model. The value is
     // formatted here, when it is drawn, so changing the project unit changes how
     // the length reads without touching the geometry or the saved anchors.
@@ -886,6 +888,25 @@ void Viewport::paintGL()
             paintGuide(hoveredGuide, QColor(24, 104, 196, 120), 1.8);
     }
 
+    // Guide measurement labels are drawn after the guide highlight: the picked
+    // guide is painted here, over the line buffer, so a label drawn earlier
+    // would sit behind the blue line that covers it.
+    if (!document_.guides().empty() || (tool_ == ToolKind::TapeMeasure && tapeTool_.hasStart())) {
+        WB_PROFILE_SCOPE("paint::guides");
+        QPainter painter(this);
+        painter.setRenderHint(QPainter::Antialiasing, true);
+        // A protractor's angle guide has a direction, not a length worth
+        // reading, so it carries no measurement label.
+        for (const wb::Segment& guide : document_.guides()) {
+            if (guide.dotted) continue;
+            drawMeasurementLabel(painter, guide.a, guide.b, glm::distance(guide.a, guide.b),
+                                 QColor(67, 91, 126, 210), QColor(39, 52, 73));
+        }
+        if (tool_ == ToolKind::TapeMeasure && tapeTool_.hasStart() && snap.valid)
+            drawMeasurementLabel(painter, tapeTool_.start(), snap.point, tapeTool_.distance(),
+                                 QColor(67, 91, 126, 210), QColor(39, 52, 73));
+    }
+
     // Model text labels: screen-facing, anchored at their model point, so they
     // stay readable at any zoom or orbit.
     if (!document_.texts().empty()) {
@@ -922,28 +943,28 @@ void Viewport::paintGL()
                 glm::dvec2 anchorProjected;
                 if (camera_.project(textLabel.anchor, anchorProjected)) {
                     const QPointF start(anchorProjected.x * scaleX, anchorProjected.y * scaleY);
+                    // The leader stops at the edge of the text box, so it always
+                    // points at the label it names.
+                    const QPointF end = textLeaderEnd(box, start);
                     // Dotted, like the guide the two clicks drew: the leader is an
-                    // annotation, not an edge of the model.
-                    const QColor leaderColour = canvasTheme_.dark()
-                                                    ? QColor(154, 172, 205, 220)
-                                                    : QColor(96, 108, 126, 210);
-                    QPen leader(leaderColour, 1.2, Qt::DotLine);
+                    // annotation, not an edge of the model. A selected label keeps
+                    // the dots and only changes their colour.
+                    const QColor leaderColour =
+                        selected ? QColor(24, 104, 196, 245)
+                                 : (canvasTheme_.dark() ? QColor(154, 172, 205, 220)
+                                                        : QColor(96, 108, 126, 210));
+                    QPen leader(leaderColour, selected ? 2.2 : 1.2, Qt::DotLine);
                     leader.setDashPattern({1.5, 2.5});
+                    leader.setCapStyle(Qt::RoundCap);
                     painter.setPen(leader);
                     painter.setBrush(Qt::NoBrush);
-                    painter.drawLine(start, point);
-                    painter.setPen(QPen(QColor(60, 68, 82), 1.0));
-                    painter.setBrush(QColor(255, 255, 255, 220));
-                    painter.drawEllipse(start, 2.5, 2.5);
-                    if (selected) {
-                        QPen leaderSelection(QColor(24, 104, 196, 245), 2.8);
-                        leaderSelection.setCapStyle(Qt::RoundCap);
-                        painter.setPen(leaderSelection);
-                        painter.drawLine(start, point);
-                        painter.setPen(QPen(QColor(24, 104, 196, 245), 1.8));
-                        painter.setBrush(QColor(255, 255, 255, 230));
-                        painter.drawEllipse(start, 4.0, 4.0);
-                    }
+                    painter.drawLine(start, end);
+                    painter.setPen(QPen(selected ? QColor(24, 104, 196, 245)
+                                                 : QColor(60, 68, 82),
+                                        selected ? 1.6 : 1.0));
+                    painter.setBrush(QColor(255, 255, 255, selected ? 232 : 220));
+                    const double anchorRadius = selected ? 3.8 : 2.5;
+                    painter.drawEllipse(start, anchorRadius, anchorRadius);
                 }
             } else {
                 painter.setPen(QPen(QColor(60, 68, 82), 1.0));
@@ -1295,6 +1316,7 @@ const wb::SnapHit& Viewport::activeSnap() const
     if (positioningCamera_) return hoverSnap_;
     if (tool_ == ToolKind::Select) return hoverSnap_;
     if (tool_ == ToolKind::Move) return moveTool_.snap();
+    if (tool_ == ToolKind::Mate) return mateTool_.snap();
     if (tool_ == ToolKind::Line) return lineTool_.snap();
     if (tool_ == ToolKind::Rectangle) return rectangleTool_.snap();
     if (tool_ == ToolKind::Circle) return circleTool_.snap();
@@ -1320,6 +1342,7 @@ const std::vector<wb::Vec3>& Viewport::activePreview() const
     if (tool_ == ToolKind::Polygon) return polygonTool_.previewLines();
     if (tool_ == ToolKind::PushPull) return pushPullTool_.previewLines();
     if (tool_ == ToolKind::Move) return moveTool_.previewLines();
+    if (tool_ == ToolKind::Mate) return mateTool_.previewLines();
     if (tool_ == ToolKind::Offset) return offsetTool_.previewLines();
     if (tool_ == ToolKind::Fillet) return filletTool_.previewLines();
     if (tool_ == ToolKind::Router) return routerTool_.previewLines();
@@ -1350,6 +1373,7 @@ void Viewport::resetToolActions()
     snapLabelVisible_ = false;
     selectTool_.activate();
     moveTool_.activate();
+    mateTool_.activate();
     rotateTool_.activate();
     scaleTool_.activate();
     tapeTool_.activate();
@@ -1398,6 +1422,9 @@ std::vector<int> Viewport::hoverFaces() const
     }
     else if (tool_ == ToolKind::Move)
         add(moveTool_.hoveredFace());
+    else if (tool_ == ToolKind::Mate) {
+        for (int face : mateTool_.highlightFaces()) add(face);
+    }
     else if (tool_ == ToolKind::Rotate)
         add(rotateTool_.hoveredFace());
     else if (tool_ == ToolKind::Scale)
@@ -1910,6 +1937,7 @@ bool Viewport::toolHasPendingAction() const
         case ToolKind::Polygon: return polygonTool_.hasCentre();
         case ToolKind::Arc: return arcTool_.hasStart();
         case ToolKind::Move: return moveTool_.hasBase();
+        case ToolKind::Mate: return mateTool_.hasSource();
         case ToolKind::Rotate: return rotateTool_.hasPivot();
         case ToolKind::Scale: return scaleTool_.hasPivot();
         case ToolKind::TapeMeasure: return tapeTool_.hasStart() || tapeTool_.hasSpan();
@@ -2452,6 +2480,7 @@ void Viewport::hoverTool(const QPointF& position, bool cameraGesture)
     switch (tool_) {
         case ToolKind::Select: selectTool_.hover(query); break;
         case ToolKind::Move: moveTool_.hover(query); break;
+        case ToolKind::Mate: mateTool_.hover(query); break;
         case ToolKind::Rotate: rotateTool_.hover(query); break;
         case ToolKind::Scale:
             scaleTool_.setGridStep(Grid::spacingFor(camera_.viewHeight()));
@@ -2751,6 +2780,8 @@ void Viewport::updateOverlay()
                               viewNormal, anchorPointColor);
         };
         if (tool_ == ToolKind::Line && lineTool_.hasAnchor()) appendAnchor(lineTool_.anchor());
+        if (tool_ == ToolKind::Mate && mateTool_.hasSource())
+            appendAnchor(mateTool_.sourcePoint());
         if (tool_ == ToolKind::Rectangle && rectangleTool_.hasCorner())
             appendAnchor(rectangleTool_.corner());
         if ((tool_ == ToolKind::Circle && circleTool_.hasCentre()) ||
@@ -2860,6 +2891,9 @@ void Viewport::updateOverlay()
         // card's button and banner.
         if (tool_ == ToolKind::Joint && jointTool_.mateMode())
             color = wb::overlay::kJointMateColor;
+        // Mate's ghost outline uses the board snap teal, the same colour a
+        // moving board's landing box takes.
+        if (tool_ == ToolKind::Mate) color = glm::vec3(0.06f, 0.55f, 0.58f);
         if (tool_ == ToolKind::Line && preview.size() >= 2) {
             // A line that follows a world axis takes that axis's colour, whether
             // it got there by inference or by the Shift lock.
@@ -3089,6 +3123,7 @@ void Viewport::emitToolStatus()
     switch (tool_) {
         case ToolKind::Select: prompt = selectTool_.prompt(); break;
         case ToolKind::Move: prompt = moveTool_.prompt(unit_); break;
+        case ToolKind::Mate: prompt = mateTool_.prompt(); break;
         case ToolKind::Rotate: prompt = rotateTool_.prompt(unit_); break;
         case ToolKind::Scale: prompt = scaleTool_.prompt(unit_); break;
         case ToolKind::Line: prompt = lineTool_.prompt(unit_); break;
@@ -3348,6 +3383,8 @@ bool Viewport::previewMeasurement(const QString& text)
         case ToolKind::Move:
             previewed = values.size() == 1 && moveTool_.previewDistance(values.front());
             break;
+        case ToolKind::Mate:
+            return false;
         case ToolKind::Rotate: {
             double degrees = 0.0;
             if (values.size() != 1 || !parsePlainNumber(text, &degrees)) return false;
@@ -3957,6 +3994,7 @@ void Viewport::mousePressEvent(QMouseEvent* event)
         switch (tool_) {
             case ToolKind::Select: break;  // handled on release, to allow a box drag
             case ToolKind::Move: changed = moveTool_.click(query); break;
+            case ToolKind::Mate: changed = mateTool_.click(query); break;
             case ToolKind::Rotate: changed = rotateTool_.click(query); break;
             case ToolKind::Scale: changed = scaleTool_.click(query); break;
             case ToolKind::TapeMeasure: changed = tapeTool_.click(query); break;
@@ -4609,7 +4647,8 @@ int Viewport::textLabelAt(const QPointF& position) const
         glm::dvec2 anchorProjected;
         if (!camera_.project(label.anchor, anchorProjected)) continue;
         const QPointF start(anchorProjected.x * scaleX, anchorProjected.y * scaleY);
-        const QPointF direction = point - start;
+        const QPointF end = textLeaderEnd(box.adjusted(2.0, 2.0, -2.0, -2.0), start);
+        const QPointF direction = end - start;
         const double lengthSquared = QPointF::dotProduct(direction, direction);
         double t = 0.0;
         if (lengthSquared > 0.0) {

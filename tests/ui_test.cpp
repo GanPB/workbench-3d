@@ -185,7 +185,7 @@ int main(int argc, char** argv)
     }
     check(moreTools && moreTools->arrowType() == Qt::DownArrow,
           "the palette ends with a down arrow for More tools");
-    check(morePalette && overflowTools == 8,
+    check(morePalette && overflowTools == 9,
           "More opens a neighboring scrollable list with icons and names");
     if (moreTools && morePalette) {
         moreTools->click();
@@ -559,11 +559,14 @@ int main(int argc, char** argv)
     }
 
     // A label is a hit target under the Select tool, so it can be picked and
-    // deleted like geometry. The click lands on the label's point, which is the
-    // end of its leader line — the one part of it that projects to an exact
-    // screen position, whatever font metrics the box uses.
+    // deleted like geometry. The click lands in the middle of the label's box,
+    // the same box the pick tests against.
     viewport->setTool(ToolKind::Select);
-    clickAt(secondAt);
+    const QFontMetrics labelMetrics{QFont()};
+    const QPointF labelClick = labelMetrics.boundingRect(QStringLiteral("Plate"))
+                                   .translated(secondAt.x() + 12.0, secondAt.y() - 10.0)
+                                   .center();
+    clickAt(labelClick);
     check(viewport->document().selection().texts.size() == 1,
           "clicking the label's box selects it");
     check(viewport->deleteSelection(), "Delete removes the selected label");
@@ -573,7 +576,7 @@ int main(int argc, char** argv)
 
     // Rewriting a label happens in the same field, over the label, not in a
     // dialog: a double-click opens it carrying the current text.
-    QMouseEvent doubleClick(QEvent::MouseButtonDblClick, secondAt, secondAt, Qt::LeftButton,
+    QMouseEvent doubleClick(QEvent::MouseButtonDblClick, labelClick, labelClick, Qt::LeftButton,
                             Qt::LeftButton, Qt::NoModifier);
     QCoreApplication::sendEvent(viewport, &doubleClick);
     if (editor) {

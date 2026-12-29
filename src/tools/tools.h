@@ -649,6 +649,59 @@ private:
     std::vector<Vec3> preview_;
 };
 
+/// Mate: lays a board flat on another board's face. Click a face on the board
+/// to move, then the point on the face it should lie on. The board slides so
+/// one of its faces rests flat on the clicked target face on the side that
+/// faces the viewer, and the clicked point of the board sits over the clicked
+/// point of the target face. The board only slides, it does not turn: the
+/// target face must be parallel to one of the board's faces.
+class MateTool {
+public:
+    explicit MateTool(Document& document) : document_(document) {}
+
+    void activate();
+
+    bool hasSource() const { return sourceFace_ >= 0; }
+    const Vec3& sourcePoint() const { return sourcePoint_; }
+    const SnapHit& snap() const { return snap_; }
+    int hoveredFace() const { return hoveredFace_; }
+    /// Faces to tint as hover: the picked source face and the face under the cursor.
+    const std::vector<int>& highlightFaces() const { return highlight_; }
+    /// Where the moving board would land, as paired edge endpoints.
+    const std::vector<Vec3>& previewLines() const { return preview_; }
+
+    void hover(const InferQuery& query);
+    /// Commits a click: picks the moving board, then lays it on the face under
+    /// the cursor. Returns true when the board moved.
+    bool click(const InferQuery& query);
+
+    Prompt prompt() const;
+
+private:
+    enum class Refusal { None, NotBoard, NotParallel };
+
+    void clearPick();
+    void pickSource(int face, const Vec3& point, const std::vector<int>& board);
+    bool movingFace(int face) const;
+
+    Document& document_;
+    std::vector<int> movingFaces_;
+    std::vector<int> movingVertices_;
+    std::vector<Vec3> boundary_;
+    BoardShape movingShape_;
+    int sourceFace_ = -1;
+    Vec3 sourcePoint_{0.0};
+    int hoveredFace_ = -1;
+    Vec3 hoverPoint_{0.0};
+    bool hoverOnFace_ = false;
+    bool ready_ = false;
+    Vec3 delta_{0.0};
+    Refusal refusal_ = Refusal::None;
+    SnapHit snap_;
+    std::vector<int> highlight_;
+    std::vector<Vec3> preview_;
+};
+
 /// Offset: click a face, then drag its boundary in or out. The result is an
 /// inner face plus a ring of quads between the two boundaries, all in the same
 /// plane. Positive distances move the boundary outward.

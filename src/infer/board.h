@@ -51,7 +51,8 @@ enum class BoardSnapKind {
     FaceToFace,
     FlushSide,
     JointSeat,
-    Corner
+    Corner,
+    NotchSeat
 };
 
 /// English name for the candidate, used by prompts and status text.
@@ -98,6 +99,25 @@ std::vector<int> closedSolidFacesAt(const Mesh& mesh, int face);
 /// Whether `faces` is exactly one closed solid component of `mesh`.
 bool facesFormClosedSolid(const Mesh& mesh, const std::vector<int>& faces);
 
+/// A half-lap style step cut across the full width of a board, sunk into one
+/// broad face. `faceSign` is +1 when the cut opens on the board's + thickness
+/// face (axis[2]) and -1 on the other. `depth` is the distance from the cut's
+/// face down to its floor, `width` the cut's length along the board's length
+/// axis, and `along` the floor centre's offset from the board centre along the
+/// length axis. Two notches on crossing boards, one opening up and one down,
+/// interlock when each trench is as wide as the board that sits in it and the
+/// two floors meet.
+struct BoardNotch {
+    int faceSign = 0;
+    double depth = 0.0;
+    double width = 0.0;
+    double along = 0.0;
+};
+
+/// All full-width step cuts in the broad faces of `shape`, read from `mesh`
+/// where the board currently sits. Empty for a plain board.
+std::vector<BoardNotch> boardNotches(const Mesh& mesh, const BoardShape& shape);
+
 /// A board read with its two long axes in either order, plus how many faces lie
 /// on its most detailed end. Kept with the prepared snap targets, because it is
 /// derived from a board's faces and does not change while that board travels.
@@ -131,11 +151,15 @@ struct BoardSnapPrep {
         BoardShape shape;
         int groupId = -1;
         std::vector<BoardAxisVariant> variants;
-        std::vector<BoardCornerMatch> cornerMatches;
-        bool cornerMatched = false;
-    };
+            std::vector<BoardCornerMatch> cornerMatches;
+    bool cornerMatched = false;
+    /// Half-lap notches found on this target board at drag start.
+    std::vector<BoardNotch> notches;
+};
     std::vector<Target> targets;
     std::vector<BoardAxisVariant> movingVariants;
+    /// Half-lap notches of the moving board at drag start.
+    std::vector<BoardNotch> movingNotches;
 };
 
 /// Collects the snap targets for `moving` and prepares their axis variants.

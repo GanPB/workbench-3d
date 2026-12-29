@@ -97,6 +97,7 @@ const ToolEntry kTools[] = {
     {"Polygon", "", true, ToolKind::Polygon, "G"},
     {"Push/Pull", "", true, ToolKind::PushPull, "P"},
     {"Move", "", true, ToolKind::Move, "M"},
+    {"Mate", "", true, ToolKind::Mate, "N"},
     {"Rotate", "", true, ToolKind::Rotate, "Q"},
     {"Scale", "", true, ToolKind::Scale, "S"},
     {"Tape Measure", "", true, ToolKind::TapeMeasure, "T"},
@@ -180,6 +181,7 @@ QIcon toolIcon(ToolKind kind)
 {
     wb::LucideGlyph glyph = wb::LucideGlyph::MousePointer;
     bool paintBucket = false;
+    bool mateGlyph = false;
     switch (kind) {
         case ToolKind::Select:
             break;
@@ -193,6 +195,7 @@ QIcon toolIcon(ToolKind kind)
         case ToolKind::Polygon: glyph = wb::LucideGlyph::Hexagon; break;
         case ToolKind::PushPull: glyph = wb::LucideGlyph::ArrowUpFromLine; break;
         case ToolKind::Move: glyph = wb::LucideGlyph::Move; break;
+        case ToolKind::Mate: mateGlyph = true; break;
         case ToolKind::Rotate: glyph = wb::LucideGlyph::RotateCw; break;
         case ToolKind::Scale: glyph = wb::LucideGlyph::Scaling; break;
         case ToolKind::TapeMeasure: glyph = wb::LucideGlyph::Ruler; break;
@@ -208,7 +211,7 @@ QIcon toolIcon(ToolKind kind)
     // Two states: the ordinary ink for an idle tool, and the accent for the
     // chosen one, so the glyph itself says which tool is active even before the
     // ring around the button is noticed.
-    const auto paintGlyph = [paintBucket, glyph](const QColor& ink) {
+    const auto paintGlyph = [paintBucket, mateGlyph, glyph](const QColor& ink) {
         constexpr int logical = 24;
         QPixmap pixmap(logical * 2, logical * 2);
         pixmap.setDevicePixelRatio(2.0);
@@ -223,7 +226,14 @@ QIcon toolIcon(ToolKind kind)
         // what the strokes sit against.
         painter.setPen(QPen(ink, 2.0, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
         painter.setBrush(Qt::NoBrush);
-        if (paintBucket) {
+        if (mateGlyph) {
+            // Lucide has no face-mate glyph: two boards laid flat against each
+            // other, drawn here in the same 24 x 24 space.
+            QPainterPath boards;
+            boards.addRect(QRectF(3.5, 6.0, 8.5, 12.0));
+            boards.addRect(QRectF(12.0, 6.0, 8.5, 12.0));
+            painter.drawPath(boards);
+        } else if (paintBucket) {
             // Lucide has no paint bucket this code can reuse: the pail, its rim
             // and the handle over it are drawn here in the same 24 x 24 space.
             QPainterPath bucket;

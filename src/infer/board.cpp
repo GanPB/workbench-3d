@@ -859,9 +859,140 @@ const char* boardSnapLabel(BoardSnapKind kind)
         case BoardSnapKind::FlushSide: return "Flush side";
         case BoardSnapKind::JointSeat: return "Joint seat";
         case BoardSnapKind::Corner: return "Corner joint";
+        case BoardSnapKind::NotchSeat: return "Notch match";
         case BoardSnapKind::None: break;
     }
     return "";
+}
+
+std::vector<BoardNotch> boardNotches(const Mesh& mesh, const BoardShape& shape)
+{
+    std::vector<BoardNotch> notches;
+    if (!shape.valid) return notches;
+    double low[3] = {0.0, 0.0, 0.0};
+    double high[3] = {0.0, 0.0, 0.0};
+    for (int k = 0; k < 3; ++k) {
+        if (!shapeAxisBounds(mesh, shape, shape.axis[static_cast<std::size_t>(k)], &low[k],
+                             &high[k]))
+            return notches;
+    }
+    const double ext[3] = {high[0] - low[0], high[1] - low[1], high[2] - low[2]};
+    if (ext[0] <= kGeometryEpsilon || ext[1] <= kGeometryEpsilon ||
+        ext[2] <= kGeometryEpsilon)
+        return notches;
+    const Vec3 lengthAxis = shape.axis[0];
+    const Vec3 widthAxis = shape.axis[1];
+    const Vec3 thickAxis = shape.axis[2];
+    const double depthTolerance = std::max(1e-6, ext[2] * 1e-4);
+    const double planeTolerance = std::max(1e-6, std::max(ext[0], ext[1]) * 1e-4);
+    const double areaTolerance = std::max(1e-10, ext[0] * ext[1] * 1e-6);
+
+    const auto faceArea = [&mesh](int face) {
+        const std::vector<std::vector<int>> loops = mesh.faceLoops(face);
+        double area = 0.0;
+        for (std::size_t loopIndex = 0; loopIndex < loops.size(); ++loopIndex) {
+            const std::vector<int>& loop = loops[loopIndex];
+            if (loop.size() < 3) continue;
+            Vec3 normal = mesh.faceNormal(face);
+            double twice = 0.0;
+            for (std::size_t i = 0; i < loop.size(); ++i) {
+                const Vec3& p = mesh.vertices()[static_cast<std::size_t>(loop[i])].position;
+                const Vec3& q =
+                    mesh.vertices()[static_cast<std::size_t>(loop[(i + 1) % loop.size()])].position;
+                twice += glm::dot(glm::cross(p, q), normal);
+            }
+            const double loopArea = 0.5 * std::abs(twice);
+            if (loopIndex == 0)
+                area += loopArea;
+            else
+                area = std::max(0.0, area - loopArea);
+        }
+        return area;
+    };
+
+    for (int sign : {-1, 1}) {
+        const double facePlane = sign > 0 ? high[2] : low[2];
+        // The nearest face parallel to this broad face, strictly inside the
+        // board, is the notch floor. A plain face has none.
+        double depth = std::numeric_limits<double>::infinity();
+        for (int faceId : shape.faceIds) {
+            const int face = mesh.faceIndexById(faceId);
+            if (face < 0 || face >= mesh.faceCount()) continue;
+            Vec3 normal = mesh.faceNormal(face);
+            if (glm::length(normal) <= kGeometryEpsilon) continue;
+            normal = glm::normalize(normal);
+            if (glm::dot(normal, thickAxis) * static_cast<double>(sign) < 0.999) continue;
+            const std::vector<int> loop = mesh.faceLoop(face);
+            if (loop.empty()) continue;
+            const Vec3& point =
+                mesh.vertices()[static_cast<std::size_t>(loop.front())].position;
+            const double plane = glm::dot(point, thickAxis);
+            const double candidate = static_cast<double>(sign) * (facePlane - plane);
+            if (candidate > depthTolerance && candidate < ext[2] - depthTolerance)
+                depth = std::min(depth, candidate);
+        }
+        if (!std::isfinite(depth)) continue;
+
+        // Every floor fragment at that depth, bounded along the length and the
+        // width. A clean rectangular floor fills its own bounding rectangle.
+        double uMin = std::numeric_limits<double>::infinity();
+        double uMax = -std::numeric_limits<double>::infinity();
+        double vMin = std::numeric_limits<double>::infinity();
+        double vMax = -std::numeric_limits<double>::infinity();
+        double area = 0.0;
+        bool any = false;
+        bool onBoard = true;
+        for (int faceId : shape.faceIds) {
+            const int face = mesh.faceIndexById(faceId);
+            if (face < 0 || face >= mesh.faceCount()) continue;
+            Vec3 normal = mesh.faceNormal(face);
+            if (glm::length(normal) <= kGeometryEpsilon) continue;
+            normal = glm::normalize(normal);
+            if (glm::dot(normal, thickAxis) * static_cast<double>(sign) < 0.999) continue;
+            const std::vector<int> loop = mesh.faceLoop(face);
+            if (loop.empty()) continue;
+            const Vec3& point =
+                mesh.vertices()[static_cast<std::size_t>(loop.front())].position;
+            const double plane = glm::dot(point, thickAxis);
+            const double candidate = static_cast<double>(sign) * (facePlane - plane);
+            if (std::abs(candidate - depth) > depthTolerance) continue;
+            area += faceArea(face);
+            for (const std::vector<int>& faceLoop : mesh.faceLoops(face)) {
+                for (int vertex : faceLoop) {
+                    if (vertex < 0 || vertex >= mesh.vertexCount()) continue;
+                    const Vec3& position = mesh.vertices()[static_cast<std::size_t>(vertex)].position;
+                    const double u = glm::dot(position, lengthAxis);
+                    const double v = glm::dot(position, widthAxis);
+                    uMin = std::min(uMin, u);
+                    uMax = std::max(uMax, u);
+                    vMin = std::min(vMin, v);
+                    vMax = std::max(vMax, v);
+                    if (u < low[0] - planeTolerance || u > high[0] + planeTolerance ||
+                        v < low[1] - planeTolerance || v > high[1] + planeTolerance)
+                        onBoard = false;
+                }
+            }
+            any = true;
+        }
+        if (!any || !onBoard) continue;
+        const double rectangleArea = (uMax - uMin) * (vMax - vMin);
+        if (rectangleArea <= kGeometryEpsilon) continue;
+        if (std::abs(area - rectangleArea) > std::max(areaTolerance, rectangleArea * 1e-4))
+            continue;
+        // A half lap's trench runs across the whole width of the board.
+        if (std::abs(vMin - low[1]) > planeTolerance ||
+            std::abs(vMax - high[1]) > planeTolerance)
+            continue;
+        const double width = uMax - uMin;
+        if (width <= planeTolerance || width >= ext[0] - planeTolerance) continue;
+        BoardNotch notch;
+        notch.faceSign = sign;
+        notch.depth = depth;
+        notch.width = width;
+        notch.along = 0.5 * (uMin + uMax) - 0.5 * (low[0] + high[0]);
+        notches.push_back(notch);
+    }
+    return notches;
 }
 
 namespace {
@@ -1210,6 +1341,9 @@ BoardSnapPrep prepareBoardSnap(const Document& document, const BoardShape& movin
             prepared.targets.push_back({std::move(shape), -1, {}, {}, false});
     }
     prepared.movingVariants = boardAxisVariants(targetMesh, moving);
+    prepared.movingNotches = boardNotches(targetMesh, moving);
+    for (BoardSnapPrep::Target& target : prepared.targets)
+        target.notches = boardNotches(targetMesh, target.shape);
     constexpr double kParallel = 0.999;
     for (BoardSnapPrep::Target& target : prepared.targets) {
         target.variants = boardAxisVariants(targetMesh, target.shape);
@@ -1370,6 +1504,28 @@ BoardSnapCandidate findBoardSnap(const Document& document, const BoardShape& mov
         return true;
     };
 
+    // True when the cursor ray lands inside the target notch's floor
+    // rectangle, so aiming at the notch itself offers the notch match even when
+    // the board's plain face centre sits closer to the pointer on screen.
+    const auto cursorOnNotchFloor = [&](const BoardShape& board, const BoardNotch& notch,
+                                        const Vec3& floorCentre, Vec3* cursorPoint) {
+        const Vec3 normal = board.axis[2];
+        const Ray ray = camera.rayThrough(screen);
+        const double denominator = glm::dot(ray.dir, normal);
+        if (std::abs(denominator) < 1e-12) return false;
+        const double t = glm::dot(floorCentre - ray.origin, normal) / denominator;
+        if (!(t > 0.0)) return false;
+        const Vec3 hit = ray.origin + ray.dir * t;
+        const Vec3 offset = hit - floorCentre;
+        const double extent = std::max({board.half[0], board.half[1], board.half[2]});
+        const double tolerance = std::max(1e-6, extent * 1e-3);
+        if (std::abs(glm::dot(offset, board.axis[0])) > notch.width * 0.5 + tolerance)
+            return false;
+        if (std::abs(glm::dot(offset, board.axis[1])) > board.half[1] + tolerance) return false;
+        if (cursorPoint) *cursorPoint = hit;
+        return true;
+    };
+
     const auto consider = [&](int targetGroup, BoardSnapKind kind, const Vec3& anchor,
                               const Vec3& translation, const Vec3& movingPoint, int priority,
                               bool boardProximity, const Vec3* cursorPoint = nullptr) {
@@ -1420,6 +1576,56 @@ BoardSnapCandidate findBoardSnap(const Document& document, const BoardShape& mov
         const BoardShape& target = targetBoard.shape;
         const int targetGroup = targetBoard.groupId;
         const std::vector<BoardAxisVariant>& targetVariants = targetBoard.variants;
+
+        // Notch match: two hand-cut half laps cross at right angles, one trench
+        // opening up and the other down. Their thicknesses match, each trench
+        // is as wide as the board that sits in it, and the two floors meet so
+        // the boards lie flush. Only translations are offered: both boards must
+        // already be turned the right way.
+        constexpr double kNotchTolerance = 1e-5;
+        for (const BoardNotch& targetNotch : targetBoard.notches) {
+            for (const BoardNotch& movingNotch : prepared.movingNotches) {
+                if (std::abs(target.half[2] - moving.half[2]) > kNotchTolerance) continue;
+                if (std::abs(targetNotch.depth + movingNotch.depth - 2.0 * target.half[2]) >
+                    kNotchTolerance)
+                    continue;
+                const Vec3 u = target.axis[2];
+                const double movingThickAlign = glm::dot(moving.axis[2], u);
+                if (std::abs(movingThickAlign) < kParallel) continue;
+                const double sTarget = static_cast<double>(targetNotch.faceSign);
+                const double sMoving =
+                    static_cast<double>(movingNotch.faceSign) * movingThickAlign;
+                if (sTarget * sMoving >= 0.0) continue;  // both open the same way
+                const Vec3 e0 = target.axis[0];
+                const Vec3 e1 = target.axis[1];
+                const double lengthAlongWidth = glm::dot(moving.axis[0], e1);
+                if (std::abs(lengthAlongWidth) < kParallel) continue;
+                if (std::abs(glm::dot(moving.axis[1], e0)) < kParallel) continue;
+                if (std::abs(2.0 * moving.half[1] - targetNotch.width) > kNotchTolerance)
+                    continue;
+                if (std::abs(2.0 * target.half[1] - movingNotch.width) > kNotchTolerance)
+                    continue;
+                const double sideSign = lengthAlongWidth >= 0.0 ? 1.0 : -1.0;
+                Vec3 newCenter =
+                    target.center + e0 * targetNotch.along - e1 * (movingNotch.along * sideSign);
+                const double targetFloor = sTarget * (target.half[2] - targetNotch.depth);
+                const double movingFloor = sMoving * (moving.half[2] - movingNotch.depth);
+                newCenter += u * (glm::dot(target.center, u) + targetFloor - movingFloor -
+                                  glm::dot(newCenter, u));
+                const Vec3 targetFloorCentre =
+                    target.center + e0 * targetNotch.along + u * targetFloor;
+                const Vec3 movingFloorCentre =
+                    moving.center + moving.axis[0] * movingNotch.along +
+                    moving.axis[2] * (static_cast<double>(movingNotch.faceSign) *
+                                      (moving.half[2] - movingNotch.depth));
+                Vec3 notchCursor;
+                const bool notchOnCursor =
+                    cursorOnNotchFloor(target, targetNotch, targetFloorCentre, &notchCursor);
+                consider(targetGroup, BoardSnapKind::NotchSeat, targetFloorCentre,
+                         newCenter - moving.center, movingFloorCentre, 7, true,
+                         notchOnCursor ? &notchCursor : nullptr);
+            }
+        }
 
         // Corner seating: a board turned upright around the shared width axis
         // lands at the target's end with each end face flush against the other

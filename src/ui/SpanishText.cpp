@@ -922,6 +922,7 @@ const Entry kSpanish[] = {
     {"Arc", "Arco", nullptr},
     {"Polygon", "Polígono", nullptr},
     {"Move", "Mover", nullptr},
+    {"Mate", "Encajar", nullptr},
     {"Rotate", "Girar", nullptr},
     {"Scale", "Escalar", nullptr},
     {"Tape Measure", "Cinta métrica", nullptr},
@@ -952,6 +953,7 @@ const Entry kSpanish[] = {
     {"Flush side", "Lado enrasado", nullptr},
     {"Joint seat", "Asiento de unión", nullptr},
     {"Corner joint", "Esquina", nullptr},
+    {"Notch match", "Encaje de muesca", nullptr},
     {"%1 · %2", "%1 · %2", nullptr},
 
     // --- Drawing tools' status lines -------------------------------------------
@@ -999,6 +1001,18 @@ const Entry kSpanish[] = {
      "Mover: haz clic en una cara, arista, vértice, punto o línea dibujada", nullptr},
     {"Copy: click a base point", "Copiar: haz clic en un punto base", nullptr},
     {"Move: click a base point", "Mover: haz clic en un punto base", nullptr},
+    {"Mate: click a face on the board to move, then the point on the face it should lie on",
+     "Encajar: haz clic en una cara del tablero que se mueve y luego en el punto de la cara "
+     "sobre la que debe apoyarse",
+     nullptr},
+    {"Mate: click a face parallel to one of the board's faces - Esc cancels",
+     "Encajar: haz clic en una cara paralela a alguna cara del tablero - Esc cancela", nullptr},
+    {"Mate: click to lay the board flat on this face - Esc cancels",
+     "Encajar: haz clic para apoyar el tablero en esta cara - Esc cancela", nullptr},
+    {"Mate: click a face of a board to move",
+     "Encajar: haz clic en la cara de un tablero para moverlo", nullptr},
+    {"Mate: the board needs a face parallel to that one - turn the board first",
+     "Encajar: el tablero necesita una cara paralela a esa - gira primero el tablero", nullptr},
     {"Array: type *N to repeat the last copy (for example *5), or click a base point to move",
      "Matriz: escribe *N para repetir la última copia (por ejemplo *5) o haz clic en un punto "
      "base para mover",

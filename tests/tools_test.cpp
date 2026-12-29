@@ -17177,6 +17177,219 @@ void dovetailMateAfterNewBoard()
     check(afterPrimary < beforeMate, "the primary cut left material removed before the mate");
 }
 
+/// Mate: click a face on the board to move, then the point on the face of the
+/// other board it should lie on. The moving board lands with one face flat on
+/// the clicked face and the clicked point over the clicked point.
+void mateToolLaysBoardOnAFace()
+{
+    Camera camera = testCamera();
+    wb::Document document;
+    const int target = document.addBoard(wb::Vec3(0.0, 0.0, 0.0), 0.4, 0.05, 0.1, "Top");
+    const int moving = document.addBoard(wb::Vec3(0.6, 0.2, 0.0), 0.3, 0.05, 0.1, "Leg");
+    check(target > 0 && moving > 0, "mate: two boards are added");
+    const auto groupBounds = [](const wb::Document& doc, int groupId, wb::Vec3& low,
+                                wb::Vec3& high) {
+        low = wb::Vec3(1e9);
+        high = wb::Vec3(-1e9);
+        for (const wb::Group& group : doc.groups()) {
+            if (group.id != groupId) continue;
+            for (int id : group.faceIds) {
+                const int face = doc.mesh().faceIndexById(id);
+                if (face < 0) continue;
+                for (int vertex : doc.mesh().faceLoop(face)) {
+                    const wb::Vec3& point = doc.mesh().vertices()[vertex].position;
+                    for (int axis = 0; axis < 3; ++axis) {
+                        low[axis] = std::min(low[axis], point[axis]);
+                        high[axis] = std::max(high[axis], point[axis]);
+                    }
+                }
+            }
+        }
+    };
+    wb::Vec3 low;
+    wb::Vec3 high;
+    wb::Vec3 targetLow;
+    wb::Vec3 targetHigh;
+    groupBounds(document, target, targetLow, targetHigh);
+
+    wb::MateTool mate(document);
+    mate.activate();
+    const wb::Vec3 source(0.75, 0.25, 0.05);  // centre of the moving board's top face
+    mate.hover(queryAt(camera, document, source));
+    check(!mate.hasSource(), "mate: hovering alone picks no board");
+    check(!mate.click(queryAt(camera, document, source)),
+          "mate: the first click picks the board without moving it");
+    check(mate.hasSource(), "mate: the first pick is remembered");
+    groupBounds(document, moving, low, high);
+    check(near(low.x, 0.6, 1e-9) && near(low.z, 0.0, 1e-9),
+          "mate: the first click leaves the board where it was");
+
+    // Hovering a point on the target's top face shows where the board will land.
+    const wb::Vec3 landing(0.2, 0.05, 0.05);
+    mate.hover(queryAt(camera, document, landing));
+    check(!mate.previewLines().empty(), "mate: the landing outline previews");
+    check(mate.click(queryAt(camera, document, landing)),
+          "mate: the second click lays the board down");
+    groupBounds(document, moving, low, high);
+    check(near(low.x, 0.05, 1e-6) && near(high.x, 0.35, 1e-6) &&
+              near(low.y, 0.0, 1e-6) && near(high.y, 0.1, 1e-6) &&
+              near(low.z, 0.05, 1e-6) && near(high.z, 0.10, 1e-6),
+          "mate: the board rests flat on the target with the click over the click, got " +
+              std::to_string(low.x) + "," + std::to_string(low.y) + "," +
+              std::to_string(low.z));
+    groupBounds(document, target, low, high);
+    check(near(low.x, targetLow.x, 1e-9) && near(high.y, targetHigh.y, 1e-9),
+          "mate: the target board stays put");
+    checkValid(document, "after a mate");
+    check(!mate.hasSource(), "mate: the pick is cleared after the board lands");
+    check(document.undo(), "the mate is one undo step");
+    groupBounds(document, moving, low, high);
+    check(near(low.x, 0.6, 1e-6) && near(low.z, 0.0, 1e-6), "undo puts the board back");
+
+    // A plain face is not a board to move.
+    {
+        wb::Document flat;
+        check(flat.addFace({wb::Vec3(0.0, 0.0, 0.0), wb::Vec3(0.4, 0.0, 0.0),
+                            wb::Vec3(0.4, 0.4, 0.0), wb::Vec3(0.0, 0.4, 0.0)}),
+              "mate: the loose face is drawn");
+        wb::MateTool picky(flat);
+        picky.activate();
+        const wb::Vec3 centre(0.2, 0.2, 0.0);
+        picky.hover(queryAt(camera, flat, centre));
+        check(!picky.click(queryAt(camera, flat, centre)),
+              "mate: a plain face does not start a mate");
+        check(!picky.hasSource() && picky.prompt().alert, "mate: the refusal asks for a board");
+    }
+}
+
+/// Notch match: two hand-cut half laps on crossing boards. Move offers the
+/// interlocked seat when each trench is as wide as the board that sits in it
+/// and the two floors meet; it offers nothing when the floors do not meet.
+void notchSnapSeatsHalfLaps()
+{
+    Camera camera = testCamera();
+    const auto groupFaces = [](const wb::Document& doc, int groupId) {
+        std::vector<int> faces;
+        for (const wb::Group& group : doc.groups()) {
+            if (group.id != groupId) continue;
+            for (int id : group.faceIds) {
+                const int index = doc.mesh().faceIndexById(id);
+                if (index >= 0) faces.push_back(index);
+            }
+        }
+        return faces;
+    };
+    const auto groupBounds = [&](const wb::Document& doc, int groupId, wb::Vec3& low,
+                                 wb::Vec3& high) {
+        low = wb::Vec3(1e9);
+        high = wb::Vec3(-1e9);
+        for (int face : groupFaces(doc, groupId)) {
+            for (int vertex : doc.mesh().faceLoop(face)) {
+                const wb::Vec3& point = doc.mesh().vertices()[vertex].position;
+                for (int axis = 0; axis < 3; ++axis) {
+                    low[axis] = std::min(low[axis], point[axis]);
+                    high[axis] = std::max(high[axis], point[axis]);
+                }
+            }
+        }
+    };
+    // Rail A runs along X with a trench cut from the top. Rail B starts along X
+    // with its trench cut from the bottom, then turns to run along Y.
+    const auto build = [&](wb::Document& doc, int& railA, int& railB,
+                           double movingNotchDepth) {
+        railA = doc.addBoard(wb::Vec3(0.0, 0.0, 0.0), 1.0, 0.05, 0.1, "Rail A");
+        railB = doc.addBoard(wb::Vec3(0.0, 0.5, 0.0), 0.6, 0.05, 0.1, "Rail B");
+        if (railA <= 0 || railB <= 0) return false;
+        const auto faceFacing = [&](const std::vector<int>& faces, const wb::Vec3& normal) {
+            for (int face : faces) {
+                if (glm::dot(doc.mesh().faceNormal(face), normal) > 0.999) return face;
+            }
+            return -1;
+        };
+        const int topA = faceFacing(groupFaces(doc, railA), wb::Vec3(0.0, 0.0, 1.0));
+        if (topA < 0) return false;
+        if (doc.cutJoint(topA, {wb::Vec3(0.45, 0.0, 0.05), wb::Vec3(0.55, 0.0, 0.05),
+                                wb::Vec3(0.55, 0.1, 0.05), wb::Vec3(0.45, 0.1, 0.05)},
+                      0.025) < 0)
+            return false;
+        const int bottomB = faceFacing(groupFaces(doc, railB), wb::Vec3(0.0, 0.0, -1.0));
+        if (bottomB < 0) return false;
+        if (doc.cutJoint(bottomB, {wb::Vec3(0.25, 0.5, 0.0), wb::Vec3(0.35, 0.5, 0.0),
+                                   wb::Vec3(0.35, 0.6, 0.0), wb::Vec3(0.25, 0.6, 0.0)},
+                          movingNotchDepth) < 0)
+            return false;
+        std::vector<int> vertices;
+        for (int face : groupFaces(doc, railB)) {
+            for (int vertex : doc.mesh().faceLoop(face)) {
+                if (std::find(vertices.begin(), vertices.end(), vertex) == vertices.end())
+                    vertices.push_back(vertex);
+            }
+        }
+        return doc.rotateVertices(vertices, wb::Vec3(0.3, 0.55, 0.025), wb::Vec3(0.0, 0.0, 1.0),
+                                  std::numbers::pi * 0.5);
+    };
+
+    wb::Document document;
+    int railA = -1;
+    int railB = -1;
+    check(build(document, railA, railB, 0.025), "half laps: the two notched rails are built");
+    checkValid(document, "after cutting the two half laps");
+    const wb::BoardShape shapeA =
+        wb::boardShapeForSelection(document, groupFaces(document, railA));
+    const wb::BoardShape shapeB =
+        wb::boardShapeForSelection(document, groupFaces(document, railB));
+    check(shapeA.valid && shapeB.valid, "half laps: both rails are recognised as boards");
+    check(wb::boardNotches(document.mesh(), shapeA).size() == 1 &&
+              wb::boardNotches(document.mesh(), shapeB).size() == 1,
+          "half laps: each rail shows one full-width trench");
+
+    wb::MoveTool move(document);
+    move.activate();
+    move.setSelection(groupFaces(document, railB));
+    const wb::Vec3 basePoint(0.3, 0.6, 0.05);
+    move.hover(queryAt(camera, document, basePoint));
+    check(!move.click(queryAt(camera, document, basePoint)), "half laps: the drag starts");
+    const wb::Vec3 seat(0.5, 0.05, 0.025);
+    move.hover(queryAt(camera, document, seat));
+    check(move.boardSnap().valid && move.boardSnap().kind == wb::BoardSnapKind::NotchSeat &&
+              move.boardSnap().targetGroup == railA,
+          "half laps: Move offers the notch match, kind " +
+              std::to_string(static_cast<int>(move.boardSnap().kind)));
+    check(!move.boardSnapPreview().empty(), "half laps: the seat previews");
+    check(move.click(queryAt(camera, document, seat)), "half laps: the notch match commits");
+    wb::Vec3 low;
+    wb::Vec3 high;
+    groupBounds(document, railB, low, high);
+    check(near(low.x, 0.45, 1e-6) && near(high.x, 0.55, 1e-6) && near(low.y, -0.25, 1e-6) &&
+              near(high.y, 0.35, 1e-6) && near(low.z, 0.0, 1e-6) && near(high.z, 0.05, 1e-6),
+          "half laps: the moving rail crosses the other rail flush, got low " +
+              std::to_string(low.x) + "," + std::to_string(low.y) + "," +
+              std::to_string(low.z));
+    checkValid(document, "after the notch match");
+    check(document.undo(), "the notch match move is one undo step");
+    groupBounds(document, railB, low, high);
+    check(near(low.x, 0.25, 1e-6) && near(low.y, 0.25, 1e-6),
+          "undo restores the rail to its first place");
+
+    // A trench too shallow to meet the other floor offers no notch match.
+    {
+        wb::Document shallow;
+        int shallowA = -1;
+        int shallowB = -1;
+        check(build(shallow, shallowA, shallowB, 0.02), "shallow half laps: the rails are built");
+        wb::MoveTool shallowMove(shallow);
+        shallowMove.activate();
+        shallowMove.setSelection(groupFaces(shallow, shallowB));
+        shallowMove.hover(queryAt(camera, shallow, basePoint));
+        check(!shallowMove.click(queryAt(camera, shallow, basePoint)),
+              "shallow half laps: the drag starts");
+        shallowMove.hover(queryAt(camera, shallow, seat));
+        check(!(shallowMove.boardSnap().valid &&
+                shallowMove.boardSnap().kind == wb::BoardSnapKind::NotchSeat),
+              "shallow half laps: no notch match when the floors do not meet");
+    }
+}
+
 int main()
 {
     mortiseJointCutsAPocket();
@@ -17393,6 +17606,8 @@ int main()
     scaleTypedTargetSizeAndSnapping();
     singleDovetailIsBoundedOnALargeFace();
     boardSnappingAssemblesBoards();
+    mateToolLaysBoardOnAFace();
+    notchSnapSeatsHalfLaps();
     movingUngroupedBoardsAndFittingCutPieces();
     groupedBoardsMadeComponentsStillSnap();
     stackingBoxesIsStraightforward();
