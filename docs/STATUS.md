@@ -19,7 +19,7 @@ refusal and exact inch kerf/combo values.
 - **Docs.** Marked Sessions 540–543 as committed (`0fbe908` and `6de86bc`, pushed to
 `origin/dev`) instead of uncommitted. No user-guide change needed.
 - **Verified.** Debug build clean (existing warnings only); full `ctest` passes (13/13).
-- **State.** The review fixes are uncommitted on `dev`; commit only when asked.
+- **State.** Committed in `70a9c9d` and pushed to `origin/dev`.
 
 ## Session 543 — Fractional inches and stock snapping (#27), layout packing and PDF (#34)
 
