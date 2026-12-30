@@ -212,6 +212,17 @@ const Entry kSpanish[] = {
     {"Rendering the exploded view…", "Dibujando la vista explotada…", nullptr},
     {"Rendering part %1 of %2…", "Dibujando la pieza %1 de %2…", nullptr},
     {"Writing page %1 of %2…", "Escribiendo la página %1 de %2…", nullptr},
+    {"File name:", "Nombre del archivo:", nullptr},
+    {"Location:", "Ubicación:", nullptr},
+    {"Format:", "Formato:", nullptr},
+    {"PDF document (*.pdf)", "Documento PDF (*.pdf)", nullptr},
+    {"Choose Folder", "Elegir carpeta", nullptr},
+    {"Export", "Exportar", nullptr},
+    {"Enter a file name.", "Escribe un nombre de archivo.", nullptr},
+    {"The file name cannot contain a path.",
+     "El nombre del archivo no puede contener una ruta.", nullptr},
+    {"Choose a location that exists.", "Elige una ubicación que exista.", nullptr},
+    {"%1 already exists. Replace it?", "Ya existe %1. ¿Quieres reemplazarlo?", nullptr},
 
     // --- The shell: menus, actions and messages ----------------------------
     {"The 3D viewport could not start.\n\n%1\n\nUpdate your graphics driver, or run on a machine "

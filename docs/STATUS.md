@@ -1,5 +1,37 @@
 # Workbench — Status
 
+## Session 514 — Export dialog in desktop style, offscreen GL context released
+
+- **What changed.** The user liked the progress windows and asked the export to
+  follow the style of other desktop apps: file name, location and so on. The
+  user also reported that after an export finished, the whole program window
+  went black.
+- **One export dialog (`MainWindow::exportPartsDocument`).** The separate unit
+  window and save-file window are merged into one window: project summary
+  (pieces, unique parts, pages, what the PDF contains, large-document warning),
+  `File name:` (default `<project>_parts.pdf`, base name selected), `Location:`
+  with a `Browse…` button (default beside the project, else the last parts
+  export folder from settings `export/partsFolder`, else Documents), `Format:`
+  `PDF document (*.pdf)`, `Units:` combo and the unit note. Buttons `Export` and
+  `Cancel`. Export checks the name (not empty, no path), checks the folder
+  exists, adds `.pdf` when missing, asks before replacing an existing file, and
+  stores the folder in settings. Spanish entries added.
+- **Black window after export (fix).** `StillRenderer` left its offscreen
+  OpenGL context current on the GUI thread for its whole lifetime, and the
+  renderer object lived across the progress dialog and PDF writing, while
+  `processEvents` let the shell repaint the viewport. The context is now made
+  current only for `begin` and each `render`, and released with `doneCurrent`
+  after each render; the destructor makes it current before destroying the
+  renderer; and the renderer is scoped so it is destroyed before any page is
+  written or events are pumped. The viewport keeps the only live GL state
+  during page writing.
+- **Checks.** Debug build clean. Offscreen ctest: 12 of 12 pass with
+  `render_smoke` excluded (pre-existing grid failure on this machine). The
+  throwaway harness regenerated the dinner-table PDF with the new context
+  handling; page 1 was rendered and viewed and is unchanged. The new export
+  dialog was not looked at in a running window, and the black-window fix was
+  not reproduced live; check both in the app.
+
 ## Session 513 — Parts export summary window, progress bar and cancel
 
 - **Goal.** The user exported an imported SketchUp project (Perforated Screen,

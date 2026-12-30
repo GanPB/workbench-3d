@@ -12,10 +12,12 @@
 #include <QDebug>
 #include <QDialog>
 #include <QDialogButtonBox>
+#include <QDir>
 #include <QEvent>
 #include <QFile>
 #include <QFileDialog>
 #include <QFont>
+#include <QFormLayout>
 #include <QFrame>
 #include <QGraphicsDropShadowEffect>
 #include <QGridLayout>
@@ -2987,13 +2989,28 @@ void MainWindow::exportPartsDocument()
     const QString projectName =
         currentPath_.isEmpty() ? tr("Untitled") : QFileInfo(currentPath_).completeBaseName();
 
-    // What will be exported, before anything is rendered.
+    // Default folder: beside the project when it is saved, otherwise the folder
+    // of the last parts PDF (or Documents). A desktop export window opens on
+    // the folder it used last and suggests a name, so both are pre-filled and
+    // can be changed in place.
+    QSettings settings;
+    QString folder = currentPath_.isEmpty() ? QString() : QFileInfo(currentPath_).absolutePath();
+    if (folder.isEmpty()) folder = settings.value(QStringLiteral("export/partsFolder")).toString();
+    if (folder.isEmpty() || !QFileInfo(folder).isDir())
+        folder = QStandardPaths::writableLocation(QStandardPaths::DocumentsLocation);
+    const QString defaultFileName = projectName + QStringLiteral("_parts.pdf");
+
+    // One window for the whole choice: what goes in the PDF, the file name, the
+    // folder, the format and the unit.
     QDialog dialog(this);
     dialog.setWindowTitle(tr("Export Parts PDF"));
+    dialog.setObjectName(QStringLiteral("exportPartsDialog"));
     auto* layout = new QVBoxLayout(&dialog);
     auto* heading = new QLabel(projectName, &dialog);
     QFont headingFont = heading->font();
     headingFont.setBold(true);
+    if (headingFont.pointSizeF() > 0.0)
+        headingFont.setPointSizeF(headingFont.pointSizeF() * 1.25);
     heading->setFont(headingFont);
     layout->addWidget(heading);
     layout->addWidget(new QLabel(tr("Project: %1").arg(projectName), &dialog));
@@ -3011,38 +3028,86 @@ void MainWindow::exportPartsDocument()
         warning->setWordWrap(true);
         layout->addWidget(warning);
     }
-    auto* row = new QHBoxLayout();
-    row->addWidget(new QLabel(tr("Units:"), &dialog));
+
+    auto* form = new QFormLayout();
+    auto* nameEdit = new QLineEdit(defaultFileName, &dialog);
+    nameEdit->setMinimumWidth(380);
+    // Select the base name without ".pdf", as save windows do.
+    const int selectLength = defaultFileName.endsWith(QLatin1String(".pdf"), Qt::CaseInsensitive)
+                                 ? defaultFileName.size() - 4
+                                 : defaultFileName.size();
+    nameEdit->setSelection(0, selectLength);
+    form->addRow(tr("File name:"), nameEdit);
+
+    auto* locationRow = new QHBoxLayout();
+    auto* locationEdit = new QLineEdit(QDir::toNativeSeparators(folder), &dialog);
+    auto* browse = new QPushButton(tr("Browse…"), &dialog);
+    browse->setAutoDefault(false);
+    locationRow->addWidget(locationEdit, 1);
+    locationRow->addWidget(browse);
+    form->addRow(tr("Location:"), locationRow);
+    form->addRow(tr("Format:"), new QLabel(tr("PDF document (*.pdf)"), &dialog));
+
     auto* unitBox = new QComboBox(&dialog);
     unitBox->addItem(tr("Millimeters"), static_cast<int>(wb::Unit::Millimeter));
     unitBox->addItem(tr("Centimeters"), static_cast<int>(wb::Unit::Centimeter));
     unitBox->addItem(tr("Meters"), static_cast<int>(wb::Unit::Meter));
     unitBox->addItem(tr("Inches"), static_cast<int>(wb::Unit::Inch));
+    styleComboBoxPopup(unitBox);
     const int current = unitBox->findData(static_cast<int>(viewport_->unit()));
     unitBox->setCurrentIndex(current >= 0 ? current : 0);
-    row->addWidget(unitBox);
-    row->addStretch(1);
-    layout->addLayout(row);
+    form->addRow(tr("Units:"), unitBox);
+    layout->addLayout(form);
     layout->addWidget(new QLabel(tr("Every length in the PDF uses this unit."), &dialog));
+
+    connect(browse, &QPushButton::clicked, &dialog, [&]() {
+        const QString chosen = QFileDialog::getExistingDirectory(
+            &dialog, tr("Choose Folder"), QDir::fromNativeSeparators(locationEdit->text()));
+        if (!chosen.isEmpty()) locationEdit->setText(QDir::toNativeSeparators(chosen));
+    });
+
+    QString chosenPath;
     auto* buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, &dialog);
-    connect(buttons, &QDialogButtonBox::accepted, &dialog, &QDialog::accept);
+    buttons->button(QDialogButtonBox::Ok)->setText(tr("Export"));
+    connect(buttons, &QDialogButtonBox::accepted, &dialog, [&]() {
+        const QString name = nameEdit->text().trimmed();
+        if (name.isEmpty()) {
+            QMessageBox::warning(&dialog, tr("Export Parts PDF"), tr("Enter a file name."));
+            nameEdit->setFocus();
+            return;
+        }
+        if (name.contains(QLatin1Char('/')) || name.contains(QLatin1Char('\\'))) {
+            QMessageBox::warning(&dialog, tr("Export Parts PDF"),
+                                 tr("The file name cannot contain a path."));
+            nameEdit->setFocus();
+            return;
+        }
+        const QString targetFolder = QDir::fromNativeSeparators(locationEdit->text().trimmed());
+        if (targetFolder.isEmpty() || !QFileInfo(targetFolder).isDir()) {
+            QMessageBox::warning(&dialog, tr("Export Parts PDF"),
+                                 tr("Choose a location that exists."));
+            locationEdit->setFocus();
+            return;
+        }
+        const QString fileName = name.endsWith(QLatin1String(".pdf"), Qt::CaseInsensitive)
+                                     ? name
+                                     : name + QLatin1String(".pdf");
+        const QString target = QDir(targetFolder).filePath(fileName);
+        if (QFileInfo::exists(target) &&
+            QMessageBox::question(&dialog, tr("Export Parts PDF"),
+                                  tr("%1 already exists. Replace it?").arg(fileName)) !=
+                QMessageBox::Yes) {
+            return;
+        }
+        chosenPath = target;
+        dialog.accept();
+    });
     connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
     layout->addWidget(buttons);
-    if (dialog.exec() != QDialog::Accepted) return;
+    if (dialog.exec() != QDialog::Accepted || chosenPath.isEmpty()) return;
     const auto unit = static_cast<wb::Unit>(unitBox->currentData().toInt());
-
-    const QString folder =
-        currentPath_.isEmpty() ? QString() : QFileInfo(currentPath_).absolutePath();
-    const QString suggested = folder.isEmpty()
-                                  ? projectName + QStringLiteral("_parts.pdf")
-                                  : folder + QLatin1Char('/') + projectName +
-                                        QStringLiteral("_parts.pdf");
-    QString path = QFileDialog::getSaveFileName(
-        this, tr("Save Parts PDF"), suggested,
-        tr("PDF files (*.pdf);;All files (*)"));
-    if (path.isEmpty()) return;
-    if (!path.endsWith(QLatin1String(".pdf"), Qt::CaseInsensitive))
-        path += QLatin1String(".pdf");
+    const QString path = chosenPath;
+    settings.setValue(QStringLiteral("export/partsFolder"), QFileInfo(path).absolutePath());
 
     // One progress window for the whole export, so the shell keeps repainting
     // and the Cancel button stays live while images render and pages write.

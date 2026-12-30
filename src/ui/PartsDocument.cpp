@@ -354,7 +354,7 @@ class StillRenderer {
 public:
     ~StillRenderer()
     {
-        if (ready_) {
+        if (ready_ && context_.makeCurrent(&surface_)) {
             renderer_.destroy(&gl_);
             context_.doneCurrent();
         }
@@ -384,6 +384,10 @@ public:
             return false;
         }
         ready_ = true;
+        // The offscreen context is current only while a render runs. Leaving it
+        // current on the GUI thread while the shell repaints (the progress
+        // window pumps events between renders) turned the viewport black.
+        context_.doneCurrent();
         return true;
     }
 
@@ -394,6 +398,11 @@ public:
     {
         StillImage out;
         if (!ready_ || mesh.empty() || canvasWidth <= 0 || canvasHeight <= 0) return out;
+        if (!context_.makeCurrent(&surface_)) return out;
+        const struct ReleaseContext {
+            QOpenGLContext& context;
+            ~ReleaseContext() { context.doneCurrent(); }
+        } release{context_};
 
         QOpenGLFramebufferObjectFormat fboFormat;
         fboFormat.setAttachment(QOpenGLFramebufferObject::CombinedDepthStencil);
@@ -1026,53 +1035,59 @@ bool exportPartsDocumentPdf(const wb::Document& document, const QString& project
         return !progress || progress(doneSteps, totalSteps, stage);
     };
 
-    StillRenderer renderer;
-    if (!renderer.begin()) return fail("OpenGL 3.3 is unavailable for the document images.");
-
-    // General view of the whole model.
-    if (!say(translate("Rendering the general view…"))) return cancelled();
-    const wb::RenderMesh generalMesh = wb::renderDocument(document);
-    StillImage general = renderer.render(generalMesh, low, high, 1800, 1300, 0.24);
-    if (general.image.isNull()) return fail("Could not render the model for the document.");
-    ++doneSteps;
-
-    // One render per unique part: the first piece of the part on its own.
+    StillImage general;
     std::vector<StillImage> partImages(collection.parts.size());
-    for (std::size_t index = 0; index < collection.parts.size(); ++index) {
-        if (!say(QCoreApplication::translate("PartsDocument", "Rendering part %1 of %2…")
-                     .arg(index + 1)
-                     .arg(partCount)))
-            return cancelled();
-        const wb::PartGroup& part = collection.parts[index];
-        if (!part.pieceIndices.empty()) {
-            const wb::PartPiece& piece =
-                collection.pieces[static_cast<std::size_t>(part.pieceIndices.front())];
-            const wb::RenderMesh mesh = meshForFaces(document, piece.faces);
-            wb::Vec3 partLow;
-            wb::Vec3 partHigh;
-            if (meshBounds(mesh, partLow, partHigh))
-                partImages[index] = renderer.render(mesh, partLow, partHigh, 1400, 1000, 0.10);
-        }
-        ++doneSteps;
-    }
-
-    // Exploded view when there is more than one piece to pull apart.
     ExplodedView exploded;
     StillImage explodedImage;
-    if (expectExploded) {
-        if (!say(translate("Rendering the exploded view…"))) return cancelled();
-        exploded = buildExploded(document, collection);
-        if (!exploded.mesh.empty()) {
-            wb::Vec3 explodedLow;
-            wb::Vec3 explodedHigh;
-            if (meshBounds(exploded.mesh, explodedLow, explodedHigh)) {
-                explodedImage =
-                    renderer.render(exploded.mesh, explodedLow, explodedHigh, 1800, 1300, 0.12);
-            }
-        }
+    {
+        StillRenderer renderer;
+        if (!renderer.begin()) return fail("OpenGL 3.3 is unavailable for the document images.");
+
+        // General view of the whole model.
+        if (!say(translate("Rendering the general view…"))) return cancelled();
+        const wb::RenderMesh generalMesh = wb::renderDocument(document);
+        general = renderer.render(generalMesh, low, high, 1800, 1300, 0.24);
+        if (general.image.isNull()) return fail("Could not render the model for the document.");
         ++doneSteps;
+
+        // One render per unique part: the first piece of the part on its own.
+        for (std::size_t index = 0; index < collection.parts.size(); ++index) {
+            if (!say(QCoreApplication::translate("PartsDocument", "Rendering part %1 of %2…")
+                         .arg(index + 1)
+                         .arg(partCount)))
+                return cancelled();
+            const wb::PartGroup& part = collection.parts[index];
+            if (!part.pieceIndices.empty()) {
+                const wb::PartPiece& piece =
+                    collection.pieces[static_cast<std::size_t>(part.pieceIndices.front())];
+                const wb::RenderMesh mesh = meshForFaces(document, piece.faces);
+                wb::Vec3 partLow;
+                wb::Vec3 partHigh;
+                if (meshBounds(mesh, partLow, partHigh))
+                    partImages[index] = renderer.render(mesh, partLow, partHigh, 1400, 1000, 0.10);
+            }
+            ++doneSteps;
+        }
+
+        // Exploded view when there is more than one piece to pull apart.
+        if (expectExploded) {
+            if (!say(translate("Rendering the exploded view…"))) return cancelled();
+            exploded = buildExploded(document, collection);
+            if (!exploded.mesh.empty()) {
+                wb::Vec3 explodedLow;
+                wb::Vec3 explodedHigh;
+                if (meshBounds(exploded.mesh, explodedLow, explodedHigh)) {
+                    explodedImage = renderer.render(exploded.mesh, explodedLow, explodedHigh, 1800,
+                                                    1300, 0.12);
+                }
+            }
+            ++doneSteps;
+        }
     }
-    const bool showExploded = expectExploded && !exploded.mesh.empty() && !explodedImage.image.isNull();
+    // The offscreen renderer is gone before any page is written or the shell
+    // processes events again, so the viewport keeps the only live GL state.
+    const bool showExploded =
+        expectExploded && !exploded.mesh.empty() && !explodedImage.image.isNull();
     const int totalPages = 1 + (showExploded ? 1 : 0) + partCount;
     const auto pageStage = [&](int page) {
         return QCoreApplication::translate("PartsDocument", "Writing page %1 of %2…")

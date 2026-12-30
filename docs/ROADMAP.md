@@ -416,7 +416,10 @@ unique parts and page count, warns over 40 pages, and keeps the unit choice. A c
 progress window shows the stage (general view, part i of N, exploded view, writing page i of N)
 and removes the part-written file when cancelled. The remaining weak points above still stand:
 the count and progress only make a large export (652 pages on the Perforated Screen import)
-possible to stop, not useful.
+possible to stop, not useful. Session 514 merged the pre-export window and the save window into
+one desktop-style export dialog (file name, location with Browse, format, unit, summary, overwrite
+prompt, remembered folder) and released the offscreen GL context after each render so the viewport
+no longer goes black when an export ends.
 
 ---
 
