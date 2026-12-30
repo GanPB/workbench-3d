@@ -393,6 +393,14 @@ public:
 
     bool ready() const { return ready_; }
 
+    /// Ghost mode draws faces see-through (the renderer's x-ray pass) so pieces
+    /// that overlap in the exploded view all stay visible.
+    void setGhost(bool on, float alpha)
+    {
+        renderer_.setXray(on);
+        renderer_.setXrayAlpha(alpha);
+    }
+
     StillImage render(const wb::RenderMesh& mesh, const wb::Vec3& low, const wb::Vec3& high,
                       int canvasWidth, int canvasHeight, double padFraction)
     {
@@ -1077,8 +1085,12 @@ bool exportPartsDocumentPdf(const wb::Document& document, const QString& project
                 wb::Vec3 explodedLow;
                 wb::Vec3 explodedHigh;
                 if (meshBounds(exploded.mesh, explodedLow, explodedHigh)) {
+                    // Ghosted pieces: no depth writes and partly clear faces, so
+                    // every piece stays visible where pieces overlap in the view.
+                    renderer.setGhost(true, 0.45f);
                     explodedImage = renderer.render(exploded.mesh, explodedLow, explodedHigh, 1800,
                                                     1300, 0.12);
+                    renderer.setGhost(false, 0.25f);
                 }
             }
             ++doneSteps;

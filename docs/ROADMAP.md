@@ -443,6 +443,13 @@ is read; no kernel change. It may fit as an optional page in the parts PDF or as
 box with two joint types shows both; a model with no joints adds nothing; a save and reload
 keeps the joint data.
 
+**State (Session 516).** The user asked about exporting joint measurements and chose to keep it
+as an idea for now. What the model holds today: only `isBoard` and `jointPitch` on a group; the
+Joint tool knows the preset, width, depth, pattern count, tail/pin widths, angle, fit-evenly and
+mate state at cut time, but none of that is saved. First step when picked up: record a joint
+entry per cut group (preset, width, depth, socket count, pitch, angle, fit-evenly, mate flag),
+bump `.wb` to v23, read it beside `parts.h`, then add the Joints option and page to the PDF.
+
 ---
 
 ## Not planned

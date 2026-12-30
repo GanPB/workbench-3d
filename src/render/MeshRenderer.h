@@ -62,6 +62,10 @@ public:
     /// whole wireframe of the model is visible.
     void setXray(bool on) { xray_ = on; }
     bool xray() const { return xray_; }
+    /// Face opacity in x-ray, 0.25 by default (the canvas glass view). The
+    /// exploded view in a parts PDF asks for a denser ghost so the pieces keep
+    /// their wood colour while still showing through each other.
+    void setXrayAlpha(float alpha) { xrayAlpha_ = alpha; }
 
     /// Loose lines and guides drawn over the canvas: drawn lines, arcs and
     /// solid guides. They sit on the canvas rather than on a face, so their
@@ -159,6 +163,7 @@ private:
     bool overlayDepthTest_ = false;
 
     bool xray_ = false;
+    float xrayAlpha_ = 0.25f;
     float pixelScale_ = 1.0f;
     glm::vec3 looseEdgeColor_{0.16f, 0.18f, 0.22f};
     /// The point the packed positions were made relative to, so a model far

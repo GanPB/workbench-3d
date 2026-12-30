@@ -3006,30 +3006,18 @@ void MainWindow::exportPartsDocument()
     dialog.setWindowTitle(tr("Export Parts PDF"));
     dialog.setObjectName(QStringLiteral("exportPartsDialog"));
     auto* layout = new QVBoxLayout(&dialog);
+    layout->setSpacing(12);
     auto* heading = new QLabel(projectName, &dialog);
     QFont headingFont = heading->font();
     headingFont.setBold(true);
     if (headingFont.pointSizeF() > 0.0)
-        headingFont.setPointSizeF(headingFont.pointSizeF() * 1.25);
+        headingFont.setPointSizeF(headingFont.pointSizeF() * 1.35);
     heading->setFont(headingFont);
     layout->addWidget(heading);
-    layout->addWidget(new QLabel(tr("Project: %1").arg(projectName), &dialog));
-    layout->addWidget(new QLabel(tr("Pieces: %1").arg(summary.pieces), &dialog));
-    layout->addWidget(new QLabel(tr("Unique parts: %1").arg(summary.uniqueParts), &dialog));
-    layout->addWidget(new QLabel(tr("Pages: %1").arg(summary.pages), &dialog));
-    layout->addWidget(
-        new QLabel(summary.hasExploded
-                       ? tr("The PDF has a general view, an exploded view and one page per part.")
-                       : tr("The PDF has a general view and one page per part."),
-                   &dialog));
-    if (summary.pages > 40) {
-        auto* warning = new QLabel(tr("This is a large document. Export can take a long time."),
-                                   &dialog);
-        warning->setWordWrap(true);
-        layout->addWidget(warning);
-    }
 
+    // The primary choices come first: name, folder, format and unit.
     auto* form = new QFormLayout();
+    form->setVerticalSpacing(8);
     auto* nameEdit = new QLineEdit(defaultFileName, &dialog);
     nameEdit->setMinimumWidth(380);
     // Select the base name without ".pdf", as save windows do.
@@ -3058,7 +3046,77 @@ void MainWindow::exportPartsDocument()
     unitBox->setCurrentIndex(current >= 0 ? current : 0);
     form->addRow(tr("Units:"), unitBox);
     layout->addLayout(form);
-    layout->addWidget(new QLabel(tr("Every length in the PDF uses this unit."), &dialog));
+    auto* unitNote = new QLabel(tr("Every length in the PDF uses this unit."), &dialog);
+    unitNote->setStyleSheet(themedStyleSheet(QStringLiteral("color: @muted;")));
+    layout->addWidget(unitNote);
+
+    // What goes in the PDF, on a compact card under the choices: three counts,
+    // a line on the contents, and a warning band for a large document.
+    auto* summaryCard = new QFrame(&dialog);
+    summaryCard->setObjectName(QStringLiteral("exportSummary"));
+    summaryCard->setStyleSheet(themedStyleSheet(QStringLiteral(
+        "QFrame#exportSummary { background: @surface; border: 1px solid @border;"
+        " border-radius: 8px; }")));
+    auto* cardLayout = new QVBoxLayout(summaryCard);
+    cardLayout->setContentsMargins(12, 8, 12, 8);
+    cardLayout->setSpacing(6);
+    const auto addStat = [&](QHBoxLayout* row, const QString& value, const QString& caption,
+                             bool first) {
+        if (!first) {
+            auto* rule = new QFrame(summaryCard);
+            rule->setFrameShape(QFrame::VLine);
+            rule->setFrameShadow(QFrame::Plain);
+            rule->setFixedHeight(22);
+            rule->setStyleSheet(themedStyleSheet(QStringLiteral("color: @softBorder;")));
+            row->addWidget(rule);
+        }
+        auto* cell = new QVBoxLayout();
+        cell->setSpacing(0);
+        auto* valueLabel = new QLabel(value, summaryCard);
+        QFont valueFont = valueLabel->font();
+        valueFont.setBold(true);
+        if (valueFont.pointSizeF() > 0.0) valueFont.setPointSizeF(valueFont.pointSizeF() * 1.3);
+        valueLabel->setFont(valueFont);
+        valueLabel->setStyleSheet(themedStyleSheet(QStringLiteral("color: @ink;")));
+        auto* captionLabel = new QLabel(caption, summaryCard);
+        captionLabel->setStyleSheet(themedStyleSheet(QStringLiteral("color: @muted;")));
+        cell->addWidget(valueLabel);
+        cell->addWidget(captionLabel);
+        row->addLayout(cell, 1);
+    };
+    auto* statsRow = new QHBoxLayout();
+    statsRow->setSpacing(10);
+    addStat(statsRow, QString::number(summary.pieces), tr("Pieces"), true);
+    addStat(statsRow, QString::number(summary.uniqueParts), tr("Unique parts"), false);
+    addStat(statsRow, QString::number(summary.pages), tr("Pages"), false);
+    cardLayout->addLayout(statsRow);
+
+    auto* cardRule = new QFrame(summaryCard);
+    cardRule->setFrameShape(QFrame::HLine);
+    cardRule->setFrameShadow(QFrame::Plain);
+    cardRule->setFixedHeight(1);
+    cardRule->setStyleSheet(themedStyleSheet(QStringLiteral("color: @softBorder;")));
+    cardLayout->addWidget(cardRule);
+
+    auto* contents = new QLabel(summary.hasExploded
+                                    ? tr("The PDF has a general view, an exploded view and one "
+                                         "page per part.")
+                                    : tr("The PDF has a general view and one page per part."),
+                                summaryCard);
+    contents->setWordWrap(true);
+    contents->setStyleSheet(themedStyleSheet(QStringLiteral("color: @muted;")));
+    cardLayout->addWidget(contents);
+
+    if (summary.pages > 40) {
+        auto* warning = new QLabel(tr("This is a large document. Export can take a long time."),
+                                   summaryCard);
+        warning->setWordWrap(true);
+        warning->setStyleSheet(themedStyleSheet(QStringLiteral(
+            "color: @ink; background: @hover; border: 1px solid @warning;"
+            " border-radius: 5px; padding: 4px 7px;")));
+        cardLayout->addWidget(warning);
+    }
+    layout->addWidget(summaryCard);
 
     connect(browse, &QPushButton::clicked, &dialog, [&]() {
         const QString chosen = QFileDialog::getExistingDirectory(

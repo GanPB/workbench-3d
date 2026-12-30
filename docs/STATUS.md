@@ -1,5 +1,79 @@
 # Workbench — Status
 
+## Session 517 — User guide rewritten to be compact (uncommitted)
+
+- **Goal.** The user said `docs/USER_GUIDE.md` was far too big and should be
+  simple and short: readers should find a tool's keys fast, while tools whose
+  name says enough (Eraser and the like) need only their non-obvious controls
+  (Shift, Ctrl, Alt, typed input, gestures).
+- **What changed.** `docs/USER_GUIDE.md` went from 1,526 lines to 572. The new
+  shape is: quick start; starting; mouse/navigation table and camera modes;
+  section plane and scenes; command bar; tools table and a single "extra
+  controls per tool" table; short tool notes for only the non-obvious behaviour
+  (drawing tools/points, Eraser, Push/Pull, Move/Copy/arrays, Rotate/Scale,
+  Offset/Fillet, Tape Measure/Protractor, Text); Joint (presets table, keys,
+  families and mate cut); Board (stock table and snaps table); Router; Materials;
+  Groups and components; Snapping and drawing aids (snap table, axis locks,
+  settings); Measurements and units; Cancelling; Files (including the parts PDF
+  export and SketchUp import/export); Help; Current limits. Long rationale and
+  repeated paragraphs were removed; every shortcut, modifier and preset from the
+  old guide was kept. The stale links to internal docs were removed; a short
+  build/run block stays. Board stock table order and the scenes text (camera and
+  hidden placements) were tidied.
+- **Checks.** Read through the rewritten file; no code changed, so no build or
+  tests were run. No links inside the guide point at untracked internal docs.
+- **State.** Session 515, 516 and this session are on disk only; no commit or
+  push, since the user did not ask for one.
+
+## Session 516 — Exploded page ghosted; joint measurements deferred (uncommitted)
+
+- **Goal.** The user asked if the parts PDF can export the model's joints and
+  their measurements (dovetail, half lap and so on), and asked to fix the
+  exploded diagram so all objects stay visible (ghosted / see-through pieces).
+- **Joints (answered, not built).** Today the model stores only a board tag and
+  a repeated-joint pitch on a group (`.wb` v22); the Joint tool's type, width,
+  depth, socket count, angle and fit-evenly are not kept after the cut, so old
+  files such as `box_dovetail.wb` have no joint sizes to print. Showing them
+  needs: record each cut's settings on the group when the Joint tool runs, a
+  `.wb` version bump (v23), a model reader beside `parts.h`, a Joints option in
+  the export dialog and a joint page or section with measurements and a short
+  note. The user chose to keep this as roadmap item 32 for now. Item 32 has the
+  list of data to record.
+- **Exploded look (built).** `MeshRenderer` now lets a caller set the x-ray
+  face opacity (`setXrayAlpha`, default 0.25 unchanged for the canvas glass
+  view). `StillRenderer::setGhost` turns x-ray on with alpha 0.45 for the
+  exploded render only; the general and part renders stay solid. The exploded
+  page now shows every piece through the others with hidden outlines drawn, so
+  overlapping pieces stay visible.
+- **Checks.** Debug build clean. Offscreen ctest: 12 of 12 pass with
+  `render_smoke` excluded (pre-existing grid failure). The dinner table and
+  `projects/box_dovetail.wb` were exported with the throwaway harness and page 2
+  of each was rendered and viewed: all pieces show through each other, outlines
+  and badges read clearly. The app dialog was not touched this session.
+- **State.** Session 515 (compact summary card) and this session are on disk
+  only; no commit or push, since the user did not ask for one.
+
+## Session 515 — Parts export dialog summary card (uncommitted)
+
+- **Goal.** The user liked the export dialog layout but said the information
+  above the fields still looked bad, because it was plain stacked text.
+- **What changed (`MainWindow::exportPartsDocument`).** The stacked
+  "Project:/Pieces:/Unique parts:/Pages:" lines are gone. The project name is
+  the heading. Below it is a styled summary card (`QFrame#exportSummary`, theme
+  tokens from `themedStyleSheet`): three counts side by side (Pieces, Unique
+  parts, Pages) with a large bold number and a muted caption, thin vertical
+  rules between them; a horizontal rule; the contents line in muted text; and,
+  over 40 pages, the large-document warning in a band with a warning-colour
+  border. Spanish captions added and the old colon labels removed.
+  Follow-up after the user saw it: the card was too big and sat above the main
+  fields. It now comes after the File name, Location, Format and Units fields
+  and is compact (smaller padding and spacing, 1.3x numbers instead of 1.9x,
+  shorter dividers, tighter warning band); the unit note is muted text.
+- **Checks.** Debug build clean. `ui_test` and `language_test` pass. The dialog
+  was not viewed in a running window; the look needs a check in the app.
+- **State.** This session's changes are on disk only: no commit or push, since
+  the user did not ask for one.
+
 ## Session 514 — Export dialog in desktop style, offscreen GL context released
 
 - **What changed.** The user liked the progress windows and asked the export to

@@ -1088,7 +1088,7 @@ void MeshRenderer::draw(QOpenGLFunctions_3_3_Core* gl, const glm::mat4& viewProj
         gl->glActiveTexture(GL_TEXTURE0);
         gl->glBindTexture(GL_TEXTURE_2D, shadowTexture_);
         solidProgram_.setUniformValue("uShadowMap", 0);
-        solidProgram_.setUniformValue("uAlpha", xray_ ? 0.25f : 1.0f);
+        solidProgram_.setUniformValue("uAlpha", xray_ ? xrayAlpha_ : 1.0f);
         solidProgram_.setUniformValue("uDotScale", pixelScale_);
 
         solidProgram_.setUniformValue("uClipPlane", clipPlane);
