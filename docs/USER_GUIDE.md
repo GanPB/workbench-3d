@@ -547,8 +547,9 @@ were. The next Esc clears the selection, and inside a component it leaves the co
   18 mm, kerf 3.2 mm, in the project unit); **Thickness** and **Kerf** are lists of common sizes
   (realistic kerfs from 1.2 mm to 4.4 mm) and you can type another value, including a decimal
   millimetre such as 2.3 mm. Type pieces in the table (**Name**, **Length**,
-  **Width**, **Qty**) with **Add piece** and **Remove**, or press **From project** to copy the
-  project's board parts with their quantities. Each piece row has its own colour, used as a
+  **Width**, **Qty**) with **Add piece** and **Remove**, or press **From project** to add the
+  project's board parts with their quantities. Existing pieces stay in the list, and a project
+  part that is already listed is not added twice. Each piece row has its own colour, used as a
   soft tint on the row and for the pieces in both views. The drawing shows the sheet, the
   placed pieces with their names, the waste, the width above the top edge and the length along
   the right side; the line below gives the sheets

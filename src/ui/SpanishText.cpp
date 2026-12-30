@@ -221,8 +221,15 @@ const Entry kSpanish[] = {
     {"Add piece", "Añadir pieza", nullptr},
     {"From project", "Del proyecto", nullptr},
     {"Add to editor", "Añadir al editor", nullptr},
-    {"Replace the list with the board parts from the project, with their quantities.",
-     "Sustituye la lista por las piezas de tabla del proyecto, con sus cantidades.", nullptr},
+    {"Add the board parts from the project, with their quantities, to the list. "
+     "Existing pieces stay.",
+     "Añade a la lista las piezas de tabla del proyecto, con sus cantidades. Las piezas "
+     "existentes se quedan.",
+     nullptr},
+    {"Added %n project part(s).", "%n pieza del proyecto añadida.",
+     "%n piezas del proyecto añadidas."},
+    {"The list already has the project parts.",
+     "La lista ya tiene las piezas del proyecto.", nullptr},
     {"Add the selected pieces to the model as boards, clear of existing geometry, in one "
      "undo step.",
      "Añade al modelo las piezas seleccionadas como tablas, lejos de la geometría existente, "

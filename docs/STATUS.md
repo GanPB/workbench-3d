@@ -1,5 +1,18 @@
 # Workbench — Status
 
+## Session 537 — From project keeps typed pieces (uncommitted)
+
+- **From project (`src/ui/SheetLayoutWindow.cpp`).** `useProjectParts()` no longer clears the
+piece table. It adds only project board parts that are not already listed (same name, length
+and width), so a typed piece survives the button and pressing it twice adds no duplicates.
+The status note says how many project parts were added, or that the list already has them.
+The button tooltip and Spanish entry say the same.
+- **Tests and docs.** `ui_test` checks that after typing a piece, From project keeps it and
+does not duplicate the project part. USER_GUIDE updated.
+- **Verified.** Builds clean (existing warnings only); `units_test`, `parts_test`,
+`language_test`, `ui_test`, `screenshot_check` pass. Not tested live by hand.
+- **State.** Uncommitted on `dev`; commit `88dee33` holds sessions 525–536.
+
 ## Session 536 — Flush sheet edges and visible Not fitting warning (uncommitted)
 
 - **Sheet edges (`src/model/nesting.cpp`, `nesting.h`).** The packer kept a kerf border on

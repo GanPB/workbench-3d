@@ -3992,6 +3992,15 @@ int main(int argc, char** argv)
 
         sheetWindow.addPiece(QStringLiteral("Door"), 3.0, 1.5, 1);
         check(sheetWindow.pieceCount() == 2, "a typed piece joins the list");
+        sheetWindow.useProjectParts();
+        QTableWidget* rowsAfterProject =
+            sheetWindow.findChild<QTableWidget*>(QStringLiteral("pieceTable"));
+        check(sheetWindow.pieceCount() == 2 && rowsAfterProject &&
+                  rowsAfterProject->item(0, 0) &&
+                  rowsAfterProject->item(0, 0)->text() == QStringLiteral("Side") &&
+                  rowsAfterProject->item(1, 0) &&
+                  rowsAfterProject->item(1, 0)->text() == QStringLiteral("Door"),
+              "From project keeps typed pieces and adds no duplicate project part");
         const wb::SheetLayout typed = sheetWindow.packedLayout();
         check(typed.unplaced.size() == 1 && typed.unplaced.front().name == "Door",
               "a typed piece larger than the sheet is listed as not fitting");

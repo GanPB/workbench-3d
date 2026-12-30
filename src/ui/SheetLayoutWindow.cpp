@@ -1006,7 +1006,8 @@ SheetLayoutWindow::SheetLayoutWindow(wb::Document* document, QWidget* parent)
     projectButton->setObjectName(QStringLiteral("projectPartsButton"));
     projectButton->setFocusPolicy(Qt::NoFocus);
     projectButton->setToolTip(
-        tr("Replace the list with the board parts from the project, with their quantities."));
+        tr("Add the board parts from the project, with their quantities, to the list. "
+           "Existing pieces stay."));
     left->addWidget(projectButton);
 
     auto* editorButton = new QPushButton(tr("Add to editor"), leftWidget);
@@ -1266,14 +1267,33 @@ void SheetLayoutWindow::useProjectParts()
         note(tr("No board parts in the project."));
         return;
     }
+    // Keep the pieces already in the list and add only the project parts that
+    // are missing, so a typed piece is never lost by pressing the button.
+    std::vector<wb::SheetItem> existing = pieces();
+    int added = 0;
     {
         const QSignalBlocker block(table_);
-        table_->setRowCount(0);
-        for (const wb::SheetItem& item : items)
+        for (const wb::SheetItem& item : items) {
+            bool present = false;
+            for (const wb::SheetItem& row : existing) {
+                if (row.name == item.name &&
+                    std::fabs(row.length - item.length) < 1e-6 &&
+                    std::fabs(row.width - item.width) < 1e-6) {
+                    present = true;
+                    break;
+                }
+            }
+            if (present) continue;
             addPieceRow(QString::fromStdString(item.name), item.length, item.width,
                         item.quantity);
+            existing.push_back(item);
+            ++added;
+        }
     }
-    note(QString());
+    if (added > 0)
+        note(tr("Added %n project part(s).", nullptr, added));
+    else
+        note(tr("The list already has the project parts."));
     recompute();
 }
 
