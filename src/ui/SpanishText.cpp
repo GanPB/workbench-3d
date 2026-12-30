@@ -195,6 +195,23 @@ const Entry kSpanish[] = {
      "Archivos PDF (*.pdf);;Todos los archivos (*)", nullptr},
     {"Could not export the parts PDF.\n\n%1",
      "No se pudo exportar el PDF de piezas.\n\n%1", nullptr},
+    {"Project: %1", "Proyecto: %1", nullptr},
+    {"Pieces: %1", "Piezas: %1", nullptr},
+    {"Unique parts: %1", "Piezas distintas: %1", nullptr},
+    {"Pages: %1", "Páginas: %1", nullptr},
+    {"The PDF has a general view, an exploded view and one page per part.",
+     "El PDF tiene una vista general, una vista explotada y una página por cada pieza distinta.",
+     nullptr},
+    {"The PDF has a general view and one page per part.",
+     "El PDF tiene una vista general y una página por cada pieza distinta.", nullptr},
+    {"This is a large document. Export can take a long time.",
+     "Este documento es grande. La exportación puede tardar mucho.", nullptr},
+    {"Exporting the parts PDF…", "Exportando el PDF de piezas…", nullptr},
+    {"Export cancelled", "Exportación cancelada", nullptr},
+    {"Rendering the general view…", "Dibujando la vista general…", nullptr},
+    {"Rendering the exploded view…", "Dibujando la vista explotada…", nullptr},
+    {"Rendering part %1 of %2…", "Dibujando la pieza %1 de %2…", nullptr},
+    {"Writing page %1 of %2…", "Escribiendo la página %1 de %2…", nullptr},
 
     // --- The shell: menus, actions and messages ----------------------------
     {"The 3D viewport could not start.\n\n%1\n\nUpdate your graphics driver, or run on a machine "

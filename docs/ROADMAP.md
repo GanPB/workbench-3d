@@ -26,6 +26,7 @@ before it ships.
 | 29 | Exploded views and assembly steps | planned feature | M–L |
 | 30 | Material model, wood movement and hardware list | research | M–L |
 | 31 | Improve the parts PDF export | planned feature | M–L |
+| 32 | Joint details in the parts document (idea) | planned feature | S–M |
 
 ---
 
@@ -409,6 +410,35 @@ test version, but said it needs heavy improvement before it is a finished featur
 badges; the layout holds with ten or more parts; the document follows the interface language or
 has its own text settings; a live click-through of the dialog passes; the PDF stays offline and
 read-only over the model.
+
+**Landed (Session 513).** A summary window before the export now lists the project, pieces,
+unique parts and page count, warns over 40 pages, and keeps the unit choice. A cancelable
+progress window shows the stage (general view, part i of N, exploded view, writing page i of N)
+and removes the part-written file when cancelled. The remaining weak points above still stand:
+the count and progress only make a large export (652 pages on the Perforated Screen import)
+possible to stop, not useful.
+
+---
+
+## 32. Joint details in the parts document (idea)
+
+**Why.** After a dovetail box test the user asked for an option to export the settings and
+measurements of the joints, and how each joint works. A parts PDF says what to cut; a joint
+note says how the boards meet.
+
+**What (not designed yet).** For each joint group or joint type in the model (dovetail, box or
+finger joint, rabbet, groove, dado, half lap, mortise and tenon, router cut), print a block or
+page with: the joint type, the two boards it joins, its settings (tail count or pitch, socket
+width, depth, angle), and a short how-it-works note with a small diagram. Read from the joint
+metadata saved on the group (`.wb` v22) and the ordinary geometry, the same way the parts list
+is read; no kernel change. It may fit as an optional page in the parts PDF or as its own export.
+
+**Where.** `src/model/` for reading joint metadata into a list beside `parts.h`; layout in
+`src/ui/PartsDocument.cpp` or a sibling module; the export action in `src/ui/MainWindow.cpp`.
+
+**Verify.** A dovetail box exports one joint block with the right tail count and dimensions; a
+box with two joint types shows both; a model with no joints adds nothing; a save and reload
+keeps the joint data.
 
 ---
 

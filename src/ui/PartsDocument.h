@@ -2,6 +2,7 @@
 
 #include <QString>
 
+#include <functional>
 #include <string>
 
 #include "units/units.h"
@@ -10,11 +11,40 @@ namespace wb {
 class Document;
 }
 
+/// What a parts document export will contain, for the window shown before the
+/// export starts. Counts only grouped or component geometry, the same reading
+/// the export uses.
+struct PartsDocumentSummary {
+    /// Total placed pieces: a group counts once, a component counts every
+    /// placement.
+    int pieces = 0;
+    /// Parts after equal pieces (role, size and material) are merged.
+    int uniqueParts = 0;
+    /// Pages the PDF will have, when the views render: the general view, the
+    /// exploded view when there are two or more pieces, and one page per part.
+    int pages = 0;
+    /// True when the document gets an exploded view page.
+    bool hasExploded = false;
+};
+
+/// Reads the document into a summary without rendering. `pages` is zero for a
+/// model with no grouped parts.
+PartsDocumentSummary summarizePartsDocument(const wb::Document& document);
+
+/// Called during an export with the steps done so far, the total steps, and
+/// what is running now. Return false to cancel: the export stops and removes
+/// the part-written file.
+using PartsExportProgress = std::function<bool(int done, int total, const QString& stage)>;
+
 /// Writes a parts document PDF for the model: page 1 the assembled model with
 /// overall dimension lines and the parts list; page 2 the exploded view when
 /// the model has more than one piece; then one page per unique part with a
 /// render of one piece and two measured views. `unit` is the unit every
-/// printed length uses. Returns false and fills `error` when the model has no
-/// grouped parts, OpenGL is unavailable, or the file cannot be written.
+/// printed length uses. `progress`, when given, is called before each render
+/// step and each page. Returns false and fills `error` when the model has no
+/// grouped parts, OpenGL is unavailable, the file cannot be written, or the
+/// progress callback cancels the export (error "Export cancelled."). A failed
+/// or cancelled export removes the file it started to write.
 bool exportPartsDocumentPdf(const wb::Document& document, const QString& projectName,
-                            wb::Unit unit, const QString& path, std::string* error = nullptr);
+                            wb::Unit unit, const QString& path, std::string* error = nullptr,
+                            const PartsExportProgress& progress = nullptr);

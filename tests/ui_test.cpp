@@ -3831,6 +3831,48 @@ int main(int argc, char** argv)
             check(head == "%PDF-" && file.size() > 10000,
                   "the exported file is a PDF of real size");
         }
+
+        // The pre-export summary matches the export, and the progress callback
+        // runs once for each step.
+        const PartsDocumentSummary summary = summarizePartsDocument(partsDocument);
+        check(summary.pieces == 4, "the summary counts placed pieces");
+        check(summary.uniqueParts >= 2, "the summary counts unique parts");
+        check(summary.pages == 1 + (summary.hasExploded ? 1 : 0) + summary.uniqueParts,
+              "the summary page count adds the views and the part pages");
+        const QString progressPath = dir.filePath(QStringLiteral("progress.pdf"));
+        int progressCalls = 0;
+        int lastDone = 0;
+        int lastTotal = 0;
+        QString lastStage;
+        const bool progressExported = exportPartsDocumentPdf(
+            partsDocument, QStringLiteral("Test table"), wb::Unit::Millimeter, progressPath,
+            &pdfError,
+            [&](int done, int total, const QString& stage) {
+                ++progressCalls;
+                lastDone = done;
+                lastTotal = total;
+                lastStage = stage;
+                return true;
+            });
+        check(progressExported && QFile::exists(progressPath),
+              "the export with a progress callback writes the PDF");
+        check(progressCalls == lastTotal && lastDone == lastTotal - 1,
+              "the progress callback runs once per step");
+        check(!lastStage.isEmpty(), "the progress callback names the step");
+
+        // Cancel stops the export and removes the part-written file.
+        const QString cancelPath = dir.filePath(QStringLiteral("cancel.pdf"));
+        int cancelCalls = 0;
+        std::string cancelError;
+        const bool cancelled = exportPartsDocumentPdf(
+            partsDocument, QStringLiteral("Test table"), wb::Unit::Millimeter, cancelPath,
+            &cancelError, [&](int, int, const QString&) {
+                ++cancelCalls;
+                return false;
+            });
+        check(!cancelled && cancelError == "Export cancelled." && cancelCalls == 1,
+              "the progress callback can cancel the export");
+        check(!QFile::exists(cancelPath), "a cancelled export leaves no file");
     }
 
     if (failures == 0) std::printf("ui_test: all checks passed\n");

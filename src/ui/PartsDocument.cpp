@@ -1,6 +1,8 @@
 #include "PartsDocument.h"
 
 #include <QColor>
+#include <QCoreApplication>
+#include <QFile>
 #include <QFont>
 #include <QFontMetricsF>
 #include <QImage>
@@ -976,12 +978,31 @@ void drawPartPage(QPainter& painter, const wb::PartsCollection& collection,
 
 }  // namespace
 
+PartsDocumentSummary summarizePartsDocument(const wb::Document& document)
+{
+    PartsDocumentSummary summary;
+    const wb::PartsCollection collection = wb::collectParts(document);
+    for (const wb::PartPiece& piece : collection.pieces) {
+        summary.pieces += std::max(1, piece.count);
+    }
+    summary.uniqueParts = static_cast<int>(collection.parts.size());
+    summary.hasExploded = summary.pieces >= 2;
+    if (summary.uniqueParts > 0)
+        summary.pages = 1 + (summary.hasExploded ? 1 : 0) + summary.uniqueParts;
+    return summary;
+}
+
 bool exportPartsDocumentPdf(const wb::Document& document, const QString& projectName,
-                            wb::Unit unit, const QString& path, std::string* error)
+                            wb::Unit unit, const QString& path, std::string* error,
+                            const PartsExportProgress& progress)
 {
     const auto fail = [error](const char* message) {
         if (error) *error = message;
         return false;
+    };
+    const auto cancelled = [&fail]() { return fail("Export cancelled."); };
+    const auto translate = [](const char* text) {
+        return QCoreApplication::translate("PartsDocument", text);
     };
 
     if (document.empty()) return fail("The model is empty.");
@@ -993,45 +1014,76 @@ bool exportPartsDocumentPdf(const wb::Document& document, const QString& project
     document.bounds(low, high);
     if (glm::length(high - low) <= 1e-9) return fail("The model is empty.");
 
+    // Steps shown to a progress callback: the general render, the part renders,
+    // the exploded render when it applies, and then the same pages in writing.
+    int totalPieces = 0;
+    for (const wb::PartPiece& piece : collection.pieces) totalPieces += std::max(1, piece.count);
+    const int partCount = static_cast<int>(collection.parts.size());
+    const bool expectExploded = totalPieces >= 2;
+    const int totalSteps = 2 + (expectExploded ? 2 : 0) + 2 * partCount;
+    int doneSteps = 0;
+    const auto say = [&](const QString& stage) -> bool {
+        return !progress || progress(doneSteps, totalSteps, stage);
+    };
+
     StillRenderer renderer;
     if (!renderer.begin()) return fail("OpenGL 3.3 is unavailable for the document images.");
 
     // General view of the whole model.
+    if (!say(translate("Rendering the general view…"))) return cancelled();
     const wb::RenderMesh generalMesh = wb::renderDocument(document);
     StillImage general = renderer.render(generalMesh, low, high, 1800, 1300, 0.24);
     if (general.image.isNull()) return fail("Could not render the model for the document.");
+    ++doneSteps;
 
     // One render per unique part: the first piece of the part on its own.
     std::vector<StillImage> partImages(collection.parts.size());
     for (std::size_t index = 0; index < collection.parts.size(); ++index) {
+        if (!say(QCoreApplication::translate("PartsDocument", "Rendering part %1 of %2…")
+                     .arg(index + 1)
+                     .arg(partCount)))
+            return cancelled();
         const wb::PartGroup& part = collection.parts[index];
-        if (part.pieceIndices.empty()) continue;
-        const wb::PartPiece& piece =
-            collection.pieces[static_cast<std::size_t>(part.pieceIndices.front())];
-        const wb::RenderMesh mesh = meshForFaces(document, piece.faces);
-        wb::Vec3 partLow;
-        wb::Vec3 partHigh;
-        if (!meshBounds(mesh, partLow, partHigh)) continue;
-        partImages[index] = renderer.render(mesh, partLow, partHigh, 1400, 1000, 0.10);
+        if (!part.pieceIndices.empty()) {
+            const wb::PartPiece& piece =
+                collection.pieces[static_cast<std::size_t>(part.pieceIndices.front())];
+            const wb::RenderMesh mesh = meshForFaces(document, piece.faces);
+            wb::Vec3 partLow;
+            wb::Vec3 partHigh;
+            if (meshBounds(mesh, partLow, partHigh))
+                partImages[index] = renderer.render(mesh, partLow, partHigh, 1400, 1000, 0.10);
+        }
+        ++doneSteps;
     }
 
     // Exploded view when there is more than one piece to pull apart.
-    int totalPieces = 0;
-    for (const wb::PartPiece& piece : collection.pieces) totalPieces += std::max(1, piece.count);
     ExplodedView exploded;
     StillImage explodedImage;
-    const bool hasExploded =
-        totalPieces >= 2 && !(exploded = buildExploded(document, collection)).mesh.empty();
-    if (hasExploded) {
-        wb::Vec3 explodedLow;
-        wb::Vec3 explodedHigh;
-        if (meshBounds(exploded.mesh, explodedLow, explodedHigh)) {
-            explodedImage =
-                renderer.render(exploded.mesh, explodedLow, explodedHigh, 1800, 1300, 0.12);
+    if (expectExploded) {
+        if (!say(translate("Rendering the exploded view…"))) return cancelled();
+        exploded = buildExploded(document, collection);
+        if (!exploded.mesh.empty()) {
+            wb::Vec3 explodedLow;
+            wb::Vec3 explodedHigh;
+            if (meshBounds(exploded.mesh, explodedLow, explodedHigh)) {
+                explodedImage =
+                    renderer.render(exploded.mesh, explodedLow, explodedHigh, 1800, 1300, 0.12);
+            }
         }
+        ++doneSteps;
     }
-    const bool showExploded = hasExploded && !explodedImage.image.isNull();
-    const int totalPages = 1 + (showExploded ? 1 : 0) + static_cast<int>(collection.parts.size());
+    const bool showExploded = expectExploded && !exploded.mesh.empty() && !explodedImage.image.isNull();
+    const int totalPages = 1 + (showExploded ? 1 : 0) + partCount;
+    const auto pageStage = [&](int page) {
+        return QCoreApplication::translate("PartsDocument", "Writing page %1 of %2…")
+            .arg(page)
+            .arg(totalPages);
+    };
+    const auto cancelFile = [&](QPainter& writerPainter) {
+        writerPainter.end();
+        QFile::remove(path);
+        return cancelled();
+    };
 
     QPdfWriter writer(path);
     writer.setPageSize(QPageSize(QPageSize::A4));
@@ -1055,32 +1107,43 @@ bool exportPartsDocumentPdf(const wb::Document& document, const QString& project
     resetPageTransform();
 
     int pageNumber = 1;
+    if (!say(pageStage(pageNumber))) return cancelFile(painter);
     drawGeneralPage(painter, document, collection, projectName, unit, general, partImages,
                     pageNumber, totalPages);
+    ++doneSteps;
 
     if (showExploded) {
         ++pageNumber;
+        if (!say(pageStage(pageNumber))) return cancelFile(painter);
         if (!writer.newPage()) {
             painter.end();
+            QFile::remove(path);
             return fail("Could not add a page to the PDF file.");
         }
         resetPageTransform();
         drawExplodedPage(painter, exploded, explodedImage, projectName, unit, pageNumber,
                          totalPages);
+        ++doneSteps;
     }
 
-    for (int index = 0; index < static_cast<int>(collection.parts.size()); ++index) {
+    for (int index = 0; index < partCount; ++index) {
         ++pageNumber;
+        if (!say(pageStage(pageNumber))) return cancelFile(painter);
         if (!writer.newPage()) {
             painter.end();
+            QFile::remove(path);
             return fail("Could not add a page to the PDF file.");
         }
         resetPageTransform();
         drawPartPage(painter, collection, collection.parts[static_cast<std::size_t>(index)],
                      index + 1, partImages[static_cast<std::size_t>(index)], projectName, unit,
                      pageNumber, totalPages);
+        ++doneSteps;
     }
 
-    if (!painter.end()) return fail("Could not finish the PDF file.");
+    if (!painter.end()) {
+        QFile::remove(path);
+        return fail("Could not finish the PDF file.");
+    }
     return true;
 }

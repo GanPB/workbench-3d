@@ -8,12 +8,14 @@
 #include <QApplication>
 #include <QCloseEvent>
 #include <QComboBox>
+#include <QCoreApplication>
 #include <QDebug>
 #include <QDialog>
 #include <QDialogButtonBox>
 #include <QEvent>
 #include <QFile>
 #include <QFileDialog>
+#include <QFont>
 #include <QFrame>
 #include <QGraphicsDropShadowEffect>
 #include <QGridLayout>
@@ -34,6 +36,7 @@
 #include <QSlider>
 #include <QPainterPath>
 #include <QPixmap>
+#include <QProgressDialog>
 #include <QPushButton>
 #include <QSettings>
 #include <QScrollArea>
@@ -2974,15 +2977,40 @@ bool MainWindow::saveDocumentAs()
 void MainWindow::exportPartsDocument()
 {
     const wb::Document& document = viewport_->document();
-    if (wb::collectParts(document).empty()) {
+    const PartsDocumentSummary summary = summarizePartsDocument(document);
+    if (summary.uniqueParts == 0) {
         QMessageBox::information(this, tr("Export Parts PDF"),
                                  tr("This model has no grouped parts. Group each part first."));
         return;
     }
 
+    const QString projectName =
+        currentPath_.isEmpty() ? tr("Untitled") : QFileInfo(currentPath_).completeBaseName();
+
+    // What will be exported, before anything is rendered.
     QDialog dialog(this);
     dialog.setWindowTitle(tr("Export Parts PDF"));
     auto* layout = new QVBoxLayout(&dialog);
+    auto* heading = new QLabel(projectName, &dialog);
+    QFont headingFont = heading->font();
+    headingFont.setBold(true);
+    heading->setFont(headingFont);
+    layout->addWidget(heading);
+    layout->addWidget(new QLabel(tr("Project: %1").arg(projectName), &dialog));
+    layout->addWidget(new QLabel(tr("Pieces: %1").arg(summary.pieces), &dialog));
+    layout->addWidget(new QLabel(tr("Unique parts: %1").arg(summary.uniqueParts), &dialog));
+    layout->addWidget(new QLabel(tr("Pages: %1").arg(summary.pages), &dialog));
+    layout->addWidget(
+        new QLabel(summary.hasExploded
+                       ? tr("The PDF has a general view, an exploded view and one page per part.")
+                       : tr("The PDF has a general view and one page per part."),
+                   &dialog));
+    if (summary.pages > 40) {
+        auto* warning = new QLabel(tr("This is a large document. Export can take a long time."),
+                                   &dialog);
+        warning->setWordWrap(true);
+        layout->addWidget(warning);
+    }
     auto* row = new QHBoxLayout();
     row->addWidget(new QLabel(tr("Units:"), &dialog));
     auto* unitBox = new QComboBox(&dialog);
@@ -3003,8 +3031,6 @@ void MainWindow::exportPartsDocument()
     if (dialog.exec() != QDialog::Accepted) return;
     const auto unit = static_cast<wb::Unit>(unitBox->currentData().toInt());
 
-    const QString projectName =
-        currentPath_.isEmpty() ? tr("Untitled") : QFileInfo(currentPath_).completeBaseName();
     const QString folder =
         currentPath_.isEmpty() ? QString() : QFileInfo(currentPath_).absolutePath();
     const QString suggested = folder.isEmpty()
@@ -3018,8 +3044,34 @@ void MainWindow::exportPartsDocument()
     if (!path.endsWith(QLatin1String(".pdf"), Qt::CaseInsensitive))
         path += QLatin1String(".pdf");
 
+    // One progress window for the whole export, so the shell keeps repainting
+    // and the Cancel button stays live while images render and pages write.
+    QProgressDialog progress(tr("Exporting the parts PDF…"), tr("Cancel"), 0, 100, this);
+    progress.setWindowTitle(tr("Export Parts PDF"));
+    progress.setWindowModality(Qt::WindowModal);
+    progress.setMinimumDuration(0);
+    progress.setAutoClose(false);
+    progress.setAutoReset(false);
+    progress.setValue(0);
+    progress.show();
+    const auto onProgress = [&progress](int done, int total, const QString& stage) {
+        progress.setMaximum(std::max(1, total));
+        progress.setValue(done);
+        progress.setLabelText(stage);
+        QCoreApplication::processEvents();
+        return !progress.wasCanceled();
+    };
+
     std::string error;
-    if (!exportPartsDocumentPdf(document, projectName, unit, path, &error)) {
+    const bool exported =
+        exportPartsDocumentPdf(document, projectName, unit, path, &error, onProgress);
+    if (exported) progress.setValue(progress.maximum());
+    progress.close();
+    if (!exported) {
+        if (error == "Export cancelled.") {
+            showStatusMessage(tr("Export cancelled"), 3000);
+            return;
+        }
         QMessageBox::warning(this, tr("Workbench 3D"),
                              tr("Could not export the parts PDF.\n\n%1")
                                  .arg(QString::fromStdString(error)));

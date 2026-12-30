@@ -1,5 +1,52 @@
 # Workbench — Status
 
+## Session 513 — Parts export summary window, progress bar and cancel
+
+- **Goal.** The user exported an imported SketchUp project (Perforated Screen,
+  many components): the window froze during the export, and the result was 652
+  pages with an unusable exploded page. The user asked for a window before the
+  export that says what will be exported and how many pages it will have, and
+  for a progress bar during the export. The user also tested the dovetail box
+  and suggested exporting joint settings and how the joint works; that is
+  recorded as an idea, not built.
+- **Summary (`src/ui/PartsDocument.h/.cpp`).** `PartsDocumentSummary` and
+  `summarizePartsDocument` read the document with `collectParts` only (no
+  render) and give placed pieces, unique parts, whether an exploded page
+  applies, and the page count: general view + exploded view when there are two
+  or more pieces + one page per unique part. Zero pages for a model with no
+  grouped parts.
+- **Progress and cancel (`exportPartsDocumentPdf`).** New optional
+  `PartsExportProgress` callback: called before each render step and each page
+  with steps done, total steps and the stage text (general view, part i of N,
+  exploded view, writing page i of N). Return false to cancel. The export stops
+  at the next step, closes the painter and removes the file; a failed page or
+  finish also removes the part-written file. Stage texts go through
+  `QCoreApplication::translate("PartsDocument", …)`.
+- **Shell (`MainWindow::exportPartsDocument`).** The unit dialog is now a
+  pre-export window: project name, pieces, unique parts, pages, a line on what
+  the PDF contains (general view, exploded view, one page per part), a warning
+  when there are more than 40 pages, and the unit choice. Then the save path,
+  then a window-modal `QProgressDialog` with Cancel: it updates the bar and
+  stage text and pumps events between steps, so the window repaints and Cancel
+  stays live. Cancel shows "Export cancelled" in the status bar; other
+  failures show the warning box as before; success closes the bar at full.
+- **Spanish table.** Entries for the new labels, warning, progress stages and
+  "Export cancelled".
+- **Checks.** Debug build clean. Offscreen ctest: 12 of 12 pass with
+  `render_smoke` excluded (pre-existing grid failure on this machine).
+  `ui_test` now checks the summary counts and page count, a progress callback
+  that runs once per step, and a cancel that returns false with
+  "Export cancelled." and leaves no file. The summary window and progress bar
+  were not looked at in a running window; only the callback path is checked.
+- **Limits.** Rendering and PDF writing still run on the UI thread; the window
+  repaints and answers Cancel between steps, but one large render or page still
+  blocks briefly. The summary page count is an estimate from the parts; it can
+  differ by the exploded page only if a view fails to render. Large imports
+  still produce one page per part; the user can now see the count and cancel.
+- **Recorded.** `docs/ROADMAP.md` item 32 holds the idea of a joint details
+  page (settings and how a joint is made) for the parts document; item 31 notes
+  this session's summary and progress work.
+
 ## Session 512 — Parts PDF export marked as needing heavy improvement
 
 - **What changed.** No code change. The user reviewed the first test version of
