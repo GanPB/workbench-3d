@@ -55,7 +55,8 @@ bool parseNumeric(const std::string& raw, double* numeric, bool* fractional)
     if (body.front() == '-' || body.front() == '+') {
         if (body.front() == '-') sign = -1.0;
         body = trimmed(body.substr(1));
-        if (body.empty()) return false;
+        // Only one leading sign is valid; "--5" and "+-5" are not numbers.
+        if (body.empty() || body.front() == '-' || body.front() == '+') return false;
     }
     // A hyphen between whole and fraction ("5-1/2") is a separator, not a sign.
     for (std::size_t i = 1; i + 1 < body.size(); ++i) {
@@ -266,7 +267,8 @@ std::string formatArea(double squareMetres, Unit unit)
     return formatValue(squareMetres / (scale * scale), unit) + " " + unitSuffix(unit) + "²";
 }
 
-bool parseLength(const std::string& text, Unit current, bool allowNegative, double* meters)
+bool parseLength(const std::string& text, Unit current, bool allowNegative, double* meters,
+                 bool roundInches)
 {
     double numeric = 0.0;
     double scale = 1.0;
@@ -279,7 +281,7 @@ bool parseLength(const std::string& text, Unit current, bool allowNegative, doub
 
     double value = numeric * scale;
     if (!std::isfinite(value)) return false;
-    if (scale == kMetersPerInch && gInchFraction > 0)
+    if (roundInches && scale == kMetersPerInch && gInchFraction > 0)
         value = roundToInchFraction(value, gInchFraction);
     if (allowNegative ? value == 0.0 : value <= 0.0) return false;
 

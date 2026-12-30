@@ -137,8 +137,14 @@ double comboMetres(const QComboBox* combo, wb::Unit unit)
 {
     if (!combo) return 0.0;
     const QString text = combo->currentText().trimmed();
+    const int index = combo->currentIndex();
+    if (index >= 0 && combo->itemText(index).trimmed() == text) {
+        bool ok = false;
+        const double stored = combo->itemData(index).toDouble(&ok);
+        if (ok && stored > 0.0) return stored;
+    }
     double metres = 0.0;
-    if (wb::parseLength(text.toStdString(), unit, false, &metres)) return metres;
+    if (wb::parseLength(text.toStdString(), unit, false, &metres, false)) return metres;
     const QVariant data = combo->currentData();
     if (data.isValid()) {
         bool ok = false;

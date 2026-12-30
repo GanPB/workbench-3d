@@ -4416,6 +4416,14 @@ int main(int argc, char** argv)
             check(kerfOk && zeroKerf == 0.0, "a zero kerf is accepted");
             wb::parseKerfMetres(QStringLiteral("0"), wb::Unit::Inch, &kerfOk);
             check(kerfOk, "a bare zero kerf is accepted in any unit");
+            // A kerf stays decimal in inches instead of rounding to the inch
+            // fraction chosen for ordinary lengths.
+            wb::setInchFraction(16);
+            const double inchKerf =
+                wb::parseKerfMetres(QStringLiteral("0.0472 in"), wb::Unit::Inch, &kerfOk);
+            check(kerfOk && std::abs(inchKerf - 0.0472 * wb::kMetersPerInch) < 1e-9,
+                  "an inch kerf keeps its decimal instead of rounding to 1/16 in");
+            wb::setInchFraction(16);
         }
         {
             const std::vector<double>& presets = wb::commonKerfPresets();
@@ -4435,6 +4443,12 @@ int main(int argc, char** argv)
             combo.setEditText(QStringLiteral("0"));
             check(wb::kerfFromCombo(&combo, wb::Unit::Millimeter) == 0.0,
                   "the shared kerf combo reads a zero kerf");
+            QComboBox inchCombo;
+            inchCombo.setEditable(true);
+            wb::fillKerfCombo(&inchCombo, wb::kDefaultKerf, wb::Unit::Inch);
+            check(std::abs(wb::kerfFromCombo(&inchCombo, wb::Unit::Inch) - wb::kDefaultKerf) <
+                      1e-9,
+                  "the inch kerf combo returns the exact stored preset");
         }
 
         // Sheet nesting report: two 300 x 200 mm parts take one sheet, an

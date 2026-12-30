@@ -31,7 +31,9 @@ double parseKerfMetres(const QString& text, Unit unit, bool* ok)
     const QString trimmed = text.trimmed();
     if (trimmed.isEmpty()) return 0.0;
     double metres = 0.0;
-    if (parseLength(trimmed.toStdString(), unit, false, &metres)) {
+    // Kerf is a decimal value, so inch input must not round to the selected
+    // inch fraction chosen for ordinary lengths.
+    if (parseLength(trimmed.toStdString(), unit, false, &metres, false)) {
         if (ok) *ok = true;
         return metres;
     }
@@ -85,8 +87,15 @@ void fillKerfCombo(QComboBox* combo, double current, Unit unit)
 double kerfFromCombo(const QComboBox* combo, Unit unit)
 {
     if (!combo) return 0.0;
+    const QString text = combo->currentText().trimmed();
+    const int index = combo->currentIndex();
+    if (index >= 0 && combo->itemText(index).trimmed() == text) {
+        bool storedOk = false;
+        const double stored = combo->itemData(index).toDouble(&storedOk);
+        if (storedOk && stored >= 0.0) return stored;
+    }
     bool ok = false;
-    const double metres = parseKerfMetres(combo->currentText().trimmed(), unit, &ok);
+    const double metres = parseKerfMetres(text, unit, &ok);
     if (ok) return metres;
     const QVariant data = combo->currentData();
     if (data.isValid()) {

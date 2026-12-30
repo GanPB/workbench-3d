@@ -79,6 +79,10 @@ int main()
         check(wb::parseLength("5.54\"", wb::Unit::Inch, false, &meters) &&
                   near(meters, (5.0 + 9.0 / 16.0) * wb::kMetersPerInch, 1e-9),
               "5.54 in rounds to 1/16 in");
+        check(wb::parseLength("5.54\"", wb::Unit::Inch, false, &meters, false) &&
+                  near(meters, 5.54 * wb::kMetersPerInch, 1e-9),
+              "exact inch parsing leaves 5.54 in unrounded");
+        expectRejects("--5", wb::Unit::Meter);
         wb::setInchFraction(32);
         check(wb::parseLength("5.54\"", wb::Unit::Inch, false, &meters) &&
                   near(meters, (5.0 + 17.0 / 32.0) * wb::kMetersPerInch, 1e-9),

@@ -56,12 +56,15 @@ std::string formatArea(double squareMetres, Unit unit);
 /// current one (mm, cm, m, in or ", ft or '), so "2m" means two metres even
 /// while the project is in millimetres. Bare numbers are read in `current`.
 /// Inch input also accepts fractions: "5 1/2\"", "5-1/2 in" and "1/2\"".
-/// Typed inch values round to the selected inch fraction when one is chosen.
+/// Typed inch values round to the selected inch fraction when one is chosen;
+/// pass `roundInches = false` for decimal values such as a kerf that must keep
+/// their precision.
 /// Bare millimetre values and explicit `mm` values must be whole millimetres;
 /// other explicit units may still express fractional millimetres.
 /// Returns false for anything that is not a finite number, or for zero (and,
 /// unless `allowNegative`, negative) values.
-bool parseLength(const std::string& text, Unit current, bool allowNegative, double* meters);
+bool parseLength(const std::string& text, Unit current, bool allowNegative, double* meters,
+                 bool roundInches = true);
 
 /// Standard lumber and sheet lengths in metres, sorted: 600 mm through 4.8 m,
 /// including the 1220 mm and 2440 mm sheet sides.

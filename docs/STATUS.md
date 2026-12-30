@@ -1,6 +1,27 @@
 # Workbench — Status
 
-## Session 543 — Fractional inches and stock snapping (#27), layout packing and PDF (#34) (uncommitted)
+## Session 544 — Review of the fractional-inch and sheet-layout changes (uncommitted)
+
+- **Reviewed.** Session 543 (`6de86bc`): fractional inches and stock snapping, the
+maximal-rectangle sheet packer and the Sheet Layout PDF. The build is clean apart from the
+existing warnings, and full `ctest` passes (13/13). The diff already matches what Sessions
+540–543 describe; Session 543 was already committed and pushed to `origin/dev` before this
+review, so the working tree had no code edits (only the untracked sample projects).
+- **Fixed in review.** `wb::parseLength` rounded every inch value to the chosen inch fraction,
+so a decimal kerf in an inch project (for example the 3.2 mm preset shown as `0.125 in` or
+`0.0472 in`) was rounded to 1/16 in before the kerf writer saw it, and the Sheet Layout
+thickness combo ignored its stored preset and returned the rounded display value. Added a
+`roundInches` parameter to `parseLength` (default true, unchanged for ordinary lengths);
+`parseKerfMetres` and the Sheet Layout preset combo read decimal values unrounded and prefer
+a matching item's stored value. Also rejected two leading signs such as `--5` in
+`parseNumeric`. Added `units_test` and `ui_test` checks for exact inch parsing, the double-sign
+refusal and exact inch kerf/combo values.
+- **Docs.** Marked Sessions 540–543 as committed (`0fbe908` and `6de86bc`, pushed to
+`origin/dev`) instead of uncommitted. No user-guide change needed.
+- **Verified.** Debug build clean (existing warnings only); full `ctest` passes (13/13).
+- **State.** The review fixes are uncommitted on `dev`; commit only when asked.
+
+## Session 543 — Fractional inches and stock snapping (#27), layout packing and PDF (#34)
 
 - **#27 units (`src/units/units.{h,cpp}`).** Added `setInchFraction()` / `inchFraction()`
 (default 1/16 in; 0 is decimal), `roundToInchFraction()`, fractional inch parsing for `5 1/2"`,
@@ -32,9 +53,9 @@ case; `parts_test` covers the stronger packer; `ui_test` covers the fraction and
 preferences, Export PDF button/defaults, single- and three-sheet PDFs, extension, folder memory,
 status note and empty-list refusal. Full `ctest` passes (13/13). Buttons and generated PDF pages
 were not inspected by hand on screen.
-- **State.** Uncommitted on `dev`.
+- **State.** Committed in `6de86bc` and pushed to `origin/dev`.
 
-## Session 542 — Roadmap refreshed after the export report (uncommitted)
+## Session 542 — Roadmap refreshed after the export report
 
 - **Roadmap (`docs/ROADMAP.md`).** Added a "Next up" note: item 33 Windows CI first, then
 the remaining item 34 packing and layout PDF work, then item 27 fractional inches for the
@@ -42,9 +63,9 @@ CNC/DXF path. Retitled item 34 to its remaining scope (stronger packer and layou
 M), updated the piece-list wording for From project's quantity refresh, and recorded the
 Session 541 export-flow helpers and tests. Item 26 points to item 34 for the drawn layout and
 CSV export.
-- **State.** Uncommitted on `dev` with sessions 540–541.
+- **State.** Committed in `0fbe908` and pushed to `origin/dev` with sessions 540–541.
 
-## Session 541 — Export report review fixes (uncommitted)
+## Session 541 — Export report review fixes
 
 - **Export flow (`src/ui/SheetLayoutWindow.{h,cpp}`).** Added `defaultReportFileName()` and
 `exportReportTo()`; the Export report button uses them. `exportReportTo()` adds `.csv` when
@@ -59,9 +80,9 @@ and project base name), `.csv` extension, remembered folder, exported status not
 empty-list button click. USER_GUIDE and ROADMAP wording updated.
 - **Verified.** Builds clean (existing warnings only); full `ctest` passes. Button dialog not
 clicked live on screen.
-- **State.** Uncommitted on `dev`.
+- **State.** Committed in `0fbe908` and pushed to `origin/dev`.
 
-## Session 540 — Export report from Sheet Layout (uncommitted)
+## Session 540 — Export report from Sheet Layout
 
 - **Report writer (`src/ui/PartsDocument.{h,cpp}`).** Added an overload of
 `exportSheetReportCsv` that takes a piece list and settings. The document overload now reads
@@ -76,9 +97,9 @@ pieces, prints `Kerf,3.2 mm` and the sheet size, follows sheet and kerf changes,
 empty list. USER_GUIDE and ROADMAP updated.
 - **Verified.** Builds clean (existing warnings only); `units_test`, `parts_test`,
 `language_test`, `ui_test`, `screenshot_check` pass. The button was not tried live on screen.
-- **State.** Uncommitted on `dev`.
+- **State.** Committed in `0fbe908` and pushed to `origin/dev`.
 
-## Session 539 — Review cleanups for Sheet Layout and From project (uncommitted)
+## Session 539 — Review cleanups for Sheet Layout and From project
 
 - **From project (`src/ui/SheetLayoutWindow.cpp`, `.h`).** `useProjectParts()` now updates a
 matching row to the project part's current quantity, while typed pieces stay and missing
