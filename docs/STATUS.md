@@ -1,5 +1,90 @@
 # Workbench — Status
 
+## Session 524 — Item 25 checked by hand before slice 2 (uncommitted)
+
+- **What was checked.** The Collections card was rendered offscreen from the real
+`MainWindow` with ten sample projects (`box_dovetail.wb`, `box_finger_joint.wb`, `01.wb`
+to `06.wb`, `lines_test.wb`, `router_samples.wb`), in the Groups and the Parts view. A
+temporary probe in `tests/screenshot_check.cpp` opened each project, switched views
+and saved the card; the probe was removed afterwards.
+- **Parts view.** Every project shows the expected rows: names, finished sizes in
+millimetres and quantity 1. Projects with ungrouped solids (01, 02, 03, 05, 06,
+lines_test, router_samples) show the one hint row with the Group them button.
+- **Problem seen: rows with a button are clipped.** Every row widget gets 17 px height
+while the item rect is 19 px; a row with a `QToolButton` needs 27 px. The Groups rows
+and the ungrouped solids hint row lose the top of their text and of the × / Group them
+buttons. Part rows (no button, size hint 21) look whole. Fix: set the item's size hint
+from the row widget's size hint, or give the row a lower height.
+- **Problem seen: selected part row contrast.** The selected row paints the default blue
+highlight, and the size and Qty labels keep the muted grey, so they are hard to read on
+blue. The name is dark ink on blue.
+- **Not seen.** No sample project has a non-box part, so the "Bounding box …" label was
+not viewed (covered only by `ui_test`). The rename dialog was not opened.
+- **Not checked live.** The app did start on the desktop with `box_dovetail.wb`, but
+Xwayland clicks do not move the Wayland pointer, so the card was not opened in the
+live window. The offscreen render is the only check.
+- **State.** On disk only; no commit or push. Probe edits and images were removed.
+
+## Session 523 — Finished joints no longer unlock Cut matching on reload (uncommitted)
+
+- **Problem reported.** Opening `projects/box_dovetail.wb` showed Cut matching pins
+available in the Dovetails section, although the box is already jointed.
+- **Cause.** `Viewport::reloadDocument` calls `JointTool::detectPrimaryCut`, which scans
+any reopened geometry for coplanar four-corner socket floors. The finished box's dovetail
+sockets look like a waiting primary cut, so `hasPrimaryCut_` became true and the panel
+enabled the mate button. A probe on `box_dovetail.wb` confirmed detection picked group 1
+with blind dovetails whose voids are filled by group 4.
+- **Fix (`src/tools/tools.{h,cpp}`).** Before a detected candidate is accepted, sample the
+centre of its socket voids (first, middle and last piece). A point inside any solid means
+the void is filled by the mating board (finished joint), or the "floor" is a real face in
+board material (as with box-joint finger walls). Those candidates are skipped, so a
+finished joint is never treated as a pending primary; a genuine uncut primary still
+opens to the outside and is recovered as before. Ray parity uses three skewed directions
+through the mesh's face rays. `docs/USER_GUIDE.md` wording now says a recovered primary
+must still be waiting for its mate.
+- **Tests.** `tools_test`'s seated box check (dovetail and box joint) asserts
+`detectPrimaryCut()` is false and mate stays locked; the reopened detached-cap test still
+passes for a genuinely pending primary.
+- **Checks.** Debug build clean. `tools_test` passes all checks. Probes on
+`projects/box_dovetail.wb` and `projects/box_finger_joint.wb` now report no detected
+primary cut.
+- **Not checked.** The app window was not opened; the card state was checked through
+the tool API only.
+- **State.** On disk only; no commit or push, since the user did not ask for one.
+
+## Session 522 — Item 25 slice 1: Parts view in the Collections card (uncommitted)
+
+- **Decisions settled.** The user agreed to every recommendation from session 521: rename reuses
+the undoable `renameGroup`/`renameComponent` calls (a merged part renames every piece); clicking a
+part selects all its copies, per-copy selection stays in the Groups view; `PartPiece` and the
+grouping key carry an `isBoard` flag and a non-box part shows a labelled bounding box; grain reads
+stored direction and falls back to the shape's long axis (slice 2); finished size only (cut size
+waits for item 32); ungrouped closed solids are one hint row with a Group them button; the view is
+a Groups | Parts switch in the existing Collections card; slice 1 is the panel and slice 2 the cut
+list.
+- **Parts reading (`src/model/parts.{h,cpp}`).** `PartPiece` and `PartGroup` gained `isBoard`,
+set from `BoardShape::valid`, and the grouping key includes it. Non-box parts still carry the
+bounding-box sizes for the panel to label.
+- **Panel (`src/ui/CollectionsPanel.{h,cpp}`, `src/ui/SpanishText.cpp`).** The card title is now
+"Collections" with Groups | Parts tabs. The Parts view has a header (Part, Finished size, Qty) and
+one row per part: name, finished size in the project unit (or "Bounding box …" when not a box),
+quantity. Clicking a row emits `partSelected` with the part's faces and linked placement ids (faces
+only, or instances only, use the existing signals); double-click renames every piece; the view
+mirrors a matching whole-part selection. One muted hint row lists ungrouped closed solids with a
+"Group them" button that calls `createGroup` for each. `setUnit` keeps sizes in the project unit.
+- **Viewport (`src/render/Viewport.{h,cpp}`).** New `selectFacesAndInstances` sets faces and
+linked placements in one selection, wired in `MainWindow` to `partSelected`.
+- **Tests.** `parts_test` checks the box flag on a board and a non-box group; `ui_test` builds a
+model with a board group, a component with a linked copy, an open non-box group and an ungrouped
+closed box, checks the four rows (three parts and one hint), finished size, non-box label,
+quantity, part click selection, and that Group them removes the hint.
+- **Checks.** Debug build clean (only the pre-existing `Viewport.cpp` sign-compare warning).
+`parts_test`, `language_test` and offscreen `ui_test` pass.
+- **Not checked.** The parts view was not viewed in a running window; check the tab layout, the
+column alignment and the hint row by hand. Rename goes through a modal dialog and was not clicked
+in a test.
+- **State.** On disk only; no commit or push, since the user did not ask for one.
+
 ## Session 520 — Roadmap items 23 and 24 closed; Windows CI failure recorded as item 33
 
 - **23 closed (verified live).** `/home/gan/GanPB.github.io` is clean on `main`, level

@@ -339,7 +339,7 @@ anything changes. Click to cut; it is one undo step and the tool stays armed.
   perpendicular board at a corner. A **Dovetails** corner mate cuts through the mating board's
   thickness; a **Box joint** corner mate stays stopped, so set the depth to that board's
   thickness. Set the primary dovetail depth to the mating board's thickness so the halves meet.
-  Reopening a saved project recovers a primary pattern already cut.
+  Reopening a saved project recovers a primary pattern still waiting for its mate; a joint already cut on both boards stays locked.
 
 ## Board
 

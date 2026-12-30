@@ -15241,6 +15241,16 @@ void repeatedJointBoxAssembly()
                       " corner tiles the block with no overlap or gap (overlaps " +
                       std::to_string(overlaps) + ", gaps " + std::to_string(gaps) + ")");
         }
+
+        // A finished, seated box is not a pending primary cut: reopening it
+        // must not unlock Cut matching for joints that are already assembled.
+        {
+            wb::JointTool reopened(document);
+            check(!reopened.detectPrimaryCut(),
+                  label + ": a finished box shows no pending primary cut");
+            check(!reopened.mateAvailable(),
+                  label + ": a finished box keeps mate cut locked");
+        }
     };
 
     runBox(wb::JointFamily::ThroughDovetail, "dovetails");

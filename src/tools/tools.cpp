@@ -8018,6 +8018,83 @@ void JointTool::forgetPrimaryCut()
     updatePreview();
 }
 
+namespace {
+
+bool pointInLoopProjected(const Mesh& mesh, const std::vector<int>& loop, int axis,
+                          const glm::dvec2& point)
+{
+    bool inside = false;
+    const auto project = [axis](const Vec3& p) {
+        if (axis == 1) return glm::dvec2(p.z, p.x);
+        if (axis == 2) return glm::dvec2(p.x, p.y);
+        return glm::dvec2(p.y, p.z);
+    };
+    for (std::size_t i = 0; i < loop.size(); ++i) {
+        const glm::dvec2 a =
+            project(mesh.vertices()[static_cast<std::size_t>(loop[i])].position);
+        const glm::dvec2 b = project(
+            mesh.vertices()[static_cast<std::size_t>(loop[(i + 1) % loop.size()])].position);
+        if ((a.y > point.y) != (b.y > point.y)) {
+            const double x = a.x + (point.y - a.y) / (b.y - a.y) * (b.x - a.x);
+            if (point.x < x) inside = !inside;
+        }
+    }
+    return inside;
+}
+
+bool rayCrossesFace(const Mesh& mesh, int face, const Vec3& origin, const Vec3& dir)
+{
+    if (face < 0 || face >= mesh.faceCount()) return false;
+    const Vec3 normal = mesh.faceNormal(face);
+    const double denom = glm::dot(dir, normal);
+    if (std::abs(denom) < 1e-12) return false;
+    const std::vector<std::vector<int>> loops = mesh.faceLoops(face);
+    if (loops.empty() || loops.front().size() < 3) return false;
+    const Vec3& corner =
+        mesh.vertices()[static_cast<std::size_t>(loops.front().front())].position;
+    const double t = glm::dot(corner - origin, normal) / denom;
+    if (!(t > 1e-9)) return false;
+    const Vec3 hit = origin + dir * t;
+    const double ax = std::abs(normal.x);
+    const double ay = std::abs(normal.y);
+    const double az = std::abs(normal.z);
+    const int axis = (ay > ax && ay >= az) ? 1 : (az > ax && az > ay) ? 2 : 0;
+    const glm::dvec2 projected = axis == 1 ? glm::dvec2(hit.z, hit.x)
+                                 : axis == 2 ? glm::dvec2(hit.x, hit.y)
+                                             : glm::dvec2(hit.y, hit.z);
+    if (!pointInLoopProjected(mesh, loops.front(), axis, projected)) return false;
+    for (std::size_t hole = 1; hole < loops.size(); ++hole)
+        if (pointInLoopProjected(mesh, loops[hole], axis, projected)) return false;
+    return true;
+}
+
+/// True when `point` lies inside any solid in the mesh. A socket void of an
+/// uncut primary opens to the outside through its mouth, so its centre is
+/// outside every solid; in a finished joint the mating board fills the void,
+/// and a face chosen by mistake inside solid material is inside the board.
+/// Both read as occupied, so neither unlocks Cut matching.
+bool pointInsideSolid(const Mesh& mesh, const Vec3& point)
+{
+    static const Vec3 directions[3] = {
+        glm::normalize(Vec3(0.371, 0.529, 0.763)),
+        glm::normalize(Vec3(-0.593, 0.287, 0.752)),
+        glm::normalize(Vec3(0.223, -0.827, 0.514)),
+    };
+    int insideVotes = 0;
+    for (const Vec3& dir : directions) {
+        int crossings = 0;
+        double limit = 1e9;
+        mesh.raycastFaces(point, dir, limit, [&](int face, double& maxT) {
+            (void)maxT;
+            if (rayCrossesFace(mesh, face, point, dir)) ++crossings;
+        });
+        if (crossings % 2 == 1) ++insideVotes;
+    }
+    return insideVotes >= 2;
+}
+
+}  // namespace
+
 bool JointTool::detectPrimaryCut()
 {
     const Mesh& mesh = document_.mesh();
@@ -8339,6 +8416,30 @@ bool JointTool::detectPrimaryCut()
                     overlap = true;
             }
             if (overlap) continue;
+
+            // A finished joint is not a pending primary cut, and a face that
+            // only looks like a socket floor sits inside solid material. In
+            // both cases the sample point is inside a solid, so skip this
+            // candidate and stay locked instead of offering a mate on an
+            // assembled joint.
+            {
+                const int count = static_cast<int>(pieces.size());
+                const int samples[3] = {0, count / 2, count - 1};
+                bool occupied = false;
+                for (int s = 0; s < 3 && !occupied; ++s) {
+                    if (s > 0 && samples[s] == samples[s - 1]) continue;
+                    const JointPatternPiece& piece =
+                        pieces[static_cast<std::size_t>(samples[s])];
+                    const double u = 0.25 * (piece.mouthLow + piece.mouthHigh +
+                                             piece.farLow + piece.farHigh);
+                    const double v = 0.5 * height;
+                    const Vec3 point = normal * maxProjection + along * (minAlong + u) +
+                                       inward * (minInward + v) -
+                                       normal * (depth * 0.5);
+                    occupied = pointInsideSolid(mesh, point);
+                }
+                if (occupied) continue;
+            }
 
             double flareSum = 0.0;
             for (const JointPatternPiece& piece : pieces)
