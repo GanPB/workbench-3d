@@ -10,7 +10,6 @@ Testing/
 !tests/screenshots/*.png
 !docs/**/*.png
 !resources/**/*.png
-!site/**/*.png
 .cache/
 
 # Internal working files. They live on dev and stay in the local checkout,
