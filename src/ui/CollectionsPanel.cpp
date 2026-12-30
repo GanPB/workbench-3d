@@ -2,6 +2,7 @@
 
 #include "ui/AppStyle.h"
 
+#include <QCoreApplication>
 #include <QFrame>
 #include <QHBoxLayout>
 #include <QInputDialog>
@@ -46,6 +47,12 @@ QString sizeText(double length, double width, double thickness, wb::Unit unit)
              QString::fromLatin1(wb::unitSuffix(unit)));
 }
 
+/// The interface name of a grain direction; "Length" means along the long side.
+QString grainText(wb::PartGrain grain)
+{
+    return QCoreApplication::translate("CollectionsPanel", wb::partGrainLabel(grain));
+}
+
 /// Every closed solid that belongs to no group or component, one face list
 /// each. A solid only counts when none of its faces is already grouped, so it
 /// is never taken away from a collection.
@@ -77,17 +84,25 @@ std::vector<std::vector<int>> ungroupedSolids(const wb::Document& document)
 
 void CollectionsPanel::applyStyle()
 {
+    // A row's labels keep their own colours over the highlight, so the selected
+    // row uses the quiet hover tint instead of the default blue: the muted size
+    // and Qty text stays readable on it.
     setStyleSheet(themedStyleSheet(QStringLiteral(
         "#collectionsPanel { background: @panel; border: 1px solid @panelBorder; "
         "border-radius: 6px; }"
         "QLabel#collectionsTitle { color: @ink; font-size: 14px; font-weight: 600; }"
         "QListWidget { background: @surface; border: 1px solid @border; border-radius: 5px; "
-        "color: @ink; font-size: 12px; }"
+        "color: @ink; font-size: 12px; selection-background-color: @hover; "
+        "selection-color: @ink; }"
         "QListWidget::item { padding: 1px 0; }"
+        "QListWidget::item:hover { background: @hover; }"
         "QLabel#collectionRow { color: @ink; background: transparent; }"
-        "QLabel#partSize, QLabel#partHint, QLabel#partQty, QLabel#partsColumn { color: @muted; "
-        "background: transparent; }"
+        "QLabel#partSize, QLabel#partHint, QLabel#partQty, QLabel#partDetail, "
+        "QLabel#partsColumn, QLabel#partsTotal { color: @muted; background: transparent; }"
         "QLabel#partsColumn { font-size: 11px; font-weight: 600; }"
+        "QLabel#partDetail, QLabel#partsTotal { font-size: 11px; }"
+        "QToolButton#exportCutList { border: 1px solid @border; border-radius: 4px; "
+        "padding: 1px 8px; color: @muted; font-size: 11px; }"
         "QToolButton { border: none; color: @muted; font-size: 13px; padding: 1px 4px; }"
         "QToolButton:hover { background: @hover; border-radius: 4px; color: @ink; }"
         "QToolButton#groupsTab, QToolButton#partsTab { border: 1px solid @border; "
@@ -144,6 +159,18 @@ CollectionsPanel::CollectionsPanel(QWidget* parent)
         tabs->addWidget(tab);
     }
     tabs->addStretch(1);
+    // The cut list export sits in the tab row, beside Parts, so the list keeps
+    // its full width.
+    exportCutList_ = new QToolButton(this);
+    exportCutList_->setObjectName(QStringLiteral("exportCutList"));
+    exportCutList_->setText(tr("Export cut list…"));
+    exportCutList_->setAccessibleName(tr("Export cut list…"));
+    exportCutList_->setToolTip(tr("Write the parts list as a CSV cut list."));
+    exportCutList_->setCursor(Qt::PointingHandCursor);
+    exportCutList_->setVisible(false);
+    tabs->addWidget(exportCutList_);
+    connect(exportCutList_, &QToolButton::clicked, this,
+            &CollectionsPanel::cutListExportRequested);
     connect(groupsTab_, &QToolButton::toggled, this, [this](bool on) {
         if (on) setView(0);
     });
@@ -175,6 +202,16 @@ CollectionsPanel::CollectionsPanel(QWidget* parent)
     list_ = new QListWidget(this);
     list_->setAlternatingRowColors(true);
     layout->addWidget(list_, 1);
+
+    partsFooter_ = new QWidget(this);
+    auto* footerLayout = new QHBoxLayout(partsFooter_);
+    footerLayout->setContentsMargins(4, 0, 0, 0);
+    footerLayout->setSpacing(6);
+    partsTotal_ = new QLabel(partsFooter_);
+    partsTotal_->setObjectName(QStringLiteral("partsTotal"));
+    footerLayout->addWidget(partsTotal_, 1);
+    partsFooter_->setVisible(false);
+    layout->addWidget(partsFooter_);
 
     groupsTab_->setChecked(true);
 
@@ -336,6 +373,7 @@ void CollectionsPanel::setView(int view)
     if (view_ == wanted) return;
     view_ = wanted;
     if (partsHeader_) partsHeader_->setVisible(view_ == 1);
+    if (partsFooter_) partsFooter_->setVisible(false);
     refresh();
 }
 
@@ -344,6 +382,8 @@ void CollectionsPanel::refresh()
     if (!list_) return;
 
     list_->clear();
+    if (partsFooter_) partsFooter_->setVisible(false);
+    if (exportCutList_) exportCutList_->setVisible(false);
     if (!document_) return;
     if (view_ == 1) {
         refreshParts();
@@ -462,6 +502,9 @@ void CollectionsPanel::refresh()
         });
 
         list_->setItemWidget(item, row);
+        // The item rect must hold the whole row, or a row with a button is
+        // clipped at its top.
+        item->setSizeHint(row->sizeHint());
     };
 
     for (const wb::Group& group : document_->groups()) {
@@ -586,8 +629,8 @@ void CollectionsPanel::refreshParts()
 
     const wb::PartsCollection collection = wb::collectParts(*document_);
 
-    const auto addPartRow = [this](int partIndex, const wb::PartGroup& part, int quantity,
-                                   const QString& name) {
+    const auto addPartRow = [this, &collection](int partIndex, const wb::PartGroup& part,
+                                                int quantity, const QString& name) {
         auto* item = new QListWidgetItem(list_);
         item->setData(kIdRole, partIndex);
         item->setData(kKindRole, kPartKind);
@@ -597,9 +640,12 @@ void CollectionsPanel::refreshParts()
                                   "double-click to rename."));
 
         auto* row = new QWidget(list_);
-        auto* rowLayout = new QHBoxLayout(row);
+        auto* rowLayout = new QVBoxLayout(row);
         rowLayout->setContentsMargins(6, 2, 4, 2);
-        rowLayout->setSpacing(6);
+        rowLayout->setSpacing(1);
+        auto* firstLine = new QHBoxLayout();
+        firstLine->setContentsMargins(0, 0, 0, 0);
+        firstLine->setSpacing(6);
 
         auto* nameLabel = new QLabel(name, row);
         nameLabel->setObjectName(QStringLiteral("collectionRow"));
@@ -611,10 +657,27 @@ void CollectionsPanel::refreshParts()
         sizeLabel->setObjectName(QStringLiteral("partSize"));
         auto* qtyLabel = new QLabel(QString::number(quantity), row);
         qtyLabel->setObjectName(QStringLiteral("partQty"));
-        rowLayout->addWidget(nameLabel, 1);
-        rowLayout->addWidget(sizeLabel);
-        rowLayout->addWidget(qtyLabel);
+        firstLine->addWidget(nameLabel, 1);
+        firstLine->addWidget(sizeLabel);
+        firstLine->addWidget(qtyLabel);
+        rowLayout->addLayout(firstLine);
+
+        // The cut list line: material, grain direction, and the board length
+        // the part needs in total (length × quantity). A non-box part has no
+        // real board length, so it shows no total. A material that is a colour
+        // hex has no table entry and stays as it is.
+        QString detail = QCoreApplication::translate("CollectionsPanel", part.material.c_str());
+        detail += QStringLiteral(" · ") + tr("Grain: %1").arg(grainText(part.grain));
+        if (part.isBoard)
+            detail += QStringLiteral(" · ") +
+                      tr("Total: %1").arg(QString::fromStdString(
+                          wb::formatLength(wb::partTotalLength(collection, part), unit_)));
+        auto* detailLabel = new QLabel(detail, row);
+        detailLabel->setObjectName(QStringLiteral("partDetail"));
+        rowLayout->addWidget(detailLabel);
+
         list_->setItemWidget(item, row);
+        item->setSizeHint(row->sizeHint());
     };
 
     for (int index = 0; index < static_cast<int>(collection.parts.size()); ++index) {
@@ -649,6 +712,7 @@ void CollectionsPanel::refreshParts()
         groupButton->setCursor(Qt::PointingHandCursor);
         rowLayout->addWidget(groupButton);
         list_->setItemWidget(item, row);
+        item->setSizeHint(row->sizeHint());
         connect(groupButton, &QToolButton::clicked, this, [this] {
             if (!document_) return;
             const std::vector<std::vector<int>> current = ungroupedSolids(*document_);
@@ -661,6 +725,19 @@ void CollectionsPanel::refreshParts()
     }
 
     if (list_->count() == 0) return;
+
+    if (partsTotal_ && !collection.parts.empty()) {
+        const wb::PartsTotals totals = wb::partTotals(collection);
+        QString text = tr("%n piece(s)", nullptr, totals.pieces);
+        if (totals.boardLength > 0.0)
+            text += QStringLiteral(" · ") +
+                    tr("Total length: %1")
+                        .arg(QString::fromStdString(
+                            wb::formatLength(totals.boardLength, unit_)));
+        partsTotal_->setText(text);
+        if (partsFooter_) partsFooter_->setVisible(true);
+        if (exportCutList_) exportCutList_->setVisible(true);
+    }
 
     // Highlight the part that matches the whole current selection: every face
     // and every linked placement of the part, and nothing else.

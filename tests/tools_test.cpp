@@ -13855,6 +13855,23 @@ void boardToolPlacesQuickStock()
         check(document.groups().front().name == "Board 2x4", "the second board has its own name");
     checkValid(document, "after adding a board with a typed length");
 
+    check(wb::boardPresetLength(wb::BoardPreset::TwoByFour) == 0.0,
+          "lumber presets have no fixed length");
+    board.setPreset(wb::BoardPreset::Plywood18);
+    check(std::string(wb::boardPresetName(wb::BoardPreset::Plywood18)) == "Plywood 18",
+          "the plywood preset has its own name");
+    check(near(board.thickness(), 0.018) && near(board.width(), 1.22),
+          "plywood 18 uses its thickness and the sheet width");
+    check(near(board.length(), 2.44), "a sheet preset starts at the sheet length");
+    board.setPreset(wb::BoardPreset::Plywood12);
+    check(near(board.thickness(), 0.012) && near(board.length(), 2.44),
+          "plywood 12 uses its own thickness and length");
+    board.setPreset(wb::BoardPreset::Plywood25);
+    check(near(board.thickness(), 0.025) && near(board.width(), 1.22),
+          "plywood 25 uses its own thickness");
+    board.setPreset(wb::BoardPreset::TwoByFour);
+    check(near(board.length(), 1.2), "going back to lumber restores the default length");
+
     board.cyclePreset(-1);
     check(board.preset() == wb::BoardPreset::TwoByThree,
           "the bracket cycle steps to the previous stock size");

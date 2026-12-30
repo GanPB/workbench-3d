@@ -119,6 +119,70 @@ void shapeSize(const BoardShape& shape, const Mesh& mesh, const std::vector<int>
     boundsSize(mesh, faces, length, width, thickness);
 }
 
+/// The grain direction of one piece: the stored group or component direction
+/// matched to the board's three axes (or the bounding box's, sorted longest to
+/// shortest, for a non-board), falling back to the shape's long axis.
+PartGrain grainFor(const Document& document, const BoardShape& shape, const Mesh& mesh,
+                   const std::vector<int>& faces)
+{
+    const Vec3 stored = faces.empty() ? Vec3(0.0) : document.grainForFace(faces.front());
+    if (glm::length(stored) <= 1e-9) return PartGrain::Length;
+    const Vec3 direction = glm::normalize(stored);
+
+    Vec3 axes[3];
+    if (shape.valid) {
+        axes[0] = shape.axis[0];
+        axes[1] = shape.axis[1];
+        axes[2] = shape.axis[2];
+    } else {
+        Vec3 low(1e300);
+        Vec3 high(-1e300);
+        bool any = false;
+        for (int face : faces) {
+            if (face < 0 || face >= mesh.faceCount()) continue;
+            for (int vertex : mesh.faceLoop(face)) {
+                const Vec3& position =
+                    mesh.vertices()[static_cast<std::size_t>(vertex)].position;
+                low.x = std::min(low.x, position.x);
+                low.y = std::min(low.y, position.y);
+                low.z = std::min(low.z, position.z);
+                high.x = std::max(high.x, position.x);
+                high.y = std::max(high.y, position.y);
+                high.z = std::max(high.z, position.z);
+                any = true;
+            }
+        }
+        double extent[3] = {0.0, 0.0, 0.0};
+        if (any) {
+            extent[0] = high.x - low.x;
+            extent[1] = high.y - low.y;
+            extent[2] = high.z - low.z;
+        }
+        int order[3] = {0, 1, 2};
+        std::sort(order, order + 3,
+                  [&extent](int a, int b) { return extent[a] > extent[b]; });
+        for (int i = 0; i < 3; ++i) {
+            axes[i] = Vec3(0.0);
+            if (order[i] == 0) axes[i].x = 1.0;
+            if (order[i] == 1) axes[i].y = 1.0;
+            if (order[i] == 2) axes[i].z = 1.0;
+        }
+    }
+
+    double best = -1.0;
+    int bestIndex = 0;
+    for (int i = 0; i < 3; ++i) {
+        const double along = std::abs(glm::dot(direction, axes[i]));
+        if (along > best) {
+            best = along;
+            bestIndex = i;
+        }
+    }
+    if (bestIndex == 1) return PartGrain::Width;
+    if (bestIndex == 2) return PartGrain::Thickness;
+    return PartGrain::Length;
+}
+
 std::string trimmed(const std::string& text)
 {
     std::size_t begin = 0;
@@ -135,12 +199,13 @@ struct GroupKey {
     long long width = 0;
     long long thickness = 0;
     bool isBoard = false;
+    PartGrain grain = PartGrain::Length;
 
     bool operator==(const GroupKey& other) const
     {
         return role == other.role && material == other.material && length == other.length &&
                width == other.width && thickness == other.thickness &&
-               isBoard == other.isBoard;
+               isBoard == other.isBoard && grain == other.grain;
     }
 };
 
@@ -150,7 +215,8 @@ GroupKey keyFor(const PartPiece& piece)
         return static_cast<long long>(std::llround(metres * 1000.0));
     };
     return GroupKey{piece.role, piece.material, millimetres(piece.length),
-                    millimetres(piece.width), millimetres(piece.thickness), piece.isBoard};
+                    millimetres(piece.width), millimetres(piece.thickness), piece.isBoard,
+                    piece.grain};
 }
 
 }  // namespace
@@ -190,6 +256,7 @@ PartsCollection collectParts(const Document& document)
         const BoardShape shape = boardShapeForGroup(document, group.id);
         piece.isBoard = shape.valid;
         shapeSize(shape, mesh, piece.faces, &piece.length, &piece.width, &piece.thickness);
+        piece.grain = grainFor(document, shape, mesh, piece.faces);
         collection.pieces.push_back(std::move(piece));
     }
 
@@ -212,6 +279,7 @@ PartsCollection collectParts(const Document& document)
         const BoardShape shape = boardShapeForMesh(mesh, component, component.id);
         piece.isBoard = shape.valid;
         shapeSize(shape, mesh, piece.faces, &piece.length, &piece.width, &piece.thickness);
+        piece.grain = grainFor(document, shape, mesh, piece.faces);
         collection.pieces.push_back(std::move(piece));
     }
 
@@ -228,6 +296,7 @@ PartsCollection collectParts(const Document& document)
             part.width = piece.width;
             part.thickness = piece.thickness;
             part.isBoard = piece.isBoard;
+            part.grain = piece.grain;
             part.pieceIndices.push_back(index);
             collection.parts.push_back(std::move(part));
             partKeys.push_back(key);
@@ -249,6 +318,41 @@ int partQuantity(const PartsCollection& collection, const PartGroup& part)
         total += std::max(1, collection.pieces[static_cast<std::size_t>(index)].count);
     }
     return total;
+}
+
+double partTotalLength(const PartsCollection& collection, const PartGroup& part)
+{
+    if (!part.isBoard) return 0.0;
+    // Sum each piece's own length: merging rounds sizes to the millimetre, so a
+    // part can hold pieces that differ by a fraction of one.
+    double total = 0.0;
+    for (int index : part.pieceIndices) {
+        if (index < 0 || index >= static_cast<int>(collection.pieces.size())) continue;
+        const PartPiece& piece = collection.pieces[static_cast<std::size_t>(index)];
+        total += piece.length * static_cast<double>(std::max(1, piece.count));
+    }
+    return total;
+}
+
+PartsTotals partTotals(const PartsCollection& collection)
+{
+    PartsTotals totals;
+    totals.parts = static_cast<int>(collection.parts.size());
+    for (const PartGroup& part : collection.parts) {
+        totals.pieces += partQuantity(collection, part);
+        totals.boardLength += partTotalLength(collection, part);
+    }
+    return totals;
+}
+
+const char* partGrainLabel(PartGrain grain)
+{
+    switch (grain) {
+        case PartGrain::Length: return "Length";
+        case PartGrain::Width: return "Width";
+        case PartGrain::Thickness: return "Thickness";
+    }
+    return "Length";
 }
 
 }  // namespace wb

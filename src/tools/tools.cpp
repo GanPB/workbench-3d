@@ -10297,6 +10297,9 @@ const char* boardPresetName(BoardPreset preset)
         case BoardPreset::TwoByFour: return "2x4";
         case BoardPreset::TwoBySix: return "2x6";
         case BoardPreset::FourByFour: return "4x4";
+        case BoardPreset::Plywood12: return "Plywood 12";
+        case BoardPreset::Plywood18: return "Plywood 18";
+        case BoardPreset::Plywood25: return "Plywood 25";
     }
     return "2x4";
 }
@@ -10313,6 +10316,9 @@ double boardPresetThickness(BoardPreset preset)
         case BoardPreset::TwoByFour:
         case BoardPreset::TwoBySix: return 0.038;
         case BoardPreset::FourByFour: return 0.089;
+        case BoardPreset::Plywood12: return 0.012;
+        case BoardPreset::Plywood18: return 0.018;
+        case BoardPreset::Plywood25: return 0.025;
     }
     return 0.038;
 }
@@ -10329,8 +10335,21 @@ double boardPresetWidth(BoardPreset preset)
         case BoardPreset::FourByFour: return 0.089;
         case BoardPreset::OneBySix:
         case BoardPreset::TwoBySix: return 0.140;
+        case BoardPreset::Plywood12:
+        case BoardPreset::Plywood18:
+        case BoardPreset::Plywood25: return 1.220;
     }
     return 0.089;
+}
+
+double boardPresetLength(BoardPreset preset)
+{
+    switch (preset) {
+        case BoardPreset::Plywood12:
+        case BoardPreset::Plywood18:
+        case BoardPreset::Plywood25: return 2.440;
+        default: return 0.0;
+    }
 }
 
 void BoardTool::activate()
@@ -10342,6 +10361,13 @@ void BoardTool::activate()
 
 void BoardTool::setPreset(BoardPreset preset)
 {
+    // A sheet preset carries its own length; going back to lumber restores the
+    // 1.2 m default so a 2.44 m sheet length does not carry over.
+    const double sheetLength = boardPresetLength(preset);
+    if (sheetLength > 0.0)
+        length_ = sheetLength;
+    else if (boardPresetLength(preset_) > 0.0)
+        length_ = 1.2;
     preset_ = preset;
     updatePreview();
 }

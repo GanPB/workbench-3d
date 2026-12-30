@@ -39,12 +39,16 @@ int decimalsFor(Unit unit)
 
 /// A value already expressed in the project's unit, formatted the way a length
 /// readout is. Shared by `formatNumber` (lengths) and `formatArea` (square
-/// units), so the two cannot round or trim differently.
-std::string formatValue(double value, Unit unit)
+/// units), so the two cannot round or trim differently. A negative `decimals`
+/// uses the unit's default precision (whole millimetres, otherwise thousandths).
+std::string formatValue(double value, Unit unit, int decimals = -1)
 {
-    if (unit == Unit::Millimeter) value = std::round(value);
+    if (decimals < 0) {
+        if (unit == Unit::Millimeter) value = std::round(value);
+        decimals = decimalsFor(unit);
+    }
     char buffer[64];
-    std::snprintf(buffer, sizeof(buffer), "%.*f", decimalsFor(unit), value);
+    std::snprintf(buffer, sizeof(buffer), "%.*f", decimals, value);
 
     std::string text(buffer);
     if (text.find('.') != std::string::npos) {
@@ -134,14 +138,14 @@ const char* unitName(Unit unit)
     return "Meters";
 }
 
-std::string formatNumber(double meters, Unit unit)
+std::string formatNumber(double meters, Unit unit, int decimals)
 {
-    return formatValue(meters / unitInMeters(unit), unit);
+    return formatValue(meters / unitInMeters(unit), unit, decimals);
 }
 
-std::string formatLength(double meters, Unit unit)
+std::string formatLength(double meters, Unit unit, int decimals)
 {
-    return formatNumber(meters, unit) + " " + unitSuffix(unit);
+    return formatNumber(meters, unit, decimals) + " " + unitSuffix(unit);
 }
 
 std::string formatArea(double squareMetres, Unit unit)

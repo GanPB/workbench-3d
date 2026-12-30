@@ -36,6 +36,7 @@ class QToolButton;
 class QVBoxLayout;
 class PropertiesPanel;
 class CollectionsPanel;
+class SheetLayoutWindow;
 class ScenesPanel;
 class FinishPanel;
 class JointsPanel;
@@ -122,6 +123,9 @@ private slots:
     /// Writes the parts document PDF: general view, exploded view, and one
     /// page per unique part, in a unit the user picks.
     void exportPartsDocument();
+    void exportCutList();
+    void exportSheetReport();
+    void openSheetLayout();
     void makeGroup();
     void makeComponent();
     void resetView();
@@ -236,6 +240,7 @@ private:
     Viewport* viewport_ = nullptr;
     PropertiesPanel* propertiesPanel_ = nullptr;
     CollectionsPanel* collectionsPanel_ = nullptr;
+    SheetLayoutWindow* sheetLayoutWindow_ = nullptr;
     ScenesPanel* scenesPanel_ = nullptr;
     FinishPanel* finishPanel_ = nullptr;
     JointsPanel* jointsPanel_ = nullptr;
@@ -313,6 +318,8 @@ private:
     QAction* saveAsAct_ = nullptr;
     QAction* exportAct_ = nullptr;
     QAction* partsPdfAct_ = nullptr;
+    QAction* sheetReportAct_ = nullptr;
+    QAction* sheetLayoutAct_ = nullptr;
     QAction* undoAct_ = nullptr;
     QAction* redoAct_ = nullptr;
     QAction* copyAct_ = nullptr;

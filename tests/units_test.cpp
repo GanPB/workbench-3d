@@ -132,6 +132,13 @@ int main()
           "2.5 typed in centimetres is 25 mm");
     check(wb::formatLength(0.0254, wb::Unit::Inch) == "1 in", "25.4 mm reads as \"1 in\"");
     check(wb::formatLength(0.0, wb::Unit::Millimeter) == "0 mm", "zero formats cleanly");
+    check(wb::formatLength(0.0023, wb::Unit::Millimeter, 1) == "2.3 mm",
+          "a kerf keeps its decimal millimetre");
+    check(wb::formatLength(0.0032, wb::Unit::Millimeter) == "3 mm",
+          "the default millimetre readout still rounds to whole millimetres");
+    check(wb::formatLength(0.0023, wb::Unit::Inch, 4) == "0.0906 in",
+          "a kerf in inches keeps enough decimals, got \"" +
+              wb::formatLength(0.0023, wb::Unit::Inch, 4) + "\"");
     check(wb::formatLength(-0.005, wb::Unit::Millimeter) == "-5 mm",
           "negative values keep their sign");
 

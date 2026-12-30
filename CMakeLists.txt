@@ -104,6 +104,8 @@ set(WORKBENCH_MODEL_SOURCES
     src/model/document_render.cpp
     src/model/parts.h
     src/model/parts.cpp
+    src/model/nesting.h
+    src/model/nesting.cpp
     src/infer/infer.h
     src/infer/infer.cpp
     src/infer/board.h
@@ -221,6 +223,8 @@ set(WORKBENCH_SOURCES
     src/ui/ProjectLibrary.cpp
     src/ui/PartsDocument.h
     src/ui/PartsDocument.cpp
+    src/ui/SheetLayoutWindow.h
+    src/ui/SheetLayoutWindow.cpp
     src/ui/PropertiesPanel.h
     src/ui/PropertiesPanel.cpp
     src/ui/ToolGuideDialog.h

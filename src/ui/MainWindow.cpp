@@ -13,6 +13,7 @@
 #include <QDialog>
 #include <QDialogButtonBox>
 #include <QDir>
+#include <QDoubleSpinBox>
 #include <QEvent>
 #include <QFile>
 #include <QFileDialog>
@@ -60,10 +61,12 @@
 #include "io/document_io.h"
 #include "io/export_skp.h"
 #include "io/import_skp.h"
+#include "model/nesting.h"
 #include "model/parts.h"
 #include "render/Viewport.h"
 #include "ui/PartsDocument.h"
 #include "ui/CollectionsPanel.h"
+#include "ui/SheetLayoutWindow.h"
 #include "ui/ScenesPanel.h"
 #include "ui/JointsPanel.h"
 #include "ui/BoardsPanel.h"
@@ -749,6 +752,16 @@ void MainWindow::createActions()
         tr("Write a parts document PDF with views and an exploded diagram."));
     connect(partsPdfAct_, &QAction::triggered, this, &MainWindow::exportPartsDocument);
 
+    sheetReportAct_ = new QAction(tr("Export &Sheet Report…"), this);
+    sheetReportAct_->setStatusTip(
+        tr("Write a sheet-goods nesting report as CSV for the board parts."));
+    connect(sheetReportAct_, &QAction::triggered, this, &MainWindow::exportSheetReport);
+
+    sheetLayoutAct_ = new QAction(tr("Sheet &Layout…"), this);
+    sheetLayoutAct_->setStatusTip(
+        tr("Show the sheet layout window for cut pieces and project parts."));
+    connect(sheetLayoutAct_, &QAction::triggered, this, &MainWindow::openSheetLayout);
+
     exitAct_ = new QAction(tr("E&xit"), this);
     exitAct_->setShortcut(QKeySequence::Quit);
     connect(exitAct_, &QAction::triggered, this, &QWidget::close);
@@ -956,6 +969,8 @@ void MainWindow::createMenus()
     fileMenu->addAction(saveAsAct_);
     fileMenu->addAction(exportAct_);
     fileMenu->addAction(partsPdfAct_);
+    fileMenu->addAction(sheetReportAct_);
+    fileMenu->addAction(sheetLayoutAct_);
     fileMenu->addSeparator();
     fileMenu->addAction(exitAct_);
 
@@ -1516,6 +1531,7 @@ void MainWindow::applyInterfaceTheme()
     if (alertLabel_) alertLabel_->setStyleSheet(alertStyleSheet());
     if (propertiesPanel_) propertiesPanel_->restyle();
     if (collectionsPanel_) collectionsPanel_->restyle();
+    if (sheetLayoutWindow_) sheetLayoutWindow_->restyle();
     if (scenesPanel_) scenesPanel_->restyle();
     if (finishPanel_) finishPanel_->restyle();
     if (jointsPanel_) jointsPanel_->restyle();
@@ -2262,6 +2278,8 @@ void MainWindow::createSidePanels()
             [this](const std::vector<int>& faces, const std::vector<int>& instances) {
                 viewport_->selectFacesAndInstances(faces, instances);
             });
+    connect(collectionsPanel_, &CollectionsPanel::cutListExportRequested, this,
+            &MainWindow::exportCutList);
 
     scenesPanel_ = new ScenesPanel(viewport_);
     scenesPanel_->setContextMenuPolicy(Qt::PreventContextMenu);
@@ -3208,6 +3226,186 @@ void MainWindow::exportPartsDocument()
     showStatusMessage(tr("Exported %1").arg(QFileInfo(path).fileName()), 3000);
 }
 
+void MainWindow::openSheetLayout()
+{
+    if (!sheetLayoutWindow_) {
+        sheetLayoutWindow_ = new SheetLayoutWindow(&viewport_->document(), this);
+        sheetLayoutWindow_->setUnit(viewport_->unit());
+        connect(sheetLayoutWindow_, &SheetLayoutWindow::documentEdited, this, [this] {
+            // The boards were added to the document outside the viewport, so
+            // rebuild its cached mesh before framing. Without this the new
+            // boards stayed invisible until the next tool change.
+            viewport_->refreshModel();
+            // The added boards sit clear of the model, so frame everything to
+            // show them at once.
+            viewport_->zoomExtents();
+            refreshProperties();
+            refreshStatus();
+            updateWindowTitle();
+        });
+        // Start from the project's board parts when the model has any.
+        if (!wb::sheetItemsFromParts(wb::collectParts(viewport_->document())).empty())
+            sheetLayoutWindow_->useProjectParts();
+    } else {
+        sheetLayoutWindow_->setUnit(viewport_->unit());
+    }
+    sheetLayoutWindow_->show();
+    sheetLayoutWindow_->raise();
+    sheetLayoutWindow_->activateWindow();
+}
+
+void MainWindow::exportSheetReport()
+{
+    const wb::Document& document = viewport_->document();
+    const std::vector<wb::SheetItem> items =
+        wb::sheetItemsFromParts(wb::collectParts(document));
+    if (items.empty()) {
+        QMessageBox::information(this, tr("Sheet nesting report"),
+                                 tr("This model has no board parts to nest."));
+        return;
+    }
+
+    QSettings settings;
+    const auto storedDouble = [&settings](const char* key, double fallback, double minimum) {
+        bool ok = false;
+        const double value = settings.value(QLatin1String(key), fallback).toDouble(&ok);
+        return ok && value >= minimum ? value : fallback;
+    };
+    double sheetWidth = storedDouble("export/sheetWidth", 1.22, 0.001);
+    double sheetLength = storedDouble("export/sheetLength", 2.44, 0.001);
+    const double kerf = storedDouble("export/sheetKerf", 0.003, 0.0);
+
+    const wb::Unit unit = viewport_->unit();
+    const double scale = wb::unitInMeters(unit);
+    const QString suffix = QStringLiteral(" ") + QString::fromLatin1(wb::unitSuffix(unit));
+
+    QDialog dialog(this);
+    dialog.setWindowTitle(tr("Sheet nesting report"));
+    dialog.setObjectName(QStringLiteral("sheetReportDialog"));
+    auto* layout = new QVBoxLayout(&dialog);
+    layout->setSpacing(10);
+    auto* form = new QFormLayout();
+    const auto makeSpin = [&](double metres, double minimum, const QString& name) {
+        auto* spin = new QDoubleSpinBox(&dialog);
+        spin->setObjectName(name);
+        spin->setDecimals(unit == wb::Unit::Millimeter ? 0 : 3);
+        spin->setRange(minimum / scale, 100000.0 / scale);
+        spin->setSuffix(suffix);
+        spin->setKeyboardTracking(false);
+        spin->setValue(metres / scale);
+        return spin;
+    };
+    QDoubleSpinBox* widthSpin = makeSpin(sheetWidth, 0.001, QStringLiteral("sheetWidth"));
+    QDoubleSpinBox* lengthSpin = makeSpin(sheetLength, 0.001, QStringLiteral("sheetLength"));
+    QDoubleSpinBox* kerfSpin = makeSpin(kerf, 0.0, QStringLiteral("sheetKerf"));
+    form->addRow(tr("Sheet width:"), widthSpin);
+    form->addRow(tr("Sheet length:"), lengthSpin);
+    form->addRow(tr("Kerf:"), kerfSpin);
+    layout->addLayout(form);
+
+    const auto chosenSettings = [&]() {
+        SheetReportSettings out;
+        out.sheetWidth = widthSpin->value() * scale;
+        out.sheetLength = lengthSpin->value() * scale;
+        out.kerf = kerfSpin->value() * scale;
+        return out;
+    };
+    auto* summary = new QLabel(&dialog);
+    summary->setObjectName(QStringLiteral("sheetSummary"));
+    summary->setWordWrap(true);
+    summary->setStyleSheet(themedStyleSheet(QStringLiteral("color: @muted;")));
+    layout->addWidget(summary);
+    const auto updateSummary = [&]() {
+        const SheetReportSettings current = chosenSettings();
+        const wb::SheetLayout packed =
+            wb::packSheets(items, current.sheetWidth, current.sheetLength, current.kerf);
+        QString text = tr("%n sheet(s) needed", nullptr, packed.sheetCount);
+        text += QStringLiteral(" · ") +
+                tr("Waste: %1 %").arg(QString::number(packed.waste() * 100.0, 'f', 1));
+        if (!packed.unplaced.empty())
+            text += QStringLiteral(" · ") +
+                    tr("%n part(s) do not fit", nullptr,
+                       static_cast<int>(packed.unplaced.size()));
+        summary->setText(text);
+    };
+    for (QDoubleSpinBox* spin : {widthSpin, lengthSpin, kerfSpin})
+        connect(spin, QOverload<double>::of(&QDoubleSpinBox::valueChanged), &dialog,
+                [&updateSummary](double) { updateSummary(); });
+    updateSummary();
+
+    auto* buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, &dialog);
+    buttons->button(QDialogButtonBox::Ok)->setText(tr("Export…"));
+    connect(buttons, &QDialogButtonBox::accepted, &dialog, &QDialog::accept);
+    connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
+    layout->addWidget(buttons);
+    if (dialog.exec() != QDialog::Accepted) return;
+
+    const SheetReportSettings chosen = chosenSettings();
+    sheetWidth = chosen.sheetWidth;
+    sheetLength = chosen.sheetLength;
+    const QString projectName =
+        currentPath_.isEmpty() ? tr("Untitled") : QFileInfo(currentPath_).completeBaseName();
+    QString folder = currentPath_.isEmpty() ? QString() : QFileInfo(currentPath_).absolutePath();
+    if (folder.isEmpty()) folder = settings.value(QStringLiteral("export/sheetFolder")).toString();
+    if (folder.isEmpty() || !QFileInfo(folder).isDir())
+        folder = QStandardPaths::writableLocation(QStandardPaths::DocumentsLocation);
+    QString path = QFileDialog::getSaveFileName(
+        this, tr("Export Sheet Report"), QDir(folder).filePath(projectName + "_sheets.csv"),
+        tr("CSV files (*.csv);;All files (*)"));
+    if (path.isEmpty()) return;
+    if (!path.endsWith(QLatin1String(".csv"), Qt::CaseInsensitive))
+        path += QLatin1String(".csv");
+
+    std::string error;
+    if (!exportSheetReportCsv(document, unit, chosen, path, &error)) {
+        QMessageBox::warning(this, tr("Workbench 3D"),
+                             tr("Could not export the sheet report.\n\n%1")
+                                 .arg(QString::fromStdString(error)));
+        return;
+    }
+    settings.setValue(QStringLiteral("export/sheetWidth"), sheetWidth);
+    settings.setValue(QStringLiteral("export/sheetLength"), sheetLength);
+    settings.setValue(QStringLiteral("export/sheetKerf"), chosen.kerf);
+    settings.setValue(QStringLiteral("export/sheetFolder"), QFileInfo(path).absolutePath());
+    showStatusMessage(tr("Exported %1").arg(QFileInfo(path).fileName()), 3000);
+}
+
+void MainWindow::exportCutList()
+{
+    const wb::Document& document = viewport_->document();
+    if (wb::collectParts(document).parts.empty()) {
+        QMessageBox::information(this, tr("Export Cut List"),
+                                 tr("This model has no grouped parts. Group each part first."));
+        return;
+    }
+
+    const QString projectName =
+        currentPath_.isEmpty() ? tr("Untitled") : QFileInfo(currentPath_).completeBaseName();
+    QSettings settings;
+    QString folder = currentPath_.isEmpty() ? QString() : QFileInfo(currentPath_).absolutePath();
+    if (folder.isEmpty()) folder = settings.value(QStringLiteral("export/cutListFolder")).toString();
+    if (folder.isEmpty() || !QFileInfo(folder).isDir())
+        folder = QStandardPaths::writableLocation(QStandardPaths::DocumentsLocation);
+    const QString defaultName = projectName + QStringLiteral("_cut_list.csv");
+
+    QString path = QFileDialog::getSaveFileName(this, tr("Export Cut List"),
+                                                QDir(folder).filePath(defaultName),
+                                                tr("CSV files (*.csv);;All files (*)"));
+    if (path.isEmpty()) return;
+    if (!path.endsWith(QLatin1String(".csv"), Qt::CaseInsensitive))
+        path += QLatin1String(".csv");
+
+    std::string error;
+    if (!exportCutListCsv(document, viewport_->unit(), path, &error)) {
+        QMessageBox::warning(this, tr("Workbench 3D"),
+                             tr("Could not export the cut list.\n\n%1")
+                                 .arg(QString::fromStdString(error)));
+        return;
+    }
+    settings.setValue(QStringLiteral("export/cutListFolder"), QFileInfo(path).absolutePath());
+    showStatusMessage(tr("Exported %1").arg(QFileInfo(path).fileName()), 3000);
+}
+
 void MainWindow::exportGeometry()
 {
     const QString filters =
@@ -3334,6 +3532,7 @@ void MainWindow::onUnitsChanged(int index)
     const auto unit = static_cast<wb::Unit>(units_->itemData(index).toInt());
     viewport_->setUnit(unit);
     if (collectionsPanel_) collectionsPanel_->setUnit(unit);
+    if (sheetLayoutWindow_) sheetLayoutWindow_->setUnit(unit);
     if (jointsPanel_) jointsPanel_->setUnit(unit);
     if (boardsPanel_) boardsPanel_->setUnit(unit);
     if (routerPanel_) routerPanel_->setUnit(unit);

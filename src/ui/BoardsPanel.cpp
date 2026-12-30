@@ -22,12 +22,16 @@ constexpr wb::BoardPreset kPresets[] = {
     wb::BoardPreset::OneByFour,  wb::BoardPreset::OneBySix,
     wb::BoardPreset::TwoByTwo,   wb::BoardPreset::TwoByThree,
     wb::BoardPreset::TwoByFour,  wb::BoardPreset::TwoBySix,
-    wb::BoardPreset::FourByFour,
+    wb::BoardPreset::FourByFour, wb::BoardPreset::Plywood12,
+    wb::BoardPreset::Plywood18,  wb::BoardPreset::Plywood25,
 };
 
 QString presetLabel(wb::BoardPreset preset, wb::Unit unit)
 {
     const QString name = QString::fromUtf8(wb::boardPresetName(preset));
+    // A sheet's name already carries its thickness, and the full sheet size is
+    // in the tooltip, so the button stays as short as a lumber button.
+    if (wb::boardPresetLength(preset) > 0.0) return name;
     const QString thickness =
         QString::fromStdString(wb::formatLength(wb::boardPresetThickness(preset), unit));
     const QString width =
@@ -104,7 +108,12 @@ BoardsPanel::BoardsPanel(QWidget* parent) : QWidget(parent)
     presets->setContentsMargins(0, 0, 0, 0);
     presets->setHorizontalSpacing(4);
     presets->setVerticalSpacing(4);
+    auto* sheetGrid = new QGridLayout();
+    sheetGrid->setContentsMargins(0, 0, 0, 0);
+    sheetGrid->setHorizontalSpacing(4);
+    sheetGrid->setVerticalSpacing(4);
     buttons_.reserve(std::size(kPresets));
+    constexpr int kLumberCount = 9;
     for (int i = 0; i < static_cast<int>(std::size(kPresets)); ++i) {
         const wb::BoardPreset preset = kPresets[i];
         auto* button = new QPushButton(this);
@@ -114,17 +123,27 @@ BoardsPanel::BoardsPanel(QWidget* parent) : QWidget(parent)
         button->setCursor(Qt::PointingHandCursor);
         choices_->addButton(button);
         buttons_.push_back(button);
-        // The first four are the narrow 1x stocks; the rest fill the second
-        // column so the card stays short enough for a small window.
-        const int row = i < 4 ? i : i - 4;
-        const int column = i < 4 ? 0 : 1;
-        presets->addWidget(button, row, column);
+        if (i < kLumberCount) {
+            // The first four are the narrow 1x stocks; the rest fill the second
+            // column so the card stays short enough for a small window.
+            const int row = i < 4 ? i : i - 4;
+            const int column = i < 4 ? 0 : 1;
+            presets->addWidget(button, row, column);
+        } else {
+            const int cell = i - kLumberCount;
+            sheetGrid->addWidget(button, cell / 2, cell % 2);
+        }
         connect(button, &QPushButton::clicked, this, [this, preset] {
             preset_ = preset;
             emit presetChosen(preset);
         });
     }
     layout->addLayout(presets);
+
+    auto* sheetLabel = new QLabel(tr("Sheet goods"), this);
+    sheetLabel->setObjectName(QStringLiteral("boardsSection"));
+    layout->addWidget(sheetLabel);
+    layout->addLayout(sheetGrid);
 
     auto* stockDivider = new QFrame(this);
     stockDivider->setObjectName(QStringLiteral("boardsDivider"));
@@ -195,9 +214,21 @@ void BoardsPanel::updateFields()
 void BoardsPanel::updatePresetLabels()
 {
     for (int i = 0; i < static_cast<int>(buttons_.size()); ++i) {
+        const QString name = QString::fromUtf8(wb::boardPresetName(kPresets[i]));
         buttons_[i]->setText(presetLabel(kPresets[i], unit_));
-        buttons_[i]->setToolTip(
-            tr("Place a %1 board.").arg(QString::fromUtf8(wb::boardPresetName(kPresets[i]))));
+        const double sheetLength = wb::boardPresetLength(kPresets[i]);
+        if (sheetLength > 0.0) {
+            const QString size = QStringLiteral("%1 × %2 × %3")
+                                     .arg(QString::fromStdString(wb::formatLength(
+                                              wb::boardPresetThickness(kPresets[i]), unit_)),
+                                          QString::fromStdString(wb::formatLength(
+                                              wb::boardPresetWidth(kPresets[i]), unit_)),
+                                          QString::fromStdString(
+                                              wb::formatLength(sheetLength, unit_)));
+            buttons_[i]->setToolTip(tr("Place a %1 sheet (%2).").arg(name, size));
+        } else {
+            buttons_[i]->setToolTip(tr("Place a %1 board.").arg(name));
+        }
     }
 }
 

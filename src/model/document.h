@@ -276,6 +276,20 @@ public:
     int addBoard(const Vec3& origin, double length, double thickness, double width,
                  const std::string& name = {});
 
+    /// One board for `addBoards`: the same box as `addBoard`.
+    struct BoardSpec {
+        Vec3 origin{0.0};
+        double length = 0.0;
+        double thickness = 0.0;
+        double width = 0.0;
+        std::string name;
+    };
+
+    /// Adds several axis-aligned boards as one undo step. Each entry follows
+    /// `addBoard`; a refused board is skipped and the rest are still added.
+    /// Returns the new group ids, in order.
+    std::vector<int> addBoards(const std::vector<BoardSpec>& boards);
+
     /// Closes an open rim of the mesh as one undo step: an opening that no face
     /// stands behind, such as the hole a deleted face leaves. `rim` is the
     /// boundary's vertices in order, as `openBoundaryCycles` returns them. A rim
@@ -878,6 +892,11 @@ private:
     /// for a zero vector. Groups and components are the same shape, so the one
     /// implementation serves both.
     bool setCollectionGrain(std::vector<Group>& collections, int id, const Vec3& direction);
+    /// Builds one board's geometry and group without opening an undo step, so
+    /// `addBoard` and `addBoards` share the same construction. Returns the new
+    /// group id, or -1 when the size is refused or the box cannot be built.
+    int addBoardGeometry(const Vec3& origin, double length, double thickness, double width,
+                         const std::string& name);
     /// Rewrites the selection and group membership through stable ids, dropping
     /// entities that no longer exist (for example the wall a push/pull removed).
     void reconcileEntities(const SelectionIds& ids);

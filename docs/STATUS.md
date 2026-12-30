@@ -1,5 +1,289 @@
 # Workbench — Status
 
+## Session 536 — Flush sheet edges and visible Not fitting warning (uncommitted)
+
+- **Sheet edges (`src/model/nesting.cpp`, `nesting.h`).** The packer kept a kerf border on
+all four sheet edges, so a 1220 mm piece did not fit a 1220 mm wide sheet with the default
+3.2 mm kerf. Pieces may now sit flush with the sheet edges; the kerf is kept only between
+pieces and between rows. A 1220 × 1220 piece fits the 1220 × 2440 sheet at the corner; two
+of them still need two sheets because 1220 + 3.2 + 1220 exceeds 2440.
+- **Not fitting banner (`src/ui/SheetLayoutWindow.cpp`).** The warning is now a bordered
+box in the theme's warning colour, bold 13 px, instead of plain small text. Offscreen render
+checked (a 1220 × 1220 piece placed flush and an oversized piece in the warning box).
+- **Tests and docs.** `parts_test` checks the flush 1220 square and the two-square case;
+`ui_test` sheet report expects 0 mm, 0 mm for the first part. USER_GUIDE updated.
+- **Verified.** Builds clean (existing warnings only); `units_test`, `parts_test`,
+`language_test`, `ui_test`, `screenshot_check` pass. Not tested live by hand.
+- **State.** Uncommitted on `dev` with sessions 525–535; no commit or push.
+
+## Session 535 — Sheet size labels on the right sides (uncommitted)
+
+- **2D sheet labels (`src/ui/SheetLayoutWindow.cpp`).** The length label no longer sits under
+the sheet, where it read like a bottom width. The width stays above the top edge and the
+length is drawn along the right side, turned to read bottom to top. The sheet fit now reserves
+18 px above and 22 px on the right for the labels. Offscreen renders of both themes checked
+(the sheet stays clear of the canvas edges); `units_test`, `language_test`, `ui_test` and
+`screenshot_check` pass.
+- **Docs.** USER_GUIDE sheet layout bullet says where the width and length appear.
+- **State.** Uncommitted on `dev` with sessions 525–534; no commit or push.
+
+## Session 534 — Muted piece colours (uncommitted)
+
+- **Piece colours (`src/ui/SheetLayoutWindow.cpp`).** Lowered piece saturation and value
+(dark theme S 0.32 / V 0.80, light S 0.34 / V 0.72) and raised the row tint (dark 0.45, light
+0.38). Hues still step by the golden ratio, so rows stay distinct without vivid colour.
+Offscreen renders of both themes checked; `units_test`, `language_test`, `ui_test` and
+`screenshot_check` pass. Uncommitted on `dev`; no commit or push.
+- **Questions answered (no code change).** Explained that File -> Export Sheet Report writes a
+CSV for the project's board parts with its own width/length/kerf dialog, so it is related to
+but separate from the Sheet Layout window; suggested an export button there that uses the
+window's current list and settings. Explained that **From project** copies the project's board
+parts (with quantities) into the piece list.
+
+## Session 533 — Sheet layout fixes from second trial (uncommitted)
+
+- **Kerf values (`src/ui/SheetLayoutWindow.cpp`).** The kerf list now holds realistic saw
+kerfs: 1.2, 1.6, 2.2, 2.3, 2.9, 3.2, 3.4, 3.5, 3.6 and 4.4 mm (default 3.2 mm). A kerf keeps
+its decimal millimetre in the list and accepts a typed fractional millimetre such as "2.3 mm".
+`wb::formatLength` and `wb::formatNumber` gained an optional `decimals` argument (default
+unchanged: whole millimetres, three decimals elsewhere) so the kerf can read "2.3 mm" through
+the units API; `parseKerfMetres` in the sheet window handles fractional and zero kerfs while
+`wb::parseLength` keeps its whole-millimetre rule.
+- **Row colours (`src/ui/SheetLayoutWindow.cpp`, `.h`).** The little colour square is gone. Each
+piece row now takes a soft tint of its piece colour across the whole row, with dark or light
+text chosen for contrast; the piece colour is still used on the 2D canvas and 3D boxes.
+- **Add to editor refresh (`src/ui/MainWindow.cpp`).** The `documentEdited` handler now calls
+`viewport_->refreshModel()` before `zoomExtents()`. The viewport rebuilt its cached mesh only
+when the pointer hovered or a tool changed, so boards added from the sheet window stayed
+invisible until the user picked another tool.
+- **Tests and docs.** `units_test` checks the kerf decimals; `ui_test` checks the 3.2 mm list
+text, the 4.4 mm entry, the layout gap for a picked and a typed 2.3 mm kerf, row tinting and
+that two rows get different colours. USER_GUIDE and ROADMAP item 34 updated.
+- **Verified.** Builds clean (existing warnings only); `units_test`, `language_test`, `ui_test`,
+`screenshot_check` pass. Live interaction was not tried (Wayland pointer limit).
+- **State.** Uncommitted on `dev` with sessions 525–532; no commit or push.
+
+## Session 532 — Sheet layout polish from user trial (uncommitted)
+
+- **Piece colours (`src/ui/SheetLayoutWindow.cpp`).** Each piece row has a distinct colour
+(golden-ratio hue spacing, tuned per light/dark theme) used on the 2D canvas and on the 3D boxes
+of that row; a small colour swatch marks the row in the Name column and follows theme changes
+(`restyle` rebuilds the layout and marks both views dirty). The label text on a 2D piece picks
+dark or light ink from the fill's luminance.
+- **Dark-theme visibility.** The sheet fill was the disabled surface colour, almost equal to the
+window surface in the dark theme, and the piece fill was the muted selection colour. The 2D
+sheet now uses a fill blended from surface toward ink (dark) with a stronger outline, and the 3D
+sheet a lighter base colour; 3D piece triangles take their row colour. The first 3D attempt
+mapped faces to rows through the scratch document's groups and matched nothing (boxes welded
+split faces, so face ids did not line up); it now matches each triangle's centre against the
+piece footprints.
+- **Add to editor.** Now adds only the selected table rows (every copy of each selected row) and
+returns 0 with a note when nothing is selected; the tooltip and hint say "selected". The main
+window's `documentEdited` handler calls `viewport_->zoomExtents()` so the new boards (placed
+clear of the model) are shown at once.
+- **Thickness and kerf.** Both fields are editable `QComboBox` lists of common sizes (thickness
+3, 6, 9, 12, 15, 18, 21, 25, 30 mm; kerf 0, 2, 3, 4, 5 mm) instead of spin boxes that stepped by
+10 mm; another value can be typed and is read with `wb::parseLength` (zero allowed for kerf).
+They follow unit changes and `setSheet`.
+- **Spanish, tests, docs.** Spanish entries updated and added for the new strings. `ui_test`
+now checks the combos, that picking a kerf changes the gap, row swatches, that nothing selected
+adds nothing, that selecting one row adds only its two copies, and that `documentEdited` fires
+once. Docs: USER_GUIDE sheet layout bullet, ROADMAP item 34 follow-up paragraph.
+- **Verified.** Builds clean (existing warnings only); `language_test`, `ui_test` (offscreen GL),
+`screenshot_check` pass. Offscreen probe renders of the window in light and dark, 2D and 3D,
+checked by eye (distinct piece colours, visible sheet, 3D boxes coloured by row); probe reverted
+and temp images deleted. Live interaction was not tried (Wayland pointer limit).
+- **State.** Uncommitted on `dev` with sessions 525–531; no commit or push.
+
+## Session 531 — Item 34 slice 2: 2D/3D switch and 3D view (uncommitted)
+
+- **Review of session 530.** Checked the uncommitted diff: `SheetLayoutWindow.{h,cpp}`,
+`Document::BoardSpec`/`addBoards`/`addBoardGeometry`, the packer's placement sizes against the
+canvas drawing (width is the x extent and length the y extent in both orientations), MainWindow
+wiring (`openSheetLayout` holds `&viewport_->document()`, which Viewport keeps for the window's
+life), Spanish entries, tests and docs. No blocking bug found. One caveat noted, not changed:
+`addBoards` skips a refused board before any geometry is made, and a mid-construction failure
+of a box would leave a stray face in the shared edit; the paths to it are practically
+unreachable for valid box sizes. The `updating_` flag in the window is never set (guards are
+harmless dead checks).
+- **3D view (`src/ui/SheetLayoutWindow.cpp`).** Added `SheetView3D` (file-local) and the 2D/3D
+switch: two checkable buttons on the top row, the right side is a `QStackedWidget` holding the
+flat `SheetCanvas` and `SheetView3D`. The 3D view builds the chosen sheet as a thin board and
+each piece on it as a flat box (sheet and piece thickness from the Thickness field) in a
+scratch `Document`, renders `wb::renderDocument` through `MeshRenderer` and the turntable
+`Camera` into an offscreen FBO, and paints the image; sheet and piece colours come from the
+theme at draw time (`disabledSurface`, `selected`, `ink` edges, `surface` clear). Drag orbits,
+the wheel zooms, a double-click returns to the three-quarter view. The sheet picker picks the
+sheet shown. If GL context creation fails the view says "The 3D view needs OpenGL." and the
+flat view still works. `setViewMode`/`viewMode` are public; restyle and palette changes mark
+the 3D image dirty.
+- **Spanish and tests.** Spanish entries for the new strings. `ui_test` checks the switch, the
+stack page, a grab in 3D mode and the `rendered` property; probe render of the 3D view was
+checked by eye and reverted.
+- **Docs.** Roadmap item 34 now records slice 2 as landed; still open: stronger packer and the
+optional PDF/print page. User guide describes the 2D/3D buttons.
+- **Verified.** Builds clean (existing warnings only); `language_test`, `ui_test` (also with
+`QT_QPA_PLATFORM=offscreen`), `screenshot_check` pass. Not tried live on screen (Wayland
+pointer limit); orbit and zoom were not exercised by hand.
+- **State.** Uncommitted on `dev`; no commit or push.
+
+## Session 530 — Item 34 slice 1: the sheet layout window (uncommitted)
+
+- **Roadmap.** Recorded the 2D-first plan in item 34: slice 1 the 2D window, slice 2 the 2D/3D
+switch with a 3D view that reuses the camera and mesh renderer; a stronger packer stays a later
+step. Item 34 now carries a "Landed slice 1 (Session 530)" paragraph and names slice 2 as still
+open.
+- **Document (`src/model/document.{h,cpp}`).** Added `Document::BoardSpec` and
+`Document::addBoards`, which adds several boards as one undo step; `addBoard` now calls the same
+private `addBoardGeometry`.
+- **Window (`src/ui/SheetLayoutWindow.{h,cpp}`, in `WORKBENCH_SOURCES`).** Non-modal
+`SheetLayoutWindow` opened from File -> Sheet &Layout… The row of the sheet width, length,
+thickness and kerf fields (default 1220 x 2440 x 18 mm, kerf 3 mm; in the project unit); the
+piece table (Name, Length, Width, Qty) with Add piece and Remove; From project fills the list
+from `sheetItemsFromParts`; Add to editor adds every listed copy as a named board clear of the
+model bounds in one undo step and refreshes the viewport; the scaled 2D canvas draws the chosen
+sheet, the placed pieces, the waste and the sheet size; the summary shows sheets needed and
+waste percent; pieces that fit no sheet are listed; the sheet picker appears when more than
+one sheet is needed. Starts from the project's board parts when there are any; follows unit
+changes and restyles with the theme.
+- **Main window and Spanish (`MainWindow.{h,cpp}`, `SpanishText.cpp`).** Action `sheetLayoutAct_`,
+slot `openSheetLayout`, unit and restyle sync, `documentEdited` refresh. Spanish entries for all
+new strings.
+- **Verified.** Builds clean (existing warnings only); `parts_test`, `language_test`, `ui_test`,
+`screenshot_check` pass. `ui_test` covers the menu action, project parts as one line, packing,
+not fitting, summary text, narrow sheet, add to editor (3 boards), one-step undo and redo, and
+a grab. Offscreen probe render of the window checked by eye (labels, sheet, waste, not-fitting
+line); probe reverted. Not tried live on screen (Wayland/Hyprland pointer limit).
+- **State.** Uncommitted on `dev` with the session 525–529 changes; no commit or push.
+
+## Session 529 — Visual sheet layout window added to the roadmap (uncommitted)
+
+- **User idea.** A window that shows the whole sheet and its cut pieces drawn to scale, lets the
+user type the pieces they need, reads the project's board parts, and can add the typed pieces to
+the editor. The idea extends the item 26 sheet report beyond its CSV.
+- **Docs only.** Added as roadmap item 34 (table row and section, effort M–L) with the window's
+fields, the stronger packer note, the Add to editor action and its verify list. Item 26's "still
+open" note now points at item 34 for the drawn layout. No code changed.
+- **State.** Uncommitted on `dev` with the session 525–528 changes; no commit or push.
+
+## Session 528 — Review of the session 525–527 changes (uncommitted)
+
+- **What was reviewed.** The full uncommitted diff: selected-row contrast and row heights in
+`CollectionsPanel`; grain, totals, cut list CSV and PDF text; sheet presets in the Board tool and
+card; the nesting packer; the sheet report CSV and dialog; Spanish entries; tests and docs.
+- **Working.** Build is clean apart from the existing warnings (`Viewport.cpp` sign-compare,
+`tools.cpp:7722` Mortise switch, `tools_test.cpp` unused/shadow warnings). `parts_test`,
+`language_test`, `ui_test`, `screenshot_check` pass; `tools_test` was run after the board preset
+changes and passed. The nesting algorithm was traced by hand for shelf growth, a kerf wider than
+the sheet, rotation and oversized parts; the sheet presets restore the 1.2 m length when
+switching back to lumber; MainWindow syncs the board length field after a preset click.
+- **Fixed in review.** (1) The material name on the Parts view detail line is now translated, so
+Spanish shows "Roble" rather than "Oak"; `Mixed` gained a Spanish entry. A colour hex passes
+through. (2) `partTotalLength` now sums each piece's own length (length × count) instead of
+length × total quantity, so pieces merged within the millimetre rounding add up exactly.
+(3) `exportSheetReportCsv` now refuses a zero or negative sheet size instead of writing an empty
+report; `ui_test` checks that refusal.
+- **State.** Uncommitted on `dev` with the session 525–527 work; no commit or push.
+
+## Session 527 — Item 26 slice 1: plywood presets and sheet nesting report (uncommitted)
+
+- **Board presets (`src/tools/tools.{h,cpp}`, `src/ui/BoardsPanel.cpp`).** Added `Plywood12`,
+`Plywood18` and `Plywood25` (1220 mm wide, 12 / 18 / 25 mm thick) with a new
+`boardPresetLength` that returns 2.44 m for sheet presets and 0 for lumber. The Board tool's
+`setPreset` moves the length to the sheet length and restores the 1.2 m default when going
+back to a lumber preset. The board stock card has a **Sheet goods** section with the three
+buttons named `Plywood 12/18/25`; the full sheet size is in the tooltip.
+- **Nesting model (`src/model/nesting.{h,cpp}`, new).** Pure, Qt-free shelf packer:
+`packSheets(items, sheetWidth, sheetLength, kerf)` places pieces across rows, opens a new shelf
+or sheet as needed, keeps a kerf gap from the edges and between pieces, turns a piece a quarter
+turn when that fits, and reports pieces that fit no sheet in `unplaced`. `SheetLayout` gives
+sheet count, placements, used/sheet area and `waste()`. `sheetItemsFromParts` reads only board
+parts (a non-box part is skipped).
+- **Sheet report (`src/ui/PartsDocument.{h,cpp}`, `src/ui/MainWindow.{h,cpp}`).**
+`exportSheetReportCsv` writes a CSV with sheet size, kerf, sheets needed, waste, placed pieces
+(sheet, part, X, Y, length, width, rotated) and a **Not fitting** table (one line per part and
+size with a count). File → **Export Sheet Report…** opens a small dialog with sheet width,
+sheet length and kerf in the project unit, a live summary (sheets, waste, parts not fitting),
+then a save dialog (default `<project>_sheets.csv`). The values and folder are remembered in
+QSettings. The report only reads the model.
+- **Spanish (`src/ui/SpanishText.cpp`).** Entries for the sheet goods label, sheet tooltip, the
+new menu action, dialog labels, plural summary lines and error text.
+- **Tests.** `parts_test` covers one-sheet packing, kerf separation, waste, oversized parts,
+kerf changing the sheet count, and board-only sheet items. `tools_test` covers the three sheet
+presets, their sizes, tool length and the return to the 1.2 m lumber default. `ui_test` covers
+the board card's plywood button and the sheet report CSV (two 300 × 200 mm parts on one sheet,
+placement row, not-fitting table, model unchanged).
+- **Checks.** Debug build clean (same pre-existing `Viewport.cpp` warning). `parts_test`,
+`language_test`, `ui_test` and `screenshot_check` pass; `tools_test` passes all checks. An
+offscreen render of the board stock card shows the Sheet goods section with the three whole
+buttons; the lumber labels clip as before at the card's 286 px width.
+- **Not checked.** The Export Sheet Report dialog was not opened in a running window (modal);
+the CSV was checked through the writer tests only. Dark theme not rendered.
+- **State.** Uncommitted on `dev` together with the session 525 and 526 changes; no commit or
+push. Item 26 stays on the roadmap with the remaining scope (per-part/per-saw kerf, more sheet
+sizes, a drawn sheet layout).
+
+## Session 526 — Item 25 slice 2: cut list with grain, totals and CSV export (uncommitted)
+
+- **Model (`src/model/parts.{h,cpp}`).** `PartPiece` and `PartGroup` gained `grain`
+(`PartGrain::Length`, `Width`, `Thickness`). It reads the stored group or component direction
+(`Document::grainForFace`) and matches it to the board's own axes; a non-board uses the
+bounding-box axes longest to shortest. With no stored direction it falls back to the shape's
+long axis. Grain joins the part grouping key, so two equal boards with different grain stay
+separate parts. New helpers: `partGrainLabel`, `partTotalLength` (length × quantity, zero for a
+non-board) and `partTotals` (parts, pieces, summed board length).
+- **Cut list export (`src/ui/PartsDocument.{h,cpp}`).** `exportCutListCsv` writes a CSV with a
+header and one row per part: part, quantity, finished size (or "Bounding box …"), material,
+grain, total length; then a Total row with pieces and the summed board length. Lengths use the
+project unit. A model with no grouped parts fails with the same message as the parts PDF.
+- **Parts view (`src/ui/CollectionsPanel.{h,cpp}`).** Each part row has a second muted line:
+"<material> · Grain: <Length/Width/Thickness> · Total: <length × quantity>" (no Total for a
+non-box part). A footer line under the list shows "N piece(s) · Total length: X". A new
+"Export cut list…" button in the tab row (visible in the Parts view when there is at least one
+part) emits `cutListExportRequested`; `MainWindow::exportCutList` opens a save dialog (default
+name `<project>_cut_list.csv`, remembered folder `export/cutListFolder`) and calls the writer.
+- **Parts PDF (`src/ui/PartsDocument.cpp`).** The general page parts list now prints
+"… · Grain: X" on each part's size line, and the summary line adds "Total length: X" when there
+are board parts. Each part page adds grain and total length to its detail line.
+- **Spanish (`src/ui/SpanishText.cpp`).** Added entries for the new grain/total/export strings
+and "Thickness" ("Grosor").
+- **Tests.** `parts_test` checks the length fallback, stored grain along width and thickness,
+labels, totals for boards and zero for a non-box. `ui_test` checks the second row line, the
+footer total, the Export cut list button signal, and the CSV rows and total row.
+- **Checks.** Debug build clean (same pre-existing `Viewport.cpp` warning). `parts_test`,
+`language_test`, `ui_test` and `screenshot_check` pass. Offscreen renders of the Parts view
+(`box_dovetail.wb`, `01.wb`, `04.wb`) show whole two-line rows and the footer. A probe parts
+PDF was rendered to PNG and text (page 1 and page 3): grain and total lines fit with no overlap.
+Probe edits and images were removed.
+- **Not checked.** The Export cut list save dialog was not opened in a running window; the CSV
+was not opened in a spreadsheet (it is UTF-8, CRLF, fields quoted when needed). Dark theme and
+other palettes were not rendered.
+- **Item 25 closed.** Both slices are done, so the item is removed from `docs/ROADMAP.md`. Cut
+size still waits on joint metadata (noted in item 32).
+- **State.** Uncommitted on `dev` together with the session 525 fixes; no commit or push.
+
+## Session 525 — Selected Collections row is readable; row height fits its buttons (uncommitted)
+
+- **Fix (selection contrast).** The Collections list now takes its selection colours from the
+theme: the `QListWidget` rule in `CollectionsPanel::applyStyle` sets
+`selection-background-color: @hover` and `selection-color: @ink`, and an `item:hover` rule
+uses the same tint. The default blue highlight is gone, so the muted size and Qty labels
+stay readable on the selected row.
+- **Fix (row height clipping).** Every row now sets its item size hint from the row
+widget's `sizeHint()` (Groups rows, placement rows, part rows and the ungrouped-solids
+hint row). A row with a `QToolButton` keeps 27 px and part rows stay 21 px, so the top of
+the text and the buttons is no longer cut.
+- **Checked.** Offscreen render of the Parts view with the first row selected shows the
+`#dce6f5` hover tint behind the labels and the text at full contrast. Offscreen renders of
+all seven sample projects in the Parts view, plus the Groups view of `box_dovetail.wb`,
+show whole rows: the hint row with its Group them button, the Groups rows with ×, and the
+part rows. Debug build clean; `parts_test`, `language_test`, `ui_test` and
+`screenshot_check` pass. The probe in `tests/screenshot_check.cpp` and its images were
+removed.
+- **Not checked.** The dark theme and the other palettes were not rendered; the colours
+come from the same `@hover`/`@ink` tokens the rest of the app uses.
+- **State.** Uncommitted on `dev`; the previous commits were pushed in this session.
+
 ## Session 524 — Item 25 checked by hand before slice 2 (uncommitted)
 
 - **What was checked.** The Collections card was rendered offscreen from the real
@@ -23,7 +307,8 @@ not viewed (covered only by `ui_test`). The rename dialog was not opened.
 - **Not checked live.** The app did start on the desktop with `box_dovetail.wb`, but
 Xwayland clicks do not move the Wayland pointer, so the card was not opened in the
 live window. The offscreen render is the only check.
-- **State.** On disk only; no commit or push. Probe edits and images were removed.
+- **State.** Committed in `fd0acdc` and `fb8f3cd` and pushed to `origin/dev`. Probe edits and
+images were removed.
 
 ## Session 523 — Finished joints no longer unlock Cut matching on reload (uncommitted)
 

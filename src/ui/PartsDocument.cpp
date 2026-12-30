@@ -34,6 +34,7 @@
 #include "model/camera.h"
 #include "model/document.h"
 #include "model/document_render.h"
+#include "model/nesting.h"
 #include "model/parts.h"
 #include "render/MeshRenderer.h"
 #include "units/units.h"
@@ -83,6 +84,25 @@ QString fmtSize(double length, double width, double thickness, wb::Unit unit)
     return QStringLiteral("%1 × %2 × %3 %4")
         .arg(fmtNumber(length, unit), fmtNumber(width, unit), fmtNumber(thickness, unit),
              QString::fromLatin1(wb::unitSuffix(unit)));
+}
+
+/// Quoted for CSV when the text carries a comma, a quote or a line break.
+QString csvField(const QString& text)
+{
+    if (!text.contains(QLatin1Char(',')) && !text.contains(QLatin1Char('"')) &&
+        !text.contains(QLatin1Char('\n')) && !text.contains(QLatin1Char('\r')))
+        return text;
+    QString quoted = text;
+    quoted.replace(QLatin1Char('"'), QStringLiteral("\"\""));
+    return QStringLiteral("\"%1\"").arg(quoted);
+}
+
+/// The size a cut list prints: the real board size, or the bounding box for a
+/// part that is not a box.
+QString cutListSize(const wb::PartGroup& part, wb::Unit unit)
+{
+    const QString size = fmtSize(part.length, part.width, part.thickness, unit);
+    return part.isBoard ? size : QStringLiteral("Bounding box %1").arg(size);
 }
 
 // --- text ------------------------------------------------------------------
@@ -876,10 +896,10 @@ void drawGeneralPage(QPainter& painter, const wb::Document& document,
         textLeft(painter, tx, Y(top - 0.012), partHeading(index + 1, quantity, part),
                  TextStyle{11.0, kInk, true});
         textLeft(painter, tx, Y(top - 0.036),
-                 QStringLiteral("%1  ·  %2")
+                 QStringLiteral("%1  ·  %2  ·  Grain: %3")
                      .arg(fmtSize(part.length, part.width, part.thickness, unit),
-                          q(part.material)),
-                 TextStyle{9.2, kInk});
+                          q(part.material), q(wb::partGrainLabel(part.grain))),
+                 TextStyle{8.6, kInk});
         const QStringList names = partPieceNames(collection, part);
         const bool showNames = quantity > 1 && !names.isEmpty();
         if (showNames) {
@@ -892,13 +912,15 @@ void drawGeneralPage(QPainter& painter, const wb::Document& document,
         y = ruleY - 0.006;
     }
 
-    int totalPieces = 0;
-    for (const wb::PartPiece& piece : collection.pieces) totalPieces += std::max(1, piece.count);
-    textLeft(painter, X(left), Y(0.225),
-             QStringLiteral("%1 pieces  ·  %2 unique parts")
-                 .arg(totalPieces)
-                 .arg(collection.parts.size()),
-             TextStyle{9.5, kMuted});
+    const wb::PartsTotals totals = wb::partTotals(collection);
+    QString summary = QStringLiteral("%1 pieces  ·  %2 unique parts")
+                          .arg(totals.pieces)
+                          .arg(totals.parts);
+    if (totals.boardLength > 0.0) {
+        summary += QStringLiteral("  ·  Total length: %1")
+                       .arg(q(wb::formatLength(totals.boardLength, unit)));
+    }
+    textLeft(painter, X(left), Y(0.225), summary, TextStyle{9.5, kMuted});
     footer(painter, projectName, pageNumber, totalPages);
 }
 
@@ -961,10 +983,14 @@ void drawPartPage(QPainter& painter, const wb::PartsCollection& collection,
     const int quantity = wb::partQuantity(collection, part);
     textLeft(painter, X(0.045), Y(0.930), partHeading(partNumber, quantity, part),
              TextStyle{26.0, kInk, true});
-    textLeft(painter, X(0.045), Y(0.874),
-             QStringLiteral("%1  ·  %2")
-                 .arg(fmtSize(part.length, part.width, part.thickness, unit), q(part.material)),
-             TextStyle{11.5, kInk});
+    QString detail = QStringLiteral("%1  ·  %2  ·  Grain: %3")
+                         .arg(fmtSize(part.length, part.width, part.thickness, unit),
+                              q(part.material), q(wb::partGrainLabel(part.grain)));
+    if (part.isBoard) {
+        detail += QStringLiteral("  ·  Total length: %1")
+                      .arg(q(wb::formatLength(wb::partTotalLength(collection, part), unit)));
+    }
+    textLeft(painter, X(0.045), Y(0.874), detail, TextStyle{11.5, kInk});
     const QStringList names = partPieceNames(collection, part);
     if (quantity > 1) {
         const QString line = names.isEmpty()
@@ -1007,6 +1033,141 @@ PartsDocumentSummary summarizePartsDocument(const wb::Document& document)
     if (summary.uniqueParts > 0)
         summary.pages = 1 + (summary.hasExploded ? 1 : 0) + summary.uniqueParts;
     return summary;
+}
+
+bool exportSheetReportCsv(const wb::Document& document, wb::Unit unit,
+                          const SheetReportSettings& settings, const QString& path,
+                          std::string* error)
+{
+    const auto fail = [error](const char* message) {
+        if (error) *error = message;
+        return false;
+    };
+    if (document.empty()) return fail("The model is empty.");
+    const wb::PartsCollection collection = wb::collectParts(document);
+    const std::vector<wb::SheetItem> items = wb::sheetItemsFromParts(collection);
+    if (items.empty()) return fail("This model has no board parts to nest.");
+    if (!(settings.sheetWidth > 0.0) || !(settings.sheetLength > 0.0))
+        return fail("The sheet size must be positive.");
+
+    const wb::SheetLayout layout =
+        wb::packSheets(items, settings.sheetWidth, settings.sheetLength, settings.kerf);
+
+    QStringList lines;
+    lines.append(QStringLiteral("Sheet nesting report"));
+    lines.append(QStringLiteral("Sheet,%1 × %2")
+                     .arg(q(wb::formatLength(settings.sheetWidth, unit)),
+                          q(wb::formatLength(settings.sheetLength, unit))));
+    lines.append(QStringLiteral("Kerf,%1")
+                     .arg(q(wb::formatLength(std::max(0.0, settings.kerf), unit))));
+    lines.append(QStringLiteral("Sheets needed,%1").arg(layout.sheetCount));
+    lines.append(QStringLiteral("Waste,%1 %").arg(
+        QString::number(layout.waste() * 100.0, 'f', 1)));
+    lines.append(QStringLiteral("Parts placed,%1").arg(layout.placements.size()));
+    lines.append(QStringLiteral("Parts not fitting,%1").arg(layout.unplaced.size()));
+    lines.append(QString());
+    lines.append(QStringLiteral("Sheet,Part,X,Y,Length,Width,Rotated"));
+    for (const wb::SheetPlacement& placement : layout.placements) {
+        if (placement.item < 0 || placement.item >= static_cast<int>(items.size())) continue;
+        const wb::SheetItem& item = items[static_cast<std::size_t>(placement.item)];
+        lines.append(QStringList{QString::number(placement.sheet + 1), csvField(q(item.name)),
+                                 q(wb::formatLength(placement.x, unit)),
+                                 q(wb::formatLength(placement.y, unit)),
+                                 q(wb::formatLength(placement.length, unit)),
+                                 q(wb::formatLength(placement.width, unit)),
+                                 placement.rotated ? QStringLiteral("Yes") : QStringLiteral("No")}
+                         .join(QLatin1Char(',')));
+    }
+
+    if (!layout.unplaced.empty()) {
+        // One line per part name and size, with how many copies fitted nowhere.
+        std::vector<wb::SheetItem> grouped;
+        for (const wb::SheetItem& copy : layout.unplaced) {
+            bool found = false;
+            for (wb::SheetItem& entry : grouped) {
+                if (entry.name != copy.name || entry.length != copy.length ||
+                    entry.width != copy.width)
+                    continue;
+                entry.quantity += std::max(1, copy.quantity);
+                found = true;
+                break;
+            }
+            if (!found)
+                grouped.push_back(wb::SheetItem{copy.name, copy.length, copy.width,
+                                                std::max(1, copy.quantity)});
+        }
+        lines.append(QString());
+        lines.append(QStringLiteral("Not fitting"));
+        lines.append(QStringLiteral("Part,Length,Width,Quantity"));
+        for (const wb::SheetItem& entry : grouped) {
+            lines.append(QStringList{csvField(q(entry.name)),
+                                     q(wb::formatLength(entry.length, unit)),
+                                     q(wb::formatLength(entry.width, unit)),
+                                     QString::number(entry.quantity)}
+                             .join(QLatin1Char(',')));
+        }
+    }
+
+    QFile file(path);
+    if (!file.open(QIODevice::WriteOnly | QIODevice::Truncate))
+        return fail("Could not create the file.");
+    const QByteArray data =
+        (lines.join(QStringLiteral("\r\n")) + QStringLiteral("\r\n")).toUtf8();
+    if (file.write(data) != data.size()) {
+        file.close();
+        QFile::remove(path);
+        return fail("Could not write the file.");
+    }
+    file.close();
+    return true;
+}
+
+bool exportCutListCsv(const wb::Document& document, wb::Unit unit, const QString& path,
+                      std::string* error)
+{
+    const auto fail = [error](const char* message) {
+        if (error) *error = message;
+        return false;
+    };
+    if (document.empty()) return fail("The model is empty.");
+    const wb::PartsCollection collection = wb::collectParts(document);
+    if (collection.parts.empty())
+        return fail("This model has no grouped parts. Group each part first.");
+
+    QStringList lines;
+    lines.append(QStringLiteral("Part,Quantity,Finished size,Material,Grain,Total length"));
+    for (const wb::PartGroup& part : collection.parts) {
+        const int quantity = wb::partQuantity(collection, part);
+        const double total = wb::partTotalLength(collection, part);
+        const QStringList row{csvField(q(part.role)),
+                              QString::number(quantity),
+                              csvField(cutListSize(part, unit)),
+                              csvField(q(part.material)),
+                              csvField(q(wb::partGrainLabel(part.grain))),
+                              part.isBoard ? csvField(q(wb::formatLength(total, unit)))
+                                           : QString()};
+        lines.append(row.join(QLatin1Char(',')));
+    }
+    const wb::PartsTotals totals = wb::partTotals(collection);
+    const QStringList totalRow{QStringLiteral("Total"), QString::number(totals.pieces),
+                               QString(), QString(), QString(),
+                               totals.boardLength > 0.0
+                                   ? csvField(q(wb::formatLength(totals.boardLength, unit)))
+                                   : QString()};
+    lines.append(totalRow.join(QLatin1Char(',')));
+
+    QFile file(path);
+    if (!file.open(QIODevice::WriteOnly | QIODevice::Truncate))
+        return fail("Could not create the file.");
+    const QByteArray data =
+        (lines.join(QStringLiteral("\r\n")) + QStringLiteral("\r\n")).toUtf8();
+    if (file.write(data) != data.size()) {
+        file.close();
+        QFile::remove(path);
+        return fail("Could not write the file.");
+    }
+    file.close();
+    return true;
 }
 
 bool exportPartsDocumentPdf(const wb::Document& document, const QString& projectName,

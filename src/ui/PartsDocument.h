@@ -36,6 +36,29 @@ PartsDocumentSummary summarizePartsDocument(const wb::Document& document);
 /// the part-written file.
 using PartsExportProgress = std::function<bool(int done, int total, const QString& stage)>;
 
+/// Settings for the sheet-goods nesting report, in metres.
+struct SheetReportSettings {
+    double sheetWidth = 1.22;
+    double sheetLength = 2.44;
+    double kerf = 0.003;
+};
+
+/// Writes a sheet nesting report as CSV for the document's board parts: the
+/// sheet size and kerf, sheets needed, waste, one row per placed piece (sheet,
+/// part, X, Y, length, width, rotated) and the parts that fit no sheet. `unit`
+/// is the unit every printed length uses. Returns false and fills `error` when
+/// the model has no board parts or the file cannot be written.
+bool exportSheetReportCsv(const wb::Document& document, wb::Unit unit,
+                          const SheetReportSettings& settings, const QString& path,
+                          std::string* error = nullptr);
+
+/// Writes the cut list as CSV: a header, one row per part (name, quantity,
+/// finished size, material, grain direction and total length) and a total row.
+/// `unit` is the unit every printed length uses. Returns false and fills
+/// `error` when the model has no grouped parts or the file cannot be written.
+bool exportCutListCsv(const wb::Document& document, wb::Unit unit, const QString& path,
+                      std::string* error = nullptr);
+
 /// Writes a parts document PDF for the model: page 1 the assembled model with
 /// overall dimension lines and the parts list; page 2 the exploded view when
 /// the model has more than one piece; then one page per unique part with a

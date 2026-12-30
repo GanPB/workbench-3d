@@ -10,6 +10,7 @@ namespace wb {
 class Document;
 }
 
+class QLabel;
 class QListWidget;
 class QToolButton;
 
@@ -50,6 +51,8 @@ signals:
     void instancesSelected(const std::vector<int>& instances);
     /// The user asked to select a whole part: its faces and linked placements.
     void partSelected(const std::vector<int>& faces, const std::vector<int>& instances);
+    /// The user asked to export the parts list as a CSV cut list.
+    void cutListExportRequested();
 
 private:
     void applyStyle();
@@ -60,6 +63,9 @@ private:
     QToolButton* groupsTab_ = nullptr;
     QToolButton* partsTab_ = nullptr;
     QWidget* partsHeader_ = nullptr;
+    QWidget* partsFooter_ = nullptr;
+    QLabel* partsTotal_ = nullptr;
+    QToolButton* exportCutList_ = nullptr;
     wb::Unit unit_ = wb::Unit::Millimeter;
     int view_ = 0;
 };

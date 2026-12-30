@@ -7,6 +7,17 @@ namespace wb {
 
 class Document;
 
+/// Which way the grain runs through a part's box: along its length (the long
+/// side), across its width, or through its thickness.
+enum class PartGrain {
+    Length,
+    Width,
+    Thickness
+};
+
+/// English name of a grain direction: "Length", "Width" or "Thickness".
+const char* partGrainLabel(PartGrain grain);
+
 /// One piece of the legend: a group, or a component definition with its
 /// linked placements. Read-only over the document; nothing here changes the
 /// model.
@@ -35,6 +46,9 @@ struct PartPiece {
     bool isBoard = false;
     /// Finish name, colour hex, "Plain" or "Mixed".
     std::string material;
+    /// Grain direction: the stored group or component direction matched to the
+    /// board's axes, or the shape's long axis when no direction is stored.
+    PartGrain grain = PartGrain::Length;
 };
 
 /// Pieces with the same role, size and material: one part, built several times.
@@ -46,6 +60,8 @@ struct PartGroup {
     double thickness = 0.0;
     /// True when every piece of the part is a plain box board.
     bool isBoard = false;
+    /// Grain direction shared by every piece of the part.
+    PartGrain grain = PartGrain::Length;
     /// Indices into `PartsCollection::pieces`, in document order.
     std::vector<int> pieceIndices;
 };
@@ -59,6 +75,20 @@ struct PartsCollection {
 
 /// Total pieces built: a group counts once, a component counts every placement.
 int partQuantity(const PartsCollection& collection, const PartGroup& part);
+
+/// Total length of the part's boards: length × quantity. Zero for a part that
+/// is not a box board, because its size is only a bounding box.
+double partTotalLength(const PartsCollection& collection, const PartGroup& part);
+
+/// Totals over the whole list: parts, pieces and the summed board length.
+struct PartsTotals {
+    int parts = 0;
+    int pieces = 0;
+    /// Length of every board piece built, in metres.
+    double boardLength = 0.0;
+};
+
+PartsTotals partTotals(const PartsCollection& collection);
 
 /// Reads every group and component of the document into pieces and groups the
 /// matching ones into parts. Groups come first in document order, then

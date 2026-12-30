@@ -2768,8 +2768,8 @@ bool Document::addFaceAndExtrude(const std::vector<Vec3>& polygon, double height
     return true;
 }
 
-int Document::addBoard(const Vec3& origin, double length, double thickness, double width,
-                       const std::string& name)
+int Document::addBoardGeometry(const Vec3& origin, double length, double thickness,
+                               double width, const std::string& name)
 {
     if (!(length > kWeldTolerance) || !(thickness > kWeldTolerance) ||
         !(width > kWeldTolerance))
@@ -2784,8 +2784,6 @@ int Document::addBoard(const Vec3& origin, double length, double thickness, doub
     const Vec3 low = origin;
     const Vec3 high = origin + Vec3(length, width, thickness);
 
-    ScopedEdit edit(*this, EditMesh | EditLooseEdges | EditGroups | EditComponents | EditSelection);
-    const SelectionIds selected = selectionIds();
     const int facesBefore = mesh_.faceCount();
     if (!addFaceInternal(base)) return -1;
 
@@ -2834,10 +2832,38 @@ int Document::addBoard(const Vec3& origin, double length, double thickness, doub
     groups_.push_back(std::move(group));
 
     consumeLooseEdgesUnderFaces();
+    return groups_.back().id;
+}
+
+int Document::addBoard(const Vec3& origin, double length, double thickness, double width,
+                       const std::string& name)
+{
+    ScopedEdit edit(*this, EditMesh | EditLooseEdges | EditGroups | EditComponents | EditSelection);
+    const SelectionIds selected = selectionIds();
+    const int id = addBoardGeometry(origin, length, thickness, width, name);
+    if (id < 0) return -1;
     reconcileEntities(selected);
     edit.commit();
     touch();
-    return groups_.back().id;
+    return id;
+}
+
+std::vector<int> Document::addBoards(const std::vector<BoardSpec>& boards)
+{
+    std::vector<int> ids;
+    if (boards.empty()) return ids;
+    ScopedEdit edit(*this, EditMesh | EditLooseEdges | EditGroups | EditComponents | EditSelection);
+    const SelectionIds selected = selectionIds();
+    for (const BoardSpec& spec : boards) {
+        const int id =
+            addBoardGeometry(spec.origin, spec.length, spec.thickness, spec.width, spec.name);
+        if (id >= 0) ids.push_back(id);
+    }
+    if (ids.empty()) return ids;
+    reconcileEntities(selected);
+    edit.commit();
+    touch();
+    return ids;
 }
 
 bool Document::fillRim(const std::vector<int>& rim)

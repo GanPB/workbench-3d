@@ -28,10 +28,13 @@ const char* unitName(Unit unit);
 /// `meters` expressed in `unit`, without a suffix, with trailing zeros trimmed.
 /// Millimetre values are rounded to whole millimetres:
 /// formatNumber(0.0205, Millimeter) == "21".
-std::string formatNumber(double meters, Unit unit);
+/// `decimals` overrides that precision; a negative value keeps the default.
+std::string formatNumber(double meters, Unit unit, int decimals = -1);
 
 /// `meters` expressed in `unit` with its suffix: "20 mm".
-std::string formatLength(double meters, Unit unit);
+/// `decimals` overrides the default precision for values such as a saw kerf;
+/// formatLength(0.0023, Millimeter, 1) == "2.3 mm".
+std::string formatLength(double meters, Unit unit, int decimals = -1);
 
 /// `squareMetres` expressed in the project's square unit with its suffix:
 /// formatArea(3.0, Millimeter) == "3000000 mm²". Square units use the square

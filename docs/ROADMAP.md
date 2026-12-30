@@ -17,7 +17,6 @@ before it ships.
 | 10 | Sign the Windows builds (deferred) | distribution | S–M |
 | 12 | Component instancing (adopted; next milestone) | planned feature | L |
 | 22 | Structural load check (exploratory, not committed) | research | L–XL |
-| 25 | Parts list, then cut list (**agreed next**) | planned feature | M |
 | 26 | Cut list reports: kerf and sheet-goods nesting | planned feature | M–L |
 | 27 | Standard-size snapping and fractional inches | planned feature | S |
 | 28 | 2D outline export to SVG and DXF | planned feature | S–M |
@@ -26,6 +25,7 @@ before it ships.
 | 31 | Improve the parts PDF export | planned feature | M–L |
 | 32 | Joint details in the parts document (idea) | planned feature | S–M |
 | 33 | Fix the Windows CI failure | correctness | S–M |
+| 34 | Visual sheet layout window (idea) | planned feature | M–L |
 
 ---
 
@@ -187,72 +187,6 @@ boundary is shown, and the check leaves geometry/undo untouched.
 
 ---
 
-## 25. Parts list, then cut list
-
-**Decision (session 521): agreed as the next item to work on.** The open choices were settled
-before slice 1 started (session 522): rename reuses the undoable `renameGroup`/`renameComponent`
-calls and reaches every piece of a merged part; clicking a part selects all its copies (faces and
-linked placements), while per-copy selection stays in the Groups view; `PartPiece` and the grouping
-key carry `isBoard`, so a non-box part shows a labelled bounding box, never a fake L × W × T; grain
-reads the group/component direction and falls back to the shape's long axis; the panel shows
-finished size only (cut size waits for the joint metadata in item 32); ungrouped closed solids are a
-single hint row with a Group them button; the view lives as a Groups | Parts switch in the existing
-Collections card. Slice 1 (the Parts view, selection, rename, non-box flag and ungrouped hint) is
-landed (session 522). Slice 2 (grain, totals and export) is still open.
-
-**Origin.** A review of the woodworking feature list from an earlier conversation (recorded in
-Session 507). The user's own point started it: a whole sketch cannot be taken apart later to group
-its pieces, so grouping must happen up front and that is frustrating. A parts view that reads the
-existing groups and components answers that without changing the model.
-
-**Why.** It is the clearest next woodworking step and most of the data is already in the model:
-named groups and components, sizes from `BoardShape`, face finish and grain direction.
-
-**What.** A parts list (a panel beside Collections) that reads `Document` groups and components:
-- One part = one group or one component definition. A component with several placements is one
-  line with a count (four legs = one line with count 4), not four lines.
-- Columns: name, length × width × thickness (from the board reading), count, total length or area.
-- Pick a line to select, highlight or hide that part in the canvas; rename it in the list (many
-  hand-made groups have a generic name).
-- Decide what size means: cut size or finished size (a tenon adds length, a dovetail changes the
-  width). Show both, or pick one and say which.
-- A part that is not a box (angled leg, joined frame) gets its name and material, or the box
-  around it, not a fake length × width × thickness.
-- Auto-detecting ungrouped solids is only a hint: a joined frame is one solid, so a closed solid
-  can be offered as a board but naming the group stays the reliable way.
-Then the same list becomes a cut list: part, quantity, size, material/finish and grain direction,
-with a total. Read-only over ordinary geometry; no kernel change.
-
-**Landed so far (Session 511).** `src/model/parts.h` reads groups and components into pieces
-and groups them into parts, and File > Export Parts PDF uses it for a parts list page and exploded
-page.
-
-**Landed slice 1 (Session 522).** The Collections card has a Groups | Parts switch. The Parts
-view lists one row per part with its name, finished size and quantity (a component's linked
-placements count together). Non-box parts show "Bounding box …" instead of a board size; a board
-is the `PartPiece::isBoard` flag from `BoardShape::valid`, also part of the grouping key. Clicking a
-row selects every face and linked placement of the part; double-click renames every piece (a
-merged part gets one name). Ungrouped closed solids appear as one muted hint row with a "Group
-them" button, not as parts. The cut list (grain, totals, export) is still open.
-
-**Found when checked (Session 524).** Two visual faults seen in an offscreen render of the
-card, to fix before slice 2: (1) every list row widget gets 17 px height while a row with a
-`QToolButton` needs 27 px, so the Groups rows and the ungrouped-solids hint row lose the top
-of their text and buttons; the item size hint should come from the row widget. (2) The
-selected part row keeps the muted grey on the default blue highlight, so its size and Qty
-are hard to read; use the light `@hover` highlight with an accent edge, as the preferences
-list does. No sample project has a non-box part, so the "Bounding box" label was not seen;
-the rename dialog was not opened by hand.
-
-**Where.** A new panel in `src/ui/` reading `Document` (groups, components, finish, grain) and
-`src/infer/board.h`; no change to `src/kernel/`.
-
-**Verify.** A table with four identical legs from one component shows one line with count 4; a box
-shows its length × width × thickness; picking a line selects the right faces; a rename saves and
-reloads; a non-box group does not claim a board size.
-
----
-
 ## 26. Cut list reports: kerf and sheet-goods nesting
 
 **Why.** Comes directly after the cut list. Kerf only matters once a list exists; nesting matters
@@ -263,11 +197,24 @@ carry a kerf allowance per saw or blade. Add a simple sheet packer for flat part
 on a sheet size, show the sheets needed, the waste, and any part that does not fit. Keep it a
 report and an export step beside the cut list, not a new modelling tool.
 
-**Where.** Stock presets in the board tool and `.wb` data; report code in `src/ui/` beside item 25.
+**Landed slice 1 (Session 527).** Plywood sheet presets (`Plywood 12/18/25`, 1220 × 2440 mm) in
+the Board tool and its card. A shelf packer in `src/model/nesting.{h,cpp}` with rotation and a
+kerf gap; `sheetItemsFromParts` takes only board parts. File → **Export Sheet Report…** opens a
+window for sheet width, sheet length and kerf (defaults 1220 × 2440 mm, 3 mm; remembered in
+settings), shows sheets needed, waste and parts that do not fit, and writes a CSV with the sheet
+size, kerf, totals, one row per placed piece and a **Not fitting** table. The report is read-only
+over the model.
+
+**Still open.** The kerf is one value per report, not stored per part or per saw/blade preset,
+and other sheet sizes (4 × 8 ft, MDF, etc.). The drawn sheet layout with hand-entered pieces is
+item 34.
+
+**Where.** Stock presets in the board tool and `.wb` data; report code in `src/ui/` beside the
+cut list (`PartsDocument.h/.cpp`).
 
 **Verify.** Two 300 × 200 mm parts on a 1220 × 2440 mm sheet give one sheet; a part larger than the
 sheet is reported as not fitting; changing the kerf changes the packed result; the model is
-unchanged after a report.
+unchanged after a report. (All four are covered by `parts_test` and `ui_test` after session 527.)
 
 ---
 
@@ -393,6 +340,8 @@ page with: the joint type, the two boards it joins, its settings (tail count or 
 width, depth, angle), and a short how-it-works note with a small diagram. Read from the joint
 metadata saved on the group (`.wb` v22) and the ordinary geometry, the same way the parts list
 is read; no kernel change. It may fit as an optional page in the parts PDF or as its own export.
+The parts list prints finished size only; cut size (with a tenon or dovetail allowance) waits on
+this joint metadata.
 
 **Where.** `src/model/` for reading joint metadata into a list beside `parts.h`; layout in
 `src/ui/PartsDocument.cpp` or a sibling module; the export action in `src/ui/MainWindow.cpp`.
@@ -425,6 +374,95 @@ machine without one. Then fix the cause in the code or the test. Do not skip a t
 **Where.** `.github/workflows/ci.yml` (`windows` job), test code — cause not known yet.
 
 **Verify.** The `windows` job passes on GitHub after a push to `dev`.
+
+---
+
+## 34. Visual sheet layout window (idea)
+
+**Why.** The user's idea (session 529): a sheet report that is only a CSV means you must open a
+spreadsheet to see the layout. A window should show the whole sheet and the cut pieces drawn to
+scale, and let the user type the pieces they need without first drawing them in the model. It
+should also read the board parts already in the project. The pieces typed in the window should
+be addable to the editor, so a plan can become real geometry when the user wants it.
+
+**What.** One window opened from the File menu (or the right rail), read-only over the project
+unless the user asks to add pieces to it.
+- **Sheet:** a sheet size (the 1220 × 2440 mm preset, other common sheet sizes to be chosen) and
+the kerf.
+- **Piece list:** rows of name, length, width and quantity; add and remove rows. A button copies
+the project's board parts into the list with their quantities (the same `sheetItemsFromParts`
+reading the CSV report uses).
+- **Picture:** the sheet drawn to scale with every piece as a labelled rectangle at its place,
+rotated when needed; waste shaded; sheets shown as tabs or side by side when more than one is
+needed; pieces that fit no sheet listed as not fitting.
+- **Better packing:** for a real "best way" view the shelf packer should gain a stronger
+rectangle packer (guillotine or maximal rectangles) behind the same `packSheets` output, so the
+window, the CSV report and any PDF page all show the same layout.
+- **Add to the editor:** pieces from the list can be placed into the open document as board
+groups, named from the piece name and clear of existing geometry, as one undo step. The user
+chooses which pieces to add (for example the ones placed on the sheet); viewing the layout
+never changes the model.
+- **Export:** the existing CSV report stays; a PDF page or print view of the drawn layout is a
+possible later addition.
+
+**Where.** `src/model/nesting.{h,cpp}` for the packer and its tests; a new window in
+`src/ui/` (beside `PartsDocument.{h,cpp}`); the action in `src/ui/MainWindow.cpp`; adding boards
+through `Document` (a batch add as one undoable command). No kernel change.
+
+**Verify.** Two 300 × 200 mm pieces typed in the window show on one sheet inside the kerf
+border; a piece larger than the sheet is listed as not fitting; the project-parts button fills
+the list with the board parts and quantities; changing the kerf changes the layout; Add to the
+editor creates the pieces as grouped boards in one undo step and a save and reload keeps them;
+viewing or exporting the layout leaves the model unchanged.
+
+**Plan (Session 530).** The user wants a 3D layout too, but agreed to start with a 2D view to
+see how it behaves. **Slice 1** is the 2D window: resizable, non-modal, opened while modelling;
+sheet size (width, length, thickness) and kerf; piece list typed in; Use project parts button;
+scaled 2D drawing of the sheet with labelled pieces and waste; Add to editor as one undo step.
+Slice 1 uses the existing shelf packer. **Slice 2** adds a 2D/3D switch: 3D draws the chosen sheet
+as a thin board with each piece as a flat box at its packed place, reusing the camera and mesh
+renderer; it shows one sheet at a time (a sheet picker) and takes the piece thickness from the
+sheet thickness field. A stronger packer stays a separate later step.
+
+**Landed slice 1 (Session 530).** `SheetLayoutWindow` (`src/ui/SheetLayoutWindow.{h,cpp}`), opened
+from File -> Sheet &Layout… as a non-modal window over the live document. It has the sheet
+width, length, thickness and kerf fields (prefilled with 1220 x 2440 x 18 mm, kerf 3 mm), the
+piece table (Name, Length, Width, Qty) with Add piece and Remove, the From project button
+(`sheetItemsFromParts`), the scaled 2D sheet drawing with labelled pieces, waste shade and
+not-fitting list, the sheet picker when more than one sheet is needed, the sheet count and
+waste percent readout, and Add to editor, which adds every listed piece copy as a named board
+(`Document::addBoards`, one undo step) clear of the model bounds. The window starts from the
+project's board parts when there are any. Verified by `ui_test` (layout, not fitting, narrow
+sheet, add to editor, one-step undo/redo, grab) and by an offscreen render checked by eye.
+
+**Landed slice 2 (Session 531).** The 2D/3D switch: two checkable buttons (2D, 3D) on the
+window's top row swap the right side between the flat drawing and a 3D view of the chosen
+sheet. The 3D view builds the sheet as a thin board and each piece placed on it as a flat box
+(piece and sheet thickness from the Thickness field) in a scratch document, takes the
+`renderDocument` mesh, colours the sheet like the waste area and the pieces like the flat
+drawing from the active theme, and renders it offscreen with `MeshRenderer` through a
+turntable `Camera`. The sheet picker selects which sheet is shown; drag orbits, the wheel
+zooms, a double-click returns to the three-quarter view. If OpenGL is unavailable the view
+shows a message and the flat view still works. Verified by `ui_test` (switch, stack page,
+grab, rendered property) and by an offscreen 3D render checked by eye.
+
+**Follow-up (Session 532).** From the user's trial of the window: each piece row now has its own
+colour (golden-ratio hue, shown as a swatch in the table and used for the same row in the 2D and
+3D views); the sheet and piece colours were lifted for the dark theme so both read clearly; the
+thickness and kerf fields became editable lists of the common sizes (thickness 3–30 mm, kerf
+0–5 mm); Add to editor now adds only the selected rows (all copies of each), and the main window
+zooms to fit right after the add so the new boards are visible at once. Verified by `ui_test` and
+by offscreen renders of both themes in 2D and 3D.
+
+**Follow-up (Session 533).** The kerf list now uses realistic values (1.2, 1.6, 2.2, 2.3, 2.9,
+3.2, 3.4, 3.5, 3.6, 4.4 mm; default 3.2 mm) and keeps fractional millimetres through a new
+optional `decimals` argument on `wb::formatLength`/`wb::formatNumber` plus a kerf-specific typed
+parser. The colour square was replaced by a soft row tint across the table, keeping the same
+piece colours in the 2D and 3D views. The main window now rebuilds the viewport mesh before
+zooming after Add to editor, because the cached mesh was not refreshed until a tool change.
+
+**Still open:** the stronger rectangle packer behind `packSheets`, and the optional print or
+PDF page of the drawn layout.
 
 ---
 

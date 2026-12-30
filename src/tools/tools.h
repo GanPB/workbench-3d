@@ -1104,8 +1104,8 @@ private:
     std::vector<JointGap> gaps_;
 };
 
-/// The stock sizes the quick Add Board tool offers, named by their nominal
-/// lumber size and stored at dressed dimensions in metres.
+/// The stock sizes the quick Add Board tool offers: lumber named by its nominal
+/// size at dressed dimensions in metres, then plywood sheets at 1220 x 2440 mm.
 enum class BoardPreset {
     OneByTwo,
     OneByThree,
@@ -1115,15 +1115,21 @@ enum class BoardPreset {
     TwoByThree,
     TwoByFour,
     TwoBySix,
-    FourByFour
+    FourByFour,
+    Plywood12,
+    Plywood18,
+    Plywood25
 };
 
-inline constexpr int kBoardPresetCount = 9;
+inline constexpr int kBoardPresetCount = 12;
 
 const char* boardPresetName(BoardPreset preset);
 /// Dressed thickness (the first number) and width (the second), in metres.
 double boardPresetThickness(BoardPreset preset);
 double boardPresetWidth(BoardPreset preset);
+/// Sheet presets (plywood) also have a fixed length; 0 for lumber, whose
+/// length is typed or previewed as usual.
+double boardPresetLength(BoardPreset preset);
 
 /// Add Board: hover the ground or a face for a live box preview, click to place
 /// a grouped board there, type a length to resize it, and use [ ] to cycle the

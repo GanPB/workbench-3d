@@ -358,6 +358,11 @@ is 2x4 at 1.2 m.
 | 1x3 | 19 × 64 mm | 2x2 | 38 × 38 mm | 2x6 | 38 × 140 mm |
 | 1x4 | 19 × 89 mm | 2x3 | 38 × 64 mm | 4x4 | 89 × 89 mm |
 
+The **Sheet goods** buttons under the lumber presets place a plywood sheet
+1220 × 2440 mm: **Plywood 12**, **Plywood 18** and **Plywood 25** (thickness in mm).
+A sheet preset starts with its length at 2440 mm; choosing a lumber preset again
+returns the length to the 1.2 m default.
+
 Moving a board with **Move** offers board-to-board snaps. The board is recognised by its box
 shape, its Add Board tag (kept after joints and router cuts), or as an ungrouped closed box-like
 solid. **Shift** suspends the snaps for the drag; the setting is **Preferences -> Camera ->
@@ -419,7 +424,11 @@ Open **Materials** (right rail, or View -> Materials). Swatches are grouped as *
 - **Ctrl+G** makes a group, **Ctrl+Shift+G** ungroups. Clicking any member selects the whole
   group; Shift-click toggles it; Delete removes the whole group. Groups are flat named sets of
   faces in the same mesh, so push/pull can still cross a group boundary. Rename, select or remove
-  groups and components in the **Groups & Components** panel (right rail or View menu).
+  groups and components in the **Groups & Components** panel (right rail or View menu). The
+  panel's **Parts** switch shows the cut list: each row has the part name, finished size, quantity,
+  material, grain direction and total length (length × quantity). A part that is not a box shows
+  its bounding box and no total. **Export cut list…** writes that list as a CSV file
+  (`Part, Quantity, Finished size, Material, Grain, Total length`, then a Total row).
 - **Make Component…** asks for a name. A component row has a linked-copy button that adds another
   placement of the same definition: linked copies share faces, so editing the definition updates
   every copy, while each placement can be selected, moved, rotated, scaled, copied or removed on
@@ -526,12 +535,40 @@ were. The next Esc clears the selection, and inside a component it leaves the co
   - The window shows the project, pieces, unique parts and page count, a warning over 40 pages,
     and the units (mm, cm, m, in). Set **File name** (default `<project>_parts.pdf`), **Location**
     (with Browse…), check the file name and replace prompt, then Export.
-  - Pages: general view with dimension lines and the parts list; exploded view with numbered
-    badges matching the list (pieces are drawn see-through so all stay visible); one page per
-    unique part with a render, TOP and SIDE views, and L, W, T dimensions.
+  - Pages: general view with dimension lines and the parts list (each part shows its size,
+    material, grain direction and total length, with the total board length below); exploded
+    view with numbered badges matching the list (pieces are drawn see-through so all stay
+    visible); one page per unique part with a render, TOP and SIDE views, and L, W, T dimensions.
   - A progress window shows the current step; **Cancel** stops the export and removes the
     part-written file. A model with no grouped parts shows a message instead. The PDF text is
     English only.
+- **File -> Sheet Layout…** opens a non-modal window that lays pieces out on a sheet, drawn to
+  scale. Set the sheet **Width**, **Length**, **Thickness** and **Kerf** (default 1220 × 2440 ×
+  18 mm, kerf 3.2 mm, in the project unit); **Thickness** and **Kerf** are lists of common sizes
+  (realistic kerfs from 1.2 mm to 4.4 mm) and you can type another value, including a decimal
+  millimetre such as 2.3 mm. Type pieces in the table (**Name**, **Length**,
+  **Width**, **Qty**) with **Add piece** and **Remove**, or press **From project** to copy the
+  project's board parts with their quantities. Each piece row has its own colour, used as a
+  soft tint on the row and for the pieces in both views. The drawing shows the sheet, the
+  placed pieces with their names, the waste, the width above the top edge and the length along
+  the right side; the line below gives the sheets
+  needed and the waste percent, and lists pieces that fit no sheet in a highlighted
+  **Not fitting** warning box. Pieces may sit flush with the sheet edges; the kerf is kept
+  between pieces and rows. When
+  more than one sheet is needed a **Sheet** picker shows one sheet at a time. Viewing the layout
+  never changes the model. **Add to editor** adds the selected piece rows (quantity of copies
+  each) to the model as named boards, placed clear of the existing geometry, in one undo step,
+  and the view zooms to show them at once. The **2D** and **3D** buttons switch the drawing: 2D
+  shows the sheet flat to scale, 3D shows the chosen sheet as a thin board with the pieces as
+  flat boxes (thickness from the **Thickness** field).
+  In 3D, drag to orbit, use the wheel to zoom, and double-click to go back to the default
+  three-quarter view. The sheet picker chooses which sheet is drawn.
+- **File -> Export Sheet Report…** writes a sheet-goods nesting report as CSV for the board
+  parts. The window takes the sheet width, sheet length and kerf (default 1220 × 2440 mm,
+  3 mm kerf) and shows the sheets needed, waste and parts that do not fit before the export.
+  The CSV lists the sheet size, kerf, sheets, waste, then one row per placed piece (sheet,
+  part, X, Y, length, width, rotated) and a **Not fitting** table for parts larger than a sheet.
+  A model with no board parts shows a message instead. The report does not change the model.
 - **SketchUp `.skp` import:** File -> Open accepts `.skp` and converts inches to metres into an
   unsaved Workbench document. It brings faces, holes, flat material colours, soft/smooth edges,
   transforms, groups, component definitions, nested placements, saved scenes, loose edges, guides,

@@ -4,6 +4,7 @@
 
 #include "kernel/mesh.h"
 #include "model/document.h"
+#include "model/nesting.h"
 #include "model/parts.h"
 
 namespace {
@@ -15,6 +16,11 @@ void check(bool condition, const std::string& what)
     if (condition) return;
     std::printf("parts_test: FAIL - %s\n", what.c_str());
     ++failures;
+}
+
+bool partTotalLengthNear(double value, double expected)
+{
+    return value > expected - 1e-9 && value < expected + 1e-9;
 }
 
 std::vector<int> groupFaces(const wb::Document& document, const std::string& name)
@@ -86,7 +92,46 @@ int main()
                 names = piece.name == "Table leg 1" && piece.names.size() == 1;
             }
             check(names, "the leg piece keeps its own name");
+
+            check(tabletop.grain == wb::PartGrain::Length,
+                  "with no stored direction the grain runs along the length");
+            check(partTotalLengthNear(wb::partTotalLength(parts, tabletop), 1.6),
+                  "the top's total length is its length times one");
+            check(partTotalLengthNear(wb::partTotalLength(parts, leg), 2.88),
+                  "the legs' total length is length times four");
+            check(std::string(wb::partGrainLabel(tabletop.grain)) == "Length",
+                  "the English grain label");
         }
+
+        const wb::PartsTotals totals = wb::partTotals(parts);
+        check(totals.parts == 2, "the totals count two parts");
+        check(totals.pieces == 5, "the totals count five pieces");
+        check(partTotalLengthNear(totals.boardLength, 4.48),
+              "the totals add the board length of every piece");
+    }
+
+    {
+        // Grain follows the stored group direction matched to the board's axes.
+        wb::Document document;
+        const int top = document.addBoard(wb::Vec3(0.0, 0.0, 0.0), 1.6, 0.03, 0.9, "Top");
+        check(top >= 0, "the grain board is added");
+        int groupId = -1;
+        for (const wb::Group& group : document.groups())
+            if (group.name == "Top") groupId = group.id;
+        const auto grainOfTop = [&document]() {
+            const wb::PartsCollection parts = wb::collectParts(document);
+            return parts.parts.empty() ? wb::PartGrain::Length : parts.parts.front().grain;
+        };
+        check(grainOfTop() == wb::PartGrain::Length, "grain starts along the long side");
+        check(document.setGroupGrain(groupId, wb::Vec3(0.0, 1.0, 0.0)),
+              "grain is set across the width");
+        check(grainOfTop() == wb::PartGrain::Width, "grain along the width reads as width");
+        check(document.setGroupGrain(groupId, wb::Vec3(0.0, 0.0, 1.0)),
+              "grain is set through the thickness");
+        check(grainOfTop() == wb::PartGrain::Thickness,
+              "grain through the thickness reads as thickness");
+        check(std::string(wb::partGrainLabel(grainOfTop())) == "Thickness",
+              "the thickness label");
     }
 
     {
@@ -128,7 +173,80 @@ int main()
             check(!parts.pieces.front().isBoard, "its piece is not marked as a box");
             check(parts.parts.front().length > 0.399 && parts.parts.front().length < 0.401,
                   "a non-box part still reports its bounding-box size");
+            check(wb::partTotalLength(parts, parts.parts.front()) == 0.0,
+                  "a non-box part has no board length total");
+            check(wb::partTotals(parts).boardLength == 0.0,
+                  "a non-box part adds nothing to the board length total");
         }
+    }
+
+    {
+        // Two 300 x 200 mm parts fit on one 1220 x 2440 mm sheet; a part that
+        // is larger than the sheet is reported and no sheet is started for it.
+        const wb::SheetLayout small =
+            wb::packSheets({{std::string("Side"), 0.3, 0.2, 2}}, 1.22, 2.44, 0.003);
+        check(small.sheetCount == 1, "two small parts need one sheet");
+        check(small.placements.size() == 2, "both small parts are placed");
+        check(small.unplaced.empty(), "nothing is left out");
+        if (small.placements.size() == 2) {
+            check(!small.placements[0].rotated && !small.placements[1].rotated,
+                  "a part that fits as it is stays unrotated");
+            check(small.placements[0].sheet == 0 && small.placements[1].sheet == 0,
+                  "both parts are on the same sheet");
+            check(small.placements[1].x >= small.placements[0].x + 0.2,
+                  "the kerf gap separates the two parts");
+        }
+        check(small.waste() > 0.9 && small.waste() < 1.0,
+              "the waste fraction counts the unused sheet area");
+
+        // A piece the size of the sheet width fits flush with the long edges.
+        // Two of them still do not fit along the length once the kerf is kept.
+        const wb::SheetLayout flush =
+            wb::packSheets({{std::string("Square"), 1.22, 1.22, 1}}, 1.22, 2.44, 0.0032);
+        check(flush.sheetCount == 1 && flush.placements.size() == 1 &&
+                  flush.placements.front().x == 0.0 && flush.placements.front().y == 0.0 &&
+                  flush.unplaced.empty(),
+              "a sheet-width piece fits flush at the corner with kerf on");
+        const wb::SheetLayout twoSquares =
+            wb::packSheets({{std::string("Square"), 1.22, 1.22, 2}}, 1.22, 2.44, 0.0032);
+        check(twoSquares.sheetCount == 2 && twoSquares.placements.size() == 2 &&
+                  twoSquares.unplaced.empty(),
+              "two sheet-width squares need two sheets once the kerf is kept");
+
+        const wb::SheetLayout huge =
+            wb::packSheets({{std::string("Panel"), 1.5, 3.0, 1}}, 1.22, 2.44, 0.003);
+        check(huge.sheetCount == 0 && huge.placements.empty(),
+              "an oversized part starts no sheet");
+        check(huge.unplaced.size() == 1 && huge.unplaced.front().name == "Panel",
+              "a part larger than the sheet is reported as not fitting");
+        check(huge.waste() == 0.0, "no sheet means no waste");
+
+        // Four 610 x 1000 mm parts take one sheet without kerf; a 3 mm kerf
+        // stops two of them fitting side by side, so a second sheet is needed.
+        const wb::SheetLayout noKerf =
+            wb::packSheets({{std::string("Rail"), 1.0, 0.61, 4}}, 1.22, 2.44, 0.0);
+        const wb::SheetLayout withKerf =
+            wb::packSheets({{std::string("Rail"), 1.0, 0.61, 4}}, 1.22, 2.44, 0.003);
+        check(noKerf.sheetCount == 1 && withKerf.sheetCount == 2,
+              "changing the kerf changes the sheets needed");
+        check(withKerf.placements.size() == 4, "every part is placed with kerf");
+    }
+
+    {
+        // Only board parts go into a sheet report; a non-box part is skipped.
+        wb::Document document;
+        document.addBoard(wb::Vec3(0.0, 0.0, 0.0), 0.3, 0.018, 0.2, "Side");
+        const wb::PartsCollection boards = wb::collectParts(document);
+        const std::vector<wb::SheetItem> items = wb::sheetItemsFromParts(boards);
+        check(items.size() == 1 && items.front().name == "Side",
+              "a board part becomes a sheet item");
+
+        wb::Document flat;
+        flat.addFace({wb::Vec3(0.0, 0.0, 0.0), wb::Vec3(0.4, 0.0, 0.0),
+                      wb::Vec3(0.4, 0.3, 0.0), wb::Vec3(0.0, 0.3, 0.0)});
+        flat.createGroup({0}, "Shape");
+        check(wb::sheetItemsFromParts(wb::collectParts(flat)).empty(),
+              "a non-box part is left out of the sheet items");
     }
 
     if (failures) {

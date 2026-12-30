@@ -38,6 +38,7 @@
 #include <QStackedWidget>
 #include <QStatusBar>
 #include <QStyleOptionViewItem>
+#include <QTableWidget>
 #include <QTemporaryDir>
 #include <QTimer>
 #include <QToolBar>
@@ -65,6 +66,7 @@
 #include "ui/JointsPanel.h"
 #include "ui/RouterPanel.h"
 #include "ui/PartsDocument.h"
+#include "ui/SheetLayoutWindow.h"
 #include "ui/ProjectLibrary.h"
 #include "ui/PropertiesPanel.h"
 #include "ui/StartWindow.h"
@@ -1257,6 +1259,17 @@ int main(int argc, char** argv)
                 check(window.viewport()->boardPreset() == wb::BoardPreset::OneByTwo,
                       "clicking a stock size arms the Board tool with it");
                 check(oneByTwo->isChecked(), "the chosen stock stays checked");
+            }
+            auto* plywood = boards->findChild<QPushButton*>(QStringLiteral("boardPreset10"));
+            check(plywood != nullptr, "the board card offers the plywood sheet presets");
+            if (plywood) {
+                plywood->click();
+                check(window.viewport()->boardPreset() == wb::BoardPreset::Plywood18,
+                      "clicking a plywood sheet size arms the Board tool with it");
+                check(plywood->text() == QStringLiteral("Plywood 18"),
+                      "the plywood button carries its short name");
+                check(plywood->toolTip().contains(QStringLiteral("2440 mm")),
+                      "the plywood tooltip gives the sheet length");
             }
             auto* length = boards->findChild<QDoubleSpinBox*>(QStringLiteral("boardLength"));
             if (length) {
@@ -3477,15 +3490,67 @@ int main(int argc, char** argv)
                       "a board row shows its finished size");
                 check(rowLabel(topRow, QStringLiteral("partQty")) == QStringLiteral("1"),
                       "a group part counts once");
+                check(rowLabel(topRow, QStringLiteral("partDetail")) ==
+                          QStringLiteral("Plain · Grain: Length · Total: 1600 mm"),
+                      "a board row shows material, grain and total length");
             }
             if (shapeRow >= 0) {
                 const QString size = rowLabel(shapeRow, QStringLiteral("partSize"));
                 check(size.startsWith(QStringLiteral("Bounding box")),
                       "a non-box part is labelled as a bounding box, not a board size");
+                check(rowLabel(shapeRow, QStringLiteral("partDetail")) ==
+                          QStringLiteral("Plain · Grain: Length"),
+                      "a non-box row shows material and grain without a total");
             }
             if (legRow >= 0) {
                 check(rowLabel(legRow, QStringLiteral("partQty")) == QStringLiteral("2"),
                       "a component part counts every placement");
+                check(rowLabel(legRow, QStringLiteral("partDetail")) ==
+                          QStringLiteral("Plain · Grain: Length · Total: 1440 mm"),
+                      "a component row totals its placements");
+            }
+
+            QLabel* totalLabel =
+                partsPanel.findChild<QLabel*>(QStringLiteral("partsTotal"));
+            check(totalLabel && totalLabel->text() ==
+                                    QStringLiteral("4 piece(s) · Total length: 3040 mm"),
+                  "the Parts view totals the pieces and board length");
+            QToolButton* exportButton =
+                partsPanel.findChild<QToolButton*>(QStringLiteral("exportCutList"));
+            check(exportButton != nullptr, "the Parts view offers Export cut list");
+            if (exportButton) {
+                int asked = 0;
+                QObject::connect(&partsPanel, &CollectionsPanel::cutListExportRequested,
+                                 [&asked]() { ++asked; });
+                exportButton->click();
+                check(asked == 1, "the Export cut list button asks the shell to export");
+            }
+
+            QTemporaryDir csvDir;
+            const QString csvPath = csvDir.filePath(QStringLiteral("cut_list.csv"));
+            std::string csvError;
+            const bool csvWritten =
+                exportCutListCsv(partsModel, wb::Unit::Millimeter, csvPath, &csvError);
+            check(csvWritten, ("the cut list CSV is written: " + csvError).c_str());
+            if (csvWritten) {
+                QFile csvFile(csvPath);
+                const bool opened = csvFile.open(QIODevice::ReadOnly);
+                const QString text = opened ? QString::fromUtf8(csvFile.readAll()) : QString();
+                const QStringList lines = text.split(QStringLiteral("\r\n"), Qt::SkipEmptyParts);
+                check(lines.value(0) ==
+                          QStringLiteral("Part,Quantity,Finished size,Material,Grain,Total length"),
+                      "the cut list has its header");
+                check(lines.value(1) ==
+                          QStringLiteral("Top,1,1600 × 900 × 30 mm,Plain,Length,1600 mm"),
+                      "a board row has its size, material, grain and total");
+                check(lines.value(2) ==
+                          QStringLiteral("Shape,1,Bounding box 400 × 300 × 0 mm,Plain,Length,"),
+                      "a non-box row has a bounding box and no total");
+                check(lines.value(3) ==
+                          QStringLiteral("Leg,2,720 × 70 × 70 mm,Plain,Length,1440 mm"),
+                      "a component row totals its placements");
+                check(lines.value(4) == QStringLiteral("Total,4,,,,3040 mm"),
+                      "the cut list ends with the totals");
             }
 
             std::vector<int> selectedFaces;
@@ -3903,6 +3968,144 @@ int main(int argc, char** argv)
         }
     }
 
+    // --- Sheet layout window: typed and project pieces drawn on a sheet ------
+    {
+        wb::Document sheetModel;
+        sheetModel.addBoard(wb::Vec3(0.0, 0.0, 0.0), 0.3, 0.018, 0.2, "Side 1");
+        sheetModel.addBoard(wb::Vec3(1.0, 0.0, 0.0), 0.3, 0.018, 0.2, "Side 2");
+
+        bool haveLayoutAction = false;
+        for (QAction* action : window.findChildren<QAction*>())
+            if (action->text() == QStringLiteral("Sheet &Layout…")) haveLayoutAction = true;
+        check(haveLayoutAction, "the File menu offers Sheet Layout");
+
+        SheetLayoutWindow sheetWindow(&sheetModel);
+        sheetWindow.resize(1000, 660);
+        sheetWindow.setUnit(wb::Unit::Millimeter);
+        sheetWindow.setSheet(1.22, 2.44, 0.018, 0.0032);
+        sheetWindow.useProjectParts();
+        check(sheetWindow.pieceCount() == 1,
+              "the window reads the project's board parts as one part line");
+        const wb::SheetLayout projectLayout = sheetWindow.packedLayout();
+        check(projectLayout.sheetCount == 1 && projectLayout.placements.size() == 2,
+              "two project parts fit on one sheet");
+
+        sheetWindow.addPiece(QStringLiteral("Door"), 3.0, 1.5, 1);
+        check(sheetWindow.pieceCount() == 2, "a typed piece joins the list");
+        const wb::SheetLayout typed = sheetWindow.packedLayout();
+        check(typed.unplaced.size() == 1 && typed.unplaced.front().name == "Door",
+              "a typed piece larger than the sheet is listed as not fitting");
+        QLabel* summary = sheetWindow.findChild<QLabel*>(QStringLiteral("sheetSummary"));
+        QLabel* notFitting = sheetWindow.findChild<QLabel*>(QStringLiteral("sheetNotFitting"));
+        check(summary && summary->text().contains(QStringLiteral("1 sheet(s) needed")),
+              "the summary counts the sheets needed");
+        check(summary && summary->text().contains(QStringLiteral("Waste")),
+              "the summary shows the waste");
+        check(notFitting && notFitting->text().contains(QStringLiteral("Door")),
+              "the window lists the piece that does not fit");
+
+        sheetWindow.setSheet(0.4, 2.44, 0.018, 0.0032);
+        const wb::SheetLayout narrow = sheetWindow.packedLayout();
+        check(narrow.sheetCount == 1 && narrow.placements.size() == 2,
+              "a narrow sheet stacks the two parts in rows");
+        sheetWindow.setSheet(1.22, 2.44, 0.018, 0.0032);
+
+        QComboBox* thicknessCombo =
+            sheetWindow.findChild<QComboBox*>(QStringLiteral("sheetThickness"));
+        QComboBox* kerfCombo = sheetWindow.findChild<QComboBox*>(QStringLiteral("sheetKerf"));
+        check(thicknessCombo && kerfCombo,
+              "thickness and kerf are lists of the common sizes");
+        check(thicknessCombo && thicknessCombo->isEditable() &&
+                  thicknessCombo->currentText() == QStringLiteral("18 mm"),
+              "the thickness list shows the sheet's 18 mm");
+        check(kerfCombo && kerfCombo->isEditable() &&
+                  kerfCombo->currentText() == QStringLiteral("3.2 mm"),
+              "the kerf list shows the sheet's 3.2 mm with its decimal");
+        if (kerfCombo) {
+            int widest = -1;
+            for (int i = 0; i < kerfCombo->count(); ++i) {
+                if (std::abs(kerfCombo->itemData(i).toDouble() - 0.0044) < 1e-9) widest = i;
+            }
+            check(widest >= 0 && kerfCombo->itemText(widest) == QStringLiteral("4.4 mm"),
+                  "the kerf list offers realistic values such as 4.4 mm");
+            if (widest >= 0) kerfCombo->setCurrentIndex(widest);
+            const wb::SheetLayout wideKerf = sheetWindow.packedLayout();
+            const double gap = wideKerf.placements.size() >= 2
+                                   ? wideKerf.placements[1].x -
+                                         (wideKerf.placements[0].x + wideKerf.placements[0].width)
+                                   : 0.0;
+            check(std::abs(gap - 0.0044) < 1e-6,
+                  "picking a kerf from the list changes the layout gap");
+            if (kerfCombo->lineEdit()) {
+                kerfCombo->setEditText(QStringLiteral("2.3 mm"));
+                if (QObject* edit = kerfCombo->lineEdit()) QMetaObject::invokeMethod(edit, "editingFinished");
+                const wb::SheetLayout typedKerf = sheetWindow.packedLayout();
+                const double typedGap = typedKerf.placements.size() >= 2
+                                            ? typedKerf.placements[1].x -
+                                                  (typedKerf.placements[0].x +
+                                                   typedKerf.placements[0].width)
+                                            : 0.0;
+                check(std::abs(typedGap - 0.0023) < 1e-6,
+                      "a typed fractional millimetre kerf is accepted");
+            }
+        }
+        sheetWindow.setSheet(1.22, 2.44, 0.018, 0.0032);
+
+        QTableWidget* pieceTable =
+            sheetWindow.findChild<QTableWidget*>(QStringLiteral("pieceTable"));
+        check(pieceTable && pieceTable->rowCount() == 2, "the piece table has two rows");
+        check(pieceTable && pieceTable->item(0, 0) &&
+                  pieceTable->item(0, 0)->data(Qt::BackgroundRole).isValid(),
+              "each piece row is tinted with its colour");
+        check(pieceTable && pieceTable->item(1, 0) &&
+                  pieceTable->item(0, 0)->background().color() !=
+                      pieceTable->item(1, 0)->background().color(),
+              "two piece rows have different colours");
+        check(sheetWindow.addPiecesToEditor() == 0,
+              "with nothing selected, Add to editor adds nothing");
+
+        wb::Vec3 beforeLow(0.0), beforeHigh(0.0);
+        sheetModel.bounds(beforeLow, beforeHigh);
+        const std::size_t groupsBefore = sheetModel.groups().size();
+        int editSignals = 0;
+        const QMetaObject::Connection editConn = QObject::connect(
+            &sheetWindow, &SheetLayoutWindow::documentEdited,
+            [&editSignals] { ++editSignals; });
+        if (pieceTable) pieceTable->selectRow(0);
+        const int added = sheetWindow.addPiecesToEditor();
+        check(added == 2, "Add to editor adds the selected row's copies only");
+        check(sheetModel.groups().size() == groupsBefore + 2,
+              "each added piece is a board group");
+        check(editSignals == 1, "the window tells the editor at once");
+        QObject::disconnect(editConn);
+        wb::Vec3 afterLow(0.0), afterHigh(0.0);
+        sheetModel.bounds(afterLow, afterHigh);
+        check(afterHigh.x > beforeHigh.x + 0.1,
+              "the added boards sit clear of the existing model");
+        check(sheetModel.undo(), "adding the pieces is one undo step");
+        check(sheetModel.groups().size() == groupsBefore,
+              "undo removes every board the window added");
+        check(sheetModel.redo(), "redo brings the added boards back");
+
+        check(!sheetWindow.grab().isNull(), "the sheet layout window renders");
+
+        // The 2D/3D switch shows the chosen sheet through the mesh renderer.
+        sheetWindow.setViewMode(SheetLayoutWindow::ViewMode::ThreeD);
+        check(sheetWindow.viewMode() == SheetLayoutWindow::ViewMode::ThreeD,
+              "the window switches to the 3D view");
+        QStackedWidget* viewStack =
+            sheetWindow.findChild<QStackedWidget*>(QStringLiteral("sheetViewStack"));
+        QWidget* view3D = sheetWindow.findChild<QWidget*>(QStringLiteral("sheetView3D"));
+        check(viewStack && view3D && viewStack->currentWidget() == view3D,
+              "the 3D view is shown in place of the flat one");
+        check(!sheetWindow.grab().isNull(), "the 3D sheet view renders");
+        check(view3D && view3D->property("rendered").toBool(),
+              "the 3D view draws the sheet with the mesh renderer");
+        sheetWindow.setViewMode(SheetLayoutWindow::ViewMode::TwoD);
+        check(viewStack && viewStack->currentWidget() != view3D,
+              "the flat view comes back");
+    }
+
     // --- Export Parts PDF: the menu entry, the unit list and a real export ---
     {
         bool haveAction = false;
@@ -3994,6 +4197,60 @@ int main(int argc, char** argv)
         check(!cancelled && cancelError == "Export cancelled." && cancelCalls == 1,
               "the progress callback can cancel the export");
         check(!QFile::exists(cancelPath), "a cancelled export leaves no file");
+
+        // Sheet nesting report: two 300 x 200 mm parts take one sheet, an
+        // oversized part is reported as not fitting, and the model is unchanged.
+        {
+            wb::Document sheetDoc;
+            sheetDoc.addBoard(wb::Vec3(0.0, 0.0, 0.0), 0.3, 0.018, 0.2, "Side 1");
+            sheetDoc.addBoard(wb::Vec3(1.0, 0.0, 0.0), 0.3, 0.018, 0.2, "Side 2");
+            const int facesBefore = sheetDoc.mesh().faceCount();
+            const SheetReportSettings sheetSettings;
+            const QString sheetPath = dir.filePath(QStringLiteral("sheets.csv"));
+            std::string sheetError;
+            const bool sheetWritten = exportSheetReportCsv(
+                sheetDoc, wb::Unit::Millimeter, sheetSettings, sheetPath, &sheetError);
+            check(sheetWritten, ("the sheet report is written: " + sheetError).c_str());
+            if (sheetWritten) {
+                QFile file(sheetPath);
+                const bool opened = file.open(QIODevice::ReadOnly);
+                const QString report = opened ? QString::fromUtf8(file.readAll()) : QString();
+                check(report.contains(QStringLiteral("Sheets needed,1")),
+                      "two 300 x 200 mm parts take one sheet");
+                check(report.contains(
+                          QStringLiteral("Sheet,Part,X,Y,Length,Width,Rotated")),
+                      "the sheet report has its placement table");
+                check(report.contains(QStringLiteral("1,Side,0 mm,0 mm,300 mm,200 mm,No")),
+                      "the sheet report places the part flush with the sheet corner");
+            }
+            check(sheetDoc.mesh().faceCount() == facesBefore,
+                  "the sheet report leaves the model unchanged");
+
+            SheetReportSettings badSheet = sheetSettings;
+            badSheet.sheetWidth = 0.0;
+            std::string badError;
+            check(!exportSheetReportCsv(sheetDoc, wb::Unit::Millimeter, badSheet,
+                                        dir.filePath(QStringLiteral("bad.csv")), &badError) &&
+                      !badError.empty(),
+                  "a zero sheet size is refused");
+
+            wb::Document oversized;
+            oversized.addBoard(wb::Vec3(0.0, 0.0, 0.0), 3.0, 0.018, 1.5, "Door");
+            const QString hugePath = dir.filePath(QStringLiteral("huge.csv"));
+            const bool hugeWritten = exportSheetReportCsv(
+                oversized, wb::Unit::Millimeter, sheetSettings, hugePath, &sheetError);
+            check(hugeWritten, "a model with only an oversized board still writes a report");
+            if (hugeWritten) {
+                QFile file(hugePath);
+                const bool opened = file.open(QIODevice::ReadOnly);
+                const QString report = opened ? QString::fromUtf8(file.readAll()) : QString();
+                check(report.contains(QStringLiteral("Parts not fitting,1")),
+                      "the oversized part is counted as not fitting");
+                check(report.contains(
+                          QStringLiteral("Door,3000 mm,1500 mm,1")),
+                      "the not fitting table lists the part and its size");
+            }
+        }
     }
 
     if (failures == 0) std::printf("ui_test: all checks passed\n");
