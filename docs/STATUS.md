@@ -1,5 +1,39 @@
 # Workbench — Status
 
+## Session 543 — Fractional inches and stock snapping (#27), layout packing and PDF (#34) (uncommitted)
+
+- **#27 units (`src/units/units.{h,cpp}`).** Added `setInchFraction()` / `inchFraction()`
+(default 1/16 in; 0 is decimal), `roundToInchFraction()`, fractional inch parsing for `5 1/2"`,
+`5-1/2"`, `1/2"` and `5 1/2 in`, and fractional inch readouts such as `5 1/2 in` and `5 9/16 in`.
+Typed inch values round to the selected fraction; millimetres, centimetres and metres keep their
+old rules. `splitMeasurement` keeps mixed inch numbers as one token and joins a unit after a
+space. Added `standardStockLengths()` (600 mm to 4.8 m, including 1220 and 2440 mm) and
+`snapToNextStockLength()` (lengths from 300 mm up round to the next stock size).
+- **#27 UI and tools (`PreferencesDialog`, `MainWindow`, `Viewport`, `tools.{h,cpp}`).**
+Preferences -> Camera -> Drawing now has **Inch fractions** (Decimal, 1/2, 1/4, 1/8, 1/16,
+1/32 in; default 1/16) and **Snap line and board lengths to standard stock sizes** (off by
+default). Stored as `input/inchFraction` and `input/stockSizeSnap`; changing them refreshes
+unit readouts. `LineTool` (dragged picked endpoints and typed lengths) and `BoardTool` typed
+lengths snap up to the next stock size when enabled; points snapped to geometry stay exact.
+- **#34 packer (`src/model/nesting.{h,cpp}`).** Replaced the shelf rows with a maximal-rectangle
+packer behind the same `packSheets` output: pieces try every free rectangle lowest/leftmost,
+prefer unrotated, and keep the kerf on all sides of each placed piece. Window, CSV and PDF now
+all share the stronger layout. `parts_test` adds a case where a short piece fills the gap beside
+a taller one on one sheet and checks bounds and kerf gaps.
+- **#34 layout PDF (`src/ui/SheetLayoutWindow.{h,cpp}`).** The 2D drawing is one shared function
+for the canvas and the PDF. Added **Export PDF…**, `defaultLayoutFileName()`, `exportLayoutPdf()`
+and `exportLayoutPdfTo()`: one A4 page per used sheet (or one page saying nothing fits), with
+project name, sheet number, sheet size, kerf, labelled pieces, not-fitting list and page
+footer; remembers `export/sheetFolder` and shows the exported note. Spanish entries, user guide
+and roadmap updated; #27 and #34 are removed from the roadmap.
+- **Tests.** `units_test` covers fraction parsing/formatting, 1/16 and 1/32 rounding, round
+trips and stock snapping; `tools_test` covers typed board and line stock snapping and the off
+case; `parts_test` covers the stronger packer; `ui_test` covers the fraction and stock-snap
+preferences, Export PDF button/defaults, single- and three-sheet PDFs, extension, folder memory,
+status note and empty-list refusal. Full `ctest` passes (13/13). Buttons and generated PDF pages
+were not inspected by hand on screen.
+- **State.** Uncommitted on `dev`.
+
 ## Session 542 — Roadmap refreshed after the export report (uncommitted)
 
 - **Roadmap (`docs/ROADMAP.md`).** Added a "Next up" note: item 33 Windows CI first, then

@@ -76,6 +76,12 @@ public:
         /// millimetre, so two segments drawn to the same length match. Off by
         /// default: a picked point otherwise stays exactly under the cursor.
         bool lengthRounding = false;
+        /// Inch fraction bottom for readouts and typed rounding (2, 4, 8, 16,
+        /// 32); 0 shows decimal inches and leaves typed inches unrounded.
+        int inchFraction = 16;
+        /// Whether dragged or typed line and board lengths snap up to the next
+        /// standard stock length. Off by default.
+        bool stockSizeSnap = false;
         /// Whether Move snaps a board to another board. On by default; off for
         /// free placement without snaps.
         bool boardSnapping = true;
@@ -104,6 +110,8 @@ private:
     QComboBox* pointer_ = nullptr;
     QComboBox* swipe_ = nullptr;
     QCheckBox* lengthRounding_ = nullptr;
+    QComboBox* inchFraction_ = nullptr;
+    QCheckBox* stockSizeSnap_ = nullptr;
     QCheckBox* boardSnapping_ = nullptr;
     QCheckBox* xray_ = nullptr;
     QCheckBox* referenceLines_ = nullptr;

@@ -86,6 +86,16 @@ public:
     void setLengthRounding(bool on) { lengthRounding_ = on; lineTool_.setLengthRounding(on); }
     bool lengthRounding() const { return lengthRounding_; }
 
+    /// Whether dragged and typed line or board lengths snap up to the next
+    /// standard stock length. Off unless Preferences asks for it.
+    void setStockLengthSnap(bool on)
+    {
+        stockLengthSnap_ = on;
+        lineTool_.setStockLengthSnap(on);
+        boardTool_.setStockLengthSnap(on);
+    }
+    bool stockLengthSnap() const { return stockLengthSnap_; }
+
     /// Whether a board dragged with Move snaps to other boards. On by default;
     /// Preferences can turn it off for free placement.
     void setBoardSnapping(bool on) { moveTool_.setBoardSnapping(on); }
@@ -575,6 +585,7 @@ private:
     /// 2 pattern count, 3 pattern finger and gap, 4 single-cut width).
     int jointSizeMode_ = 0;
     bool lengthRounding_ = false;
+    bool stockLengthSnap_ = false;
     bool referenceLines_ = false;
     int axisLock_ = -1;
     bool cursorDot_ = false;

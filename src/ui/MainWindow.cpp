@@ -1331,6 +1331,11 @@ void MainWindow::loadPreferences()
                        ? static_cast<wb::Unit>(storedUnit)
                        : wb::Unit::Millimeter;
 
+    // Inch readouts and typed rounding follow one saved fraction choice. The
+    // units layer is global and UI-free; this is where the saved choice reaches it.
+    const int storedFraction = settings.value(QStringLiteral("input/inchFraction"), 16).toInt();
+    wb::setInchFraction(storedFraction >= 0 && storedFraction <= 128 ? storedFraction : 16);
+
     // The display toggles keep their check state here, which is what the
     // Preferences dialog reads and what drives the viewport.
     xrayAct_->setChecked(settings.value(QStringLiteral("display/xray"), false).toBool());
@@ -1351,6 +1356,8 @@ void MainWindow::loadPreferences()
         settings.value(QStringLiteral("input/swipeAction"), QStringLiteral("orbit")).toString()));
     viewport_->setLengthRounding(
         settings.value(QStringLiteral("input/lengthRounding"), false).toBool());
+    viewport_->setStockLengthSnap(
+        settings.value(QStringLiteral("input/stockSizeSnap"), false).toBool());
     viewport_->setBoardSnapping(
         settings.value(QStringLiteral("input/boardSnapping"), true).toBool());
 
@@ -1435,6 +1442,8 @@ void MainWindow::savePreferences() const
                       pointerDeviceKey(viewport_->pointerDevice()));
     settings.setValue(QStringLiteral("input/swipeAction"), swipeActionKey(viewport_->swipeAction()));
     settings.setValue(QStringLiteral("input/lengthRounding"), viewport_->lengthRounding());
+    settings.setValue(QStringLiteral("input/inchFraction"), wb::inchFraction());
+    settings.setValue(QStringLiteral("input/stockSizeSnap"), viewport_->stockLengthSnap());
     settings.setValue(QStringLiteral("input/boardSnapping"), viewport_->boardSnapping());
     settings.setValue(QStringLiteral("display/chromeTranslucency"), chromeTranslucency_);
     settings.setValue(QStringLiteral("display/theme"), themeKey(themeChoice_));
@@ -1610,6 +1619,8 @@ void MainWindow::editPreferences()
     current.pointer = pointerDeviceKey(viewport_->pointerDevice());
     current.swipe = swipeActionKey(viewport_->swipeAction());
     current.lengthRounding = viewport_->lengthRounding();
+    current.inchFraction = wb::inchFraction();
+    current.stockSizeSnap = viewport_->stockLengthSnap();
     current.boardSnapping = viewport_->boardSnapping();
     current.shortcuts = currentToolShortcuts();
     current.defaultShortcuts = defaultToolShortcuts();
@@ -1634,7 +1645,18 @@ void MainWindow::editPreferences()
     viewport_->setPointerDevice(pointerDeviceFromKey(chosen.pointer));
     viewport_->setSwipeAction(swipeActionFromKey(chosen.swipe));
     viewport_->setLengthRounding(chosen.lengthRounding);
+    wb::setInchFraction(chosen.inchFraction);
+    viewport_->setStockLengthSnap(chosen.stockSizeSnap);
     viewport_->setBoardSnapping(chosen.boardSnapping);
+    // Unit-dependent readouts redraw with the chosen inch fraction.
+    const wb::Unit formattedUnit = viewport_->unit();
+    if (collectionsPanel_) collectionsPanel_->setUnit(formattedUnit);
+    if (sheetLayoutWindow_) sheetLayoutWindow_->setUnit(formattedUnit);
+    if (jointsPanel_) jointsPanel_->setUnit(formattedUnit);
+    if (boardsPanel_) boardsPanel_->setUnit(formattedUnit);
+    if (routerPanel_) routerPanel_->setUnit(formattedUnit);
+    refreshStatus();
+    refreshProperties();
     chromeTranslucency_ = chosen.chromeTranslucency;
     applyChromeTranslucency();
     autoSaveEnabled_ = chosen.autoSaveEnabled;

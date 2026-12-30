@@ -2490,6 +2490,25 @@ int main(int argc, char** argv)
                 check(pointerDialog.settings().lengthRounding,
                       "choosing length rounding is what the dialog returns");
             }
+            auto* inchFraction =
+                pointerDialog.findChild<QComboBox*>(QStringLiteral("inchFraction"));
+            check(inchFraction != nullptr, "the drawing page offers inch fractions");
+            if (inchFraction) {
+                check(pointerDialog.settings().inchFraction == 16,
+                      "inch fractions start at 1/16 in");
+                inchFraction->setCurrentIndex(inchFraction->findData(32));
+                check(pointerDialog.settings().inchFraction == 32,
+                      "choosing 1/32 in is what the dialog returns");
+            }
+            auto* stockSizeSnap =
+                pointerDialog.findChild<QCheckBox*>(QStringLiteral("stockSizeSnap"));
+            check(stockSizeSnap != nullptr, "the drawing page offers stock-size snapping");
+            if (stockSizeSnap) {
+                check(!stockSizeSnap->isChecked(), "stock-size snapping starts off");
+                stockSizeSnap->setChecked(true);
+                check(pointerDialog.settings().stockSizeSnap,
+                      "choosing stock-size snapping is what the dialog returns");
+            }
             auto* boardSnapping =
                 pointerDialog.findChild<QCheckBox*>(QStringLiteral("boardSnapping"));
             check(boardSnapping != nullptr, "the drawing page offers board snapping");
@@ -4117,7 +4136,51 @@ int main(int argc, char** argv)
                       QFileInfo(windowPath).absolutePath(),
                   "exporting remembers the report folder");
 
+            // Export PDF draws the current layout: one page per used sheet.
+            QPushButton* layoutPdfButton =
+                sheetWindow.findChild<QPushButton*>(QStringLiteral("exportLayoutPdfButton"));
+            check(layoutPdfButton && layoutPdfButton->text() == QStringLiteral("Export PDF…"),
+                  "the sheet layout window offers Export PDF…");
+            check(sheetWindow.defaultLayoutFileName() == QStringLiteral("Cabinet_layout.pdf"),
+                  "the default layout PDF name uses the project base name");
+            const QString layoutPdfPath = layoutDir.filePath(QStringLiteral("layout.pdf"));
+            std::string pdfError;
+            const bool pdfWritten = sheetWindow.exportLayoutPdf(layoutPdfPath, &pdfError);
+            check(pdfWritten, ("Sheet Layout exports a PDF layout: " + pdfError).c_str());
+            if (pdfWritten) {
+                QFile pdf(layoutPdfPath);
+                const bool opened = pdf.open(QIODevice::ReadOnly);
+                const QByteArray bytes = opened ? pdf.readAll() : QByteArray();
+                check(bytes.startsWith("%PDF-") && bytes.size() > 4000,
+                      "the layout PDF has a PDF header and real content");
+                check(bytes.count("/Type /Page") >= 1,
+                      "the layout PDF contains at least one page");
+            }
+            SheetLayoutWindow multiSheetWindow(nullptr);
+            multiSheetWindow.setUnit(wb::Unit::Millimeter);
+            multiSheetWindow.setSheet(0.9, 0.9, 0.018, 0.0);
+            multiSheetWindow.addPiece(QStringLiteral("Panel"), 0.7, 0.7, 3);
+            const QString multiPdfPath = layoutDir.filePath(QStringLiteral("multi.pdf"));
+            const bool multiPdfWritten = multiSheetWindow.exportLayoutPdf(multiPdfPath, &pdfError);
+            check(multiPdfWritten, ("the multi-sheet PDF exports: " + pdfError).c_str());
+            if (multiPdfWritten) {
+                QFile pdf(multiPdfPath);
+                const bool opened = pdf.open(QIODevice::ReadOnly);
+                const QByteArray bytes = opened ? pdf.readAll() : QByteArray();
+                check(bytes.startsWith("%PDF-") && bytes.count("/Type /Page") >= 3,
+                      "the layout PDF has one page for each of the three sheets");
+            }
+
+            const QString drawnPdfBase = layoutDir.filePath(QStringLiteral("drawn_layout"));
+            const bool pdfToWritten = sheetWindow.exportLayoutPdfTo(drawnPdfBase, &pdfError);
+            check(pdfToWritten && QFile::exists(drawnPdfBase + QStringLiteral(".pdf")),
+                  "exportLayoutPdfTo adds the PDF extension and writes the file");
+            check(sheetStatus && sheetStatus->text() == QStringLiteral("Exported drawn_layout.pdf"),
+                  "the window status names the exported layout PDF");
+
             SheetLayoutWindow emptyReportWindow(nullptr);
+            check(emptyReportWindow.defaultLayoutFileName() == QStringLiteral("sheet_layout.pdf"),
+                  "the default layout PDF name falls back to sheet_layout");
             std::string emptyError;
             check(!emptyReportWindow.exportReportCsv(layoutDir.filePath(QStringLiteral("empty.csv")),
                                                     &emptyError) &&
@@ -4131,6 +4194,17 @@ int main(int argc, char** argv)
                 emptyExportButton->click();
                 check(emptyStatus->text() == QStringLiteral("Add a piece before exporting a report."),
                       "the Export report button explains an empty list");
+            }
+            check(!emptyReportWindow.exportLayoutPdf(layoutDir.filePath(QStringLiteral("empty.pdf")),
+                                                    &emptyError) &&
+                      !emptyError.empty(),
+                  "exporting a layout PDF with no pieces is refused");
+            QPushButton* emptyLayoutPdfButton = emptyReportWindow.findChild<QPushButton*>(
+                QStringLiteral("exportLayoutPdfButton"));
+            if (emptyLayoutPdfButton && emptyStatus) {
+                emptyLayoutPdfButton->click();
+                check(emptyStatus->text() == QStringLiteral("Add a piece before exporting a layout."),
+                      "the Export PDF button explains an empty list");
             }
         }
 

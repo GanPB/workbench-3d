@@ -265,6 +265,40 @@ PreferencesDialog::PreferencesDialog(const Settings& current, QWidget* parent)
            "way, and a typed length is never rounded."));
     drawingLayout->addWidget(lengthRounding_);
 
+    // Inch readouts and typed inch lengths share one fraction choice. Fractions
+    // are only inch formatting; geometry still lives in metres.
+    auto* fractionRow = new QHBoxLayout();
+    fractionRow->addWidget(new QLabel(tr("Inch fractions:"), drawingBox));
+    inchFraction_ = new QComboBox(drawingBox);
+    styleComboBoxPopup(inchFraction_);
+    inchFraction_->addItem(tr("Decimal (0.001 in)"), 0);
+    inchFraction_->addItem(tr("1/2 in"), 2);
+    inchFraction_->addItem(tr("1/4 in"), 4);
+    inchFraction_->addItem(tr("1/8 in"), 8);
+    inchFraction_->addItem(tr("1/16 in"), 16);
+    inchFraction_->addItem(tr("1/32 in"), 32);
+    const int chosenFraction = inchFraction_->findData(current.inchFraction);
+    inchFraction_->setCurrentIndex(chosenFraction >= 0 ? chosenFraction
+                                                       : inchFraction_->findData(16));
+    inchFraction_->setObjectName(QStringLiteral("inchFraction"));
+    inchFraction_->setToolTip(
+        tr("How inch readouts are shown and how typed inch lengths round.\n"
+           "Decimal keeps thousandths of an inch and does not round typed inches."));
+    fractionRow->addWidget(inchFraction_, 1);
+    drawingLayout->addLayout(fractionRow);
+
+    // Optional stock sizes: a dragged or typed length of 300 mm or more rounds
+    // up to the next standard lumber or sheet length. Off by default.
+    stockSizeSnap_ = new QCheckBox(tr("Snap line and board lengths to standard stock sizes"),
+                                   drawingBox);
+    stockSizeSnap_->setChecked(current.stockSizeSnap);
+    stockSizeSnap_->setObjectName(QStringLiteral("stockSizeSnap"));
+    stockSizeSnap_->setToolTip(
+        tr("A dragged or typed line or board length of 300 mm or more rounds up to "
+           "the next standard\nlumber or sheet length, for example 1.0 m to 1.2 m. "
+           "Shorter lengths stay as they are."));
+    drawingLayout->addWidget(stockSizeSnap_);
+
     // Board snapping is on by default so boxes and boards assemble easily, but
     // a free placement should not fight a snap: this switch turns it off.
     boardSnapping_ = new QCheckBox(tr("Snap boards to other boards while moving"),
@@ -555,6 +589,8 @@ void PreferencesDialog::restoreDefaults()
     if (pointer_) pointer_->setCurrentIndex(0);
     if (swipe_) swipe_->setCurrentIndex(0);
     if (lengthRounding_) lengthRounding_->setChecked(false);
+    if (inchFraction_) inchFraction_->setCurrentIndex(inchFraction_->findData(16));
+    if (stockSizeSnap_) stockSizeSnap_->setChecked(false);
     if (boardSnapping_) boardSnapping_->setChecked(true);
     if (cues_) cues_->setCurrentIndex(0);
     if (theme_)
@@ -603,6 +639,10 @@ PreferencesDialog::Settings PreferencesDialog::settings() const
                                       themePaletteFromKey(palette_->currentData().toString())))
             : themeKey(kDefaultThemeChoice);
     chosen.lengthRounding = lengthRounding_ && lengthRounding_->isChecked();
+    chosen.inchFraction = inchFraction_ && inchFraction_->currentData().isValid()
+                              ? inchFraction_->currentData().toInt()
+                              : 16;
+    chosen.stockSizeSnap = stockSizeSnap_ && stockSizeSnap_->isChecked();
     chosen.boardSnapping = !boardSnapping_ || boardSnapping_->isChecked();
     chosen.pointer = pointer_ && !pointer_->currentData().toString().isEmpty()
                          ? pointer_->currentData().toString()

@@ -55,12 +55,13 @@ struct SheetLayout {
     }
 };
 
-/// Packs rectangles on sheets with a shelf layout: pieces fill a row across the
-/// sheet width, then a new row starts below, then a new sheet. Pieces may sit
-/// flush with the sheet edges; a `kerf` gap separates pieces from each other and
-/// from the next row. A piece is turned a quarter turn when that lets it fit; a
-/// piece that fits no sheet in either direction is listed in `unplaced`. Pure:
-/// it reads nothing and changes nothing.
+/// Packs rectangles on sheets with a maximal-rectangles layout: each piece goes
+/// into the first free rectangle that fits (lowest, then leftmost), so short
+/// pieces can fill the space beside taller ones. Pieces may sit flush with the
+/// sheet edges; a `kerf` gap separates pieces and stays in the free list. A piece
+/// is turned a quarter turn when that lets it fit; a piece that fits no sheet in
+/// either direction is listed in `unplaced`. Pure: it reads nothing and changes
+/// nothing.
 SheetLayout packSheets(const std::vector<SheetItem>& items, double sheetWidth,
                        double sheetLength, double kerf);
 

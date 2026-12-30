@@ -249,6 +249,17 @@ const Entry kSpanish[] = {
      nullptr},
     {"Add a piece before exporting a report.",
      "Añade una pieza antes de exportar un informe.", nullptr},
+    {"Export PDF…", "Exportar PDF…", nullptr},
+    {"Write the drawn sheet layout as a PDF sheet layout.",
+     "Escribe el diseño de tablero dibujado como un diseño de tablero en PDF.", nullptr},
+    {"Export Sheet Layout PDF", "Exportar diseño de tablero en PDF", nullptr},
+    {"Add a piece before exporting a layout.",
+     "Añade una pieza antes de exportar un diseño.", nullptr},
+    {"Could not export the sheet layout PDF.\n\n%1",
+     "No se pudo exportar el diseño de tablero en PDF.\n\n%1", nullptr},
+    {"Sheet %1 of %2  ·  %3 × %4  ·  Kerf %5",
+     "Tablero %1 de %2  ·  %3 × %4  ·  Ancho de corte %5", nullptr},
+    {"Page %1 of %2", "Página %1 de %2", nullptr},
     {"Exported %1", "Exportado %1", nullptr},
     {"Select a piece in the list first.", "Selecciona primero una pieza de la lista.", nullptr},
     {"The selected piece needs a positive length and width.",
@@ -787,6 +798,28 @@ const Entry kSpanish[] = {
     {"X-ray: draw faces as glass (Ctrl+Shift+X)",
      "Rayos X: dibujar las caras como cristal (Ctrl+Shift+X)", nullptr},
     {"Reference lines while drawing", "Líneas de referencia al dibujar", nullptr},
+    {"Inch fractions:", "Fracciones de pulgada:", nullptr},
+    {"Decimal (0.001 in)", "Decimal (0,001 in)", nullptr},
+    {"1/2 in", "1/2 in", nullptr},
+    {"1/4 in", "1/4 in", nullptr},
+    {"1/8 in", "1/8 in", nullptr},
+    {"1/16 in", "1/16 in", nullptr},
+    {"1/32 in", "1/32 in", nullptr},
+    {"How inch readouts are shown and how typed inch lengths round.\n"
+     "Decimal keeps thousandths of an inch and does not round typed inches.",
+     "Cómo se muestran las lecturas en pulgadas y cómo se redondean las longitudes "
+     "escritas en pulgadas.\nDecimal conserva milésimas de pulgada y no redondea las "
+     "pulgadas escritas.",
+     nullptr},
+    {"Snap line and board lengths to standard stock sizes",
+     "Ajustar longitudes de líneas y tableros a tamaños de stock estándar", nullptr},
+    {"A dragged or typed line or board length of 300 mm or more rounds up to the next "
+     "standard\nlumber or sheet length, for example 1.0 m to 1.2 m. Shorter lengths stay "
+     "as they are.",
+     "Una longitud de línea o tablero arrastrada o escrita de 300 mm o más se redondea "
+     "hasta la siguiente longitud estándar de madera o tablero, por ejemplo 1,0 m a 1,2 m. "
+     "Las longitudes más cortas no cambian.",
+     nullptr},
     {"Snap boards to other boards while moving",
      "Ajustar tableros a otros tableros al moverlos", nullptr},
     {"Moving a board near another board snaps it to the matching face, end "

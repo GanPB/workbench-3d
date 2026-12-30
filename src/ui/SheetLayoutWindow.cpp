@@ -11,6 +11,7 @@
 #include <QDir>
 #include <QDoubleSpinBox>
 #include <QEvent>
+#include <QFile>
 #include <QFileDialog>
 #include <QFileInfo>
 #include <QFontMetricsF>
@@ -24,7 +25,10 @@
 #include <QOpenGLContext>
 #include <QOpenGLFramebufferObject>
 #include <QOpenGLFunctions_3_3_Core>
+#include <QPageLayout>
+#include <QPageSize>
 #include <QPainter>
+#include <QPdfWriter>
 #include <QPushButton>
 #include <QResizeEvent>
 #include <QSettings>
@@ -34,6 +38,7 @@
 #include <QStringList>
 #include <QSurfaceFormat>
 #include <QTableWidget>
+#include <QTransform>
 #include <QVBoxLayout>
 #include <QWheelEvent>
 
@@ -86,12 +91,12 @@ QColor sheet3DColor()
 
 /// A distinct colour for the piece row at `index`: the hue steps by the golden
 /// ratio, so neighbouring rows land far apart on the wheel.
-QColor pieceColor(int index)
+QColor pieceColor(int index, bool print = false)
 {
     const int i = std::max(0, index);
     double hue = std::fmod(0.07 + static_cast<double>(i) * 0.6180339887498949, 1.0);
     if (hue < 0.0) hue += 1.0;
-    const bool dark = appTheme() == Theme::Dark;
+    const bool dark = !print && appTheme() == Theme::Dark;
     // Muted rather than vivid: the hues stay far apart, but the pieces read
     // as coloured wood/paper tones and do not glare on either theme.
     return QColor::fromHsvF(hue, dark ? 0.32 : 0.34, dark ? 0.80 : 0.72);
@@ -170,6 +175,108 @@ void fillPresetCombo(QComboBox* combo, const std::vector<double>& metresList, do
 /// The drawing area of the sheet layout window: the chosen sheet to scale,
 /// with each placed piece as a labelled rectangle in its row's colour. The
 /// unused sheet area (the waste) stays in the sheet's own pale colour.
+/// Draws one sheet of the layout in `area`, the same way for the window's 2D
+/// canvas and for the PDF export. `print` uses fixed light colours and no theme
+/// backdrop, so the page stays readable on white paper.
+void drawSheetLayout(QPainter& painter, const QRectF& area, const wb::SheetLayout& layout,
+                     int sheet, double sheetWidth, double sheetLength,
+                     const std::vector<wb::SheetItem>& items, wb::Unit unit, bool print)
+{
+    painter.setRenderHint(QPainter::Antialiasing, true);
+    const UiColors& colors = uiColors();
+    const QColor muted = print ? QColor(90, 98, 112) : colors.muted;
+    const QColor sheetFill = print ? QColor(238, 242, 248) : sheetFillColor();
+    const QColor sheetOutline = print ? QColor(120, 130, 145) : sheetOutlineColor();
+
+    const QRectF fitArea = print ? area : area.adjusted(24.0, 24.0, -24.0, -24.0);
+    if (fitArea.width() < 40.0 || fitArea.height() < 40.0) return;
+
+    QFont font = painter.font();
+    font.setPixelSize(print ? 11 : 12);
+    painter.setFont(font);
+
+    if (items.empty()) {
+        painter.setPen(muted);
+        painter.drawText(fitArea, Qt::AlignCenter | Qt::TextWordWrap,
+                         QCoreApplication::translate("SheetLayoutWindow",
+                                                     "Add a piece to see the layout here."));
+        return;
+    }
+    if (layout.sheetCount == 0) {
+        painter.setPen(muted);
+        painter.drawText(fitArea, Qt::AlignCenter | Qt::TextWordWrap,
+                         QCoreApplication::translate("SheetLayoutWindow",
+                                                     "Nothing fits on this sheet."));
+        return;
+    }
+    if (!(sheetWidth > 0.0) || !(sheetLength > 0.0)) return;
+
+    // Fit the sheet in the area with room for the width label above it and
+    // the length label along its right side.
+    const double topMargin = 18.0;
+    const double sideMargin = 22.0;
+    const double fitWidth = std::max(10.0, fitArea.width() - sideMargin);
+    const double fitHeight = std::max(10.0, fitArea.height() - topMargin);
+    const double scale = std::min(fitWidth / sheetWidth, fitHeight / sheetLength);
+    const double sheetW = sheetWidth * scale;
+    const double sheetH = sheetLength * scale;
+    const double left = fitArea.x() + (fitWidth - sheetW) * 0.5;
+    const double top = fitArea.y() + topMargin + (fitHeight - sheetH) * 0.5;
+    const QRectF sheetRect(left, top, sheetW, sheetH);
+
+    // The pale sheet is the waste; placed pieces cover their share of it.
+    painter.setPen(QPen(sheetOutline, 1.6));
+    painter.setBrush(sheetFill);
+    painter.drawRect(sheetRect);
+
+    painter.save();
+    painter.setClipRect(sheetRect);
+    for (const wb::SheetPlacement& placement : layout.placements) {
+        if (placement.sheet != sheet) continue;
+        if (placement.item < 0 || placement.item >= static_cast<int>(items.size())) continue;
+        const wb::SheetItem& item = items[static_cast<std::size_t>(placement.item)];
+        // X runs across the sheet width, Y down the sheet length; the
+        // placement's width is its extent along X in either orientation.
+        const QRectF pieceRect(left + placement.x * scale, top + placement.y * scale,
+                               placement.width * scale, placement.length * scale);
+        const QColor fill = pieceColor(placement.item, print);
+        painter.setPen(QPen(fill.darker(150), 1.3));
+        painter.setBrush(fill);
+        painter.drawRoundedRect(pieceRect.adjusted(0.5, 0.5, -0.5, -0.5), 2.0, 2.0);
+        if (pieceRect.width() > 30.0 && pieceRect.height() > 16.0) {
+            QFont labelFont = painter.font();
+            labelFont.setPixelSize(10);
+            painter.setFont(labelFont);
+            painter.setPen(textOn(fill));
+            const QFontMetricsF metrics(labelFont);
+            const QString name = metrics.elidedText(QString::fromStdString(item.name),
+                                                    Qt::ElideRight, pieceRect.width() - 6.0);
+            painter.drawText(pieceRect, Qt::AlignCenter, name);
+            painter.setFont(font);
+        }
+    }
+    painter.restore();
+
+    painter.setPen(QPen(sheetOutline, 1.6));
+    painter.setBrush(Qt::NoBrush);
+    painter.drawRect(sheetRect);
+
+    QFont smallFont = painter.font();
+    smallFont.setPixelSize(print ? 9 : 10);
+    painter.setFont(smallFont);
+    painter.setPen(muted);
+    painter.drawText(QRectF(left, top - 17.0, sheetW, 14.0), Qt::AlignHCenter | Qt::AlignBottom,
+                     QString::fromStdString(wb::formatLength(sheetWidth, unit)));
+    // The length runs down the long side, so its value sits beside that
+    // side, turned to read bottom to top.
+    painter.save();
+    painter.translate(left + sheetW + 14.0, top + sheetH * 0.5);
+    painter.rotate(-90.0);
+    painter.drawText(QRectF(-sheetH * 0.5, -7.0, sheetH, 14.0), Qt::AlignCenter,
+                     QString::fromStdString(wb::formatLength(sheetLength, unit)));
+    painter.restore();
+}
+
 class SheetCanvas : public QWidget {
 public:
     explicit SheetCanvas(QWidget* parent = nullptr) : QWidget(parent)
@@ -196,98 +303,9 @@ protected:
     void paintEvent(QPaintEvent*) override
     {
         QPainter painter(this);
-        painter.setRenderHint(QPainter::Antialiasing, true);
-        const UiColors& colors = uiColors();
-        painter.fillRect(rect(), colors.surface);
-
-        const QRectF area = QRectF(rect()).adjusted(24.0, 24.0, -24.0, -24.0);
-        if (area.width() < 40.0 || area.height() < 40.0) return;
-
-        QFont font = painter.font();
-        font.setPixelSize(12);
-        painter.setFont(font);
-
-        if (items_.empty()) {
-            painter.setPen(colors.muted);
-            painter.drawText(area, Qt::AlignCenter | Qt::TextWordWrap,
-                             QCoreApplication::translate(
-                                 "SheetLayoutWindow",
-                                 "Add a piece to see the layout here."));
-            return;
-        }
-        if (layout_.sheetCount == 0) {
-            painter.setPen(colors.muted);
-            painter.drawText(area, Qt::AlignCenter | Qt::TextWordWrap,
-                             QCoreApplication::translate(
-                                 "SheetLayoutWindow", "Nothing fits on this sheet."));
-            return;
-        }
-        if (!(sheetWidth_ > 0.0) || !(sheetLength_ > 0.0)) return;
-
-        // Fit the sheet in the area with room for the width label above it and
-        // the length label along its right side.
-        const double topMargin = 18.0;
-        const double sideMargin = 22.0;
-        const double fitWidth = std::max(10.0, area.width() - sideMargin);
-        const double fitHeight = std::max(10.0, area.height() - topMargin);
-        const double scale = std::min(fitWidth / sheetWidth_, fitHeight / sheetLength_);
-        const double sheetW = sheetWidth_ * scale;
-        const double sheetH = sheetLength_ * scale;
-        const double left = area.x() + (fitWidth - sheetW) * 0.5;
-        const double top = area.y() + topMargin + (fitHeight - sheetH) * 0.5;
-        const QRectF sheetRect(left, top, sheetW, sheetH);
-
-        // The pale sheet is the waste; placed pieces cover their share of it.
-        painter.setPen(QPen(sheetOutlineColor(), 1.6));
-        painter.setBrush(sheetFillColor());
-        painter.drawRect(sheetRect);
-
-        painter.save();
-        painter.setClipRect(sheetRect);
-        for (const wb::SheetPlacement& placement : layout_.placements) {
-            if (placement.sheet != sheet_) continue;
-            if (placement.item < 0 || placement.item >= static_cast<int>(items_.size())) continue;
-            const wb::SheetItem& item = items_[static_cast<std::size_t>(placement.item)];
-            // X runs across the sheet width, Y down the sheet length; the
-            // placement's width is its extent along X in either orientation.
-            const QRectF pieceRect(left + placement.x * scale, top + placement.y * scale,
-                                   placement.width * scale, placement.length * scale);
-            const QColor fill = pieceColor(placement.item);
-            painter.setPen(QPen(fill.darker(150), 1.3));
-            painter.setBrush(fill);
-            painter.drawRoundedRect(pieceRect.adjusted(0.5, 0.5, -0.5, -0.5), 2.0, 2.0);
-            if (pieceRect.width() > 30.0 && pieceRect.height() > 16.0) {
-                QFont labelFont = painter.font();
-                labelFont.setPixelSize(10);
-                painter.setFont(labelFont);
-                painter.setPen(textOn(fill));
-                const QFontMetricsF metrics(labelFont);
-                const QString name = metrics.elidedText(QString::fromStdString(item.name),
-                                                        Qt::ElideRight, pieceRect.width() - 6.0);
-                painter.drawText(pieceRect, Qt::AlignCenter, name);
-                painter.setFont(font);
-            }
-        }
-        painter.restore();
-
-        painter.setPen(QPen(sheetOutlineColor(), 1.6));
-        painter.setBrush(Qt::NoBrush);
-        painter.drawRect(sheetRect);
-
-        QFont smallFont = painter.font();
-        smallFont.setPixelSize(10);
-        painter.setFont(smallFont);
-        painter.setPen(colors.muted);
-        painter.drawText(QRectF(left, top - 17.0, sheetW, 14.0), Qt::AlignHCenter | Qt::AlignBottom,
-                         QString::fromStdString(wb::formatLength(sheetWidth_, unit_)));
-        // The length runs down the long side, so its value sits beside that
-        // side, turned to read bottom to top.
-        painter.save();
-        painter.translate(left + sheetW + 14.0, top + sheetH * 0.5);
-        painter.rotate(-90.0);
-        painter.drawText(QRectF(-sheetH * 0.5, -7.0, sheetH, 14.0), Qt::AlignCenter,
-                         QString::fromStdString(wb::formatLength(sheetLength_, unit_)));
-        painter.restore();
+        painter.fillRect(rect(), uiColors().surface);
+        drawSheetLayout(painter, QRectF(rect()), layout_, sheet_, sheetWidth_, sheetLength_,
+                        items_, unit_, false);
     }
 
 private:
@@ -730,6 +748,125 @@ double parseMetres(const QString& text, wb::Unit unit)
     return metres;
 }
 
+bool writeSheetLayoutPdf(const wb::SheetLayout& layout, const std::vector<wb::SheetItem>& items,
+                         double sheetWidth, double sheetLength, double kerf, wb::Unit unit,
+                         const QString& projectName, const QString& path, std::string* error)
+{
+    const auto fail = [error](const char* message) {
+        if (error) *error = message;
+        return false;
+    };
+    if (items.empty()) return fail("Add a piece before exporting a layout.");
+    if (!(sheetWidth > 0.0) || !(sheetLength > 0.0))
+        return fail("The sheet size must be positive.");
+
+    QPdfWriter writer(path);
+    const bool portrait = sheetLength > sheetWidth;
+    const double pageW = portrait ? 595.0 : 842.0;
+    const double pageH = portrait ? 842.0 : 595.0;
+    writer.setPageSize(QPageSize(QPageSize::A4));
+    writer.setPageOrientation(portrait ? QPageLayout::Portrait : QPageLayout::Landscape);
+    writer.setResolution(300);
+    writer.setPageMargins(QMarginsF(0.0, 0.0, 0.0, 0.0));
+    const QString title = projectName.trimmed().isEmpty() ? QStringLiteral("Sheet Layout")
+                                                          : projectName.trimmed();
+    writer.setTitle(title);
+    writer.setCreator(QStringLiteral("Workbench 3D"));
+
+    QPainter painter;
+    if (!painter.begin(&writer)) return fail("Could not create the PDF file.");
+    painter.setRenderHint(QPainter::Antialiasing, true);
+    painter.setRenderHint(QPainter::TextAntialiasing, true);
+    const double scaleX = writer.width() / pageW;
+    const double scaleY = writer.height() / pageH;
+    const QColor ink(17, 24, 39);
+    const QColor muted(90, 98, 112);
+    const QColor warning(140, 75, 15);
+    const QColor rule(200, 205, 213);
+    const int pages = std::max(1, layout.sheetCount);
+    const auto qLength = [unit](double metres) {
+        return QString::fromStdString(wb::formatLength(metres, unit));
+    };
+
+    for (int page = 0; page < pages; ++page) {
+        if (page > 0 && !writer.newPage()) {
+            painter.end();
+            QFile::remove(path);
+            return fail("Could not add a page to the PDF file.");
+        }
+        painter.setWorldTransform(QTransform::fromScale(scaleX, scaleY));
+        painter.fillRect(QRectF(0.0, 0.0, pageW, pageH), Qt::white);
+
+        QFont headingFont = painter.font();
+        headingFont.setPixelSize(15);
+        headingFont.setBold(true);
+        painter.setFont(headingFont);
+        painter.setPen(ink);
+        const QString heading = projectName.trimmed().isEmpty()
+                                    ? QStringLiteral("Sheet Layout")
+                                    : projectName.trimmed() + QStringLiteral(" — Sheet Layout");
+        painter.drawText(QRectF(36.0, 20.0, pageW - 72.0, 22.0),
+                         Qt::AlignLeft | Qt::AlignVCenter, heading);
+
+        QFont bodyFont = painter.font();
+        bodyFont.setPixelSize(9);
+        bodyFont.setBold(false);
+        painter.setFont(bodyFont);
+        painter.setPen(muted);
+        const QString details =
+            QCoreApplication::translate("SheetLayoutWindow",
+                                        "Sheet %1 of %2  ·  %3 × %4  ·  Kerf %5")
+                .arg(page + 1)
+                .arg(pages)
+                .arg(qLength(sheetWidth), qLength(sheetLength),
+                     formatKerf(kerf, unit));
+        painter.drawText(QRectF(36.0, 43.0, pageW - 72.0, 16.0),
+                         Qt::AlignLeft | Qt::AlignVCenter, details);
+
+        const bool hasUnplaced = !layout.unplaced.empty();
+        const double bottomReserve = hasUnplaced ? 68.0 : 38.0;
+        const QRectF sheetArea(36.0, 66.0, pageW - 72.0, pageH - 66.0 - bottomReserve);
+        drawSheetLayout(painter, sheetArea, layout, page, sheetWidth, sheetLength, items, unit,
+                        true);
+
+        if (hasUnplaced) {
+            QStringList names;
+            for (const wb::SheetItem& entry : layout.unplaced) {
+                const QString label = QStringLiteral("%1 (%2 × %3)")
+                                          .arg(QString::fromStdString(entry.name),
+                                               qLength(entry.length), qLength(entry.width));
+                if (!names.contains(label)) names.append(label);
+            }
+            QFont smallFont = painter.font();
+            smallFont.setPixelSize(8);
+            painter.setFont(smallFont);
+            painter.setPen(warning);
+            const QString notFitting =
+                QCoreApplication::translate("SheetLayoutWindow", "Not fitting: %1")
+                    .arg(names.join(QStringLiteral("; ")));
+            painter.drawText(QRectF(36.0, pageH - bottomReserve + 4.0, pageW - 72.0,
+                                    bottomReserve - 32.0),
+                             Qt::AlignLeft | Qt::AlignTop | Qt::TextWordWrap, notFitting);
+        }
+
+        painter.setPen(QPen(rule, 0.8));
+        painter.drawLine(QPointF(36.0, pageH - 26.0), QPointF(pageW - 36.0, pageH - 26.0));
+        QFont footFont = painter.font();
+        footFont.setPixelSize(8);
+        painter.setFont(footFont);
+        painter.setPen(muted);
+        painter.drawText(QRectF(36.0, pageH - 22.0, pageW - 72.0, 12.0),
+                         Qt::AlignLeft | Qt::AlignVCenter, title);
+        painter.drawText(QRectF(36.0, pageH - 22.0, pageW - 72.0, 12.0),
+                         Qt::AlignRight | Qt::AlignVCenter,
+                         QCoreApplication::translate("SheetLayoutWindow", "Page %1 of %2")
+                             .arg(page + 1)
+                             .arg(pages));
+    }
+    painter.end();
+    return true;
+}
+
 }  // namespace
 
 void SheetLayoutWindow::applyStyle()
@@ -974,6 +1111,13 @@ SheetLayoutWindow::SheetLayoutWindow(wb::Document* document, QWidget* parent)
         tr("Write the current pieces, sheet size and kerf as a CSV sheet report."));
     left->addWidget(exportButton);
 
+    auto* exportPdfButton = new QPushButton(tr("Export PDF…"), leftWidget);
+    exportPdfButton->setObjectName(QStringLiteral("exportLayoutPdfButton"));
+    exportPdfButton->setFocusPolicy(Qt::NoFocus);
+    exportPdfButton->setToolTip(
+        tr("Write the drawn sheet layout as a PDF sheet layout."));
+    left->addWidget(exportPdfButton);
+
     auto* editorButton = new QPushButton(tr("Add to editor"), leftWidget);
     editorButton->setObjectName(QStringLiteral("addToEditorButton"));
     editorButton->setFocusPolicy(Qt::NoFocus);
@@ -1026,6 +1170,7 @@ SheetLayoutWindow::SheetLayoutWindow(wb::Document* document, QWidget* parent)
     connect(removeButton, &QPushButton::clicked, this, &SheetLayoutWindow::removeSelectedPieces);
     connect(projectButton, &QPushButton::clicked, this, &SheetLayoutWindow::useProjectParts);
     connect(exportButton, &QPushButton::clicked, this, &SheetLayoutWindow::exportReport);
+    connect(exportPdfButton, &QPushButton::clicked, this, &SheetLayoutWindow::exportLayoutPdfDialog);
     connect(view2DButton_, &QPushButton::clicked, this,
             [this] { setViewMode(ViewMode::TwoD); });
     connect(view3DButton_, &QPushButton::clicked, this,
@@ -1050,7 +1195,7 @@ void SheetLayoutWindow::setDocument(wb::Document* document)
 
 void SheetLayoutWindow::setUnit(wb::Unit unit)
 {
-    if (unit == unit_ || !sheetWidth_) return;
+    if (!sheetWidth_) return;
     const wb::Unit old = unit_;
     const double oldScale = wb::unitInMeters(old);
     const double width = sheetWidth_->value() * oldScale;
@@ -1431,6 +1576,66 @@ bool SheetLayoutWindow::exportReportTo(QString path, std::string* error)
     QSettings().setValue(QStringLiteral("export/sheetFolder"), QFileInfo(path).absolutePath());
     note(tr("Exported %1").arg(QFileInfo(path).fileName()));
     return true;
+}
+
+QString SheetLayoutWindow::defaultLayoutFileName() const
+{
+    const QString base = projectName_.trimmed();
+    return base.isEmpty() ? QStringLiteral("sheet_layout.pdf")
+                          : base + QStringLiteral("_layout.pdf");
+}
+
+bool SheetLayoutWindow::exportLayoutPdf(const QString& path, std::string* error) const
+{
+    if (!sheetWidth_ || !sheetLength_) {
+        if (error) *error = "The sheet size must be positive.";
+        return false;
+    }
+    const auto listed = pieces();
+    if (listed.empty()) {
+        if (error) *error = "Add a piece before exporting a layout.";
+        return false;
+    }
+    const double scale = wb::unitInMeters(unit_);
+    const double sheetWidth = sheetWidth_->value() * scale;
+    const double sheetLength = sheetLength_->value() * scale;
+    const double kerf = wb::kerfFromCombo(sheetKerf_, unit_);
+    const wb::SheetLayout layout = wb::packSheets(listed, sheetWidth, sheetLength, kerf);
+    return writeSheetLayoutPdf(layout, listed, sheetWidth, sheetLength, kerf, unit_, projectName_,
+                               path, error);
+}
+
+bool SheetLayoutWindow::exportLayoutPdfTo(QString path, std::string* error)
+{
+    if (!path.endsWith(QLatin1String(".pdf"), Qt::CaseInsensitive))
+        path += QLatin1String(".pdf");
+    if (!exportLayoutPdf(path, error)) return false;
+    QSettings().setValue(QStringLiteral("export/sheetFolder"), QFileInfo(path).absolutePath());
+    note(tr("Exported %1").arg(QFileInfo(path).fileName()));
+    return true;
+}
+
+void SheetLayoutWindow::exportLayoutPdfDialog()
+{
+    if (pieces().empty()) {
+        note(tr("Add a piece before exporting a layout."));
+        return;
+    }
+    QSettings settings;
+    QString folder = settings.value(QStringLiteral("export/sheetFolder")).toString();
+    if (folder.isEmpty() || !QFileInfo(folder).isDir())
+        folder = QStandardPaths::writableLocation(QStandardPaths::DocumentsLocation);
+    const QString path = QFileDialog::getSaveFileName(
+        this, tr("Export Sheet Layout PDF"), QDir(folder).filePath(defaultLayoutFileName()),
+        tr("PDF files (*.pdf);;All files (*)"));
+    if (path.isEmpty()) return;
+
+    std::string error;
+    if (!exportLayoutPdfTo(path, &error)) {
+        QMessageBox::warning(this, tr("Workbench 3D"),
+                             tr("Could not export the sheet layout PDF.\n\n%1")
+                                 .arg(QString::fromStdString(error)));
+    }
 }
 
 void SheetLayoutWindow::exportReport()

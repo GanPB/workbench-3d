@@ -230,6 +230,35 @@ int main()
         check(noKerf.sheetCount == 1 && withKerf.sheetCount == 2,
               "changing the kerf changes the sheets needed");
         check(withKerf.placements.size() == 4, "every part is placed with kerf");
+
+        // Maximal rectangles fill the hole beside a shorter row: a shelf packer
+        // made a second row for C and needed a second sheet with this kerf.
+        const wb::SheetLayout stronger = wb::packSheets(
+            {{std::string("A"), 0.6, 0.4, 1},
+             {std::string("B"), 0.5, 0.4, 1},
+             {std::string("C"), 0.4, 0.4, 1}},
+            1.0, 1.0, 0.01);
+        check(stronger.sheetCount == 1 && stronger.placements.size() == 3 &&
+                  stronger.unplaced.empty(),
+              "the maximal-rectangle packer fills the gap beside a taller piece");
+        bool inside = true;
+        bool separated = true;
+        for (std::size_t i = 0; i < stronger.placements.size(); ++i) {
+            const wb::SheetPlacement& a = stronger.placements[i];
+            if (a.x < -1e-9 || a.y < -1e-9 || a.x + a.width > 1.0 + 1e-9 ||
+                a.y + a.length > 1.0 + 1e-9)
+                inside = false;
+            for (std::size_t j = i + 1; j < stronger.placements.size(); ++j) {
+                const wb::SheetPlacement& b = stronger.placements[j];
+                const bool apartX = a.x + a.width + 0.01 <= b.x + 1e-9 ||
+                                    b.x + b.width + 0.01 <= a.x + 1e-9;
+                const bool apartY = a.y + a.length + 0.01 <= b.y + 1e-9 ||
+                                    b.y + b.length + 0.01 <= a.y + 1e-9;
+                if (!apartX && !apartY) separated = false;
+            }
+        }
+        check(inside, "every stronger-packed piece stays inside the sheet");
+        check(separated, "stronger-packed pieces keep the kerf gap");
     }
 
     {

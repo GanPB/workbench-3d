@@ -469,6 +469,13 @@ The status bar and cursor show the active inference with a coloured dot:
   from its anchor.
 - **Preferences -> Camera -> Drawing -> Round picked line lengths to whole millimetres** makes
   eyedropped lengths exact; typed lengths and snapped points are never rounded.
+- **Preferences -> Camera -> Drawing -> Inch fractions** chooses how inch readouts are shown
+  and how typed inch lengths round: Decimal (0.001 in), 1/2, 1/4, 1/8, 1/16 (default) or 1/32 in.
+  Millimetres, centimetres and metres do not change.
+- **Preferences -> Camera -> Drawing -> Snap line and board lengths to standard stock sizes**
+  (off by default) rounds a dragged or typed line or board length of 300 mm or more up to the
+  next standard lumber or sheet length, for example 1.0 m to 1.2 m. Shorter lengths stay as they
+  are.
 - **Preferences -> Display -> Reference lines** (off by default) shows dotted alignment lines
   through inferred midpoints and edge points, perpendicular to the edge. They are guides only.
 - **Preferences -> Display** also has **Face highlight** (swaps the selected and hover colours) and
@@ -490,6 +497,7 @@ Type in the Measurements box while a tool is running:
 20         20 mm by default
 2m         two metres
 3in        three inches
+5 1/2"     five and a half inches
 20,30      rectangle width and depth
 40,20,100  rectangle width, depth and height (drawn as a box)
 12s        side count for the next circle or polygon
@@ -499,6 +507,9 @@ Type in the Measurements box while a tool is running:
 - Bare numbers use the project unit. Whole millimetres are the default: `20.5` is rejected in mm
   and mm readouts round to whole millimetres. Explicit suffixes work anywhere: `mm`, `cm`, `m`,
   `in`, `"`, `ft`, `'`.
+- Inches accept fractions and mixed numbers: `1/2"`, `5-1/2 in`, `5 1/2"`. Typed inch lengths
+  round to the chosen **Inch fractions** setting, and inch readouts show fractions such as
+  `5 1/2 in`. Only input and readouts change; geometry stays in metres.
 - Three numbers on a rectangle draw it as a box; a negative height builds the other side of the
   face. The box previews live and becomes geometry on Enter.
 - **Esc** clears the Measurements box, drops the preview and returns to the canvas without
@@ -556,12 +567,14 @@ were. The next Esc clears the selection, and inside a component it leaves the co
   the right side; the line below gives the sheets
   needed and the waste percent, and lists pieces that fit no sheet in a highlighted
   **Not fitting** warning box. Pieces may sit flush with the sheet edges; the kerf is kept
-  between pieces and rows. When
+  between pieces, and short pieces fill gaps beside taller ones. When
   more than one sheet is needed a **Sheet** picker shows one sheet at a time. Viewing the layout
   never changes the model. **Add to editor** adds the selected piece rows (quantity of copies
   each) to the model as named boards, placed clear of the existing geometry, in one undo step,
   and the view zooms to show them at once. **Export report…** writes the current piece list,
-  sheet size and kerf to a CSV sheet report. The **2D** and **3D** buttons switch the drawing: 2D
+  sheet size and kerf to a CSV sheet report. **Export PDF…** writes one PDF page per drawn
+  sheet, with the same layout, sheet size, kerf and a list of pieces that do not fit. The
+  **2D** and **3D** buttons switch the drawing: 2D
   shows the sheet flat to scale, 3D shows the chosen sheet as a thin board with the pieces as
   flat boxes (thickness from the **Thickness** field).
   In 3D, drag to orbit, use the wheel to zoom, and double-click to go back to the default

@@ -25,8 +25,9 @@ class Document;
 /// the list. The sheet is drawn to scale with every piece at its packed place,
 /// the waste area left plain, and pieces that fit no sheet listed beside it.
 /// The window only reads the project; "Add to editor" places the listed pieces
-/// into the open document as board groups in one undo step, and "Export report"
-/// writes the listed pieces and sheet size and kerf as a CSV sheet report.
+/// into the open document as board groups in one undo step. "Export report"
+/// writes the listed pieces and sheet size and kerf as a CSV sheet report, and
+/// "Export PDF" prints every drawn sheet as a PDF layout page.
 class SheetLayoutWindow : public QWidget {
     Q_OBJECT
 
@@ -64,12 +65,21 @@ public:
     void setProjectName(const QString& name) { projectName_ = name; }
     /// Default CSV file name, built from the project base name.
     QString defaultReportFileName() const;
+    /// Default layout PDF file name, built from the project base name.
+    QString defaultLayoutFileName() const;
     /// Writes the current piece list, sheet size and kerf as a CSV sheet report.
     bool exportReportCsv(const QString& path, std::string* error = nullptr) const;
     /// Writes the report to `path` (adding `.csv` when missing), remembers the
     /// folder and shows an exported note. Returns false and fills `error` when
     /// the list is empty or the file cannot be written.
     bool exportReportTo(QString path, std::string* error = nullptr);
+
+    /// Writes one PDF page per drawn sheet (or one page saying nothing fits)
+    /// with the current piece list and sheet settings.
+    bool exportLayoutPdf(const QString& path, std::string* error = nullptr) const;
+    /// Writes the layout PDF to `path` (adding `.pdf` when missing), remembers
+    /// the folder and shows an exported note.
+    bool exportLayoutPdfTo(QString path, std::string* error = nullptr);
 
 signals:
     /// Boards were added to the open document.
@@ -87,6 +97,7 @@ private:
     void recompute();
     void note(const QString& text);
     void exportReport();
+    void exportLayoutPdfDialog();
 
     wb::Document* document_ = nullptr;
     QString projectName_;

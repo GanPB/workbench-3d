@@ -11209,6 +11209,38 @@ void recessMouthAcrossASeamAddsOneFace()
     }
 }
 
+/// Optional stock snapping rounds dragged and typed line and board lengths up
+/// to the next standard lumber or sheet length. Short lengths stay as they are.
+void stockLengthsSnapToStandardSizes()
+{
+    wb::Document document;
+    wb::BoardTool board(document);
+    board.setStockLengthSnap(true);
+    check(board.previewLength(1.0) && near(board.length(), 1.2),
+          "a typed 1.0 m board length snaps up to the 1.2 m stock");
+    check(board.previewLength(0.2) && near(board.length(), 0.2),
+          "a short board length below 300 mm stays as typed");
+    board.setStockLengthSnap(false);
+    check(board.previewLength(1.0) && near(board.length(), 1.0),
+          "with stock snapping off the board keeps its typed length");
+
+    Camera camera = testCamera();
+    wb::Document lineDocument;
+    wb::LineTool line(lineDocument);
+    line.setStockLengthSnap(true);
+    line.activate();
+    line.click(queryAt(camera, lineDocument, wb::Vec3(0.0, 0.0, 0.0), 4.0));
+    line.hover(queryAt(camera, lineDocument, wb::Vec3(1.0, 0.0, 0.0), 4.0));
+    check(line.applyLength(1.0), "the line tool accepts a typed length");
+    check(!lineDocument.looseEdges().empty(),
+          "the snapped line is committed as a loose edge");
+    if (!lineDocument.looseEdges().empty()) {
+        const wb::Segment& segment = lineDocument.looseEdges().front();
+        check(near(glm::length(segment.b - segment.a), 1.2, 1e-9),
+              "a typed 1.0 m line snaps up to the 1.2 m stock");
+    }
+}
+
 /// Two segments eyedropped to the same length come out exactly equal. A picked
 /// endpoint that inference left free lands on a whole millimetre of the
 /// project's drawing unit, so a run of equal walls does not drift by a hair per
@@ -17613,6 +17645,7 @@ int main()
     typedRectangleMakesABox();
     pushThroughAnotherSolidIsRefused();
     eyeballedLengthsLandOnWholeMillimetres();
+    stockLengthsSnapToStandardSizes();
     aSmallFaceIsPickedByItsMiddle();
     aThinFaceIsPickedByItsMiddle();
     linesCutEveryStackedWallBand();

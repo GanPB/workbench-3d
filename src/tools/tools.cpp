@@ -1099,7 +1099,7 @@ Vec3 LineTool::currentDirection() const
 
 Vec3 LineTool::pickedEndpoint() const
 {
-    if (!roundLength_) return snap_.point;
+    if (!roundLength_ && !stockLengthSnap_) return snap_.point;
 
     const bool fixed = snap_.kind == SnapKind::Endpoint || snap_.kind == SnapKind::Point ||
                        snap_.kind == SnapKind::Midpoint || snap_.kind == SnapKind::OnEdge ||
@@ -1112,9 +1112,14 @@ Vec3 LineTool::pickedEndpoint() const
     // segment; rounding it would turn that into a zero-length line.
     if (length < kPickedLengthStep * 0.5) return snap_.point;
 
-    const double rounded = std::round(length / kPickedLengthStep) * kPickedLengthStep;
-    if (rounded <= 0.0) return snap_.point;
-    return anchor_ + delta * (rounded / length);
+    double target = length;
+    if (stockLengthSnap_) {
+        target = snapToNextStockLength(length);
+    } else {
+        target = std::round(length / kPickedLengthStep) * kPickedLengthStep;
+    }
+    if (target <= 0.0 || target == length) return snap_.point;
+    return anchor_ + delta * (target / length);
 }
 
 void LineTool::hover(const InferQuery& query)
@@ -1205,6 +1210,7 @@ bool LineTool::commitPendingPoint()
 
 bool LineTool::applyLength(double length)
 {
+    if (stockLengthSnap_) length = snapToNextStockLength(length);
     if (!hasAnchor_ || !snap_.valid || !(length > 0.0)) return false;
     if (!directionLocked() && glm::length(snap_.point - anchor_) <= kGeometryEpsilon) return false;
 
@@ -1224,6 +1230,7 @@ bool LineTool::applyLength(double length)
 
 bool LineTool::previewLength(double length)
 {
+    if (stockLengthSnap_) length = snapToNextStockLength(length);
     if (!hasAnchor_ || !(length > 0.0)) return false;
 
     // Keep the locked direction, else the one the cursor established, else fall
@@ -10405,6 +10412,7 @@ bool BoardTool::click(const InferQuery& query)
 
 bool BoardTool::previewLength(double length)
 {
+    if (stockLengthSnap_) length = snapToNextStockLength(length);
     if (!(length > kWeldTolerance)) return false;
     length_ = length;
     updatePreview();

@@ -22,13 +22,21 @@ struct Orientation {
     bool rotated = false;
 };
 
-/// One row of pieces across the sheet. Pieces always sit at the same `y`; the
-/// row grows taller when a deeper piece joins it.
-struct Shelf {
+/// One maximal empty rectangle left on the current sheet. Free rectangles may
+/// overlap: each one is empty, and a placement is always made in one of them.
+struct FreeRect {
+    double x = 0.0;
     double y = 0.0;
+    double width = 0.0;
     double height = 0.0;
-    double cursor = 0.0;
 };
+
+bool contains(const FreeRect& outer, const FreeRect& inner, double eps)
+{
+    return inner.x >= outer.x - eps && inner.y >= outer.y - eps &&
+           inner.x + inner.width <= outer.x + outer.width + eps &&
+           inner.y + inner.height <= outer.y + outer.height + eps;
+}
 
 }  // namespace
 
@@ -41,8 +49,6 @@ SheetLayout packSheets(const std::vector<SheetItem>& items, double sheetWidth,
     const double eps = 1e-9;
     // A piece may sit flush with a sheet edge, using the factory edge as its
     // own edge. The kerf is kept only between pieces and between rows.
-    const double limitX = sheetWidth;
-    const double limitY = sheetLength;
 
     std::vector<Instance> instances;
     for (int index = 0; index < static_cast<int>(items.size()); ++index) {
@@ -67,7 +73,8 @@ SheetLayout packSheets(const std::vector<SheetItem>& items, double sheetWidth,
         return a.serial < b.serial;
     });
 
-    std::vector<Shelf> shelves;
+    std::vector<FreeRect> freeRects;
+    const FreeRect wholeSheet{0.0, 0.0, sheetWidth, sheetLength};
     const auto place = [&](const Instance& part, const Orientation& orientation, double x,
                            double y) {
         const int item = part.item;
@@ -78,6 +85,55 @@ SheetLayout packSheets(const std::vector<SheetItem>& items, double sheetWidth,
             swapped ? part.length : part.width,
             swapped});
         layout.usedArea += part.area;
+
+        // The blocked rectangle gets the kerf on every side, so free rectangles
+        // around the piece stay one kerf away from it. At a sheet edge the
+        // blocked area extends past the sheet, which just clips the split.
+        const double occX = x - gap;
+        const double occY = y - gap;
+        const double occW = orientation.across + 2.0 * gap;
+        const double occH = orientation.depth + 2.0 * gap;
+        std::vector<FreeRect> next;
+        for (const FreeRect& rect : freeRects) {
+            const bool intersects = occX < rect.x + rect.width - eps &&
+                                    occX + occW > rect.x + eps &&
+                                    occY < rect.y + rect.height - eps &&
+                                    occY + occH > rect.y + eps;
+            if (!intersects) {
+                next.push_back(rect);
+                continue;
+            }
+            if (occX - rect.x > eps)
+                next.push_back(FreeRect{rect.x, rect.y, occX - rect.x, rect.height});
+            if (rect.x + rect.width - (occX + occW) > eps)
+                next.push_back(FreeRect{occX + occW, rect.y,
+                                        rect.x + rect.width - (occX + occW), rect.height});
+            if (occY - rect.y > eps)
+                next.push_back(FreeRect{rect.x, rect.y, rect.width, occY - rect.y});
+            if (rect.y + rect.height - (occY + occH) > eps)
+                next.push_back(FreeRect{rect.x, occY + occH, rect.width,
+                                        rect.y + rect.height - (occY + occH)});
+        }
+
+        // Keep the free list maximal: drop copies and rectangles that another
+        // free rectangle already contains.
+        std::vector<char> drop(next.size(), 0);
+        for (std::size_t i = 0; i < next.size(); ++i) {
+            for (std::size_t j = 0; j < next.size(); ++j) {
+                if (i == j || drop[i]) continue;
+                if (!contains(next[j], next[i], eps)) continue;
+                const double areaI = next[i].width * next[i].height;
+                const double areaJ = next[j].width * next[j].height;
+                if (areaJ > areaI + eps || (areaJ >= areaI - eps && j < i)) {
+                    drop[i] = 1;
+                    break;
+                }
+            }
+        }
+        freeRects.clear();
+        for (std::size_t i = 0; i < next.size(); ++i)
+            if (!drop[i] && next[i].width > eps && next[i].height > eps)
+                freeRects.push_back(next[i]);
     };
 
     for (const Instance& part : instances) {
@@ -85,45 +141,49 @@ SheetLayout packSheets(const std::vector<SheetItem>& items, double sheetWidth,
             Orientation{part.width, part.length, false},
             Orientation{part.length, part.width, true},
         };
+        int bestRect = -1;
+        Orientation bestOrientation;
+        const auto better = [&](int rectIndex, const Orientation& orientation) {
+            if (bestRect < 0) return true;
+            const FreeRect& candidate = freeRects[static_cast<std::size_t>(rectIndex)];
+            const FreeRect& best = freeRects[static_cast<std::size_t>(bestRect)];
+            if (candidate.y != best.y) return candidate.y < best.y - eps;
+            if (candidate.x != best.x) return candidate.x < best.x - eps;
+            if (orientation.rotated != bestOrientation.rotated)
+                return !orientation.rotated;
+            return orientation.depth < bestOrientation.depth - eps;
+        };
+
+        // Stronger than a shelf: every free rectangle on the sheet is tried, so
+        // a short piece can fill the space beside a taller one.
+        for (int index = 0; index < static_cast<int>(freeRects.size()); ++index) {
+            const FreeRect& rect = freeRects[static_cast<std::size_t>(index)];
+            for (const Orientation& orientation : orientations) {
+                if (orientation.across > rect.width + eps ||
+                    orientation.depth > rect.height + eps)
+                    continue;
+                if (better(index, orientation)) {
+                    bestRect = index;
+                    bestOrientation = orientation;
+                }
+            }
+        }
+
         bool placed = false;
-
-        // The open shelf on the current sheet.
-        if (!placed && !shelves.empty()) {
+        if (bestRect >= 0) {
+            const FreeRect rect = freeRects[static_cast<std::size_t>(bestRect)];
+            place(part, bestOrientation, rect.x, rect.y);
+            placed = true;
+        } else {
+            // A fresh sheet, started only when a piece actually fits on it.
             for (const Orientation& orientation : orientations) {
-                Shelf& shelf = shelves.back();
-                const double height = std::max(shelf.height, orientation.depth);
-                if (shelf.cursor + orientation.across > limitX + eps) continue;
-                if (shelf.y + height > limitY + eps) continue;
-                place(part, orientation, shelf.cursor, shelf.y);
-                shelf.cursor += orientation.across + gap;
-                shelf.height = height;
-                placed = true;
-                break;
-            }
-        }
-
-        // A fresh shelf below the open one, on the same sheet.
-        if (!placed && !shelves.empty()) {
-            const double y = shelves.back().y + shelves.back().height + gap;
-            for (const Orientation& orientation : orientations) {
-                if (orientation.across > limitX + eps) continue;
-                if (y + orientation.depth > limitY + eps) continue;
-                place(part, orientation, 0.0, y);
-                shelves.push_back(Shelf{y, orientation.depth, orientation.across + gap});
-                placed = true;
-                break;
-            }
-        }
-
-        // A fresh sheet, started only when a piece actually fits on it.
-        if (!placed) {
-            for (const Orientation& orientation : orientations) {
-                if (orientation.across > limitX + eps) continue;
-                if (orientation.depth > limitY + eps) continue;
+                if (orientation.across > sheetWidth + eps ||
+                    orientation.depth > sheetLength + eps)
+                    continue;
                 ++layout.sheetCount;
-                shelves.clear();
+                freeRects.clear();
+                freeRects.push_back(wholeSheet);
                 place(part, orientation, 0.0, 0.0);
-                shelves.push_back(Shelf{0.0, orientation.depth, orientation.across + gap});
                 placed = true;
                 break;
             }

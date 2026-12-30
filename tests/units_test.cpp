@@ -63,6 +63,35 @@ int main()
     expectParses("2 m", wb::Unit::Millimeter, 2.0);
     expectParses("20 mm", wb::Unit::Inch, 0.02);
 
+    // --- Fractional inches -------------------------------------------------
+    // Fractions are inch input only and round to the selected inch fraction.
+    wb::setInchFraction(16);
+    expectParses("5 1/2\"", wb::Unit::Millimeter, 5.5 * wb::kMetersPerInch);
+    expectParses("5-1/2\"", wb::Unit::Millimeter, 5.5 * wb::kMetersPerInch);
+    expectParses("1/2\"", wb::Unit::Meter, 0.5 * wb::kMetersPerInch);
+    expectParses("5 1/2", wb::Unit::Inch, 5.5 * wb::kMetersPerInch);
+    expectParses("5 1/2 in", wb::Unit::Millimeter, 5.5 * wb::kMetersPerInch);
+    expectRejects("5 1/2 mm", wb::Unit::Inch);
+    expectRejects("1/0\"", wb::Unit::Inch);
+    {
+        double meters = 0.0;
+        wb::setInchFraction(16);
+        check(wb::parseLength("5.54\"", wb::Unit::Inch, false, &meters) &&
+                  near(meters, (5.0 + 9.0 / 16.0) * wb::kMetersPerInch, 1e-9),
+              "5.54 in rounds to 1/16 in");
+        wb::setInchFraction(32);
+        check(wb::parseLength("5.54\"", wb::Unit::Inch, false, &meters) &&
+                  near(meters, (5.0 + 17.0 / 32.0) * wb::kMetersPerInch, 1e-9),
+              "5.54 in rounds to 1/32 in");
+        wb::setInchFraction(16);
+        std::vector<double> fractions;
+        check(wb::splitLengths("5 1/2\", 3 1/4\"", wb::Unit::Inch, false, &fractions) &&
+                  fractions.size() == 2 &&
+                  near(fractions[0], 5.5 * wb::kMetersPerInch, 1e-9) &&
+                  near(fractions[1], 3.25 * wb::kMetersPerInch, 1e-9),
+              "two mixed inch numbers split into two dimensions");
+    }
+
     // --- Garbage and zero are refused --------------------------------------
     expectRejects("", wb::Unit::Millimeter);
     expectRejects("   ", wb::Unit::Millimeter);
@@ -131,6 +160,23 @@ int main()
               std::abs(parsed - 0.025) < 1e-12,
           "2.5 typed in centimetres is 25 mm");
     check(wb::formatLength(0.0254, wb::Unit::Inch) == "1 in", "25.4 mm reads as \"1 in\"");
+    wb::setInchFraction(16);
+    check(wb::formatLength(5.5 * wb::kMetersPerInch, wb::Unit::Inch) == "5 1/2 in",
+          "5.5 inches reads as a mixed fraction, got \"" +
+              wb::formatLength(5.5 * wb::kMetersPerInch, wb::Unit::Inch) + "\"");
+    check(wb::formatLength(0.5 * wb::kMetersPerInch, wb::Unit::Inch) == "1/2 in",
+          "half an inch reads as 1/2 in");
+    check(wb::formatLength(5.54 * wb::kMetersPerInch, wb::Unit::Inch) == "5 9/16 in",
+          "5.54 inches rounds to the nearest 1/16 in, got \"" +
+              wb::formatLength(5.54 * wb::kMetersPerInch, wb::Unit::Inch) + "\"");
+    wb::setInchFraction(32);
+    check(wb::formatLength(5.54 * wb::kMetersPerInch, wb::Unit::Inch) == "5 17/32 in",
+          "5.54 inches rounds to the nearest 1/32 in, got \"" +
+              wb::formatLength(5.54 * wb::kMetersPerInch, wb::Unit::Inch) + "\"");
+    wb::setInchFraction(0);
+    check(wb::formatLength(5.54 * wb::kMetersPerInch, wb::Unit::Inch) == "5.54 in",
+          "decimal inches stay decimal when fractions are off");
+    wb::setInchFraction(16);
     check(wb::formatLength(0.0, wb::Unit::Millimeter) == "0 mm", "zero formats cleanly");
     check(wb::formatLength(0.0023, wb::Unit::Millimeter, 1) == "2.3 mm",
           "a kerf keeps its decimal millimetre");
@@ -152,24 +198,40 @@ int main()
           "one square metre reads back in square inches, got \"" +
               wb::formatArea(1.0, wb::Unit::Inch) + "\"");
 
+    // --- Standard stock-length snapping ------------------------------------
+    check(wb::snapToNextStockLength(0.2) == 0.2,
+          "a length below 300 mm is not snapped to a stock size");
+    check(near(wb::snapToNextStockLength(1.0), 1.2), "1 m snaps up to the 1.2 m stock");
+    check(near(wb::snapToNextStockLength(2.41), 2.44),
+          "2.41 m snaps up to the 2440 mm sheet size");
+    check(near(wb::snapToNextStockLength(5.0), 5.0),
+          "a length above the largest stock size stays as typed");
+
     // Round trip: whatever we display must parse back to the same length.
+    wb::setInchFraction(16);
     for (double meters : {0.0005, 0.02, 0.1234, 1.5, 12.7}) {
         for (wb::Unit unit : {wb::Unit::Millimeter, wb::Unit::Centimeter, wb::Unit::Meter,
                                wb::Unit::Inch}) {
             const std::string text = wb::formatLength(meters, unit);
+            // A value below half the chosen inch fraction reads as zero, which
+            // is not a valid length to parse back.
+            if (unit == wb::Unit::Inch && text == "0 in") continue;
             double back = 0.0;
             const bool ok = wb::parseLength(text, unit, false, &back);
             check(ok, "displayed value parses back: " + text);
-            // Millimetres display at whole-unit precision; other units display
-            // to a thousandth of a unit.
+            // Millimetres display at whole-unit precision, inches at the chosen
+            // fraction, and other units to a thousandth of a unit.
+            const double tolerance =
+                (unit == wb::Unit::Millimeter
+                     ? 0.5
+                     : unit == wb::Unit::Inch ? 0.5 / wb::inchFraction() : 0.001) *
+                wb::unitInMeters(unit);
             if (ok)
-                check(std::abs(back - meters) <=
-                          (unit == wb::Unit::Millimeter ? 0.5 : 0.001) *
-                                  wb::unitInMeters(unit) +
-                              1e-12,
+                check(std::abs(back - meters) <= tolerance + 1e-12,
                       "round trip differs only by display rounding: " + text);
         }
     }
+    wb::setInchFraction(16);
 
     std::printf("units_test: %s\n", g_failures == 0 ? "PASS" : "FAIL");
     return g_failures == 0 ? 0 : 1;

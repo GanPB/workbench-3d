@@ -105,6 +105,11 @@ public:
     void setLengthRounding(bool on) { roundLength_ = on; }
     bool lengthRounding() const { return roundLength_; }
 
+    /// Whether a dragged or typed line length rounds up to the next standard
+    /// lumber or sheet length. Off unless Preferences asks for it.
+    void setStockLengthSnap(bool on) { stockLengthSnap_ = on; }
+    bool stockLengthSnap() const { return stockLengthSnap_; }
+
 private:
     /// Direction the preview currently points: the arrow-key axis, else the
     /// Shift-locked one, else the direction the cursor established.
@@ -137,6 +142,7 @@ private:
     /// abandoning the line leaves a point there.
     bool pendingPoint_ = false;
     bool roundLength_ = false;
+    bool stockLengthSnap_ = false;
     std::vector<Vec3> reference_;
     bool lockRequested_ = false;
     bool lockValid_ = false;
@@ -1153,6 +1159,9 @@ public:
     const Vec3& point() const { return point_; }
     const SnapHit& snap() const { return snap_; }
 
+    void setStockLengthSnap(bool on) { stockLengthSnap_ = on; }
+    bool stockLengthSnap() const { return stockLengthSnap_; }
+
     void hover(const InferQuery& query);
     bool click(const InferQuery& query);
     bool previewLength(double length);
@@ -1169,6 +1178,7 @@ private:
     Document& document_;
     BoardPreset preset_ = BoardPreset::TwoByFour;
     double length_ = 1.2;
+    bool stockLengthSnap_ = false;
     bool hasPoint_ = false;
     Vec3 point_{0.0};
     SnapHit snap_;
