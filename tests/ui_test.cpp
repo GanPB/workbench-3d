@@ -4061,6 +4061,79 @@ int main(int argc, char** argv)
         }
         sheetWindow.setSheet(1.22, 2.44, 0.018, 0.0032);
 
+        // Export report writes the window's current pieces and settings.
+        {
+            QPushButton* exportButton =
+                sheetWindow.findChild<QPushButton*>(QStringLiteral("exportSheetReportButton"));
+            check(exportButton && exportButton->text() == QStringLiteral("Export report…"),
+                  "the sheet layout window offers Export report…");
+            check(sheetWindow.defaultReportFileName() == QStringLiteral("sheet_layout_sheets.csv"),
+                  "the default report name falls back to sheet_layout");
+            sheetWindow.setProjectName(QStringLiteral("Cabinet"));
+            check(sheetWindow.defaultReportFileName() == QStringLiteral("Cabinet_sheets.csv"),
+                  "the default report name uses the project base name");
+
+            QTemporaryDir layoutDir;
+            const QString layoutPath = layoutDir.filePath(QStringLiteral("layout.csv"));
+            std::string layoutError;
+            const bool layoutWritten = sheetWindow.exportReportCsv(layoutPath, &layoutError);
+            check(layoutWritten, ("Sheet Layout exports its own report: " + layoutError).c_str());
+            if (layoutWritten) {
+                QFile file(layoutPath);
+                const bool opened = file.open(QIODevice::ReadOnly);
+                const QString report = opened ? QString::fromUtf8(file.readAll()) : QString();
+                check(report.contains(QStringLiteral("Kerf,3.2 mm")),
+                      "the window report uses the window's kerf");
+                check(report.contains(QStringLiteral("Sheet,1220 mm")),
+                      "the window report uses the window's sheet size");
+                check(report.contains(QStringLiteral("Side")) &&
+                          report.contains(QStringLiteral("Parts not fitting,1")) &&
+                          report.contains(QStringLiteral("Door,3000 mm,1500 mm,1")),
+                      "the window report includes typed pieces and not fitting pieces");
+            }
+            sheetWindow.setSheet(1.0, 2.0, 0.018, 0.0023);
+            const QString changedPath = layoutDir.filePath(QStringLiteral("changed.csv"));
+            const bool changedWritten = sheetWindow.exportReportCsv(changedPath, &layoutError);
+            check(changedWritten, "a changed window setting still exports a report");
+            if (changedWritten) {
+                QFile file(changedPath);
+                const bool opened = file.open(QIODevice::ReadOnly);
+                const QString report = opened ? QString::fromUtf8(file.readAll()) : QString();
+                check(report.contains(QStringLiteral("Sheet,1000 mm")) &&
+                          report.contains(QStringLiteral("Kerf,2.3 mm")),
+                      "the window report follows sheet size and kerf changes");
+            }
+            sheetWindow.setSheet(1.22, 2.44, 0.018, 0.0032);
+
+            const QString windowPath = layoutDir.filePath(QStringLiteral("from_window"));
+            const bool windowWritten = sheetWindow.exportReportTo(windowPath, &layoutError);
+            check(windowWritten && QFile::exists(windowPath + QStringLiteral(".csv")),
+                  "exportReportTo adds the CSV extension and writes the file");
+            QLabel* sheetStatus = sheetWindow.findChild<QLabel*>(QStringLiteral("sheetStatus"));
+            check(sheetStatus && sheetStatus->text() == QStringLiteral("Exported from_window.csv"),
+                  "the window status names the exported report");
+            QSettings savedFolder;
+            check(savedFolder.value(QStringLiteral("export/sheetFolder")).toString() ==
+                      QFileInfo(windowPath).absolutePath(),
+                  "exporting remembers the report folder");
+
+            SheetLayoutWindow emptyReportWindow(nullptr);
+            std::string emptyError;
+            check(!emptyReportWindow.exportReportCsv(layoutDir.filePath(QStringLiteral("empty.csv")),
+                                                    &emptyError) &&
+                      !emptyError.empty(),
+                  "exporting a report with no pieces is refused");
+            QPushButton* emptyExportButton = emptyReportWindow.findChild<QPushButton*>(
+                QStringLiteral("exportSheetReportButton"));
+            QLabel* emptyStatus = emptyReportWindow.findChild<QLabel*>(QStringLiteral("sheetStatus"));
+            check(emptyExportButton && emptyStatus, "the empty report window has its button and status");
+            if (emptyExportButton && emptyStatus) {
+                emptyExportButton->click();
+                check(emptyStatus->text() == QStringLiteral("Add a piece before exporting a report."),
+                      "the Export report button explains an empty list");
+            }
+        }
+
         QTableWidget* pieceTable =
             sheetWindow.findChild<QTableWidget*>(QStringLiteral("pieceTable"));
         check(pieceTable && pieceTable->rowCount() == 2, "the piece table has two rows");

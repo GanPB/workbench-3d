@@ -2,18 +2,23 @@
 
 #include "ui/AppStyle.h"
 #include "ui/Kerf.h"
+#include "ui/PartsDocument.h"
 
 #include <QAbstractItemView>
 #include <QButtonGroup>
 #include <QComboBox>
 #include <QCoreApplication>
+#include <QDir>
 #include <QDoubleSpinBox>
 #include <QEvent>
+#include <QFileDialog>
+#include <QFileInfo>
 #include <QFontMetricsF>
 #include <QHBoxLayout>
 #include <QHeaderView>
 #include <QLabel>
 #include <QLineEdit>
+#include <QMessageBox>
 #include <QMouseEvent>
 #include <QOffscreenSurface>
 #include <QOpenGLContext>
@@ -22,7 +27,9 @@
 #include <QPainter>
 #include <QPushButton>
 #include <QResizeEvent>
+#include <QSettings>
 #include <QSignalBlocker>
+#include <QStandardPaths>
 #include <QStackedWidget>
 #include <QStringList>
 #include <QSurfaceFormat>
@@ -960,6 +967,13 @@ SheetLayoutWindow::SheetLayoutWindow(wb::Document* document, QWidget* parent)
            "Existing pieces stay."));
     left->addWidget(projectButton);
 
+    auto* exportButton = new QPushButton(tr("Export report…"), leftWidget);
+    exportButton->setObjectName(QStringLiteral("exportSheetReportButton"));
+    exportButton->setFocusPolicy(Qt::NoFocus);
+    exportButton->setToolTip(
+        tr("Write the current pieces, sheet size and kerf as a CSV sheet report."));
+    left->addWidget(exportButton);
+
     auto* editorButton = new QPushButton(tr("Add to editor"), leftWidget);
     editorButton->setObjectName(QStringLiteral("addToEditorButton"));
     editorButton->setFocusPolicy(Qt::NoFocus);
@@ -1011,6 +1025,7 @@ SheetLayoutWindow::SheetLayoutWindow(wb::Document* document, QWidget* parent)
     });
     connect(removeButton, &QPushButton::clicked, this, &SheetLayoutWindow::removeSelectedPieces);
     connect(projectButton, &QPushButton::clicked, this, &SheetLayoutWindow::useProjectParts);
+    connect(exportButton, &QPushButton::clicked, this, &SheetLayoutWindow::exportReport);
     connect(view2DButton_, &QPushButton::clicked, this,
             [this] { setViewMode(ViewMode::TwoD); });
     connect(view3DButton_, &QPushButton::clicked, this,
@@ -1385,6 +1400,60 @@ int SheetLayoutWindow::addPiecesToEditor()
     if (added.empty()) return 0;
     emit documentEdited();
     return static_cast<int>(added.size());
+}
+
+bool SheetLayoutWindow::exportReportCsv(const QString& path, std::string* error) const
+{
+    if (!sheetWidth_ || !sheetLength_) {
+        if (error) *error = "The sheet size must be positive.";
+        return false;
+    }
+    const double scale = wb::unitInMeters(unit_);
+    SheetReportSettings settings;
+    settings.sheetWidth = sheetWidth_->value() * scale;
+    settings.sheetLength = sheetLength_->value() * scale;
+    settings.kerf = wb::kerfFromCombo(sheetKerf_, unit_);
+    return exportSheetReportCsv(pieces(), unit_, settings, path, error);
+}
+
+QString SheetLayoutWindow::defaultReportFileName() const
+{
+    const QString base = projectName_.trimmed().isEmpty() ? QStringLiteral("sheet_layout")
+                                                          : projectName_.trimmed();
+    return base + QStringLiteral("_sheets.csv");
+}
+
+bool SheetLayoutWindow::exportReportTo(QString path, std::string* error)
+{
+    if (!path.endsWith(QLatin1String(".csv"), Qt::CaseInsensitive))
+        path += QLatin1String(".csv");
+    if (!exportReportCsv(path, error)) return false;
+    QSettings().setValue(QStringLiteral("export/sheetFolder"), QFileInfo(path).absolutePath());
+    note(tr("Exported %1").arg(QFileInfo(path).fileName()));
+    return true;
+}
+
+void SheetLayoutWindow::exportReport()
+{
+    if (pieces().empty()) {
+        note(tr("Add a piece before exporting a report."));
+        return;
+    }
+    QSettings settings;
+    QString folder = settings.value(QStringLiteral("export/sheetFolder")).toString();
+    if (folder.isEmpty() || !QFileInfo(folder).isDir())
+        folder = QStandardPaths::writableLocation(QStandardPaths::DocumentsLocation);
+    const QString path = QFileDialog::getSaveFileName(
+        this, tr("Export Sheet Report"), QDir(folder).filePath(defaultReportFileName()),
+        tr("CSV files (*.csv);;All files (*)"));
+    if (path.isEmpty()) return;
+
+    std::string error;
+    if (!exportReportTo(path, &error)) {
+        QMessageBox::warning(this, tr("Workbench 3D"),
+                             tr("Could not export the sheet report.\n\n%1")
+                                 .arg(QString::fromStdString(error)));
+    }
 }
 
 void SheetLayoutWindow::note(const QString& text)

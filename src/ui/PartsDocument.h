@@ -4,7 +4,9 @@
 
 #include <functional>
 #include <string>
+#include <vector>
 
+#include "model/nesting.h"
 #include "units/units.h"
 
 namespace wb {
@@ -43,11 +45,17 @@ struct SheetReportSettings {
     double kerf = 0.0032;
 };
 
-/// Writes a sheet nesting report as CSV for the document's board parts: the
-/// sheet size and kerf, sheets needed, waste, one row per placed piece (sheet,
-/// part, X, Y, length, width, rotated) and the parts that fit no sheet. `unit`
-/// is the unit every printed length uses. Returns false and fills `error` when
-/// the model has no board parts or the file cannot be written.
+/// Writes a sheet nesting report as CSV for `items`: the sheet size and kerf,
+/// sheets needed, waste, one row per placed piece (sheet, part, X, Y, length,
+/// width, rotated) and the parts that fit no sheet. `unit` is the unit every
+/// printed length uses. Returns false and fills `error` when there are no
+/// pieces, the sheet size is invalid, or the file cannot be written.
+bool exportSheetReportCsv(const std::vector<wb::SheetItem>& items, wb::Unit unit,
+                          const SheetReportSettings& settings, const QString& path,
+                          std::string* error = nullptr);
+
+/// Writes a sheet nesting report as CSV for the document's board parts, using
+/// the same format as the piece-list overload.
 bool exportSheetReportCsv(const wb::Document& document, wb::Unit unit,
                           const SheetReportSettings& settings, const QString& path,
                           std::string* error = nullptr);

@@ -12,6 +12,10 @@ the meaning they had in `docs/STATUS.md`.
 more of a user's work into our own files (the save format, export) needs the durability to match
 before it ships.
 
+**Next up (December 2026).** Fix item 33 (Windows CI failure) so `dev` is green everywhere.
+Then finish item 34 (stronger packer and layout PDF), followed by item 27 (fractional inches)
+as input for the CNC/DXF work in item 28.
+
 | # | Task | Kind | Effort |
 |---|---|---|---|
 | 10 | Sign the Windows builds (deferred) | distribution | S–M |
@@ -25,7 +29,7 @@ before it ships.
 | 31 | Improve the parts PDF export | planned feature | M–L |
 | 32 | Joint details in the parts document (idea) | planned feature | S–M |
 | 33 | Fix the Windows CI failure | correctness | S–M |
-| 34 | Visual sheet layout window (idea) | planned feature | M–L |
+| 34 | Finish the sheet layout window: stronger packer and layout PDF | planned feature | M |
 
 ---
 
@@ -207,8 +211,8 @@ over the model. Session 538 gave the report the same kerf list and decimal-milli
 the Sheet Layout window, and made the CSV print a fractional kerf such as `3.2 mm`.
 
 **Still open.** The kerf is one value per report, not stored per part or per saw/blade preset,
-and other sheet sizes (4 × 8 ft, MDF, etc.). The drawn sheet layout with hand-entered pieces is
-item 34.
+and other sheet sizes (4 × 8 ft, MDF, etc.). The drawn sheet layout with hand-entered pieces and
+its own CSV export are item 34.
 
 **Where.** Stock presets in the board tool and `.wb` data; report code in `src/ui/` beside the
 cut list (`PartsDocument.h/.cpp`).
@@ -378,7 +382,7 @@ machine without one. Then fix the cause in the code or the test. Do not skip a t
 
 ---
 
-## 34. Visual sheet layout window (idea)
+## 34. Finish the sheet layout window: stronger packer and layout PDF
 
 **Why.** The user's idea (session 529): a sheet report that is only a CSV means you must open a
 spreadsheet to see the layout. A window should show the whole sheet and the cut pieces drawn to
@@ -390,9 +394,10 @@ be addable to the editor, so a plan can become real geometry when the user wants
 unless the user asks to add pieces to it.
 - **Sheet:** a sheet size (the 1220 × 2440 mm preset, other common sheet sizes to be chosen) and
 the kerf.
-- **Piece list:** rows of name, length, width and quantity; add and remove rows. A button copies
+- **Piece list:** rows of name, length, width and quantity; add and remove rows. A button adds
 the project's board parts into the list with their quantities (the same `sheetItemsFromParts`
-reading the CSV report uses).
+reading the CSV report uses), keeps typed pieces, and refreshes a matching row to the project's
+current quantity.
 - **Picture:** the sheet drawn to scale with every piece as a labelled rectangle at its place,
 rotated when needed; waste shaded; sheets shown as tabs or side by side when more than one is
 needed; pieces that fit no sheet listed as not fitting.
@@ -403,18 +408,19 @@ window, the CSV report and any PDF page all show the same layout.
 groups, named from the piece name and clear of existing geometry, as one undo step. The user
 chooses which pieces to add (for example the ones placed on the sheet); viewing the layout
 never changes the model.
-- **Export:** the existing CSV report stays; a PDF page or print view of the drawn layout is a
-possible later addition.
+- **Export:** Sheet Layout exports its current pieces, sheet size and kerf as CSV; a PDF page or
+print view of the drawn layout is a possible later addition.
 
 **Where.** `src/model/nesting.{h,cpp}` for the packer and its tests; a new window in
 `src/ui/` (beside `PartsDocument.{h,cpp}`); the action in `src/ui/MainWindow.cpp`; adding boards
 through `Document` (a batch add as one undoable command). No kernel change.
 
 **Verify.** Two 300 × 200 mm pieces typed in the window show on one sheet inside the kerf
-border; a piece larger than the sheet is listed as not fitting; the project-parts button fills
-the list with the board parts and quantities; changing the kerf changes the layout; Add to the
+border; a piece larger than the sheet is listed as not fitting; the project-parts button adds
+missing board parts and refreshes quantities; changing the kerf changes the layout; Add to the
 editor creates the pieces as grouped boards in one undo step and a save and reload keeps them;
-viewing or exporting the layout leaves the model unchanged.
+viewing or exporting the layout leaves the model unchanged; Export report writes the current
+pieces, sheet size and kerf and remembers the folder.
 
 **Plan (Session 530).** The user wants a 3D layout too, but agreed to start with a 2D view to
 see how it behaves. **Slice 1** is the 2D window: resizable, non-modal, opened while modelling;
@@ -461,6 +467,16 @@ optional `decimals` argument on `wb::formatLength`/`wb::formatNumber` plus a ker
 parser. The colour square was replaced by a soft row tint across the table, keeping the same
 piece colours in the 2D and 3D views. The main window now rebuilds the viewport mesh before
 zooming after Add to editor, because the cached mesh was not refreshed until a tool change.
+
+**Follow-up (Session 540).** Sheet Layout gained **Export report…**, which writes the current
+piece list, sheet size and kerf through the shared CSV writer, with the project name as the
+default file name. The File -> Export Sheet Report menu entry still reads only project board
+parts. Session 541 added `defaultReportFileName()` and `exportReportTo()` so the button flow
+adds `.csv`, remembers `export/sheetFolder`, shows the exported note, and keeps the project
+base name current when the project path changes. Verified by `ui_test`: the window report
+includes typed pieces, not-fitting pieces, the window's sheet size and its fractional kerf,
+and follows changes to those settings; the button, default names, folder, status note and
+empty-list refusal are covered.
 
 **Still open:** the stronger rectangle packer behind `packSheets`, and the optional print or
 PDF page of the drawn layout.

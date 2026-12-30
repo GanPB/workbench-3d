@@ -1,5 +1,49 @@
 # Workbench — Status
 
+## Session 542 — Roadmap refreshed after the export report (uncommitted)
+
+- **Roadmap (`docs/ROADMAP.md`).** Added a "Next up" note: item 33 Windows CI first, then
+the remaining item 34 packing and layout PDF work, then item 27 fractional inches for the
+CNC/DXF path. Retitled item 34 to its remaining scope (stronger packer and layout PDF, effort
+M), updated the piece-list wording for From project's quantity refresh, and recorded the
+Session 541 export-flow helpers and tests. Item 26 points to item 34 for the drawn layout and
+CSV export.
+- **State.** Uncommitted on `dev` with sessions 540–541.
+
+## Session 541 — Export report review fixes (uncommitted)
+
+- **Export flow (`src/ui/SheetLayoutWindow.{h,cpp}`).** Added `defaultReportFileName()` and
+`exportReportTo()`; the Export report button uses them. `exportReportTo()` adds `.csv` when
+missing, remembers `export/sheetFolder` and shows the exported status note. The dialog path
+and the button wiring now share the same flow.
+- **Project name (`src/ui/MainWindow.cpp`).** `updateWindowTitle()` keeps the Sheet Layout
+project base name current when a project is saved or another project is opened while the
+window is open. The class comment and wording now say the report contains the piece list,
+sheet size and kerf (not thickness). Spanish tooltip updated.
+- **Tests and docs.** `ui_test` checks the Export report button, default file names (fallback
+and project base name), `.csv` extension, remembered folder, exported status note and the
+empty-list button click. USER_GUIDE and ROADMAP wording updated.
+- **Verified.** Builds clean (existing warnings only); full `ctest` passes. Button dialog not
+clicked live on screen.
+- **State.** Uncommitted on `dev`.
+
+## Session 540 — Export report from Sheet Layout (uncommitted)
+
+- **Report writer (`src/ui/PartsDocument.{h,cpp}`).** Added an overload of
+`exportSheetReportCsv` that takes a piece list and settings. The document overload now reads
+the project parts and calls the same writer, so both report paths produce the same CSV.
+- **Sheet Layout (`src/ui/SheetLayoutWindow.{h,cpp}`, `MainWindow.cpp`).** Added an
+**Export report…** button. It saves the current piece list and sheet width, length and kerf as
+CSV, remembers the folder in `export/sheetFolder`, uses the project base name for the default
+file name, and reports the number of pieces through the CSV writer. An empty list is refused
+with a status note. Spanish entries added.
+- **Tests and docs.** `ui_test` checks the window report includes typed and not-fitting
+pieces, prints `Kerf,3.2 mm` and the sheet size, follows sheet and kerf changes, and refuses an
+empty list. USER_GUIDE and ROADMAP updated.
+- **Verified.** Builds clean (existing warnings only); `units_test`, `parts_test`,
+`language_test`, `ui_test`, `screenshot_check` pass. The button was not tried live on screen.
+- **State.** Uncommitted on `dev`.
+
 ## Session 539 — Review cleanups for Sheet Layout and From project (uncommitted)
 
 - **From project (`src/ui/SheetLayoutWindow.cpp`, `.h`).** `useProjectParts()` now updates a

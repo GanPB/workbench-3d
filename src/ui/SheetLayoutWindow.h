@@ -25,7 +25,8 @@ class Document;
 /// the list. The sheet is drawn to scale with every piece at its packed place,
 /// the waste area left plain, and pieces that fit no sheet listed beside it.
 /// The window only reads the project; "Add to editor" places the listed pieces
-/// into the open document as board groups in one undo step.
+/// into the open document as board groups in one undo step, and "Export report"
+/// writes the listed pieces and sheet size and kerf as a CSV sheet report.
 class SheetLayoutWindow : public QWidget {
     Q_OBJECT
 
@@ -59,6 +60,16 @@ public:
     /// board groups in one undo step, placed clear of the existing geometry.
     /// Returns how many boards were added and emits documentEdited.
     int addPiecesToEditor();
+    /// Base name for the default CSV file name (the project's file name).
+    void setProjectName(const QString& name) { projectName_ = name; }
+    /// Default CSV file name, built from the project base name.
+    QString defaultReportFileName() const;
+    /// Writes the current piece list, sheet size and kerf as a CSV sheet report.
+    bool exportReportCsv(const QString& path, std::string* error = nullptr) const;
+    /// Writes the report to `path` (adding `.csv` when missing), remembers the
+    /// folder and shows an exported note. Returns false and fills `error` when
+    /// the list is empty or the file cannot be written.
+    bool exportReportTo(QString path, std::string* error = nullptr);
 
 signals:
     /// Boards were added to the open document.
@@ -75,8 +86,10 @@ private:
     void removeSelectedPieces();
     void recompute();
     void note(const QString& text);
+    void exportReport();
 
     wb::Document* document_ = nullptr;
+    QString projectName_;
     wb::Unit unit_ = wb::Unit::Millimeter;
     bool updating_ = false;
     int sheetIndex_ = 0;

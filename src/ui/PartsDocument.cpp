@@ -1036,7 +1036,7 @@ PartsDocumentSummary summarizePartsDocument(const wb::Document& document)
     return summary;
 }
 
-bool exportSheetReportCsv(const wb::Document& document, wb::Unit unit,
+bool exportSheetReportCsv(const std::vector<wb::SheetItem>& items, wb::Unit unit,
                           const SheetReportSettings& settings, const QString& path,
                           std::string* error)
 {
@@ -1044,10 +1044,7 @@ bool exportSheetReportCsv(const wb::Document& document, wb::Unit unit,
         if (error) *error = message;
         return false;
     };
-    if (document.empty()) return fail("The model is empty.");
-    const wb::PartsCollection collection = wb::collectParts(document);
-    const std::vector<wb::SheetItem> items = wb::sheetItemsFromParts(collection);
-    if (items.empty()) return fail("This model has no board parts to nest.");
+    if (items.empty()) return fail("There are no pieces to nest.");
     if (!(settings.sheetWidth > 0.0) || !(settings.sheetLength > 0.0))
         return fail("The sheet size must be positive.");
 
@@ -1121,6 +1118,21 @@ bool exportSheetReportCsv(const wb::Document& document, wb::Unit unit,
     }
     file.close();
     return true;
+}
+
+bool exportSheetReportCsv(const wb::Document& document, wb::Unit unit,
+                          const SheetReportSettings& settings, const QString& path,
+                          std::string* error)
+{
+    const auto fail = [error](const char* message) {
+        if (error) *error = message;
+        return false;
+    };
+    if (document.empty()) return fail("The model is empty.");
+    const wb::PartsCollection collection = wb::collectParts(document);
+    const std::vector<wb::SheetItem> items = wb::sheetItemsFromParts(collection);
+    if (items.empty()) return fail("This model has no board parts to nest.");
+    return exportSheetReportCsv(items, unit, settings, path, error);
 }
 
 bool exportCutListCsv(const wb::Document& document, wb::Unit unit, const QString& path,

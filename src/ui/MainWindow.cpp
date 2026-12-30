@@ -3250,6 +3250,9 @@ void MainWindow::openSheetLayout()
     } else {
         sheetLayoutWindow_->setUnit(viewport_->unit());
     }
+    sheetLayoutWindow_->setProjectName(currentPath_.isEmpty()
+                                           ? QString()
+                                           : QFileInfo(currentPath_).completeBaseName());
     sheetLayoutWindow_->show();
     sheetLayoutWindow_->raise();
     sheetLayoutWindow_->activateWindow();
@@ -3496,6 +3499,12 @@ void MainWindow::updateWindowTitle()
                                                 : QFileInfo(currentPath_).fileName();
     const QString mark = isModified() ? QStringLiteral(" *") : QString();
     setWindowTitle(tr("%1%2 — Workbench 3D").arg(name, mark));
+    // Keep the Sheet Layout report's default file name current when the
+    // project is saved or another project is opened while the window is open.
+    if (sheetLayoutWindow_)
+        sheetLayoutWindow_->setProjectName(currentPath_.isEmpty()
+                                               ? QString()
+                                               : QFileInfo(currentPath_).completeBaseName());
 }
 
 void MainWindow::closeEvent(QCloseEvent* event)

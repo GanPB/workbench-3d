@@ -560,13 +560,15 @@ were. The next Esc clears the selection, and inside a component it leaves the co
   more than one sheet is needed a **Sheet** picker shows one sheet at a time. Viewing the layout
   never changes the model. **Add to editor** adds the selected piece rows (quantity of copies
   each) to the model as named boards, placed clear of the existing geometry, in one undo step,
-  and the view zooms to show them at once. The **2D** and **3D** buttons switch the drawing: 2D
+  and the view zooms to show them at once. **Export report…** writes the current piece list,
+  sheet size and kerf to a CSV sheet report. The **2D** and **3D** buttons switch the drawing: 2D
   shows the sheet flat to scale, 3D shows the chosen sheet as a thin board with the pieces as
   flat boxes (thickness from the **Thickness** field).
   In 3D, drag to orbit, use the wheel to zoom, and double-click to go back to the default
   three-quarter view. The sheet picker chooses which sheet is drawn.
-- **File -> Export Sheet Report…** writes a sheet-goods nesting report as CSV for the board
-  parts. The window takes the sheet width, sheet length and kerf (default 1220 × 2440 mm,
+- **File -> Export Sheet Report…** writes a sheet-goods nesting report as CSV for the project's
+  board parts. To export the pieces typed in Sheet Layout, use **Export report…** in that
+  window instead. The window takes the sheet width, sheet length and kerf (default 1220 × 2440 mm,
   3.2 mm kerf); the kerf list is the same as Sheet Layout, and you can type a decimal
   millimetre such as 2.3 mm or 0 mm. It shows the sheets needed, waste and parts that do not
   fit before the export.
