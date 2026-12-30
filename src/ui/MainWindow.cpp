@@ -55,7 +55,9 @@
 #include "io/document_io.h"
 #include "io/export_skp.h"
 #include "io/import_skp.h"
+#include "model/parts.h"
 #include "render/Viewport.h"
+#include "ui/PartsDocument.h"
 #include "ui/CollectionsPanel.h"
 #include "ui/ScenesPanel.h"
 #include "ui/JointsPanel.h"
@@ -737,6 +739,11 @@ void MainWindow::createActions()
     exportAct_->setStatusTip(tr("Write the model out as STL or OBJ."));
     connect(exportAct_, &QAction::triggered, this, &MainWindow::exportGeometry);
 
+    partsPdfAct_ = new QAction(tr("Export &Parts PDF…"), this);
+    partsPdfAct_->setStatusTip(
+        tr("Write a parts document PDF with views and an exploded diagram."));
+    connect(partsPdfAct_, &QAction::triggered, this, &MainWindow::exportPartsDocument);
+
     exitAct_ = new QAction(tr("E&xit"), this);
     exitAct_->setShortcut(QKeySequence::Quit);
     connect(exitAct_, &QAction::triggered, this, &QWidget::close);
@@ -943,6 +950,7 @@ void MainWindow::createMenus()
     fileMenu->addAction(saveAct_);
     fileMenu->addAction(saveAsAct_);
     fileMenu->addAction(exportAct_);
+    fileMenu->addAction(partsPdfAct_);
     fileMenu->addSeparator();
     fileMenu->addAction(exitAct_);
 
@@ -1298,7 +1306,7 @@ void MainWindow::loadPreferences()
     const int storedUnit = settings.value(QStringLiteral("ui/unit"),
                                           static_cast<int>(wb::Unit::Millimeter))
                                .toInt();
-    startupUnit_ = storedUnit >= 0 && storedUnit <= 2
+    startupUnit_ = storedUnit >= 0 && storedUnit <= static_cast<int>(wb::Unit::Centimeter)
                        ? static_cast<wb::Unit>(storedUnit)
                        : wb::Unit::Millimeter;
 
@@ -2065,6 +2073,7 @@ void MainWindow::createBottomBar()
     units_ = new QComboBox(bar);
     styleComboBoxPopup(units_);
     units_->addItem(tr("Millimeters"), static_cast<int>(wb::Unit::Millimeter));
+    units_->addItem(tr("Centimeters"), static_cast<int>(wb::Unit::Centimeter));
     units_->addItem(tr("Meters"), static_cast<int>(wb::Unit::Meter));
     units_->addItem(tr("Inches"), static_cast<int>(wb::Unit::Inch));
     const int startupIndex = units_->findData(static_cast<int>(startupUnit_));
@@ -2960,6 +2969,63 @@ bool MainWindow::saveDocumentAs()
     capturePreview();
     showSaveToast(tr("Saved %1").arg(QFileInfo(path).fileName()));
     return true;
+}
+
+void MainWindow::exportPartsDocument()
+{
+    const wb::Document& document = viewport_->document();
+    if (wb::collectParts(document).empty()) {
+        QMessageBox::information(this, tr("Export Parts PDF"),
+                                 tr("This model has no grouped parts. Group each part first."));
+        return;
+    }
+
+    QDialog dialog(this);
+    dialog.setWindowTitle(tr("Export Parts PDF"));
+    auto* layout = new QVBoxLayout(&dialog);
+    auto* row = new QHBoxLayout();
+    row->addWidget(new QLabel(tr("Units:"), &dialog));
+    auto* unitBox = new QComboBox(&dialog);
+    unitBox->addItem(tr("Millimeters"), static_cast<int>(wb::Unit::Millimeter));
+    unitBox->addItem(tr("Centimeters"), static_cast<int>(wb::Unit::Centimeter));
+    unitBox->addItem(tr("Meters"), static_cast<int>(wb::Unit::Meter));
+    unitBox->addItem(tr("Inches"), static_cast<int>(wb::Unit::Inch));
+    const int current = unitBox->findData(static_cast<int>(viewport_->unit()));
+    unitBox->setCurrentIndex(current >= 0 ? current : 0);
+    row->addWidget(unitBox);
+    row->addStretch(1);
+    layout->addLayout(row);
+    layout->addWidget(new QLabel(tr("Every length in the PDF uses this unit."), &dialog));
+    auto* buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, &dialog);
+    connect(buttons, &QDialogButtonBox::accepted, &dialog, &QDialog::accept);
+    connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
+    layout->addWidget(buttons);
+    if (dialog.exec() != QDialog::Accepted) return;
+    const auto unit = static_cast<wb::Unit>(unitBox->currentData().toInt());
+
+    const QString projectName =
+        currentPath_.isEmpty() ? tr("Untitled") : QFileInfo(currentPath_).completeBaseName();
+    const QString folder =
+        currentPath_.isEmpty() ? QString() : QFileInfo(currentPath_).absolutePath();
+    const QString suggested = folder.isEmpty()
+                                  ? projectName + QStringLiteral("_parts.pdf")
+                                  : folder + QLatin1Char('/') + projectName +
+                                        QStringLiteral("_parts.pdf");
+    QString path = QFileDialog::getSaveFileName(
+        this, tr("Save Parts PDF"), suggested,
+        tr("PDF files (*.pdf);;All files (*)"));
+    if (path.isEmpty()) return;
+    if (!path.endsWith(QLatin1String(".pdf"), Qt::CaseInsensitive))
+        path += QLatin1String(".pdf");
+
+    std::string error;
+    if (!exportPartsDocumentPdf(document, projectName, unit, path, &error)) {
+        QMessageBox::warning(this, tr("Workbench 3D"),
+                             tr("Could not export the parts PDF.\n\n%1")
+                                 .arg(QString::fromStdString(error)));
+        return;
+    }
+    showStatusMessage(tr("Exported %1").arg(QFileInfo(path).fileName()), 3000);
 }
 
 void MainWindow::exportGeometry()

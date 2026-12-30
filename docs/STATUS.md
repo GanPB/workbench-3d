@@ -1,5 +1,69 @@
 # Workbench — Status
 
+## Session 511 — In-app parts PDF export with exploded view
+
+- **Goal.** Turn the approved parts-document prototype into a real feature:
+  File > Export Parts PDF writes the PDF from the live document, with a unit
+  choice, and adds the exploded diagram the user asked for.
+- **Parts reading (`src/model/parts.h/.cpp`, Qt-free).** `collectParts` reads
+  every group and component definition as a piece: name, role (the name with a
+  trailing instance number stripped, "Table leg 1" -> "Table leg"), own faces,
+  placement count (a component counts its linked placements), sorted sizes
+  L x W x T (from `boardShapeForGroup`/`boardShapeForMesh`, else the bounding
+  box), and one material (finish name, colour hex, "Plain" or "Mixed").
+  Pieces with the same role, size (whole mm) and material become one part.
+  `partQuantity` sums the placements. `parts_test` covers roles, grouping,
+  sizes, materials and a component with a linked copy.
+- **Render offsets (`model/document_render.*`).** `renderDocument` takes
+  optional per-face offsets and per-instance-id offsets that move triangles and
+  edge lines in the render mesh only; the model is untouched. Base offsets are
+  applied after the linked copies are built (a copy reads its positions from the
+  base triangles), and only to the base triangles. Used for the exploded view.
+- **PDF module (`src/ui/PartsDocument.h/.cpp`).** Offscreen OpenGL 3.3 render
+  (white background, no grid/axes/overlays, fixed yaw -45 / pitch 28 three-quarter
+  camera, cropped with a margin) reuses `MeshRenderer`. Pages are A4 landscape
+  drawn with `QPainter` on `QPdfWriter` at 300 dpi in a point-based layout:
+  - Page 1: project name (file base name), units, the general view with overall
+    dimension lines along the projected bounding-box edges, and the parts list
+    with a thumbnail, "N. qty x Role", size, material and piece names.
+  - Page 2 (when there are two or more pieces): Exploded view. Each group face
+    and each component placement is offset from the assembly centre (X/Y by 1.4,
+    Z by 2.4, so stacked pieces separate clearly); numbered badges match the
+    parts list. "Numbers match the parts list."
+  - Part pages: "N. qty x Role", size and material, pieces line when more than
+    one, a render of one piece, and two aligned views (TOP L x W, SIDE L x T)
+    with L, W and T dimension lines and the grain arrow.
+  Footer on every page: project name left, page number right. The no-parts case
+  is refused in the shell with a message to group each part first.
+- **Shell (`MainWindow`).** New File > Export Parts PDF... action; it asks the
+  document unit (mm, cm, m or in), then the save path (default
+  `<project>_parts.pdf`). `ui_test` checks the action, the unit list and runs a
+  real export on a small model with a component copy (PDF header and size).
+- **Centimetres (`units/units.*`, shell unit list).** `Unit::Centimeter` was
+  added (after Inch, so stored unit indices keep their meaning) with suffix
+  "cm" and name "Centimeters"; the bottom-bar unit list and the export dialog
+  offer it. Spanish table updated. `units_test` covers cm formatting, parsing
+  and the round trip.
+- **Checks.** Debug build clean (the existing `Viewport.cpp` sign-compare
+  warning only). Offscreen ctest: 12 of 12 pass with `render_smoke` excluded
+  (`camera_test`, `kernel_test`, `tools_test`, `io_test`, `parts_test`,
+  `language_test`, `units_test`, `perf_test`, `fuzz_test`, `ui_test`,
+  `screenshot_check`, `screenshot_check_2x`); `render_smoke` still fails on this
+  machine at the pre-existing grid check. Throwaway harness
+  `build/doc_proto/export_test` exported the dinner table to
+  `build/doc_proto/app_parts.pdf` (mm), `app_partscm.pdf` and `app_partsm.pdf`
+  (6 pages each) and `comp_export` exported a component-based model; pages 1-6
+  and the component exploded page were rendered with `pdftoppm` and viewed.
+  The File > Export Parts PDF dialog itself was not clicked in a running window.
+- **Limits.** PDF labels are English only (interface language not applied to
+  the document yet); the title is the file base name; only grouped or component
+  geometry is treated as parts (ungrouped faces are not a part); the exploded
+  spread is a generic offset from the assembly centre, not a per-joint guide;
+  no cut list, kerf or nesting (items 25-26 remain).
+- **Left / next.** Add a parts panel and cut list over `collectParts`, decide
+  whether the document follows the interface language, and keep the exploded
+  diagram in step if in-app exploded scenes are added (item 29).
+
 ## Session 510 — Parts document prototype, third version: cleaner layout, unit choice
 
 - **Goal.** Apply the user's notes on the second PDF: bring back dimension lines

@@ -182,6 +182,19 @@ const Entry kSpanish[] = {
     {"%1 linked placements selected", "%1 colocaciones vinculadas seleccionadas", nullptr},
     {"STL, binary (*.stl);;Wavefront OBJ (*.obj);;SketchUp model (*.skp)",
      "STL, binario (*.stl);;Wavefront OBJ (*.obj);;Modelo de SketchUp (*.skp)", nullptr},
+    {"Export &Parts PDF…", "Exportar &PDF de piezas…", nullptr},
+    {"Write a parts document PDF with views and an exploded diagram.",
+     "Escribe un PDF de piezas con vistas y un diagrama de explosión.", nullptr},
+    {"Export Parts PDF", "Exportar PDF de piezas", nullptr},
+    {"This model has no grouped parts. Group each part first.",
+     "Este modelo no tiene piezas agrupadas. Agrupa primero cada pieza.", nullptr},
+    {"Every length in the PDF uses this unit.",
+     "Todas las longitudes del PDF usan esta unidad.", nullptr},
+    {"Save Parts PDF", "Guardar PDF de piezas", nullptr},
+    {"PDF files (*.pdf);;All files (*)",
+     "Archivos PDF (*.pdf);;Todos los archivos (*)", nullptr},
+    {"Could not export the parts PDF.\n\n%1",
+     "No se pudo exportar el PDF de piezas.\n\n%1", nullptr},
 
     // --- The shell: menus, actions and messages ----------------------------
     {"The 3D viewport could not start.\n\n%1\n\nUpdate your graphics driver, or run on a machine "
@@ -493,6 +506,7 @@ const Entry kSpanish[] = {
     {"Frames drawn per second.", "Fotogramas dibujados por segundo.", nullptr},
     {"Units:", "Unidades:", nullptr},
     {"Millimeters", "Milímetros", nullptr},
+    {"Centimeters", "Centímetros", nullptr},
     {"Meters", "Metros", nullptr},
     {"Inches", "Pulgadas", nullptr},
     {"Unit for typed lengths and readouts. Geometry is unchanged.",

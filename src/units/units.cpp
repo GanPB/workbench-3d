@@ -107,6 +107,7 @@ double unitInMeters(Unit unit)
         case Unit::Millimeter: return kMetersPerMillimeter;
         case Unit::Meter: return kMetersPerMeter;
         case Unit::Inch: return kMetersPerInch;
+        case Unit::Centimeter: return kMetersPerCentimeter;
     }
     return kMetersPerMeter;
 }
@@ -117,6 +118,7 @@ const char* unitSuffix(Unit unit)
         case Unit::Millimeter: return "mm";
         case Unit::Meter: return "m";
         case Unit::Inch: return "in";
+        case Unit::Centimeter: return "cm";
     }
     return "m";
 }
@@ -127,6 +129,7 @@ const char* unitName(Unit unit)
         case Unit::Millimeter: return "Millimeters";
         case Unit::Meter: return "Meters";
         case Unit::Inch: return "Inches";
+        case Unit::Centimeter: return "Centimeters";
     }
     return "Meters";
 }

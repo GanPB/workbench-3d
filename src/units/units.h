@@ -8,7 +8,7 @@ namespace wb {
 /// The unit the user types and reads. Geometry is always stored in metres, so
 /// switching units never moves anything: only the numbers in the prompts, the
 /// measurements box and the status bar change.
-enum class Unit { Millimeter, Meter, Inch };
+enum class Unit { Millimeter, Meter, Inch, Centimeter };
 
 inline constexpr double kMetersPerMillimeter = 0.001;
 inline constexpr double kMetersPerCentimeter = 0.01;
@@ -19,7 +19,7 @@ inline constexpr double kMetersPerFoot = 0.3048;
 /// Size of one unit in metres.
 double unitInMeters(Unit unit);
 
-/// Short suffix, used for typed input and for value readouts: "mm", "m", "in".
+/// Short suffix, used for typed input and for value readouts: "mm", "m", "in", "cm".
 const char* unitSuffix(Unit unit);
 
 /// Full name, for menus and messages: "Millimeters".

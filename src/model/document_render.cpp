@@ -35,7 +35,8 @@ void appendFloats(std::vector<float>& out, const std::vector<float>& source,
 /// from `out` itself (indices below the base triangle count), which saves a
 /// full copy of the base render mesh.
 void appendTransformedTriangle(RenderMesh& out, int triangle,
-                               const InstanceTransform& transform, int face, int instanceId)
+                               const InstanceTransform& transform, int face, int instanceId,
+                               const Vec3& offset = Vec3(0.0))
 {
     const std::size_t vertexStart = static_cast<std::size_t>(triangle) * 3;
     const std::size_t positionStart = vertexStart * 3;
@@ -44,7 +45,7 @@ void appendTransformedTriangle(RenderMesh& out, int triangle,
         const std::size_t p = positionStart + static_cast<std::size_t>(corner) * 3;
         const Vec3 local(out.trianglePositions[p], out.trianglePositions[p + 1],
                          out.trianglePositions[p + 2]);
-        corners[corner] = transform.applyPoint(local);
+        corners[corner] = transform.applyPoint(local) + offset;
         out.trianglePositions.push_back(corners[corner].x);
         out.trianglePositions.push_back(corners[corner].y);
         out.trianglePositions.push_back(corners[corner].z);
@@ -96,11 +97,78 @@ void appendTransformedTriangle(RenderMesh& out, int triangle,
 
 }  // namespace
 
-RenderMesh renderDocument(const Document& document, int onlyComponent)
+RenderMesh renderDocument(const Document& document, int onlyComponent,
+                          const std::vector<Vec3>* faceOffsets,
+                          const std::map<int, Vec3>* instanceOffsets)
 {
     WB_PROFILE_SCOPE("renderDocument");
     const Mesh& mesh = document.mesh();
     RenderMesh out = triangulate(mesh, document.faceGrainAxes());
+
+    const auto faceOffset = [faceOffsets](int face) -> Vec3 {
+        if (!faceOffsets || face < 0 || face >= static_cast<int>(faceOffsets->size()))
+            return Vec3(0.0);
+        return (*faceOffsets)[static_cast<std::size_t>(face)];
+    };
+    const auto instanceOffset = [instanceOffsets](int instanceId) -> Vec3 {
+        if (!instanceOffsets || instanceId <= 0) return Vec3(0.0);
+        const auto found = instanceOffsets->find(instanceId);
+        return found == instanceOffsets->end() ? Vec3(0.0) : found->second;
+    };
+
+    const bool hasFaceOffsets =
+        faceOffsets && faceOffsets->size() >= static_cast<std::size_t>(mesh.faceCount());
+    const int baseTriangleCount = out.triangleCount();
+    const std::size_t baseLineDoubles = out.linePositions.size();
+    // The base geometry is moved only after the linked copies are built: a copy
+    // reads its local positions from the base triangles, so moving them first
+    // would shift every copy twice.
+    const auto applyBaseOffsets = [&]() {
+        if (!hasFaceOffsets) return;
+        // Only the base triangles: the copies appended after them already
+        // carry their own placement offset.
+        for (int t = 0; t < baseTriangleCount; ++t) {
+            const Vec3 offset = faceOffset(out.triangleFaces[static_cast<std::size_t>(t)]);
+            if (offset.x == 0.0 && offset.y == 0.0 && offset.z == 0.0) continue;
+            const std::size_t base = static_cast<std::size_t>(t) * 9;
+            for (int corner = 0; corner < 3; ++corner) {
+                const std::size_t p = base + static_cast<std::size_t>(corner) * 3;
+                out.trianglePositions[p] += offset.x;
+                out.trianglePositions[p + 1] += offset.y;
+                out.trianglePositions[p + 2] += offset.z;
+            }
+        }
+        // Rebuild the base edge lines with the same offsets. The list built so
+        // far holds the base lines first, then any copy lines appended after
+        // them, so the moved base lines go back in front of that tail.
+        std::vector<double> baseLines;
+        const auto& halfEdges = mesh.halfEdges();
+        for (int h = 0; h < mesh.halfEdgeCount(); ++h) {
+            const HalfEdge& edge = halfEdges[static_cast<std::size_t>(h)];
+            if (edge.twin >= 0 &&
+                edge.origin > halfEdges[static_cast<std::size_t>(edge.twin)].origin)
+                continue;
+            if (edge.next < 0) continue;
+            if (mesh.isEdgeSmooth(h)) continue;
+            const Vec3 from = mesh.vertices()[static_cast<std::size_t>(edge.origin)].position +
+                              faceOffset(edge.face);
+            const Vec3 to =
+                mesh.vertices()[static_cast<std::size_t>(halfEdges[static_cast<std::size_t>(edge.next)].origin)]
+                    .position +
+                faceOffset(edge.face);
+            baseLines.insert(baseLines.end(),
+                             {static_cast<float>(from.x), static_cast<float>(from.y),
+                              static_cast<float>(from.z), static_cast<float>(to.x),
+                              static_cast<float>(to.y), static_cast<float>(to.z)});
+        }
+        std::vector<double> rest;
+        if (out.linePositions.size() > baseLineDoubles)
+            rest.assign(out.linePositions.begin() + static_cast<std::ptrdiff_t>(baseLineDoubles),
+                        out.linePositions.end());
+        out.linePositions = std::move(baseLines);
+        out.linePositions.insert(out.linePositions.end(), rest.begin(), rest.end());
+    };
+
     if (onlyComponent >= 0) {
         // Hide Rest of Model: keep only the open definition's own base faces
         // and edges. Outer geometry, loose edges and every placement are left
@@ -171,7 +239,10 @@ RenderMesh renderDocument(const Document& document, int onlyComponent)
         }
         return filtered;
     }
-    if (document.componentInstances().empty() || mesh.faceCount() == 0) return out;
+    if (document.componentInstances().empty() || mesh.faceCount() == 0) {
+        applyBaseOffsets();
+        return out;
+    }
 
     // Which face belongs to which component definition, and the definitions by
     // id. Built once per render so a model with many copies pays one pass over
@@ -201,7 +272,12 @@ RenderMesh renderDocument(const Document& document, int onlyComponent)
 
     // Deduplicate the drawn edges once per definition: a shared edge appears
     // once, and a softened edge stays hidden.
-    std::unordered_map<int, std::vector<std::pair<int, int>>> edgesByComponent;
+    struct ComponentEdge {
+        int a = 0;
+        int b = 0;
+        int face = -1;
+    };
+    std::unordered_map<int, std::vector<ComponentEdge>> edgesByComponent;
     {
         std::unordered_map<int, std::set<std::pair<int, int>>> emitted;
         const auto& halfEdges = mesh.halfEdges();
@@ -216,7 +292,7 @@ RenderMesh renderDocument(const Document& document, int onlyComponent)
             const auto key = std::minmax(a, b);
             if (!emitted[component].insert({key.first, key.second}).second) continue;
             if (mesh.isEdgeSmooth(h)) continue;
-            edgesByComponent[component].push_back({key.first, key.second});
+            edgesByComponent[component].push_back({key.first, key.second, edge.face});
         }
     }
 
@@ -270,21 +346,23 @@ RenderMesh renderDocument(const Document& document, int onlyComponent)
     for (const Visit& visit : visits) {
         if (componentsById.find(visit.componentId) == componentsById.end()) continue;
 
+        const Vec3 offset = instanceOffset(visit.instanceId);
         const auto triangles = trianglesByComponent.find(visit.componentId);
         if (triangles != trianglesByComponent.end()) {
             for (int triangle : triangles->second) {
                 appendTransformedTriangle(
                     out, triangle, visit.world,
-                    out.triangleFaces[static_cast<std::size_t>(triangle)], visit.instanceId);
+                    out.triangleFaces[static_cast<std::size_t>(triangle)], visit.instanceId,
+                    offset);
             }
         }
 
         // Copy the definition's drawn edges too, transformed with the placement.
         const auto edges = edgesByComponent.find(visit.componentId);
         if (edges == edgesByComponent.end()) continue;
-        for (const auto& [a, b] : edges->second) {
-            const Vec3 from = visit.world.applyPoint(mesh.vertices()[a].position);
-            const Vec3 to = visit.world.applyPoint(mesh.vertices()[b].position);
+        for (const ComponentEdge& edge : edges->second) {
+            const Vec3 from = visit.world.applyPoint(mesh.vertices()[edge.a].position) + offset;
+            const Vec3 to = visit.world.applyPoint(mesh.vertices()[edge.b].position) + offset;
             out.linePositions.push_back(static_cast<float>(from.x));
             out.linePositions.push_back(static_cast<float>(from.y));
             out.linePositions.push_back(static_cast<float>(from.z));
@@ -293,6 +371,7 @@ RenderMesh renderDocument(const Document& document, int onlyComponent)
             out.linePositions.push_back(static_cast<float>(to.z));
         }
     }
+    applyBaseOffsets();
     return out;
 }
 

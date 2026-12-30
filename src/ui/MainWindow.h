@@ -119,6 +119,9 @@ private slots:
     /// Writes the model out as STL or OBJ. SketchUp `.skp` files open through
     /// File > Open and become an unsaved Workbench document.
     void exportGeometry();
+    /// Writes the parts document PDF: general view, exploded view, and one
+    /// page per unique part, in a unit the user picks.
+    void exportPartsDocument();
     void makeGroup();
     void makeComponent();
     void resetView();
@@ -309,6 +312,7 @@ private:
     QAction* saveAct_ = nullptr;
     QAction* saveAsAct_ = nullptr;
     QAction* exportAct_ = nullptr;
+    QAction* partsPdfAct_ = nullptr;
     QAction* undoAct_ = nullptr;
     QAction* redoAct_ = nullptr;
     QAction* copyAct_ = nullptr;

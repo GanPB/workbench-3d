@@ -64,9 +64,11 @@
 #include "ui/BoardsPanel.h"
 #include "ui/JointsPanel.h"
 #include "ui/RouterPanel.h"
+#include "ui/PartsDocument.h"
 #include "ui/ProjectLibrary.h"
 #include "ui/PropertiesPanel.h"
 #include "ui/StartWindow.h"
+#include "units/units.h"
 
 namespace {
 
@@ -3777,6 +3779,57 @@ int main(int argc, char** argv)
                 guideSearch->clear();
             }
             delete guide;
+        }
+    }
+
+    // --- Export Parts PDF: the menu entry, the unit list and a real export ---
+    {
+        bool haveAction = false;
+        bool centimetersShown = false;
+        for (QAction* action : window.findChildren<QAction*>()) {
+            if (action->text() == QStringLiteral("Export &Parts PDF…")) haveAction = true;
+        }
+        for (QComboBox* combo : window.findChildren<QComboBox*>()) {
+            for (int i = 0; i < combo->count(); ++i) {
+                if (combo->itemData(i).toInt() == static_cast<int>(wb::Unit::Centimeter))
+                    centimetersShown = true;
+            }
+        }
+        check(haveAction, "the File menu offers Export Parts PDF");
+        check(centimetersShown, "the unit list offers centimetres");
+
+        wb::Document partsDocument;
+        partsDocument.addBoard(wb::Vec3(0.0, 0.0, 0.0), 1.6, 0.03, 0.9, "Table top");
+        partsDocument.addBoard(wb::Vec3(2.0, 0.0, 0.0), 0.72, 0.07, 0.07, "Table leg 1");
+        partsDocument.addBoard(wb::Vec3(3.0, 0.0, 0.0), 0.72, 0.07, 0.07, "Table leg 2");
+        // Make one leg a component with a linked copy, so the export exercises
+        // component pieces and their exploded placements too.
+        {
+            std::vector<int> legFaces;
+            for (const wb::Group& group : partsDocument.groups()) {
+                if (group.name != "Table leg 2") continue;
+                for (int id : group.faceIds) {
+                    const int index = partsDocument.mesh().faceIndexById(id);
+                    if (index >= 0) legFaces.push_back(index);
+                }
+            }
+            const int legComponent = partsDocument.createComponent(legFaces, "Table leg 2");
+            check(legComponent >= 0, "the test leg becomes a component");
+            check(partsDocument.addComponentInstance(legComponent, wb::Vec3(1.0, 0.0, 0.0)) > 0,
+                  "the test leg gets a linked copy");
+        }
+        QTemporaryDir dir;
+        const QString pdfPath = dir.filePath(QStringLiteral("parts.pdf"));
+        std::string pdfError;
+        const bool exported = exportPartsDocumentPdf(partsDocument, QStringLiteral("Test table"),
+                                                     wb::Unit::Centimeter, pdfPath, &pdfError);
+        check(exported, ("the parts PDF is exported: " + pdfError).c_str());
+        if (exported) {
+            QFile file(pdfPath);
+            const bool opened = file.open(QIODevice::ReadOnly);
+            const QByteArray head = opened ? file.read(5) : QByteArray();
+            check(head == "%PDF-" && file.size() > 10000,
+                  "the exported file is a PDF of real size");
         }
     }
 

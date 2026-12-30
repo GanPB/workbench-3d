@@ -1,5 +1,8 @@
 #pragma once
 
+#include <map>
+#include <vector>
+
 #include "kernel/triangulate.h"
 
 namespace wb {
@@ -17,6 +20,12 @@ class Document;
 /// definition's own base faces and edges: outer geometry, other components and
 /// every placement are dropped. This is the Hide Rest of Model render filter;
 /// the document itself is not changed.
-RenderMesh renderDocument(const Document& document, int onlyComponent = -1);
+///
+/// `faceOffsets` (one translation per mesh face) and `instanceOffsets` (one per
+/// component-instance id) move pieces in the render mesh only. The exploded
+/// parts page uses them to pull the pieces apart without touching the model.
+RenderMesh renderDocument(const Document& document, int onlyComponent = -1,
+                          const std::vector<Vec3>* faceOffsets = nullptr,
+                          const std::map<int, Vec3>* instanceOffsets = nullptr);
 
 }  // namespace wb

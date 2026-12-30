@@ -120,10 +120,16 @@ int main()
     }
 
     // --- Formatting --------------------------------------------------------
+    double parsed = 0.0;
     check(wb::formatLength(0.02, wb::Unit::Millimeter) == "20 mm", "20 mm reads back as \"20 mm\"");
     check(wb::formatLength(0.0205, wb::Unit::Millimeter) == "21 mm",
           "millimetre readouts are whole numbers");
     check(wb::formatLength(0.02, wb::Unit::Meter) == "0.02 m", "2 cm reads as \"0.02 m\"");
+    check(wb::formatLength(0.025, wb::Unit::Centimeter) == "2.5 cm",
+          "25 mm reads as \"2.5 cm\"");
+    check(wb::parseLength("2.5", wb::Unit::Centimeter, false, &parsed) &&
+              std::abs(parsed - 0.025) < 1e-12,
+          "2.5 typed in centimetres is 25 mm");
     check(wb::formatLength(0.0254, wb::Unit::Inch) == "1 in", "25.4 mm reads as \"1 in\"");
     check(wb::formatLength(0.0, wb::Unit::Millimeter) == "0 mm", "zero formats cleanly");
     check(wb::formatLength(-0.005, wb::Unit::Millimeter) == "-5 mm",
@@ -141,7 +147,8 @@ int main()
 
     // Round trip: whatever we display must parse back to the same length.
     for (double meters : {0.0005, 0.02, 0.1234, 1.5, 12.7}) {
-        for (wb::Unit unit : {wb::Unit::Millimeter, wb::Unit::Meter, wb::Unit::Inch}) {
+        for (wb::Unit unit : {wb::Unit::Millimeter, wb::Unit::Centimeter, wb::Unit::Meter,
+                               wb::Unit::Inch}) {
             const std::string text = wb::formatLength(meters, unit);
             double back = 0.0;
             const bool ok = wb::parseLength(text, unit, false, &back);

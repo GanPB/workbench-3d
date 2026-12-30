@@ -102,6 +102,8 @@ set(WORKBENCH_MODEL_SOURCES
     src/model/component_geometry.cpp
     src/model/document_render.h
     src/model/document_render.cpp
+    src/model/parts.h
+    src/model/parts.cpp
     src/infer/infer.h
     src/infer/infer.cpp
     src/infer/board.h
@@ -217,6 +219,8 @@ set(WORKBENCH_SOURCES
     src/ui/StartWindow.cpp
     src/ui/ProjectLibrary.h
     src/ui/ProjectLibrary.cpp
+    src/ui/PartsDocument.h
+    src/ui/PartsDocument.cpp
     src/ui/PropertiesPanel.h
     src/ui/PropertiesPanel.cpp
     src/ui/ToolGuideDialog.h
@@ -528,6 +532,14 @@ if (BUILD_TESTING)
 
     add_test(NAME io_test COMMAND io_test)
 
+    # Parts reading: groups and components grouped into parts with their size
+    # and material. No window and no GL.
+    add_executable(parts_test tests/parts_test.cpp)
+    target_link_libraries(parts_test PRIVATE wb_model)
+    workbench_warnings(parts_test)
+
+    add_test(NAME parts_test COMMAND parts_test)
+
     # The interface language: a table lookup, Qt's core only, no window.
     add_executable(language_test
         tests/language_test.cpp
@@ -674,7 +686,7 @@ if (BUILD_TESTING)
     # is a few seconds even under the sanitizers) and short enough that three hung
     # checks cost nine minutes instead of thirty.
     foreach(_test
-            render_smoke camera_test kernel_test tools_test io_test language_test
+            render_smoke camera_test kernel_test tools_test io_test parts_test language_test
             units_test perf_test fuzz_test ui_test screenshot_check screenshot_check_2x)
         if(TEST ${_test})
             set_tests_properties(${_test} PROPERTIES TIMEOUT 180)

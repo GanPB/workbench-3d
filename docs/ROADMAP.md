@@ -280,6 +280,10 @@ named groups and components, sizes from `BoardShape`, face finish and grain dire
 Then the same list becomes a cut list: part, quantity, size, material/finish and grain direction,
 with a total. Read-only over ordinary geometry; no kernel change.
 
+**Landed part so far (Session 511).** `src/model/parts.h` reads groups and components into
+pieces and groups them into parts, and File > Export Parts PDF uses it for a parts list page and
+exploded page. The panel, rename, selection and cut list are still open.
+
 **Where.** A new panel in `src/ui/` reading `Document` (groups, components, finish, grain) and
 `src/infer/board.h`; no change to `src/kernel/`.
 
@@ -353,6 +357,9 @@ so scenes can store "exploded" and "assembled" views.
 **Where.** A new command in `src/tools/` or `src/model/document`; scene state in `src/ui`.
 
 **Verify.** Explode and undo restore the parts; two scenes show assembled and exploded states.
+
+**Note (Session 511).** The parts PDF export already draws an exploded page of the model using
+render-only offsets in `renderDocument`; an in-app Explode command and scene state are still open.
 
 ---
 
