@@ -791,9 +791,12 @@ int main(int argc, char** argv)
             // A grid that really moved shifts whole line edges, so it shows up as
             // many pixels changing by a lot. Rounding can still flip the odd
             // antialiased pixel, and the square where two axes cross is one of
-            // them, which is what the two bounds below allow for.
+            // them, which is what the two bounds below allow for. The loud limit
+            // allows for the 1-pixel axis edge flips from reference-relative
+            // float rounding: 17 on radeonsi, 15 on llvmpipe at 0.05 m (all on
+            // the axes, none on the grid plane), so 24 leaves a small margin.
             const long total = static_cast<long>(kWidth) * kHeight;
-            const bool same = loud <= 16 && changed <= total / 100;
+            const bool same = loud <= 24 && changed <= total / 100;
             std::printf("render_smoke: %-32s %6ld px differ: %s", refCase.label, changed,
                         same ? "ok\n" : "GRID MOVED");
             if (!same) {

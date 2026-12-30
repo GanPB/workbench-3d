@@ -17,9 +17,7 @@ before it ships.
 | 10 | Sign the Windows builds (deferred) | distribution | S–M |
 | 12 | Component instancing (adopted; next milestone) | planned feature | L |
 | 22 | Structural load check (exploratory, not committed) | research | L–XL |
-| 23 | Update the deployed landing page | site | S |
-| 24 | Fix the Release-only CI failure (`linux-release` job) | correctness | S–M |
-| 25 | Parts list, then cut list | planned feature | M |
+| 25 | Parts list, then cut list (**agreed next**) | planned feature | M |
 | 26 | Cut list reports: kerf and sheet-goods nesting | planned feature | M–L |
 | 27 | Standard-size snapping and fractional inches | planned feature | S |
 | 28 | 2D outline export to SVG and DXF | planned feature | S–M |
@@ -27,6 +25,7 @@ before it ships.
 | 30 | Material model, wood movement and hardware list | research | M–L |
 | 31 | Improve the parts PDF export | planned feature | M–L |
 | 32 | Joint details in the parts document (idea) | planned feature | S–M |
+| 33 | Fix the Windows CI failure | correctness | S–M |
 
 ---
 
@@ -188,82 +187,14 @@ boundary is shown, and the check leaves geometry/undo untouched.
 
 ---
 
-## 23. Update the deployed landing page
-
-**Why.** The published page at `ganpb.github.io/workbench/` is older than the site kept in this
-repository. Its `workbench/index.html` is from 9 December 2026; this repository's page is from
-15 December 2026. The live page still shows the old two-column screenshots (`01.png`, `02.png`),
-and its social preview and structured data still point at `01.png` instead of the furniture
-renders. The new logo icon was copied over on 28 December 2026; the page and the screenshots were
-not.
-
-**What.** Copy the changed `workbench/index.html` and the three missing screenshot files
-(`bed-frame.png`, `chair.png`, `dinner-table.png`) from `site/` into the `GanPB.github.io`
-repository. Keep that repository's own files: the Google Search Console verification file
-`google7c058edf1a22bf5c.html`, `README.md`, `.nojekyll`, and the top-level `index.html`, `robots.txt`
-and `sitemap.xml`. The page there is an older version, not a copy with local edits; check it again
-before replacing it.
-
-**New showcase images (session 494, awaiting the user's review).** Three more app captures are
-ready beside the furniture ones: `dovetail-box.png` and `finger-joint-box.png` (boxes joined
-with through dovetails and box joints at all four corners) and `router-bit-samples.png` (ten
-boards, one per router bit, with labels), in `docs/images/`, `site/images/` and
-`site/workbench/images/`. Their models are `projects/box_dovetail.wb`,
-`projects/box_finger_joint.wb` and `projects/router_samples.wb`; the throwaway generator is
-`build/make_showcase.cpp`. After the user approves them, add them to the page and README
-before copying the site.
-
-**Where.** The separate `GanPB.github.io` repository (`main` branch, pushed to
-`git@github.com:GanPB/GanPB.github.io.git`; the stored remote is HTTPS and needs credentials).
-The app repository no longer carries a copy of the site.
-
-**State (session 499).** The three new showcase captures are approved and on the page with the
-three furniture ones; the README and site page are updated, and the `GanPB.github.io` repository
-is synced and pushed. After the push, open <https://ganpb.github.io/workbench/> and check all six
-screenshots and the favicon, and that
-<https://ganpb.github.io/workbench/images/bed-frame.png> resolves. Confirm the Google verification
-file and the repository's `README.md` are still in place, and `git status` in the site repository
-is clean.
-
-**State (session 518).** The site repository at `/home/gan/GanPB.github.io` now holds the current
-page (commit `2ca9881`, the 0.2.0 update), with `workbench/` and the root redirect files matching
-the copy that was here. Its only extra file is the Google verification file, and it never used
-the root `site/images/` copy. The duplicate `site/` folder and its README were removed from both
-branches of the app repository; the site lives only in `GanPB.github.io` from now on.
-
----
-
-## 24. Fix the Release-only CI failure — `linux-release` job
-
-**Why.** On 28 December 2026 the GitHub checks for the `dev` push (`8dcc985`) passed 3 of 4
-jobs; the `linux-release` job failed. The same Release configure, build and full `ctest` passed
-12 of 12 locally before the push, and the Debug, sanitizer and Windows jobs passed. A Release-only
-failure matters because release packages are built in Release, and a difference between Debug and
-Release points at `assert` side effects, uninitialised memory or optimizer-dependent behaviour.
-
-**What.** Read the failed job log (the job prints the failing test's output and the
-`shell-screenshots` artifact is kept). Reproduce it locally with a Release build and the same
-`xvfb-run` command the job uses, then fix the cause in the code or the test. Do not skip the test
-or weaken an assertion to get a green run.
-
-**Where.** `.github/workflows/ci.yml` (`linux-release` job); the cause is not known yet — check
-whether the failing test is one of the check binaries (`ctest -V` in a Release build) and whether
-it depends on timing, ordering or an assertion.
-
-**State (session 494).** The failing check is `render_smoke`'s "the joint's depth is not
-  dashed": the annotation's truncated log still shows the error line. It sampled exact pixels
-  along the projected depth line, and on the runner the dashed line hits those pixels while
-  locally it lands beside them. The test now draws the depth edges dashed and solid and
-  compares their inked pixel counts instead. Local Debug and Release and an Ubuntu 26.04
-  container (Release, Mesa 26.2.4 llvmpipe, `xvfb-run`) pass. What remains is the push to `dev`
-  and a look at the GitHub job.
-
-**Verify.** The `linux-release` job passes on GitHub after a push to `dev`, and a local Release
-build passes all 12 checks with the `xvfb-run` command from the workflow.
-
----
-
 ## 25. Parts list, then cut list
+
+**Decision (session 521): agreed as the next item to work on.** Not started yet. Suggested split:
+first the panel, selection and rename, then the cut list. Before coding, decide whether rename is an
+undo step, and whether a part with linked placements selects every copy or one copy. `collectParts`
+currently falls back to a sorted bounding box for non-box groups, so the board-size flag is needed
+before a non-box part can be shown without a fake L × W × T. Grain direction is not read yet and
+must be added to `PartPiece` for the cut list.
 
 **Origin.** A review of the woodworking feature list from an earlier conversation (recorded in
 Session 507). The user's own point started it: a whole sketch cannot be taken apart later to group
@@ -455,6 +386,24 @@ Joint tool knows the preset, width, depth, pattern count, tail/pin widths, angle
 mate state at cut time, but none of that is saved. First step when picked up: record a joint
 entry per cut group (preset, width, depth, socket count, pitch, angle, fit-evenly, mate flag),
 bump `.wb` to v23, read it beside `parts.h`, then add the Joints option and page to the PDF.
+
+---
+
+## 33. Fix the Windows CI failure
+
+**Why.** The `windows` job fails on every `dev` push since `19f987d` (29 December 2026, a
+`docs/`-only commit); its parent `d91fd32` and `6a593b7` passed. `linux`, `linux-release` and
+`sanitizers` pass, so the dev branch is red because of this job. The `Test` step fails
+(`ctest -E render_smoke`), the build succeeds. The `windows` job is not covered by the old item 24
+(the `linux-release` job), which now passes.
+
+**What.** Read the `windows-test-log` artifact (or `gh run view --log-failed`) from the run for
+`aa09903` (run `52660102113`); the artifact API needs a GitHub login, so it was not read on the
+machine without one. Then fix the cause in the code or the test. Do not skip a test to get green.
+
+**Where.** `.github/workflows/ci.yml` (`windows` job), test code — cause not known yet.
+
+**Verify.** The `windows` job passes on GitHub after a push to `dev`.
 
 ---
 
