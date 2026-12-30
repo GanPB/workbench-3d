@@ -8,6 +8,7 @@
 #include <QLabel>
 #include <QLineEdit>
 #include <QListWidget>
+#include <QSignalBlocker>
 #include <QToolButton>
 #include <QVBoxLayout>
 
@@ -15,10 +16,14 @@
 #include <cmath>
 #include <string>
 #include <unordered_set>
+#include <vector>
 
+#include "infer/board.h"
 #include "kernel/mesh.h"
 #include "model/component_geometry.h"
 #include "model/document.h"
+#include "model/parts.h"
+#include "units/units.h"
 
 namespace {
 
@@ -29,6 +34,44 @@ constexpr int kKindRole = Qt::UserRole + 3;
 constexpr int kGroupKind = 0;
 constexpr int kComponentKind = 1;
 constexpr int kPlacementKind = 2;
+constexpr int kPartKind = 3;
+constexpr int kHintKind = 4;
+
+QString sizeText(double length, double width, double thickness, wb::Unit unit)
+{
+    return QStringLiteral("%1 × %2 × %3 %4")
+        .arg(QString::fromStdString(wb::formatNumber(length, unit)),
+             QString::fromStdString(wb::formatNumber(width, unit)),
+             QString::fromStdString(wb::formatNumber(thickness, unit)),
+             QString::fromLatin1(wb::unitSuffix(unit)));
+}
+
+/// Every closed solid that belongs to no group or component, one face list
+/// each. A solid only counts when none of its faces is already grouped, so it
+/// is never taken away from a collection.
+std::vector<std::vector<int>> ungroupedSolids(const wb::Document& document)
+{
+    std::vector<std::vector<int>> solids;
+    const wb::Mesh& mesh = document.mesh();
+    std::vector<char> seen(static_cast<std::size_t>(mesh.faceCount()), 0);
+    for (int face = 0; face < mesh.faceCount(); ++face) {
+        if (seen[static_cast<std::size_t>(face)]) continue;
+        if (document.groupIdForFace(face) >= 0 || document.componentIdForFace(face) >= 0)
+            continue;
+        const std::vector<int> solid = wb::closedSolidFacesAt(mesh, face);
+        if (solid.empty()) continue;
+        bool clean = true;
+        for (int member : solid) {
+            if (member < 0 || member >= mesh.faceCount()) continue;
+            seen[static_cast<std::size_t>(member)] = 1;
+            if (document.groupIdForFace(member) >= 0 ||
+                document.componentIdForFace(member) >= 0)
+                clean = false;
+        }
+        if (clean) solids.push_back(solid);
+    }
+    return solids;
+}
 
 }  // namespace
 
@@ -42,8 +85,15 @@ void CollectionsPanel::applyStyle()
         "color: @ink; font-size: 12px; }"
         "QListWidget::item { padding: 1px 0; }"
         "QLabel#collectionRow { color: @ink; background: transparent; }"
+        "QLabel#partSize, QLabel#partHint, QLabel#partQty, QLabel#partsColumn { color: @muted; "
+        "background: transparent; }"
+        "QLabel#partsColumn { font-size: 11px; font-weight: 600; }"
         "QToolButton { border: none; color: @muted; font-size: 13px; padding: 1px 4px; }"
-        "QToolButton:hover { background: @hover; border-radius: 4px; color: @ink; }")));
+        "QToolButton:hover { background: @hover; border-radius: 4px; color: @ink; }"
+        "QToolButton#groupsTab, QToolButton#partsTab { border: 1px solid @border; "
+        "border-radius: 4px; padding: 1px 8px; color: @muted; font-size: 12px; }"
+        "QToolButton#groupsTab:checked, QToolButton#partsTab:checked { background: @hover; "
+        "color: @ink; font-weight: 600; }")));
 }
 
 void CollectionsPanel::restyle()
@@ -66,7 +116,7 @@ CollectionsPanel::CollectionsPanel(QWidget* parent)
 
     auto* header = new QHBoxLayout();
     header->setContentsMargins(0, 0, 0, 0);
-    auto* title = new QLabel(tr("Groups & Components"), this);
+    auto* title = new QLabel(tr("Collections"), this);
     title->setObjectName(QStringLiteral("collectionsTitle"));
     auto* collapse = new QToolButton(this);
     collapse->setText(QStringLiteral("−"));
@@ -78,14 +128,55 @@ CollectionsPanel::CollectionsPanel(QWidget* parent)
     header->addWidget(collapse);
     layout->addLayout(header);
 
+    auto* tabs = new QHBoxLayout();
+    tabs->setContentsMargins(0, 0, 0, 0);
+    tabs->setSpacing(4);
+    groupsTab_ = new QToolButton(this);
+    groupsTab_->setObjectName(QStringLiteral("groupsTab"));
+    groupsTab_->setText(tr("Groups"));
+    partsTab_ = new QToolButton(this);
+    partsTab_->setObjectName(QStringLiteral("partsTab"));
+    partsTab_->setText(tr("Parts"));
+    for (QToolButton* tab : {groupsTab_, partsTab_}) {
+        tab->setCheckable(true);
+        tab->setAccessibleName(tab->text());
+        tab->setCursor(Qt::PointingHandCursor);
+        tabs->addWidget(tab);
+    }
+    tabs->addStretch(1);
+    connect(groupsTab_, &QToolButton::toggled, this, [this](bool on) {
+        if (on) setView(0);
+    });
+    connect(partsTab_, &QToolButton::toggled, this, [this](bool on) {
+        if (on) setView(1);
+    });
+    layout->addLayout(tabs);
+
     auto* separator = new QFrame(this);
     separator->setFrameShape(QFrame::HLine);
     separator->setFrameShadow(QFrame::Plain);
     layout->addWidget(separator);
 
+    partsHeader_ = new QWidget(this);
+    auto* partsHeaderLayout = new QHBoxLayout(partsHeader_);
+    partsHeaderLayout->setContentsMargins(6, 0, 4, 0);
+    partsHeaderLayout->setSpacing(6);
+    auto* partColumn = new QLabel(tr("Part"), partsHeader_);
+    auto* sizeColumn = new QLabel(tr("Finished size"), partsHeader_);
+    auto* qtyColumn = new QLabel(tr("Qty"), partsHeader_);
+    for (QLabel* label : {partColumn, sizeColumn, qtyColumn})
+        label->setObjectName(QStringLiteral("partsColumn"));
+    partsHeaderLayout->addWidget(partColumn, 1);
+    partsHeaderLayout->addWidget(sizeColumn);
+    partsHeaderLayout->addWidget(qtyColumn);
+    partsHeader_->setVisible(false);
+    layout->addWidget(partsHeader_);
+
     list_ = new QListWidget(this);
     list_->setAlternatingRowColors(true);
     layout->addWidget(list_, 1);
+
+    groupsTab_->setChecked(true);
 
     // A click selects what the row stands for; a double-click renames it; the
     // row's own close control removes it. The panel has no buttons of its own,
@@ -95,6 +186,34 @@ CollectionsPanel::CollectionsPanel(QWidget* parent)
 
         const int id = item->data(kIdRole).toInt();
         const int kind = item->data(kKindRole).toInt();
+        if (kind == kPartKind) {
+            const wb::PartsCollection collection = wb::collectParts(*document_);
+            if (id < 0 || id >= static_cast<int>(collection.parts.size())) return;
+            const wb::PartGroup& part = collection.parts[static_cast<std::size_t>(id)];
+            std::vector<int> faces;
+            std::vector<int> instances;
+            for (int pieceIndex : part.pieceIndices) {
+                if (pieceIndex < 0 ||
+                    pieceIndex >= static_cast<int>(collection.pieces.size()))
+                    continue;
+                const wb::PartPiece& piece =
+                    collection.pieces[static_cast<std::size_t>(pieceIndex)];
+                faces.insert(faces.end(), piece.faces.begin(), piece.faces.end());
+                if (piece.componentId < 0) continue;
+                for (const wb::ComponentInstance& instance : document_->componentInstances()) {
+                    if (instance.componentId == piece.componentId && !instance.baseOccurrence)
+                        instances.push_back(instance.id);
+                }
+            }
+            if (instances.empty())
+                emit facesSelected(faces);
+            else if (faces.empty())
+                emit instancesSelected(instances);
+            else
+                emit partSelected(faces, instances);
+            return;
+        }
+        if (kind == kHintKind) return;
         if (kind == kPlacementKind) {
             emit instancesSelected({id});
             return;
@@ -121,6 +240,36 @@ CollectionsPanel::CollectionsPanel(QWidget* parent)
         if (!document_ || !item) return;
         const int kind = item->data(kKindRole).toInt();
         const int id = item->data(kIdRole).toInt();
+        if (kind == kPartKind) {
+            // A part can be built from several pieces: one name reaches every
+            // piece, so a merged part stops reading as several names.
+            const wb::PartsCollection collection = wb::collectParts(*document_);
+            if (id < 0 || id >= static_cast<int>(collection.parts.size())) return;
+            const wb::PartGroup& part = collection.parts[static_cast<std::size_t>(id)];
+            bool accepted = false;
+            const QString name = QInputDialog::getText(
+                this, tr("Rename Part"), tr("Name:"), QLineEdit::Normal,
+                QString::fromStdString(part.role), &accepted);
+            if (!accepted) return;
+            const std::string wanted = name.trimmed().toStdString();
+            if (wanted.empty()) return;
+            bool changed = false;
+            for (int pieceIndex : part.pieceIndices) {
+                if (pieceIndex < 0 ||
+                    pieceIndex >= static_cast<int>(collection.pieces.size()))
+                    continue;
+                const wb::PartPiece& piece =
+                    collection.pieces[static_cast<std::size_t>(pieceIndex)];
+                if (piece.groupId >= 0)
+                    changed |= document_->renameGroup(piece.groupId, wanted);
+                else if (piece.componentId >= 0)
+                    changed |= document_->renameComponent(piece.componentId, wanted);
+            }
+            refresh();
+            if (changed) emit documentEdited();
+            return;
+        }
+        if (kind == kHintKind) return;
         if (kind == kPlacementKind) {
             // A placement's name is its own (SketchUp's instance name); the
             // definition row owns the component definition's name. Clearing
@@ -168,12 +317,38 @@ void CollectionsPanel::setDocument(wb::Document* document)
     refresh();
 }
 
+void CollectionsPanel::setUnit(wb::Unit unit)
+{
+    if (unit_ == unit) return;
+    unit_ = unit;
+    if (view_ == 1) refresh();
+}
+
+void CollectionsPanel::setView(int view)
+{
+    const int wanted = view == 1 ? 1 : 0;
+    if (groupsTab_ && partsTab_) {
+        const QSignalBlocker blockGroups(groupsTab_);
+        const QSignalBlocker blockParts(partsTab_);
+        groupsTab_->setChecked(wanted == 0);
+        partsTab_->setChecked(wanted == 1);
+    }
+    if (view_ == wanted) return;
+    view_ = wanted;
+    if (partsHeader_) partsHeader_->setVisible(view_ == 1);
+    refresh();
+}
+
 void CollectionsPanel::refresh()
 {
     if (!list_) return;
 
     list_->clear();
     if (!document_) return;
+    if (view_ == 1) {
+        refreshParts();
+        return;
+    }
 
     const auto addRow = [this](const QString& text, const QString& name, int id, int kind) {
         auto* item = new QListWidgetItem(list_);
@@ -399,6 +574,153 @@ void CollectionsPanel::refresh()
     if (selectedRow >= 0) {
         list_->setCurrentRow(selectedRow);
         list_->scrollToItem(list_->item(selectedRow));
+    } else {
+        list_->clearSelection();
+        list_->setCurrentRow(-1);
+    }
+}
+
+void CollectionsPanel::refreshParts()
+{
+    if (!list_ || !document_) return;
+
+    const wb::PartsCollection collection = wb::collectParts(*document_);
+
+    const auto addPartRow = [this](int partIndex, const wb::PartGroup& part, int quantity,
+                                   const QString& name) {
+        auto* item = new QListWidgetItem(list_);
+        item->setData(kIdRole, partIndex);
+        item->setData(kKindRole, kPartKind);
+        item->setToolTip(part.isBoard
+                             ? tr("Click to select all copies; double-click to rename.")
+                             : tr("Not a box: the size is its bounding box. Click to select; "
+                                  "double-click to rename."));
+
+        auto* row = new QWidget(list_);
+        auto* rowLayout = new QHBoxLayout(row);
+        rowLayout->setContentsMargins(6, 2, 4, 2);
+        rowLayout->setSpacing(6);
+
+        auto* nameLabel = new QLabel(name, row);
+        nameLabel->setObjectName(QStringLiteral("collectionRow"));
+        const QString size =
+            part.isBoard ? sizeText(part.length, part.width, part.thickness, unit_)
+                         : tr("Bounding box %1").arg(
+                               sizeText(part.length, part.width, part.thickness, unit_));
+        auto* sizeLabel = new QLabel(size, row);
+        sizeLabel->setObjectName(QStringLiteral("partSize"));
+        auto* qtyLabel = new QLabel(QString::number(quantity), row);
+        qtyLabel->setObjectName(QStringLiteral("partQty"));
+        rowLayout->addWidget(nameLabel, 1);
+        rowLayout->addWidget(sizeLabel);
+        rowLayout->addWidget(qtyLabel);
+        list_->setItemWidget(item, row);
+    };
+
+    for (int index = 0; index < static_cast<int>(collection.parts.size()); ++index) {
+        const wb::PartGroup& part = collection.parts[static_cast<std::size_t>(index)];
+        std::string display = part.role;
+        if (display.empty() && !part.pieceIndices.empty()) {
+            const int pieceIndex = part.pieceIndices.front();
+            if (pieceIndex >= 0 && pieceIndex < static_cast<int>(collection.pieces.size()))
+                display = collection.pieces[static_cast<std::size_t>(pieceIndex)].name;
+        }
+        addPartRow(index, part, wb::partQuantity(collection, part),
+                   QString::fromStdString(display));
+    }
+
+    const std::vector<std::vector<int>> solids = ungroupedSolids(*document_);
+    if (!solids.empty()) {
+        auto* item = new QListWidgetItem(list_);
+        item->setData(kKindRole, kHintKind);
+        auto* row = new QWidget(list_);
+        auto* rowLayout = new QHBoxLayout(row);
+        rowLayout->setContentsMargins(6, 2, 4, 2);
+        rowLayout->setSpacing(4);
+        auto* hint = new QLabel(
+            tr("%n ungrouped solid(s)", nullptr, static_cast<int>(solids.size())), row);
+        hint->setObjectName(QStringLiteral("partHint"));
+        rowLayout->addWidget(hint, 1);
+        auto* groupButton = new QToolButton(row);
+        groupButton->setObjectName(QStringLiteral("groupUngrouped"));
+        groupButton->setText(tr("Group them"));
+        groupButton->setAccessibleName(tr("Group them"));
+        groupButton->setToolTip(tr("Group each ungrouped solid as a part."));
+        groupButton->setCursor(Qt::PointingHandCursor);
+        rowLayout->addWidget(groupButton);
+        list_->setItemWidget(item, row);
+        connect(groupButton, &QToolButton::clicked, this, [this] {
+            if (!document_) return;
+            const std::vector<std::vector<int>> current = ungroupedSolids(*document_);
+            bool any = false;
+            for (const std::vector<int>& solid : current)
+                any |= document_->createGroup(solid, std::string()) >= 0;
+            refresh();
+            if (any) emit documentEdited();
+        });
+    }
+
+    if (list_->count() == 0) return;
+
+    // Highlight the part that matches the whole current selection: every face
+    // and every linked placement of the part, and nothing else.
+    const wb::Mesh& mesh = document_->mesh();
+    std::unordered_set<int> selectedFaceIds;
+    for (int face : document_->selection().faces) {
+        if (face < 0 || face >= mesh.faceCount()) continue;
+        const int id = mesh.faceId(face);
+        if (id >= 0) selectedFaceIds.insert(id);
+    }
+    std::unordered_set<int> selectedInstances;
+    for (int id : document_->selection().instances) selectedInstances.insert(id);
+
+    int matchRow = -1;
+    if (!selectedFaceIds.empty() || !selectedInstances.empty()) {
+        for (int index = 0; index < static_cast<int>(collection.parts.size()); ++index) {
+            const wb::PartGroup& part = collection.parts[static_cast<std::size_t>(index)];
+            std::unordered_set<int> faceIds;
+            std::unordered_set<int> instances;
+            for (int pieceIndex : part.pieceIndices) {
+                if (pieceIndex < 0 ||
+                    pieceIndex >= static_cast<int>(collection.pieces.size()))
+                    continue;
+                const wb::PartPiece& piece =
+                    collection.pieces[static_cast<std::size_t>(pieceIndex)];
+                for (int face : piece.faces) {
+                    if (face < 0 || face >= mesh.faceCount()) continue;
+                    const int id = mesh.faceId(face);
+                    if (id >= 0) faceIds.insert(id);
+                }
+                if (piece.componentId < 0) continue;
+                for (const wb::ComponentInstance& instance : document_->componentInstances()) {
+                    if (instance.componentId == piece.componentId && !instance.baseOccurrence)
+                        instances.insert(instance.id);
+                }
+            }
+            if (faceIds.size() != selectedFaceIds.size() ||
+                instances.size() != selectedInstances.size())
+                continue;
+            bool same = true;
+            for (int id : faceIds)
+                if (selectedFaceIds.find(id) == selectedFaceIds.end()) {
+                    same = false;
+                    break;
+                }
+            if (same)
+                for (int id : instances)
+                    if (selectedInstances.find(id) == selectedInstances.end()) {
+                        same = false;
+                        break;
+                    }
+            if (same) {
+                matchRow = index;
+                break;
+            }
+        }
+    }
+    if (matchRow >= 0) {
+        list_->setCurrentRow(matchRow);
+        list_->scrollToItem(list_->item(matchRow));
     } else {
         list_->clearSelection();
         list_->setCurrentRow(-1);

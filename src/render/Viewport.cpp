@@ -2300,6 +2300,29 @@ void Viewport::selectInstances(const std::vector<int>& instances)
     update();
 }
 
+void Viewport::selectFacesAndInstances(const std::vector<int>& faces,
+                                       const std::vector<int>& instances)
+{
+    const wb::Selection before = document_.selection();
+    selectTool_.setSelection(faces);
+    for (int id : instances) {
+        const wb::ComponentInstance* instance = document_.componentInstance(id);
+        if (instance && !instance->baseOccurrence)
+            document_.selection().instances.push_back(id);
+    }
+    const wb::Selection& after = document_.selection();
+    if (before.faces != after.faces || before.edges != after.edges ||
+        before.vertices != after.vertices || before.points != after.points ||
+        before.segments != after.segments || before.texts != after.texts ||
+        before.guides != after.guides || before.dimensions != after.dimensions ||
+        before.instances != after.instances)
+        emit selectionChanged();
+    updateHighlight();
+    updateOverlay();
+    emitToolStatus();
+    update();
+}
+
 bool Viewport::undo()
 {
     // A Move click that holds a piece is an uncommitted drag, not a history

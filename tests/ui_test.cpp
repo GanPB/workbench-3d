@@ -3412,6 +3412,127 @@ int main(int argc, char** argv)
         }
     }
 
+    // --- Parts view in the Collections card -------------------------------
+    // A board group and a component show as parts with finished size and
+    // count; a non-box group says bounding box; an ungrouped solid is a hint
+    // with a button to group it, not a part.
+    {
+        CollectionsPanel partsPanel;
+        wb::Document partsModel;
+        const auto groupFaces = [&partsModel](const std::string& name) {
+            for (const wb::Group& group : partsModel.groups()) {
+                if (group.name != name) continue;
+                std::vector<int> faces;
+                for (int id : group.faceIds) {
+                    const int index = partsModel.mesh().faceIndexById(id);
+                    if (index >= 0) faces.push_back(index);
+                }
+                return faces;
+            }
+            return std::vector<int>{};
+        };
+
+        const int top = partsModel.addBoard(wb::Vec3(0.0, 0.0, 0.0), 1.6, 0.03, 0.9, "Top");
+        const int legBoard =
+            partsModel.addBoard(wb::Vec3(0.0, 2.0, 0.0), 0.72, 0.07, 0.07, "Leg");
+        const std::vector<int> legFaces = groupFaces("Leg");
+        const int leg = partsModel.createComponent(legFaces, "Leg");
+        const int legCopy = partsModel.addComponentInstance(leg, wb::Vec3(2.0, 0.0, 0.0));
+        const int waste =
+            partsModel.addBoard(wb::Vec3(0.0, 4.0, 0.0), 0.5, 0.05, 0.2, "Waste");
+        partsModel.removeGroup(waste);
+        partsModel.addFace({wb::Vec3(5.0, 0.0, 0.0), wb::Vec3(5.4, 0.0, 0.0),
+                            wb::Vec3(5.4, 0.3, 0.0), wb::Vec3(5.0, 0.3, 0.0)});
+        partsModel.createGroup({partsModel.mesh().faceCount() - 1}, "Shape");
+        check(top >= 0 && legBoard >= 0 && leg >= 0 && legCopy > 0 && waste >= 0,
+              "the parts model is built");
+
+        partsPanel.setDocument(&partsModel);
+        partsPanel.setView(1);
+        auto* list = partsPanel.findChild<QListWidget*>();
+        check(list != nullptr, "the Parts view has its list");
+        if (list) {
+            const auto rowLabel = [list](int row, const QString& objectName) {
+                QWidget* widget = list->itemWidget(list->item(row));
+                QLabel* label =
+                    widget ? widget->findChild<QLabel*>(objectName) : nullptr;
+                return label ? label->text() : QString();
+            };
+            const auto rowNamed = [&rowLabel, list](const QString& name) {
+                for (int row = 0; row < list->count(); ++row)
+                    if (rowLabel(row, QStringLiteral("collectionRow")) == name) return row;
+                return -1;
+            };
+
+            check(list->count() == 4,
+                  "the Parts view lists three parts and one ungrouped hint");
+            const int topRow = rowNamed(QStringLiteral("Top"));
+            const int shapeRow = rowNamed(QStringLiteral("Shape"));
+            const int legRow = rowNamed(QStringLiteral("Leg"));
+            check(topRow >= 0 && shapeRow >= 0 && legRow >= 0,
+                  "the Parts view lists the board, the non-box and the component");
+            if (topRow >= 0) {
+                check(rowLabel(topRow, QStringLiteral("partSize")) ==
+                          QStringLiteral("1600 × 900 × 30 mm"),
+                      "a board row shows its finished size");
+                check(rowLabel(topRow, QStringLiteral("partQty")) == QStringLiteral("1"),
+                      "a group part counts once");
+            }
+            if (shapeRow >= 0) {
+                const QString size = rowLabel(shapeRow, QStringLiteral("partSize"));
+                check(size.startsWith(QStringLiteral("Bounding box")),
+                      "a non-box part is labelled as a bounding box, not a board size");
+            }
+            if (legRow >= 0) {
+                check(rowLabel(legRow, QStringLiteral("partQty")) == QStringLiteral("2"),
+                      "a component part counts every placement");
+            }
+
+            std::vector<int> selectedFaces;
+            std::vector<int> selectedInstances;
+            bool partSelection = false;
+            QObject::connect(&partsPanel, &CollectionsPanel::partSelected,
+                             [&](const std::vector<int>& faces,
+                                 const std::vector<int>& instances) {
+                                 partSelection = true;
+                                 selectedFaces = faces;
+                                 selectedInstances = instances;
+                             });
+            if (legRow >= 0) {
+                QMetaObject::invokeMethod(list, "itemClicked", Qt::DirectConnection,
+                                          Q_ARG(QListWidgetItem*, list->item(legRow)));
+                check(partSelection && !selectedFaces.empty() &&
+                          selectedInstances.size() == 1 &&
+                          selectedInstances.front() == legCopy,
+                      "clicking a part selects its faces and every linked placement");
+            }
+
+            QToolButton* groupButton = nullptr;
+            if (list->count() > 0) {
+                QWidget* hintWidget = list->itemWidget(list->item(list->count() - 1));
+                groupButton = hintWidget ? hintWidget->findChild<QToolButton*>(
+                                               QStringLiteral("groupUngrouped"))
+                                         : nullptr;
+            }
+            check(groupButton != nullptr, "the ungrouped hint offers a Group them button");
+            if (groupButton) {
+                const std::size_t before = partsModel.groups().size();
+                groupButton->click();
+                check(partsModel.groups().size() == before + 1,
+                      "Group them groups the ungrouped solid");
+                bool hintLeft = false;
+                for (int row = 0; row < list->count(); ++row) {
+                    QWidget* widget = list->itemWidget(list->item(row));
+                    if (widget && widget->findChild<QLabel*>(QStringLiteral("partHint")))
+                        hintLeft = true;
+                }
+                check(list->count() == 4 && rowNamed(QStringLiteral("Shape")) >= 0 &&
+                          !hintLeft,
+                      "the hint row goes away once the solid is grouped");
+            }
+        }
+    }
+
     // --- Nested component placements in Groups & Components --------------
     // A definition inside another shows its explicit placements, hides the
     // structural base occurrence, keeps nested selection sync, and can copy a

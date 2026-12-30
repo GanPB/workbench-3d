@@ -29,6 +29,10 @@ struct PartPiece {
     double length = 0.0;
     double width = 0.0;
     double thickness = 0.0;
+    /// True when the piece is recognised as a plain box board, so the sizes
+    /// are real edges. False for any other shape: the sizes are then only the
+    /// bounding box around it.
+    bool isBoard = false;
     /// Finish name, colour hex, "Plain" or "Mixed".
     std::string material;
 };
@@ -40,6 +44,8 @@ struct PartGroup {
     double length = 0.0;
     double width = 0.0;
     double thickness = 0.0;
+    /// True when every piece of the part is a plain box board.
+    bool isBoard = false;
     /// Indices into `PartsCollection::pieces`, in document order.
     std::vector<int> pieceIndices;
 };

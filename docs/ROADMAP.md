@@ -189,12 +189,16 @@ boundary is shown, and the check leaves geometry/undo untouched.
 
 ## 25. Parts list, then cut list
 
-**Decision (session 521): agreed as the next item to work on.** Not started yet. Suggested split:
-first the panel, selection and rename, then the cut list. Before coding, decide whether rename is an
-undo step, and whether a part with linked placements selects every copy or one copy. `collectParts`
-currently falls back to a sorted bounding box for non-box groups, so the board-size flag is needed
-before a non-box part can be shown without a fake L × W × T. Grain direction is not read yet and
-must be added to `PartPiece` for the cut list.
+**Decision (session 521): agreed as the next item to work on.** The open choices were settled
+before slice 1 started (session 522): rename reuses the undoable `renameGroup`/`renameComponent`
+calls and reaches every piece of a merged part; clicking a part selects all its copies (faces and
+linked placements), while per-copy selection stays in the Groups view; `PartPiece` and the grouping
+key carry `isBoard`, so a non-box part shows a labelled bounding box, never a fake L × W × T; grain
+reads the group/component direction and falls back to the shape's long axis; the panel shows
+finished size only (cut size waits for the joint metadata in item 32); ungrouped closed solids are a
+single hint row with a Group them button; the view lives as a Groups | Parts switch in the existing
+Collections card. Slice 1 (the Parts view, selection, rename, non-box flag and ungrouped hint) is
+landed (session 522). Slice 2 (grain, totals and export) is still open.
 
 **Origin.** A review of the woodworking feature list from an earlier conversation (recorded in
 Session 507). The user's own point started it: a whole sketch cannot be taken apart later to group
@@ -219,9 +223,26 @@ named groups and components, sizes from `BoardShape`, face finish and grain dire
 Then the same list becomes a cut list: part, quantity, size, material/finish and grain direction,
 with a total. Read-only over ordinary geometry; no kernel change.
 
-**Landed part so far (Session 511).** `src/model/parts.h` reads groups and components into
-pieces and groups them into parts, and File > Export Parts PDF uses it for a parts list page and
-exploded page. The panel, rename, selection and cut list are still open.
+**Landed so far (Session 511).** `src/model/parts.h` reads groups and components into pieces
+and groups them into parts, and File > Export Parts PDF uses it for a parts list page and exploded
+page.
+
+**Landed slice 1 (Session 522).** The Collections card has a Groups | Parts switch. The Parts
+view lists one row per part with its name, finished size and quantity (a component's linked
+placements count together). Non-box parts show "Bounding box …" instead of a board size; a board
+is the `PartPiece::isBoard` flag from `BoardShape::valid`, also part of the grouping key. Clicking a
+row selects every face and linked placement of the part; double-click renames every piece (a
+merged part gets one name). Ungrouped closed solids appear as one muted hint row with a "Group
+them" button, not as parts. The cut list (grain, totals, export) is still open.
+
+**Found when checked (Session 524).** Two visual faults seen in an offscreen render of the
+card, to fix before slice 2: (1) every list row widget gets 17 px height while a row with a
+`QToolButton` needs 27 px, so the Groups rows and the ungrouped-solids hint row lose the top
+of their text and buttons; the item size hint should come from the row widget. (2) The
+selected part row keeps the muted grey on the default blue highlight, so its size and Qty
+are hard to read; use the light `@hover` highlight with an accent edge, as the preferences
+list does. No sample project has a non-box part, so the "Bounding box" label was not seen;
+the rename dialog was not opened by hand.
 
 **Where.** A new panel in `src/ui/` reading `Document` (groups, components, finish, grain) and
 `src/infer/board.h`; no change to `src/kernel/`.

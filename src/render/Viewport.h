@@ -167,6 +167,10 @@ public:
     /// Replaces the selection with these linked component placements, as the
     /// Groups & Components panel does. Does not change the active tool.
     void selectInstances(const std::vector<int>& instances);
+    /// Replaces the selection with these faces and linked placements together,
+    /// as the Parts view does when one part has both. Does not change the tool.
+    void selectFacesAndInstances(const std::vector<int>& faces,
+                                 const std::vector<int>& instances);
 
     /// Unit used for typed input, prompts and readouts. Geometry is always in
     /// metres, so changing this never moves anything.

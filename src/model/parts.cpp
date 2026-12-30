@@ -134,11 +134,13 @@ struct GroupKey {
     long long length = 0;
     long long width = 0;
     long long thickness = 0;
+    bool isBoard = false;
 
     bool operator==(const GroupKey& other) const
     {
         return role == other.role && material == other.material && length == other.length &&
-               width == other.width && thickness == other.thickness;
+               width == other.width && thickness == other.thickness &&
+               isBoard == other.isBoard;
     }
 };
 
@@ -148,7 +150,7 @@ GroupKey keyFor(const PartPiece& piece)
         return static_cast<long long>(std::llround(metres * 1000.0));
     };
     return GroupKey{piece.role, piece.material, millimetres(piece.length),
-                    millimetres(piece.width), millimetres(piece.thickness)};
+                    millimetres(piece.width), millimetres(piece.thickness), piece.isBoard};
 }
 
 }  // namespace
@@ -186,6 +188,7 @@ PartsCollection collectParts(const Document& document)
         piece.material = materialOf(document, piece.faces);
         piece.names = {piece.name};
         const BoardShape shape = boardShapeForGroup(document, group.id);
+        piece.isBoard = shape.valid;
         shapeSize(shape, mesh, piece.faces, &piece.length, &piece.width, &piece.thickness);
         collection.pieces.push_back(std::move(piece));
     }
@@ -207,6 +210,7 @@ PartsCollection collectParts(const Document& document)
             if (!instance.name.empty()) piece.names.push_back(instance.name);
         }
         const BoardShape shape = boardShapeForMesh(mesh, component, component.id);
+        piece.isBoard = shape.valid;
         shapeSize(shape, mesh, piece.faces, &piece.length, &piece.width, &piece.thickness);
         collection.pieces.push_back(std::move(piece));
     }
@@ -223,6 +227,7 @@ PartsCollection collectParts(const Document& document)
             part.length = piece.length;
             part.width = piece.width;
             part.thickness = piece.thickness;
+            part.isBoard = piece.isBoard;
             part.pieceIndices.push_back(index);
             collection.parts.push_back(std::move(part));
             partKeys.push_back(key);

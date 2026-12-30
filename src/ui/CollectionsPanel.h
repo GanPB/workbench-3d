@@ -4,16 +4,20 @@
 
 #include <vector>
 
+#include "units/units.h"
+
 namespace wb {
 class Document;
 }
 
 class QListWidget;
+class QToolButton;
 
-/// Floating card listing the document's groups and components. It shows the
-/// document's real collections and reports edits back to the shell, which owns
-/// the viewport, title and properties refresh. The panel itself has no rules:
-/// the document is the source of truth.
+/// Floating card listing the document's groups and components, with a Parts
+/// view that reads the same collections as parts. It shows the document's real
+/// collections and reports edits back to the shell, which owns the viewport,
+/// title and properties refresh. The panel itself has no rules: the document
+/// is the source of truth.
 class CollectionsPanel : public QWidget {
     Q_OBJECT
 
@@ -30,6 +34,12 @@ public:
     /// theme change reaches a card that styled itself when it was built.
     void restyle();
 
+    /// Unit used to print part sizes in the Parts view.
+    void setUnit(wb::Unit unit);
+    /// Switches the card between the Groups view (0) and the Parts view (1).
+    void setView(int view);
+    int view() const { return view_; }
+
 signals:
     void collapseRequested();
     /// A group or component was renamed or removed.
@@ -38,10 +48,18 @@ signals:
     void facesSelected(const std::vector<int>& faces);
     /// The user asked to select linked placements: stable instance ids.
     void instancesSelected(const std::vector<int>& instances);
+    /// The user asked to select a whole part: its faces and linked placements.
+    void partSelected(const std::vector<int>& faces, const std::vector<int>& instances);
 
 private:
     void applyStyle();
+    void refreshParts();
 
     wb::Document* document_ = nullptr;
     QListWidget* list_ = nullptr;
+    QToolButton* groupsTab_ = nullptr;
+    QToolButton* partsTab_ = nullptr;
+    QWidget* partsHeader_ = nullptr;
+    wb::Unit unit_ = wb::Unit::Millimeter;
+    int view_ = 0;
 };

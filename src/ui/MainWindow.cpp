@@ -2234,6 +2234,7 @@ void MainWindow::createSidePanels()
     addButton(routerAct_, tr("Router"));
 
     collectionsPanel_ = new CollectionsPanel(viewport_);
+    collectionsPanel_->setUnit(viewport_->unit());
     collectionsPanel_->setContextMenuPolicy(Qt::PreventContextMenu);
     auto* panelShadow = new QGraphicsDropShadowEffect(collectionsPanel_);
     panelShadow->setBlurRadius(22);
@@ -2256,6 +2257,10 @@ void MainWindow::createSidePanels()
     connect(collectionsPanel_, &CollectionsPanel::instancesSelected, this,
             [this](const std::vector<int>& instances) {
                 viewport_->selectInstances(instances);
+            });
+    connect(collectionsPanel_, &CollectionsPanel::partSelected, this,
+            [this](const std::vector<int>& faces, const std::vector<int>& instances) {
+                viewport_->selectFacesAndInstances(faces, instances);
             });
 
     scenesPanel_ = new ScenesPanel(viewport_);
@@ -3328,6 +3333,7 @@ void MainWindow::onUnitsChanged(int index)
 
     const auto unit = static_cast<wb::Unit>(units_->itemData(index).toInt());
     viewport_->setUnit(unit);
+    if (collectionsPanel_) collectionsPanel_->setUnit(unit);
     if (jointsPanel_) jointsPanel_->setUnit(unit);
     if (boardsPanel_) boardsPanel_->setUnit(unit);
     if (routerPanel_) routerPanel_->setUnit(unit);

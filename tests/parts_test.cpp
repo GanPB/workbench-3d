@@ -69,6 +69,7 @@ int main()
                       tabletop.thickness > 0.029 && tabletop.thickness < 0.031,
                   "the top's size is length 1.6, width 0.9, thickness 0.03");
             check(tabletop.material == "Walnut", "the top's finish is its material");
+            check(tabletop.isBoard, "a board group is marked as a box");
 
             const wb::PartGroup& leg = parts.parts[1];
             check(leg.role == "Table leg", "the leg's role");
@@ -111,6 +112,23 @@ int main()
         if (!parts.parts.empty())
             check(wb::partQuantity(parts, parts.parts.front()) == 2,
                   "the part counts both component placements");
+    }
+
+    {
+        // A group that is not a box is marked, so the panel never prints its
+        // bounding box as a real length, width and thickness.
+        wb::Document document;
+        document.addFace({wb::Vec3(0.0, 0.0, 0.0), wb::Vec3(0.4, 0.0, 0.0),
+                          wb::Vec3(0.4, 0.3, 0.0), wb::Vec3(0.0, 0.3, 0.0)});
+        document.createGroup({0}, "Panel");
+        const wb::PartsCollection parts = wb::collectParts(document);
+        check(parts.parts.size() == 1, "one non-box group makes one part");
+        if (!parts.parts.empty()) {
+            check(!parts.parts.front().isBoard, "a non-box part is not marked as a box");
+            check(!parts.pieces.front().isBoard, "its piece is not marked as a box");
+            check(parts.parts.front().length > 0.399 && parts.parts.front().length < 0.401,
+                  "a non-box part still reports its bounding-box size");
+        }
     }
 
     if (failures) {
