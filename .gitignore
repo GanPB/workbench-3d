@@ -10,5 +10,4 @@ Testing/
 !tests/screenshots/*.png
 !docs/**/*.png
 !resources/**/*.png
-!site/**/*.png
 .cache/

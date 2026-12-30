@@ -1,5 +1,24 @@
 # Workbench — Status
 
+## Session 518 — Site folder removed; site lives in GanPB.github.io
+
+- **What changed.** The `site/` folder was a second copy of the landing page, whose
+  home is the separate `GanPB.github.io` repository. Checked `/home/gan/GanPB.github.io`
+  (clean, `main` level with `origin/main`, commit `2ca9881` "Update the landing page and
+  screenshots for 0.2.0"): its `workbench/` folder matches the old `site/workbench/`
+  exactly and its root `index.html`, `robots.txt`, `sitemap.xml` and `.nojekyll` match
+  too. It also has its own Google verification file and never had the unused root
+  `site/images/` copy. The separate repo is therefore the complete, current copy.
+- **Removed.** `site/` (25 files) deleted from `dev` and from `main` in separate normal
+  commits; no history rewrite. On both branches the `!site/**/*.png` line in
+  `.gitignore` was removed. On `dev`, `AGENTS.md` no longer lists `site/` as a public
+  file, and `docs/ROADMAP.md` item 23 notes the new home (the site repository is the
+  only copy). Old status entries that mention `site/` are history and stay as written.
+- **Checks.** Compared both trees with `diff -rq` and `cmp` before deleting; file
+  listings and hashes matched. No code changed, so no build or tests were run.
+- **Left / next.** Future site edits go to `GanPB.github.io` directly; the app repo has
+  no copy to keep in step.
+
 ## Session 517 — User guide rewritten to be compact (uncommitted)
 
 - **Goal.** The user said `docs/USER_GUIDE.md` was far too big and should be

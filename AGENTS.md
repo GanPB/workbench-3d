@@ -99,7 +99,7 @@ render check.
 ## Keeping `main` clean
 
 `dev` is the working branch and tracks everything, including local tooling and sample files. `main`
-is the public branch and publishes only user-facing files: `src/`, `tests/`, `resources/`, `site/`,
+is the public branch and publishes only user-facing files: `src/`, `tests/`, `resources/`,
 `docs/USER_GUIDE.md`, `docs/PRIVACY.md`, `docs/images/`, `.github/`, `.gitignore`, `CMakeLists.txt`,
 `LICENSE`, `README.md`.
 

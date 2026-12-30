@@ -213,9 +213,9 @@ boards, one per router bit, with labels), in `docs/images/`, `site/images/` and
 `build/make_showcase.cpp`. After the user approves them, add them to the page and README
 before copying the site.
 
-**Where.** `site/workbench/index.html`, `site/workbench/images/` here, and the separate
-`GanPB.github.io` repository (`main` branch, pushed to `git@github.com:GanPB/GanPB.github.io.git`;
-the stored remote is HTTPS and needs credentials).
+**Where.** The separate `GanPB.github.io` repository (`main` branch, pushed to
+`git@github.com:GanPB/GanPB.github.io.git`; the stored remote is HTTPS and needs credentials).
+The app repository no longer carries a copy of the site.
 
 **State (session 499).** The three new showcase captures are approved and on the page with the
 three furniture ones; the README and site page are updated, and the `GanPB.github.io` repository
@@ -224,6 +224,12 @@ screenshots and the favicon, and that
 <https://ganpb.github.io/workbench/images/bed-frame.png> resolves. Confirm the Google verification
 file and the repository's `README.md` are still in place, and `git status` in the site repository
 is clean.
+
+**State (session 518).** The site repository at `/home/gan/GanPB.github.io` now holds the current
+page (commit `2ca9881`, the 0.2.0 update), with `workbench/` and the root redirect files matching
+the copy that was here. Its only extra file is the Google verification file, and it never used
+the root `site/images/` copy. The duplicate `site/` folder and its README were removed from both
+branches of the app repository; the site lives only in `GanPB.github.io` from now on.
 
 ---
 
