@@ -1,5 +1,18 @@
 # Workbench — Status
 
+## Session 512 — Parts PDF export marked as needing heavy improvement
+
+- **What changed.** No code change. The user reviewed the first test version of
+  File > Export Parts PDF (Session 511) and accepted it as a first test version
+  only, with the note that it needs heavy improvement in the future.
+- **Recorded.** `docs/ROADMAP.md` has a new item 31, "Improve the parts PDF
+  export", listing the weak points (generic exploded spread that can overlap or
+  read out of order, layout tuned on one table, thin parts still draw as
+  strips, English-only PDF text and title fixed to the file base name, ungrouped
+  solids not recognised as parts, dialog flow not tried live, no cut list or
+  kerf) and how it will be verified. The summary table carries item 31.
+- **Checks.** Docs only; no build or test run.
+
 ## Session 511 — In-app parts PDF export with exploded view
 
 - **Goal.** Turn the approved parts-document prototype into a real feature:

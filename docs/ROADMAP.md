@@ -25,6 +25,7 @@ before it ships.
 | 28 | 2D outline export to SVG and DXF | planned feature | S–M |
 | 29 | Exploded views and assembly steps | planned feature | M–L |
 | 30 | Material model, wood movement and hardware list | research | M–L |
+| 31 | Improve the parts PDF export | planned feature | M–L |
 
 ---
 
@@ -379,6 +380,35 @@ item 25.
 
 **Verify.** A tagged part shows its density and cost in the cut list; the movement calculator
 matches the published expansion numbers for a known species; a save and reload keeps the tag.
+
+---
+
+## 31. Improve the parts PDF export
+
+**Why.** Session 511 shipped the first test version of File > Export Parts PDF (general view,
+parts list, exploded view, one page per part). The user reviewed it and accepted it as a first
+test version, but said it needs heavy improvement before it is a finished feature.
+
+**What is still weak.**
+- The exploded diagram uses a generic offset from the assembly centre (X/Y by 1.4, Z by 2.4).
+  Pieces can still overlap or read in a confusing order. It needs a clear direction per piece or
+  per joint, and a settled look that works for tables, boxes and frames, not just the test table.
+- The layout was tuned on one dining table. Long parts lists, small parts, pictures of very
+  thin boards and many pages need a firmer layout and clearer part views (thin parts still draw
+  as strips).
+- The PDF text is English only, the title is the file base name and there is no way to set or
+  edit the document title, notes or page set.
+- Only grouped or component geometry counts as a part. Ungrouped solids need at least a hint.
+- The export dialog flow (unit, path, error messages) was not tried live in a running window.
+- No cut list, kerf, nesting or material totals yet (items 25 and 26).
+
+**Where.** `src/ui/PartsDocument.h/.cpp`, `src/model/parts.h/.cpp`, and the export action in
+`src/ui/MainWindow.cpp`.
+
+**Verify.** A table, a box and a frame each export a clear exploded page with no overlapping
+badges; the layout holds with ten or more parts; the document follows the interface language or
+has its own text settings; a live click-through of the dialog passes; the PDF stays offline and
+read-only over the model.
 
 ---
 
