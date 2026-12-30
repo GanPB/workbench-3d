@@ -1,6 +1,7 @@
 #include "SheetLayoutWindow.h"
 
 #include "ui/AppStyle.h"
+#include "ui/Kerf.h"
 
 #include <QAbstractItemView>
 #include <QButtonGroup>
@@ -113,94 +114,37 @@ std::vector<double> thicknessPresets()
     return presetSizes({3.0, 6.0, 9.0, 12.0, 15.0, 18.0, 21.0, 25.0, 30.0});
 }
 
-/// Realistic saw kerfs, in metres: real blades and cutters leave between about
-/// 1.2 mm and 4.4 mm.
-std::vector<double> kerfPresets()
+/// A size printed in the thickness combobox.
+QString presetText(double metres, wb::Unit unit)
 {
-    return presetSizes({1.2, 1.6, 2.2, 2.3, 2.9, 3.2, 3.4, 3.5, 3.6, 4.4});
-}
-
-/// A size printed in a preset combobox. A kerf keeps a decimal in millimetres,
-/// because real kerfs are 2.3 mm or 3.2 mm, not whole millimetres.
-QString presetText(double metres, wb::Unit unit, bool fine)
-{
-    if (fine)
-        return QString::fromStdString(
-            wb::formatLength(metres, unit, unit == wb::Unit::Millimeter ? 1 : 4));
     return QString::fromStdString(wb::formatLength(metres, unit));
 }
 
-/// Reads a kerf from typed text. Like `wb::parseLength`, but a millimetre value
-/// may carry a decimal ("2.3 mm" or bare "2.3" in a millimetre project), and
-/// zero is accepted, because no kerf is valid.
-double parseKerfMetres(const QString& text, wb::Unit unit, bool* ok)
-{
-    if (ok) *ok = false;
-    const QString trimmed = text.trimmed();
-    if (trimmed.isEmpty()) return 0.0;
-    double metres = 0.0;
-    if (wb::parseLength(trimmed.toStdString(), unit, false, &metres)) {
-        if (ok) *ok = true;
-        return metres;
-    }
-    // Any zero is a valid kerf, in any unit (parseLength rejects zero).
-    {
-        const QString first = trimmed.split(QLatin1Char(' '), Qt::SkipEmptyParts).value(0);
-        bool bareOk = false;
-        const double bare = first.toDouble(&bareOk);
-        if (bareOk && bare == 0.0) {
-            if (ok) *ok = true;
-            return 0.0;
-        }
-    }
-    bool explicitMm = false;
-    QString body = trimmed;
-    if (trimmed.endsWith(QStringLiteral("mm"), Qt::CaseInsensitive)) {
-        explicitMm = true;
-        body = trimmed.left(trimmed.size() - 2).trimmed();
-    }
-    bool numberOk = false;
-    const double value = body.toDouble(&numberOk);
-    if (numberOk && std::isfinite(value) && value > 0.0 &&
-        (unit == wb::Unit::Millimeter || explicitMm)) {
-        if (ok) *ok = true;
-        return value * wb::kMetersPerMillimeter;
-    }
-    return 0.0;
-}
-
-/// Reads the chosen or typed length in a preset combobox, in metres. A typed
-/// zero is allowed when `allowZero` is set, because a zero kerf is valid.
-double comboMetres(const QComboBox* combo, wb::Unit unit, bool allowZero)
+/// Reads the chosen or typed thickness in a preset combobox, in metres.
+double comboMetres(const QComboBox* combo, wb::Unit unit)
 {
     if (!combo) return 0.0;
     const QString text = combo->currentText().trimmed();
-    if (allowZero) {
-        bool ok = false;
-        const double metres = parseKerfMetres(text, unit, &ok);
-        if (ok) return metres;
-    } else {
-        double metres = 0.0;
-        if (wb::parseLength(text.toStdString(), unit, false, &metres)) return metres;
-    }
+    double metres = 0.0;
+    if (wb::parseLength(text.toStdString(), unit, false, &metres)) return metres;
     const QVariant data = combo->currentData();
     if (data.isValid()) {
         bool ok = false;
         const double stored = data.toDouble(&ok);
-        if (ok && (allowZero ? stored >= 0.0 : stored > 0.0)) return stored;
+        if (ok && stored > 0.0) return stored;
     }
     return 0.0;
 }
 
 void fillPresetCombo(QComboBox* combo, const std::vector<double>& metresList, double current,
-                     wb::Unit unit, bool fine)
+                     wb::Unit unit)
 {
     if (!combo) return;
     const QSignalBlocker block(combo);
     combo->clear();
     int matching = -1;
     for (double metres : metresList) {
-        combo->addItem(presetText(metres, unit, fine), metres);
+        combo->addItem(presetText(metres, unit), metres);
         if (matching < 0 && std::fabs(metres - current) < 1e-6)
             matching = combo->count() - 1;
     }
@@ -208,7 +152,7 @@ void fillPresetCombo(QComboBox* combo, const std::vector<double>& metresList, do
         combo->setCurrentIndex(matching);
     } else if (combo->isEditable()) {
         combo->setCurrentIndex(-1);
-        combo->setEditText(presetText(current, unit, fine));
+        combo->setEditText(presetText(current, unit));
     } else {
         combo->setCurrentIndex(0);
     }
@@ -404,7 +348,9 @@ public:
                     placement.item >= static_cast<int>(items_.size()))
                     continue;
                 wb::Document::BoardSpec piece;
-                piece.origin = wb::Vec3(placement.x, placement.y, thickness_);
+                // A tiny lift keeps the scratch box clear of the sheet's top
+                // face, so each piece builds as its own six-face box.
+                piece.origin = wb::Vec3(placement.x, placement.y, thickness_ + 1e-5);
                 piece.length = placement.width;
                 piece.width = placement.length;
                 piece.thickness = thickness_;
@@ -881,7 +827,7 @@ SheetLayoutWindow::SheetLayoutWindow(wb::Document* document, QWidget* parent)
     // Thickness and kerf are lists of the common sizes, with typing allowed for
     // any other value the user needs.
     const auto makeCombo = [&](const QString& name, double initial, const std::vector<double>& presets,
-                               bool fine) {
+                               bool kerf) {
         auto* combo = new QComboBox(this);
         combo->setObjectName(name);
         combo->setEditable(true);
@@ -898,13 +844,17 @@ SheetLayoutWindow::SheetLayoutWindow(wb::Document* document, QWidget* parent)
             if (!updating_) recompute();
         });
         styleComboBoxPopup(combo);
-        fillPresetCombo(combo, presets, initial, unit_, fine);
+        if (kerf)
+            wb::fillKerfCombo(combo, initial, unit_);
+        else
+            fillPresetCombo(combo, presets, initial, unit_);
         return combo;
     };
     sheetThickness_ =
         makeCombo(QStringLiteral("sheetThickness"), 0.018, thicknessPresets(), false);
     sheetThickness_->setToolTip(tr("Common sheet thicknesses. Type another value if you need it."));
-    sheetKerf_ = makeCombo(QStringLiteral("sheetKerf"), 0.0032, kerfPresets(), true);
+    sheetKerf_ =
+        makeCombo(QStringLiteral("sheetKerf"), wb::kDefaultKerf, wb::commonKerfPresets(), true);
     sheetKerf_->setToolTip(tr("Common saw kerfs. Type another value if you need it."));
 
     auto* sheetRow = new QHBoxLayout();
@@ -1069,8 +1019,10 @@ SheetLayoutWindow::SheetLayoutWindow(wb::Document* document, QWidget* parent)
         const int added = addPiecesToEditor();
         if (added > 0)
             note(tr("Added %n board(s) to the model.", nullptr, added));
-        else
+        else if (table_->selectedItems().isEmpty())
             note(tr("Select a piece in the list first."));
+        else
+            note(tr("The selected piece needs a positive length and width."));
     });
 
     recompute();
@@ -1088,9 +1040,9 @@ void SheetLayoutWindow::setUnit(wb::Unit unit)
     const double oldScale = wb::unitInMeters(old);
     const double width = sheetWidth_->value() * oldScale;
     const double length = sheetLength_->value() * oldScale;
-    double thickness = comboMetres(sheetThickness_, old, false);
+    double thickness = comboMetres(sheetThickness_, old);
     if (!(thickness > 0.0)) thickness = 0.018;
-    const double kerf = comboMetres(sheetKerf_, old, true);
+    const double kerf = wb::kerfFromCombo(sheetKerf_, old);
     unit_ = unit;
     const double newScale = wb::unitInMeters(unit_);
     const auto setup = [&](QDoubleSpinBox* spin, double metres, double minimum) {
@@ -1103,8 +1055,8 @@ void SheetLayoutWindow::setUnit(wb::Unit unit)
     };
     setup(sheetWidth_, width, 0.001);
     setup(sheetLength_, length, 0.001);
-    fillPresetCombo(sheetThickness_, thicknessPresets(), thickness, unit_, false);
-    fillPresetCombo(sheetKerf_, kerfPresets(), kerf, unit_, true);
+    fillPresetCombo(sheetThickness_, thicknessPresets(), thickness, unit_);
+    wb::fillKerfCombo(sheetKerf_, kerf, unit_);
     {
         const QSignalBlocker block(table_);
         for (int row = 0; row < table_->rowCount(); ++row) {
@@ -1137,8 +1089,8 @@ void SheetLayoutWindow::setSheet(double width, double length, double thickness, 
     };
     set(sheetWidth_, width);
     set(sheetLength_, length);
-    fillPresetCombo(sheetThickness_, thicknessPresets(), thickness, unit_, false);
-    fillPresetCombo(sheetKerf_, kerfPresets(), kerf, unit_, true);
+    fillPresetCombo(sheetThickness_, thicknessPresets(), thickness, unit_);
+    wb::fillKerfCombo(sheetKerf_, kerf, unit_);
     recompute();
 }
 
@@ -1252,7 +1204,7 @@ wb::SheetLayout SheetLayoutWindow::packedLayout() const
     if (!sheetWidth_) return wb::SheetLayout{};
     const double scale = wb::unitInMeters(unit_);
     return wb::packSheets(pieces(), sheetWidth_->value() * scale,
-                          sheetLength_->value() * scale, comboMetres(sheetKerf_, unit_, true));
+                          sheetLength_->value() * scale, wb::kerfFromCombo(sheetKerf_, unit_));
 }
 
 void SheetLayoutWindow::useProjectParts()
@@ -1268,25 +1220,35 @@ void SheetLayoutWindow::useProjectParts()
         return;
     }
     // Keep the pieces already in the list and add only the project parts that
-    // are missing, so a typed piece is never lost by pressing the button.
-    std::vector<wb::SheetItem> existing = pieces();
+    // are missing, so a typed piece is never lost by pressing the button. A
+    // matching row takes the project part's current quantity.
+    std::vector<int> existingRows;
+    std::vector<wb::SheetItem> existing = pieces(&existingRows);
     int added = 0;
     {
         const QSignalBlocker block(table_);
         for (const wb::SheetItem& item : items) {
             bool present = false;
-            for (const wb::SheetItem& row : existing) {
-                if (row.name == item.name &&
-                    std::fabs(row.length - item.length) < 1e-6 &&
-                    std::fabs(row.width - item.width) < 1e-6) {
-                    present = true;
-                    break;
+            for (std::size_t index = 0; index < existing.size(); ++index) {
+                wb::SheetItem& row = existing[index];
+                if (row.name != item.name ||
+                    std::fabs(row.length - item.length) >= 1e-6 ||
+                    std::fabs(row.width - item.width) >= 1e-6)
+                    continue;
+                const int quantity = std::max(1, item.quantity);
+                if (row.quantity != quantity && index < existingRows.size()) {
+                    QTableWidgetItem* qtyItem = table_->item(existingRows[index], 3);
+                    if (qtyItem) qtyItem->setText(QString::number(quantity));
+                    row.quantity = quantity;
                 }
+                present = true;
+                break;
             }
             if (present) continue;
             addPieceRow(QString::fromStdString(item.name), item.length, item.width,
                         item.quantity);
             existing.push_back(item);
+            existingRows.push_back(table_->rowCount() - 1);
             ++added;
         }
     }
@@ -1303,7 +1265,7 @@ void SheetLayoutWindow::recompute()
     const double scale = wb::unitInMeters(unit_);
     const double sheetWidth = sheetWidth_->value() * scale;
     const double sheetLength = sheetLength_->value() * scale;
-    const double kerf = comboMetres(sheetKerf_, unit_, true);
+    const double kerf = wb::kerfFromCombo(sheetKerf_, unit_);
     std::vector<int> rows;
     const std::vector<wb::SheetItem> items = pieces(&rows);
     const wb::SheetLayout current = wb::packSheets(items, sheetWidth, sheetLength, kerf);
@@ -1321,7 +1283,7 @@ void SheetLayoutWindow::recompute()
         if (current.sheetCount > 0) sheetPicker_->setCurrentIndex(sheetIndex_);
         if (sheetPickerBox_) sheetPickerBox_->setVisible(current.sheetCount > 1);
     }
-    double thickness = comboMetres(sheetThickness_, unit_, false);
+    double thickness = comboMetres(sheetThickness_, unit_);
     if (!(thickness > 0.0)) thickness = 0.018;
     canvas_->setLayoutData(current, sheetIndex_, sheetWidth, sheetLength, items, unit_);
     view3D_->setScene(current, sheetIndex_, sheetWidth, sheetLength, thickness, items);
@@ -1390,7 +1352,7 @@ int SheetLayoutWindow::addPiecesToEditor()
             items.push_back(allItems[i]);
     }
     if (items.empty()) return 0;
-    double thickness = comboMetres(sheetThickness_, unit_, false);
+    double thickness = comboMetres(sheetThickness_, unit_);
     if (!(thickness > 0.0)) thickness = 0.018;
     thickness = std::max(thickness, 0.0001);
 

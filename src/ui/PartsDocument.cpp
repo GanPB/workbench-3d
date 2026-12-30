@@ -37,6 +37,7 @@
 #include "model/nesting.h"
 #include "model/parts.h"
 #include "render/MeshRenderer.h"
+#include "ui/Kerf.h"
 #include "units/units.h"
 
 namespace {
@@ -1059,7 +1060,7 @@ bool exportSheetReportCsv(const wb::Document& document, wb::Unit unit,
                      .arg(q(wb::formatLength(settings.sheetWidth, unit)),
                           q(wb::formatLength(settings.sheetLength, unit))));
     lines.append(QStringLiteral("Kerf,%1")
-                     .arg(q(wb::formatLength(std::max(0.0, settings.kerf), unit))));
+                     .arg(wb::formatKerf(std::max(0.0, settings.kerf), unit)));
     lines.append(QStringLiteral("Sheets needed,%1").arg(layout.sheetCount));
     lines.append(QStringLiteral("Waste,%1 %").arg(
         QString::number(layout.waste() * 100.0, 'f', 1)));

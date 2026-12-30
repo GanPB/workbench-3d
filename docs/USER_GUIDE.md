@@ -548,8 +548,9 @@ were. The next Esc clears the selection, and inside a component it leaves the co
   (realistic kerfs from 1.2 mm to 4.4 mm) and you can type another value, including a decimal
   millimetre such as 2.3 mm. Type pieces in the table (**Name**, **Length**,
   **Width**, **Qty**) with **Add piece** and **Remove**, or press **From project** to add the
-  project's board parts with their quantities. Existing pieces stay in the list, and a project
-  part that is already listed is not added twice. Each piece row has its own colour, used as a
+  project's board parts with their quantities. Existing pieces stay in the list; a project part
+  that is already listed is not added twice, and its row takes the project's current quantity.
+  Each piece row has its own colour, used as a
   soft tint on the row and for the pieces in both views. The drawing shows the sheet, the
   placed pieces with their names, the waste, the width above the top edge and the length along
   the right side; the line below gives the sheets
@@ -566,7 +567,9 @@ were. The next Esc clears the selection, and inside a component it leaves the co
   three-quarter view. The sheet picker chooses which sheet is drawn.
 - **File -> Export Sheet Report…** writes a sheet-goods nesting report as CSV for the board
   parts. The window takes the sheet width, sheet length and kerf (default 1220 × 2440 mm,
-  3 mm kerf) and shows the sheets needed, waste and parts that do not fit before the export.
+  3.2 mm kerf); the kerf list is the same as Sheet Layout, and you can type a decimal
+  millimetre such as 2.3 mm or 0 mm. It shows the sheets needed, waste and parts that do not
+  fit before the export.
   The CSV lists the sheet size, kerf, sheets, waste, then one row per placed piece (sheet,
   part, X, Y, length, width, rotated) and a **Not fitting** table for parts larger than a sheet.
   A model with no board parts shows a message instead. The report does not change the model.

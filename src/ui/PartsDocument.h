@@ -40,7 +40,7 @@ using PartsExportProgress = std::function<bool(int done, int total, const QStrin
 struct SheetReportSettings {
     double sheetWidth = 1.22;
     double sheetLength = 2.44;
-    double kerf = 0.003;
+    double kerf = 0.0032;
 };
 
 /// Writes a sheet nesting report as CSV for the document's board parts: the

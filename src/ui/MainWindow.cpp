@@ -65,6 +65,7 @@
 #include "model/parts.h"
 #include "render/Viewport.h"
 #include "ui/PartsDocument.h"
+#include "ui/Kerf.h"
 #include "ui/CollectionsPanel.h"
 #include "ui/SheetLayoutWindow.h"
 #include "ui/ScenesPanel.h"
@@ -3273,7 +3274,7 @@ void MainWindow::exportSheetReport()
     };
     double sheetWidth = storedDouble("export/sheetWidth", 1.22, 0.001);
     double sheetLength = storedDouble("export/sheetLength", 2.44, 0.001);
-    const double kerf = storedDouble("export/sheetKerf", 0.003, 0.0);
+    const double kerf = storedDouble("export/sheetKerf", wb::kDefaultKerf, 0.0);
 
     const wb::Unit unit = viewport_->unit();
     const double scale = wb::unitInMeters(unit);
@@ -3297,17 +3298,23 @@ void MainWindow::exportSheetReport()
     };
     QDoubleSpinBox* widthSpin = makeSpin(sheetWidth, 0.001, QStringLiteral("sheetWidth"));
     QDoubleSpinBox* lengthSpin = makeSpin(sheetLength, 0.001, QStringLiteral("sheetLength"));
-    QDoubleSpinBox* kerfSpin = makeSpin(kerf, 0.0, QStringLiteral("sheetKerf"));
+    auto* kerfCombo = new QComboBox(&dialog);
+    kerfCombo->setObjectName(QStringLiteral("sheetKerf"));
+    kerfCombo->setEditable(true);
+    kerfCombo->setInsertPolicy(QComboBox::NoInsert);
+    kerfCombo->setToolTip(tr("Common saw kerfs. Type another value if you need it."));
+    styleComboBoxPopup(kerfCombo);
+    wb::fillKerfCombo(kerfCombo, kerf, unit);
     form->addRow(tr("Sheet width:"), widthSpin);
     form->addRow(tr("Sheet length:"), lengthSpin);
-    form->addRow(tr("Kerf:"), kerfSpin);
+    form->addRow(tr("Kerf:"), kerfCombo);
     layout->addLayout(form);
 
     const auto chosenSettings = [&]() {
         SheetReportSettings out;
         out.sheetWidth = widthSpin->value() * scale;
         out.sheetLength = lengthSpin->value() * scale;
-        out.kerf = kerfSpin->value() * scale;
+        out.kerf = wb::kerfFromCombo(kerfCombo, unit);
         return out;
     };
     auto* summary = new QLabel(&dialog);
@@ -3328,9 +3335,11 @@ void MainWindow::exportSheetReport()
                        static_cast<int>(packed.unplaced.size()));
         summary->setText(text);
     };
-    for (QDoubleSpinBox* spin : {widthSpin, lengthSpin, kerfSpin})
+    for (QDoubleSpinBox* spin : {widthSpin, lengthSpin})
         connect(spin, QOverload<double>::of(&QDoubleSpinBox::valueChanged), &dialog,
                 [&updateSummary](double) { updateSummary(); });
+    connect(kerfCombo, &QComboBox::currentTextChanged, &dialog,
+            [&updateSummary](const QString&) { updateSummary(); });
     updateSummary();
 
     auto* buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, &dialog);

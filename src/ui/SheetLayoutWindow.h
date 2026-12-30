@@ -49,7 +49,8 @@ public:
     void setSheet(double width, double length, double thickness, double kerf);
     /// Adds one row to the piece list; sizes are in metres.
     void addPiece(const QString& name, double length, double width, int quantity);
-    /// Replaces the piece list with the project's board parts and quantities.
+    /// Adds the project's board parts and quantities to the list. Existing rows
+    /// stay, and a matching project part takes its current quantity.
     void useProjectParts();
     int pieceCount() const;
     /// The current packing of the listed pieces on the current sheet settings.

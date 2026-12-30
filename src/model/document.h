@@ -286,8 +286,9 @@ public:
     };
 
     /// Adds several axis-aligned boards as one undo step. Each entry follows
-    /// `addBoard`; a refused board is skipped and the rest are still added.
-    /// Returns the new group ids, in order.
+    /// `addBoard`; an invalid-size board is skipped. If a board still fails to
+    /// build partway through, the whole batch is dropped so no partial geometry
+    /// stays. Returns the new group ids, in order.
     std::vector<int> addBoards(const std::vector<BoardSpec>& boards);
 
     /// Closes an open rim of the mesh as one undo step: an opening that no face

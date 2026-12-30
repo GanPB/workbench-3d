@@ -1,6 +1,46 @@
 # Workbench — Status
 
-## Session 537 — From project keeps typed pieces (uncommitted)
+## Session 539 — Review cleanups for Sheet Layout and From project (uncommitted)
+
+- **From project (`src/ui/SheetLayoutWindow.cpp`, `.h`).** `useProjectParts()` now updates a
+matching row to the project part's current quantity, while typed pieces stay and missing
+project parts are still added. Header comment updated to match.
+- **Add to editor message (`src/ui/SheetLayoutWindow.cpp`, `SpanishText.cpp`).** A selected row
+with an invalid size now reports that it needs a positive length and width, instead of saying
+no piece is selected.
+- **Board presets (`src/ui/BoardsPanel.cpp`).** The lumber count is computed from the preset
+list instead of a hard-coded 9, so a new preset cannot land in the wrong grid.
+- **Batch add guard (`src/model/document.{h,cpp}`).** `addBoards()` skips invalid sizes before
+opening the edit and aborts the whole batch if a later board fails to build, so no partial
+geometry stays. The scratch scene in the 3D sheet view lifts each piece 1e-5 m off the sheet
+so every box builds separately and is not merged with the sheet top.
+- **Docs and status.** `docs/STATUS.md` no longer calls sessions 525–537 uncommitted or
+unpushed; they are in commits `88dee33` and `ef11a01`. USER_GUIDE notes the quantity refresh.
+- **Tests.** `ui_test` checks quantity refresh and the invalid-piece message; `parts_test`
+checks invalid-size skipping in `addBoards()`. Build passes; `units_test`, `parts_test`,
+`language_test`, `ui_test`, `screenshot_check` pass. Not tested live by hand.
+- **State.** Committed together on `dev` with session 538.
+
+## Session 538 — Decimal kerf in the sheet report (uncommitted)
+
+- **Shared kerf helper (`src/ui/Kerf.{h,cpp}`).** Moved the kerf presets, formatting, parsing
+and combo handling out of `SheetLayoutWindow.cpp` into one place. It uses metres internally,
+prints up to one decimal in millimetres (so 3.2 mm prints `3.2 mm`, 3 mm prints `3 mm`) and
+four decimals in other units. Normal lengths still use `wb::parseLength` and its
+whole-millimetre rule; kerf accepts decimal millimetres and zero.
+- **Export Sheet Report dialog (`src/ui/MainWindow.cpp`).** The kerf field is now an editable
+combo with the same presets as Sheet Layout and the same 3.2 mm default. Width and length stay
+whole-millimetre spin boxes. The chosen kerf is still saved in settings.
+- **CSV (`src/ui/PartsDocument.cpp`, `PartsDocument.h`).** The report prints the kerf through
+the shared formatter, so a 3.2 mm kerf writes `Kerf,3.2 mm` and 3 mm still writes
+`Kerf,3 mm`. `SheetReportSettings` default kerf is 3.2 mm.
+- **Tests and docs.** `ui_test` checks kerf formatting, parsing of fractional and zero kerfs,
+the shared combo, and both CSV forms. USER_GUIDE and ROADMAP updated.
+- **Verified.** Builds clean (existing warnings only); `units_test`, `parts_test`,
+`language_test`, `ui_test`, `screenshot_check` pass. Not tested live by hand.
+- **State.** Committed together on `dev` with session 539.
+
+## Session 537 — From project keeps typed pieces
 
 - **From project (`src/ui/SheetLayoutWindow.cpp`).** `useProjectParts()` no longer clears the
 piece table. It adds only project board parts that are not already listed (same name, length
@@ -11,9 +51,9 @@ The button tooltip and Spanish entry say the same.
 does not duplicate the project part. USER_GUIDE updated.
 - **Verified.** Builds clean (existing warnings only); `units_test`, `parts_test`,
 `language_test`, `ui_test`, `screenshot_check` pass. Not tested live by hand.
-- **State.** Uncommitted on `dev`; commit `88dee33` holds sessions 525–536.
+- **State.** Committed in `ef11a01` and pushed to `origin/dev`.
 
-## Session 536 — Flush sheet edges and visible Not fitting warning (uncommitted)
+## Session 536 — Flush sheet edges and visible Not fitting warning
 
 - **Sheet edges (`src/model/nesting.cpp`, `nesting.h`).** The packer kept a kerf border on
 all four sheet edges, so a 1220 mm piece did not fit a 1220 mm wide sheet with the default
@@ -27,9 +67,9 @@ checked (a 1220 × 1220 piece placed flush and an oversized piece in the warning
 `ui_test` sheet report expects 0 mm, 0 mm for the first part. USER_GUIDE updated.
 - **Verified.** Builds clean (existing warnings only); `units_test`, `parts_test`,
 `language_test`, `ui_test`, `screenshot_check` pass. Not tested live by hand.
-- **State.** Uncommitted on `dev` with sessions 525–535; no commit or push.
+- **State.** Committed in `88dee33` and pushed to `origin/dev`.
 
-## Session 535 — Sheet size labels on the right sides (uncommitted)
+## Session 535 — Sheet size labels on the right sides
 
 - **2D sheet labels (`src/ui/SheetLayoutWindow.cpp`).** The length label no longer sits under
 the sheet, where it read like a bottom width. The width stays above the top edge and the
@@ -38,22 +78,22 @@ length is drawn along the right side, turned to read bottom to top. The sheet fi
 (the sheet stays clear of the canvas edges); `units_test`, `language_test`, `ui_test` and
 `screenshot_check` pass.
 - **Docs.** USER_GUIDE sheet layout bullet says where the width and length appear.
-- **State.** Uncommitted on `dev` with sessions 525–534; no commit or push.
+- **State.** Committed in `88dee33` and pushed to `origin/dev`.
 
-## Session 534 — Muted piece colours (uncommitted)
+## Session 534 — Muted piece colours
 
 - **Piece colours (`src/ui/SheetLayoutWindow.cpp`).** Lowered piece saturation and value
 (dark theme S 0.32 / V 0.80, light S 0.34 / V 0.72) and raised the row tint (dark 0.45, light
 0.38). Hues still step by the golden ratio, so rows stay distinct without vivid colour.
 Offscreen renders of both themes checked; `units_test`, `language_test`, `ui_test` and
-`screenshot_check` pass. Uncommitted on `dev`; no commit or push.
+`screenshot_check` pass. Committed in `88dee33`.
 - **Questions answered (no code change).** Explained that File -> Export Sheet Report writes a
 CSV for the project's board parts with its own width/length/kerf dialog, so it is related to
 but separate from the Sheet Layout window; suggested an export button there that uses the
 window's current list and settings. Explained that **From project** copies the project's board
 parts (with quantities) into the piece list.
 
-## Session 533 — Sheet layout fixes from second trial (uncommitted)
+## Session 533 — Sheet layout fixes from second trial
 
 - **Kerf values (`src/ui/SheetLayoutWindow.cpp`).** The kerf list now holds realistic saw
 kerfs: 1.2, 1.6, 2.2, 2.3, 2.9, 3.2, 3.4, 3.5, 3.6 and 4.4 mm (default 3.2 mm). A kerf keeps
@@ -74,9 +114,9 @@ text, the 4.4 mm entry, the layout gap for a picked and a typed 2.3 mm kerf, row
 that two rows get different colours. USER_GUIDE and ROADMAP item 34 updated.
 - **Verified.** Builds clean (existing warnings only); `units_test`, `language_test`, `ui_test`,
 `screenshot_check` pass. Live interaction was not tried (Wayland pointer limit).
-- **State.** Uncommitted on `dev` with sessions 525–532; no commit or push.
+- **State.** Committed in `88dee33` and pushed to `origin/dev`.
 
-## Session 532 — Sheet layout polish from user trial (uncommitted)
+## Session 532 — Sheet layout polish from user trial
 
 - **Piece colours (`src/ui/SheetLayoutWindow.cpp`).** Each piece row has a distinct colour
 (golden-ratio hue spacing, tuned per light/dark theme) used on the 2D canvas and on the 3D boxes
@@ -106,9 +146,9 @@ once. Docs: USER_GUIDE sheet layout bullet, ROADMAP item 34 follow-up paragraph.
 `screenshot_check` pass. Offscreen probe renders of the window in light and dark, 2D and 3D,
 checked by eye (distinct piece colours, visible sheet, 3D boxes coloured by row); probe reverted
 and temp images deleted. Live interaction was not tried (Wayland pointer limit).
-- **State.** Uncommitted on `dev` with sessions 525–531; no commit or push.
+- **State.** Committed in `88dee33` and pushed to `origin/dev`.
 
-## Session 531 — Item 34 slice 2: 2D/3D switch and 3D view (uncommitted)
+## Session 531 — Item 34 slice 2: 2D/3D switch and 3D view
 
 - **Review of session 530.** Checked the uncommitted diff: `SheetLayoutWindow.{h,cpp}`,
 `Document::BoardSpec`/`addBoards`/`addBoardGeometry`, the packer's placement sizes against the
@@ -138,9 +178,9 @@ optional PDF/print page. User guide describes the 2D/3D buttons.
 - **Verified.** Builds clean (existing warnings only); `language_test`, `ui_test` (also with
 `QT_QPA_PLATFORM=offscreen`), `screenshot_check` pass. Not tried live on screen (Wayland
 pointer limit); orbit and zoom were not exercised by hand.
-- **State.** Uncommitted on `dev`; no commit or push.
+- **State.** Committed in `88dee33` and pushed to `origin/dev`.
 
-## Session 530 — Item 34 slice 1: the sheet layout window (uncommitted)
+## Session 530 — Item 34 slice 1: the sheet layout window
 
 - **Roadmap.** Recorded the 2D-first plan in item 34: slice 1 the 2D window, slice 2 the 2D/3D
 switch with a 3D view that reuses the camera and mesh renderer; a stronger packer stays a later
@@ -167,9 +207,9 @@ new strings.
 not fitting, summary text, narrow sheet, add to editor (3 boards), one-step undo and redo, and
 a grab. Offscreen probe render of the window checked by eye (labels, sheet, waste, not-fitting
 line); probe reverted. Not tried live on screen (Wayland/Hyprland pointer limit).
-- **State.** Uncommitted on `dev` with the session 525–529 changes; no commit or push.
+- **State.** Committed in `88dee33` and pushed to `origin/dev`.
 
-## Session 529 — Visual sheet layout window added to the roadmap (uncommitted)
+## Session 529 — Visual sheet layout window added to the roadmap
 
 - **User idea.** A window that shows the whole sheet and its cut pieces drawn to scale, lets the
 user type the pieces they need, reads the project's board parts, and can add the typed pieces to
@@ -177,9 +217,9 @@ the editor. The idea extends the item 26 sheet report beyond its CSV.
 - **Docs only.** Added as roadmap item 34 (table row and section, effort M–L) with the window's
 fields, the stronger packer note, the Add to editor action and its verify list. Item 26's "still
 open" note now points at item 34 for the drawn layout. No code changed.
-- **State.** Uncommitted on `dev` with the session 525–528 changes; no commit or push.
+- **State.** Committed in `88dee33` and pushed to `origin/dev`.
 
-## Session 528 — Review of the session 525–527 changes (uncommitted)
+## Session 528 — Review of the session 525–527 changes
 
 - **What was reviewed.** The full uncommitted diff: selected-row contrast and row heights in
 `CollectionsPanel`; grain, totals, cut list CSV and PDF text; sheet presets in the Board tool and
@@ -196,9 +236,9 @@ through. (2) `partTotalLength` now sums each piece's own length (length × count
 length × total quantity, so pieces merged within the millimetre rounding add up exactly.
 (3) `exportSheetReportCsv` now refuses a zero or negative sheet size instead of writing an empty
 report; `ui_test` checks that refusal.
-- **State.** Uncommitted on `dev` with the session 525–527 work; no commit or push.
+- **State.** Committed in `88dee33` and pushed to `origin/dev`.
 
-## Session 527 — Item 26 slice 1: plywood presets and sheet nesting report (uncommitted)
+## Session 527 — Item 26 slice 1: plywood presets and sheet nesting report
 
 - **Board presets (`src/tools/tools.{h,cpp}`, `src/ui/BoardsPanel.cpp`).** Added `Plywood12`,
 `Plywood18` and `Plywood25` (1220 mm wide, 12 / 18 / 25 mm thick) with a new
@@ -232,11 +272,10 @@ offscreen render of the board stock card shows the Sheet goods section with the 
 buttons; the lumber labels clip as before at the card's 286 px width.
 - **Not checked.** The Export Sheet Report dialog was not opened in a running window (modal);
 the CSV was checked through the writer tests only. Dark theme not rendered.
-- **State.** Uncommitted on `dev` together with the session 525 and 526 changes; no commit or
-push. Item 26 stays on the roadmap with the remaining scope (per-part/per-saw kerf, more sheet
-sizes, a drawn sheet layout).
+- **State.** Committed in `88dee33` and pushed to `origin/dev`. Item 26 stays on the roadmap
+with the remaining scope (per-part/per-saw kerf, more sheet sizes, a drawn sheet layout).
 
-## Session 526 — Item 25 slice 2: cut list with grain, totals and CSV export (uncommitted)
+## Session 526 — Item 25 slice 2: cut list with grain, totals and CSV export
 
 - **Model (`src/model/parts.{h,cpp}`).** `PartPiece` and `PartGroup` gained `grain`
 (`PartGrain::Length`, `Width`, `Thickness`). It reads the stored group or component direction
@@ -273,9 +312,9 @@ was not opened in a spreadsheet (it is UTF-8, CRLF, fields quoted when needed). 
 other palettes were not rendered.
 - **Item 25 closed.** Both slices are done, so the item is removed from `docs/ROADMAP.md`. Cut
 size still waits on joint metadata (noted in item 32).
-- **State.** Uncommitted on `dev` together with the session 525 fixes; no commit or push.
+- **State.** Committed in `88dee33` and pushed to `origin/dev`.
 
-## Session 525 — Selected Collections row is readable; row height fits its buttons (uncommitted)
+## Session 525 — Selected Collections row is readable; row height fits its buttons
 
 - **Fix (selection contrast).** The Collections list now takes its selection colours from the
 theme: the `QListWidget` rule in `CollectionsPanel::applyStyle` sets
@@ -295,7 +334,7 @@ part rows. Debug build clean; `parts_test`, `language_test`, `ui_test` and
 removed.
 - **Not checked.** The dark theme and the other palettes were not rendered; the colours
 come from the same `@hover`/`@ink` tokens the rest of the app uses.
-- **State.** Uncommitted on `dev`; the previous commits were pushed in this session.
+- **State.** Committed in `88dee33` and pushed to `origin/dev`.
 
 ## Session 524 — Item 25 checked by hand before slice 2 (uncommitted)
 

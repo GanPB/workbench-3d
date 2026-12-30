@@ -243,6 +243,8 @@ const Entry kSpanish[] = {
     {"Added %n board(s) to the model.", "%n tabla añadida al modelo.",
      "%n tablas añadidas al modelo."},
     {"Select a piece in the list first.", "Selecciona primero una pieza de la lista.", nullptr},
+    {"The selected piece needs a positive length and width.",
+     "La pieza seleccionada necesita una longitud y una anchura positivas.", nullptr},
     {"Common sheet thicknesses. Type another value if you need it.",
      "Grosores de tablero habituales. Escribe otro valor si lo necesitas.", nullptr},
     {"Common saw kerfs. Type another value if you need it.",

@@ -2852,14 +2852,28 @@ std::vector<int> Document::addBoards(const std::vector<BoardSpec>& boards)
 {
     std::vector<int> ids;
     if (boards.empty()) return ids;
+    // Skip invalid sizes before opening the edit. If a board still fails to
+    // build partway through, abort the whole batch so no partial geometry stays.
+    std::vector<const BoardSpec*> valid;
+    valid.reserve(boards.size());
+    for (const BoardSpec& spec : boards) {
+        if (spec.length > kWeldTolerance && spec.thickness > kWeldTolerance &&
+            spec.width > kWeldTolerance)
+            valid.push_back(&spec);
+    }
+    if (valid.empty()) return ids;
     ScopedEdit edit(*this, EditMesh | EditLooseEdges | EditGroups | EditComponents | EditSelection);
     const SelectionIds selected = selectionIds();
-    for (const BoardSpec& spec : boards) {
-        const int id =
-            addBoardGeometry(spec.origin, spec.length, spec.thickness, spec.width, spec.name);
-        if (id >= 0) ids.push_back(id);
+    for (const BoardSpec* spec : valid) {
+        const int id = addBoardGeometry(spec->origin, spec->length, spec->thickness,
+                                        spec->width, spec->name);
+        if (id < 0) {
+            edit.abort();
+            ids.clear();
+            return ids;
+        }
+        ids.push_back(id);
     }
-    if (ids.empty()) return ids;
     reconcileEntities(selected);
     edit.commit();
     touch();

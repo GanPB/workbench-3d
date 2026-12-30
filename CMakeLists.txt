@@ -223,6 +223,8 @@ set(WORKBENCH_SOURCES
     src/ui/ProjectLibrary.cpp
     src/ui/PartsDocument.h
     src/ui/PartsDocument.cpp
+    src/ui/Kerf.h
+    src/ui/Kerf.cpp
     src/ui/SheetLayoutWindow.h
     src/ui/SheetLayoutWindow.cpp
     src/ui/PropertiesPanel.h

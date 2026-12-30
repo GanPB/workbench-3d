@@ -249,6 +249,33 @@ int main()
               "a non-box part is left out of the sheet items");
     }
 
+    {
+        // Invalid-size entries are skipped before the batch edit starts, and
+        // a batch with only invalid entries changes nothing.
+        wb::Document document;
+        wb::Document::BoardSpec bad;
+        bad.origin = wb::Vec3(0.0, 0.0, 0.0);
+        bad.length = 0.0;
+        bad.thickness = 0.018;
+        bad.width = 0.2;
+        bad.name = "Bad";
+        wb::Document::BoardSpec good;
+        good.origin = wb::Vec3(1.0, 0.0, 0.0);
+        good.length = 0.3;
+        good.thickness = 0.018;
+        good.width = 0.2;
+        good.name = "Good";
+        const std::vector<int> ids = document.addBoards({bad, good});
+        check(ids.size() == 1 && document.groups().size() == 1 &&
+                  document.groups().front().name == "Good",
+              "an invalid-size board is skipped and the valid one is added");
+
+        wb::Document emptyDocument;
+        const std::vector<int> none = emptyDocument.addBoards({bad});
+        check(none.empty() && emptyDocument.groups().empty(),
+              "a batch with only invalid boards changes nothing");
+    }
+
     if (failures) {
         std::printf("parts_test: %d failures\n", failures);
         return 1;

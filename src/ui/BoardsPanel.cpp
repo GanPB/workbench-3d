@@ -113,7 +113,9 @@ BoardsPanel::BoardsPanel(QWidget* parent) : QWidget(parent)
     sheetGrid->setHorizontalSpacing(4);
     sheetGrid->setVerticalSpacing(4);
     buttons_.reserve(std::size(kPresets));
-    constexpr int kLumberCount = 9;
+    int lumberCount = 0;
+    for (const wb::BoardPreset preset : kPresets)
+        if (!(wb::boardPresetLength(preset) > 0.0)) ++lumberCount;
     for (int i = 0; i < static_cast<int>(std::size(kPresets)); ++i) {
         const wb::BoardPreset preset = kPresets[i];
         auto* button = new QPushButton(this);
@@ -123,14 +125,14 @@ BoardsPanel::BoardsPanel(QWidget* parent) : QWidget(parent)
         button->setCursor(Qt::PointingHandCursor);
         choices_->addButton(button);
         buttons_.push_back(button);
-        if (i < kLumberCount) {
+        if (i < lumberCount) {
             // The first four are the narrow 1x stocks; the rest fill the second
             // column so the card stays short enough for a small window.
             const int row = i < 4 ? i : i - 4;
             const int column = i < 4 ? 0 : 1;
             presets->addWidget(button, row, column);
         } else {
-            const int cell = i - kLumberCount;
+            const int cell = i - lumberCount;
             sheetGrid->addWidget(button, cell / 2, cell % 2);
         }
         connect(button, &QPushButton::clicked, this, [this, preset] {

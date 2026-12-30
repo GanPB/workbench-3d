@@ -200,10 +200,11 @@ report and an export step beside the cut list, not a new modelling tool.
 **Landed slice 1 (Session 527).** Plywood sheet presets (`Plywood 12/18/25`, 1220 × 2440 mm) in
 the Board tool and its card. A shelf packer in `src/model/nesting.{h,cpp}` with rotation and a
 kerf gap; `sheetItemsFromParts` takes only board parts. File → **Export Sheet Report…** opens a
-window for sheet width, sheet length and kerf (defaults 1220 × 2440 mm, 3 mm; remembered in
+window for sheet width, sheet length and kerf (defaults 1220 × 2440 mm, 3.2 mm; remembered in
 settings), shows sheets needed, waste and parts that do not fit, and writes a CSV with the sheet
 size, kerf, totals, one row per placed piece and a **Not fitting** table. The report is read-only
-over the model.
+over the model. Session 538 gave the report the same kerf list and decimal-millimetre rule as
+the Sheet Layout window, and made the CSV print a fractional kerf such as `3.2 mm`.
 
 **Still open.** The kerf is one value per report, not stored per part or per saw/blade preset,
 and other sheet sizes (4 × 8 ft, MDF, etc.). The drawn sheet layout with hand-entered pieces is

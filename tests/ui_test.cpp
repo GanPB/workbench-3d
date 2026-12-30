@@ -66,6 +66,7 @@
 #include "ui/JointsPanel.h"
 #include "ui/RouterPanel.h"
 #include "ui/PartsDocument.h"
+#include "ui/Kerf.h"
 #include "ui/SheetLayoutWindow.h"
 #include "ui/ProjectLibrary.h"
 #include "ui/PropertiesPanel.h"
@@ -4113,6 +4114,44 @@ int main(int argc, char** argv)
         sheetWindow.setViewMode(SheetLayoutWindow::ViewMode::TwoD);
         check(viewStack && viewStack->currentWidget() != view3D,
               "the flat view comes back");
+
+        // From project refreshes the quantity of a matching row instead of
+        // keeping the old count, and still adds no duplicate line.
+        wb::Document refreshModel;
+        refreshModel.addBoard(wb::Vec3(0.0, 0.0, 0.0), 0.3, 0.018, 0.2, "Side 1");
+        refreshModel.addBoard(wb::Vec3(1.0, 0.0, 0.0), 0.3, 0.018, 0.2, "Side 2");
+        SheetLayoutWindow refreshWindow(&refreshModel);
+        refreshWindow.setUnit(wb::Unit::Millimeter);
+        refreshWindow.useProjectParts();
+        QTableWidget* refreshTable =
+            refreshWindow.findChild<QTableWidget*>(QStringLiteral("pieceTable"));
+        check(refreshTable && refreshTable->rowCount() == 1 &&
+                  refreshTable->item(0, 3) &&
+                  refreshTable->item(0, 3)->text() == QStringLiteral("2"),
+              "From project starts with the project quantity");
+        refreshModel.addBoard(wb::Vec3(2.0, 0.0, 0.0), 0.3, 0.018, 0.2, "Side 3");
+        refreshWindow.useProjectParts();
+        check(refreshTable && refreshTable->rowCount() == 1 &&
+                  refreshTable->item(0, 3) &&
+                  refreshTable->item(0, 3)->text() == QStringLiteral("3"),
+              "From project refreshes a matching row to the new project quantity");
+
+        // Add to editor tells a selected invalid row apart from no selection.
+        SheetLayoutWindow invalidWindow(nullptr);
+        invalidWindow.addPiece(QStringLiteral("Bad"), 0.3, 0.2, 1);
+        QTableWidget* invalidTable =
+            invalidWindow.findChild<QTableWidget*>(QStringLiteral("pieceTable"));
+        QPushButton* invalidEditorButton =
+            invalidWindow.findChild<QPushButton*>(QStringLiteral("addToEditorButton"));
+        QLabel* invalidStatus =
+            invalidWindow.findChild<QLabel*>(QStringLiteral("sheetStatus"));
+        if (invalidTable && invalidEditorButton && invalidStatus) {
+            invalidTable->item(0, 1)->setText(QStringLiteral("abc"));
+            invalidTable->selectRow(0);
+            invalidEditorButton->click();
+            check(invalidStatus->text().contains(QStringLiteral("positive length")),
+                  "Add to editor reports an invalid selected piece");
+        }
     }
 
     // --- Export Parts PDF: the menu entry, the unit list and a real export ---
@@ -4207,6 +4246,50 @@ int main(int argc, char** argv)
               "the progress callback can cancel the export");
         check(!QFile::exists(cancelPath), "a cancelled export leaves no file");
 
+        // Kerf keeps a decimal in millimetres while normal lengths stay whole
+        // millimetres; zero and typed fractional kerfs are accepted.
+        check(wb::formatKerf(0.0032, wb::Unit::Millimeter) == QStringLiteral("3.2 mm"),
+              "a 3.2 mm kerf prints with its decimal");
+        check(wb::formatKerf(0.003, wb::Unit::Millimeter) == QStringLiteral("3 mm"),
+              "a whole-millimetre kerf still prints without decimals");
+        check(wb::formatKerf(0.003175, wb::Unit::Inch) == QStringLiteral("0.125 in"),
+              "a kerf in inches keeps enough decimals");
+        {
+            bool kerfOk = false;
+            const double typedKerf =
+                wb::parseKerfMetres(QStringLiteral("2.3 mm"), wb::Unit::Millimeter, &kerfOk);
+            check(kerfOk && std::abs(typedKerf - 0.0023) < 1e-9,
+                  "a typed fractional millimetre kerf parses");
+            const double bareKerf =
+                wb::parseKerfMetres(QStringLiteral("3.2"), wb::Unit::Millimeter, &kerfOk);
+            check(kerfOk && std::abs(bareKerf - 0.0032) < 1e-9,
+                  "a bare fractional millimetre kerf parses in a millimetre project");
+            const double zeroKerf =
+                wb::parseKerfMetres(QStringLiteral("0 mm"), wb::Unit::Millimeter, &kerfOk);
+            check(kerfOk && zeroKerf == 0.0, "a zero kerf is accepted");
+            wb::parseKerfMetres(QStringLiteral("0"), wb::Unit::Inch, &kerfOk);
+            check(kerfOk, "a bare zero kerf is accepted in any unit");
+        }
+        {
+            const std::vector<double>& presets = wb::commonKerfPresets();
+            bool found = false;
+            for (double value : presets)
+                if (std::abs(value - 0.0044) < 1e-9) found = true;
+            check(!presets.empty() && found, "the shared kerf list keeps the 4.4 mm preset");
+            QComboBox combo;
+            combo.setEditable(true);
+            wb::fillKerfCombo(&combo, wb::kDefaultKerf, wb::Unit::Millimeter);
+            check(combo.currentText() == QStringLiteral("3.2 mm") &&
+                      std::abs(wb::kerfFromCombo(&combo, wb::Unit::Millimeter) - 0.0032) < 1e-9,
+                  "the shared kerf combo shows and returns the 3.2 mm default");
+            combo.setEditText(QStringLiteral("2.3 mm"));
+            check(std::abs(wb::kerfFromCombo(&combo, wb::Unit::Millimeter) - 0.0023) < 1e-9,
+                  "the shared kerf combo reads a typed fractional kerf");
+            combo.setEditText(QStringLiteral("0"));
+            check(wb::kerfFromCombo(&combo, wb::Unit::Millimeter) == 0.0,
+                  "the shared kerf combo reads a zero kerf");
+        }
+
         // Sheet nesting report: two 300 x 200 mm parts take one sheet, an
         // oversized part is reported as not fitting, and the model is unchanged.
         {
@@ -4226,6 +4309,8 @@ int main(int argc, char** argv)
                 const QString report = opened ? QString::fromUtf8(file.readAll()) : QString();
                 check(report.contains(QStringLiteral("Sheets needed,1")),
                       "two 300 x 200 mm parts take one sheet");
+                check(report.contains(QStringLiteral("Kerf,3.2 mm")),
+                      "the sheet report prints the default 3.2 mm kerf with its decimal");
                 check(report.contains(
                           QStringLiteral("Sheet,Part,X,Y,Length,Width,Rotated")),
                       "the sheet report has its placement table");
@@ -4234,6 +4319,20 @@ int main(int argc, char** argv)
             }
             check(sheetDoc.mesh().faceCount() == facesBefore,
                   "the sheet report leaves the model unchanged");
+
+            SheetReportSettings wholeKerfSettings = sheetSettings;
+            wholeKerfSettings.kerf = 0.003;
+            const QString wholeKerfPath = dir.filePath(QStringLiteral("sheets3.csv"));
+            const bool wholeKerfWritten = exportSheetReportCsv(
+                sheetDoc, wb::Unit::Millimeter, wholeKerfSettings, wholeKerfPath, &sheetError);
+            check(wholeKerfWritten, "a sheet report with a 3 mm kerf is written");
+            if (wholeKerfWritten) {
+                QFile file(wholeKerfPath);
+                const bool opened = file.open(QIODevice::ReadOnly);
+                const QString report = opened ? QString::fromUtf8(file.readAll()) : QString();
+                check(report.contains(QStringLiteral("Kerf,3 mm")),
+                      "a whole-millimetre kerf prints without decimals in the report");
+            }
 
             SheetReportSettings badSheet = sheetSettings;
             badSheet.sheetWidth = 0.0;
