@@ -1,5 +1,6 @@
 #include "StartWindow.h"
 
+#include <QAbstractButton>
 #include <QAbstractItemView>
 #include <QAction>
 #include <QDialogButtonBox>
@@ -14,6 +15,7 @@
 #include <QFrame>
 #include <QGuiApplication>
 #include <QHBoxLayout>
+#include <QIcon>
 #include <QScreen>
 #include <QImage>
 #include <QKeyEvent>
@@ -338,6 +340,51 @@ QLabel* sectionLabel(const QString& text, QWidget* parent)
     auto* label = new QLabel(text, parent);
     label->setObjectName(QStringLiteral("startSection"));
     return label;
+}
+
+/// The confirmation that guards deleting or forgetting recent projects. The
+/// platform's standard Yes/Cancel buttons carry theme icons; the actions are
+/// set here as plain buttons with positive and negative colour cues instead.
+bool confirmRecentAction(QWidget* parent, const QString& title, const QString& text,
+                         const QString& acceptText, const QString& cancelText)
+{
+    QMessageBox box(QMessageBox::Question, title, text,
+                    QMessageBox::Yes | QMessageBox::Cancel, parent);
+    box.setObjectName(QStringLiteral("confirmAction"));
+    box.setDefaultButton(QMessageBox::Cancel);
+    box.setEscapeButton(QMessageBox::Cancel);
+
+    QAbstractButton* accept = box.button(QMessageBox::Yes);
+    QAbstractButton* cancel = box.button(QMessageBox::Cancel);
+    if (accept) {
+        accept->setObjectName(QStringLiteral("confirmPositive"));
+        accept->setText(acceptText);
+        accept->setIcon(QIcon());
+    }
+    if (cancel) {
+        cancel->setObjectName(QStringLiteral("confirmNegative"));
+        cancel->setText(cancelText);
+        cancel->setIcon(QIcon());
+    }
+    // The role names must be set before the sheet is polished so the buttons
+    // pick up their positive and negative rules on the first show.
+    box.setStyleSheet(themedStyleSheet(QStringLiteral(
+        "QMessageBox#confirmAction QPushButton#confirmPositive {"
+        "  background: @control; color: @success; border: 1px solid @success;"
+        "  border-radius: 7px; padding: 4px 14px; font-weight: 600; }"
+        "QMessageBox#confirmAction QPushButton#confirmPositive:hover {"
+        "  background: @hover; }"
+        "QMessageBox#confirmAction QPushButton#confirmPositive:pressed {"
+        "  background: @pressed; }"
+        "QMessageBox#confirmAction QPushButton#confirmNegative {"
+        "  background: @control; color: @warning; border: 1px solid @warning;"
+        "  border-radius: 7px; padding: 4px 14px; font-weight: 600; }"
+        "QMessageBox#confirmAction QPushButton#confirmNegative:hover {"
+        "  background: @hover; }"
+        "QMessageBox#confirmAction QPushButton#confirmNegative:pressed {"
+        "  background: @pressed; }")));
+    box.exec();
+    return accept && box.clickedButton() == accept;
 }
 
 /// Asks for a project name and folder before anything is created. Keeping the
@@ -986,21 +1033,15 @@ void StartWindow::requestRemoveRecent(const QStringList& paths)
 {
     if (paths.isEmpty()) return;
 
-    QMessageBox::StandardButton answer = QMessageBox::Cancel;
-    if (paths.size() == 1) {
-        answer = QMessageBox::question(
-            this, tr("Remove from Recent Projects"),
-            tr("Remove “%1” from the recent projects?\n\nThe file stays on disk.")
-                .arg(QFileInfo(paths.first()).fileName()),
-            QMessageBox::Yes | QMessageBox::Cancel, QMessageBox::Cancel);
-    } else {
-        answer = QMessageBox::question(
-            this, tr("Remove from Recent Projects"),
-            tr("Remove %n project(s) from the recent projects?\n\nThe files stay on disk.",
-               nullptr, static_cast<int>(paths.size())),
-            QMessageBox::Yes | QMessageBox::Cancel, QMessageBox::Cancel);
-    }
-    if (answer != QMessageBox::Yes) return;
+    const QString text =
+        paths.size() == 1
+            ? tr("Remove “%1” from the recent projects?\n\nThe file stays on disk.")
+                  .arg(QFileInfo(paths.first()).fileName())
+            : tr("Remove %n project(s) from the recent projects?\n\nThe files stay on disk.",
+                 nullptr, static_cast<int>(paths.size()));
+    if (!confirmRecentAction(this, tr("Remove from Recent Projects"), text, tr("Yes"),
+                             tr("Cancel")))
+        return;
 
     for (const QString& path : paths) forgetRecentProject(path);
     populateRecents();
@@ -1010,22 +1051,14 @@ void StartWindow::requestDeleteRecentFiles(const QStringList& paths)
 {
     if (paths.isEmpty()) return;
 
-    const bool single = paths.size() == 1;
-    QMessageBox::StandardButton answer = QMessageBox::Cancel;
-    if (single) {
-        answer = QMessageBox::question(
-            this, tr("Delete File"),
-            tr("Delete “%1” from disk?\n\nThis cannot be undone.")
-                .arg(QFileInfo(paths.first()).fileName()),
-            QMessageBox::Yes | QMessageBox::Cancel, QMessageBox::Cancel);
-    } else {
-        answer = QMessageBox::question(
-            this, tr("Delete Files"),
-            tr("Delete %n project file(s) from disk?\n\nThis cannot be undone.", nullptr,
-               static_cast<int>(paths.size())),
-            QMessageBox::Yes | QMessageBox::Cancel, QMessageBox::Cancel);
-    }
-    if (answer != QMessageBox::Yes) return;
+    const QString text =
+        paths.size() == 1
+            ? tr("Delete “%1” from disk?\n\nThis cannot be undone.")
+                  .arg(QFileInfo(paths.first()).fileName())
+            : tr("Delete %n project file(s) from disk?\n\nThis cannot be undone.", nullptr,
+                 static_cast<int>(paths.size()));
+    const QString title = paths.size() == 1 ? tr("Delete File") : tr("Delete Files");
+    if (!confirmRecentAction(this, title, text, tr("Yes"), tr("Cancel"))) return;
 
     QStringList failed;
     for (const QString& path : paths) {

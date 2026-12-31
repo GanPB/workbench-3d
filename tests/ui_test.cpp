@@ -2195,6 +2195,19 @@ int main(int argc, char** argv)
                                      }
                                      timer->stop();
                                      timer->deleteLater();
+                                     auto* yes = box->button(QMessageBox::Yes);
+                                     auto* cancel = box->button(QMessageBox::Cancel);
+                                     check(yes && cancel,
+                                           "the confirmation offers Yes and Cancel");
+                                     check(yes && yes->icon().isNull() && cancel &&
+                                               cancel->icon().isNull(),
+                                           "confirmation buttons carry no icons");
+                                     check(yes && yes->objectName() ==
+                                                      QStringLiteral("confirmPositive") &&
+                                               cancel &&
+                                               cancel->objectName() ==
+                                                   QStringLiteral("confirmNegative"),
+                                           "confirmation buttons are styled by role");
                                      if (QAbstractButton* button = box->button(answer))
                                          button->click();
                                      else

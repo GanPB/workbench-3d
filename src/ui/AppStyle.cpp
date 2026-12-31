@@ -59,6 +59,10 @@ UiColors lightColors()
     c.tooltipSurface = QColor(39, 52, 73);
     c.tooltipText = QColor(255, 255, 255);
     c.warning = QColor(198, 40, 40);
+    // An affirmative action carries the same green in every light palette so
+    // Yes reads as positive beside the warning red rather than borrowing the
+    // palette's accent for an unrelated meaning.
+    c.success = QColor(46, 125, 50);
     c.shadow = QColor(154, 167, 184);
     return c;
 }
@@ -105,19 +109,22 @@ UiColors darkColors()
     // The light theme's dark red has no contrast against a dark bar, so the
     // refusal is a light red of the same hue there.
     c.warning = QColor(255, 143, 143);
+    // The light theme's dark green would disappear into a dark window, so the
+    // affirmative button is a lighter green there, matching its warning.
+    c.success = QColor(123, 216, 143);
     c.shadow = QColor(11, 15, 22);
     return c;
 }
 
-/// Builds a colour table from 31 packed 0xRRGGBB values in the order the struct
+/// Builds a colour table from 32 packed 0xRRGGBB values in the order the struct
 /// lists its roles: window, panel, panelBorder, surface, barSurface; ink,
 /// muted, hint, faint, border; softBorder, hover, hoverStrong, pressed,
 /// selected; accent, accentText, accentHover, accentPressed; control,
 /// controlText, icon, disabledSurface, selectionFill; selectionText,
 /// scrollHandle, scrollHandleHover, tooltipSurface, tooltipText; warning,
-/// shadow. The named palettes below stay as flat lists so they can be compared
-/// side by side; the classic light and dark tables above stay written out by
-/// name because their comments explain the roles.
+/// success; shadow. The named palettes below stay as flat lists so they can be
+/// compared side by side; the classic light and dark tables above stay written
+/// out by name because their comments explain the roles.
 UiColors makePalette(std::initializer_list<QRgb> values)
 {
     const QRgb* v = values.begin();
@@ -157,7 +164,8 @@ UiColors makePalette(std::initializer_list<QRgb> values)
     c.tooltipSurface = color(v[27]);
     c.tooltipText = color(v[28]);
     c.warning = color(v[29]);
-    c.shadow = color(v[30]);
+    c.success = color(v[30]);
+    c.shadow = color(v[31]);
     return c;
 }
 
@@ -170,7 +178,7 @@ UiColors graphiteLight()
         0x2f6db5, 0xffffff, 0x28609f, 0x214f84,           // accent .. accentPressed
         0xf0f0ed, 0x333330, 0x3a3a38, 0xf3f3f1, 0xb9d0ee,  // control .. selectionFill
         0x1f2a38, 0xccccca, 0xb2b2af, 0x2c2c2a, 0xffffff,  // selectionText .. tooltipText
-        0xc62828, 0xa6a6a2                                 // warning, shadow
+        0xc62828, 0x2e7d32, 0xa6a6a2                       // warning, success, shadow
     });
 }
 
@@ -183,7 +191,7 @@ UiColors graphiteDark()
         0x5b8de0, 0x0f141c, 0x7aa5e8, 0x4a7bd0,
         0x313130, 0xe6e6e3, 0xdededb, 0x252524, 0x3f5f96,
         0xffffff, 0x50504d, 0x696965, 0x121211, 0xf2f2f0,
-        0xff8f8f, 0x0d0d0c
+        0xff8f8f, 0x7bd88f, 0x0d0d0c
     });
 }
 
@@ -196,7 +204,7 @@ UiColors studioLight()
         0xb5562f, 0xffffff, 0xa24a26, 0x8c3f1f,
         0xf1eae0, 0x3a3025, 0x40352a, 0xf5efe6, 0xe6c3b2,
         0x34170d, 0xd2c5b3, 0xbcae99, 0x302820, 0xfffdf8,
-        0xc62828, 0xa99c8a
+        0xc62828, 0x2e7d32, 0xa99c8a
     });
 }
 
@@ -209,7 +217,7 @@ UiColors studioDark()
         0xe08a5b, 0x1d120b, 0xea9d73, 0xc9784b,
         0x322b26, 0xeee6dc, 0xe8e1d7, 0x25201c, 0x7a4a33,
         0xfff8f0, 0x574b40, 0x716253, 0x14110e, 0xf7f1e8,
-        0xff9b8a, 0x0d0a08
+        0xff9b8a, 0x7bd88f, 0x0d0a08
     });
 }
 
@@ -222,7 +230,7 @@ UiColors tealLight()
         0x1f7a6f, 0xffffff, 0x1a6a60, 0x155850,
         0xeef1f0, 0x333330, 0x26302f, 0xf3f3f1, 0xb4ddd6,
         0x123a36, 0xccccca, 0xb2b2af, 0x26302f, 0xffffff,
-        0xc62828, 0xa6a6a2
+        0xc62828, 0x2e7d32, 0xa6a6a2
     });
 }
 
@@ -235,7 +243,7 @@ UiColors tealDark()
         0x5cc4b4, 0x0c1a18, 0x74d2c3, 0x44ad9e,
         0x2c3635, 0xe3ebe9, 0xdbe5e3, 0x222928, 0x2c6a62,
         0xffffff, 0x50504d, 0x696965, 0x101716, 0xf2f2f0,
-        0xff8f8f, 0x0b100f
+        0xff8f8f, 0x7bd88f, 0x0b100f
     });
 }
 
@@ -248,7 +256,7 @@ UiColors forestLight()
         0x2f7350, 0xffffff, 0x286546, 0x20543a,
         0xedf2ed, 0x2e3a32, 0x343d36, 0xf1f4f0, 0xb6d8c2,
         0x14271c, 0xc6d2c8, 0xadbbb0, 0x26302a, 0xffffff,
-        0xc62828, 0x9daba0
+        0xc62828, 0x2e7d32, 0x9daba0
     });
 }
 
@@ -261,7 +269,7 @@ UiColors forestDark()
         0x63b98b, 0x0a1a10, 0x7cc79c, 0x4da574,
         0x2b352d, 0xdfe9e1, 0xd7e2d9, 0x202822, 0x2f6446,
         0xffffff, 0x4c5c50, 0x627567, 0x101612, 0xf0f6f1,
-        0xff8f8f, 0x0b0f0c
+        0xff8f8f, 0x7bd88f, 0x0b0f0c
     });
 }
 
@@ -274,7 +282,7 @@ UiColors plumLight()
         0x7a4a8c, 0xffffff, 0x6b407b, 0x5a3567,
         0xf2edf4, 0x372d3b, 0x3c3340, 0xf4f1f5, 0xd7c0de,
         0x2a1732, 0xd0c4d4, 0xb9aabe, 0x2e2732, 0xffffff,
-        0xc62828, 0xa89cad
+        0xc62828, 0x2e7d32, 0xa89cad
     });
 }
 
@@ -287,7 +295,7 @@ UiColors plumDark()
         0xb78fd0, 0x1a1020, 0xc6a2db, 0xa074bd,
         0x322b36, 0xe8e0ea, 0xe1d9e4, 0x241f27, 0x6a4a7d,
         0xffffff, 0x564a5b, 0x6d5f73, 0x130f16, 0xf4eff6,
-        0xff8f9a, 0x0d0a10
+        0xff8f9a, 0x7bd88f, 0x0d0a10
     });
 }
 
@@ -300,7 +308,7 @@ UiColors amberLight()
         0xc9851a, 0x1a1204, 0xd6932c, 0xb57515,
         0xf2f1ee, 0x2b2b28, 0x2f2f2c, 0xf4f4f2, 0xf0d6a0,
         0x2a1e07, 0xccccca, 0xb2b2af, 0x1d1d1b, 0xffffff,
-        0xc62828, 0xa1a19b
+        0xc62828, 0x2e7d32, 0xa1a19b
     });
 }
 
@@ -313,7 +321,7 @@ UiColors amberDark()
         0xe8b04b, 0x1c1405, 0xf0bd63, 0xd29a34,
         0x262623, 0xebeae6, 0xe4e4e0, 0x1b1b19, 0x7a5a17,
         0xffffff, 0x4a4944, 0x61605a, 0x0d0d0c, 0xf7f7f4,
-        0xff8f8f, 0x0a0a09
+        0xff8f8f, 0x7bd88f, 0x0a0a09
     });
 }
 
@@ -326,7 +334,7 @@ UiColors roseLight()
         0xa64d68, 0xffffff, 0x93425a, 0x7f374c,
         0xf3edf0, 0x3a3034, 0x40353a, 0xf5f1f3, 0xe4c1cd,
         0x331419, 0xd3c5ca, 0xbdacb2, 0x30272b, 0xffffff,
-        0xc62828, 0xab9fa4
+        0xc62828, 0x2e7d32, 0xab9fa4
     });
 }
 
@@ -339,7 +347,7 @@ UiColors roseDark()
         0xe28aa3, 0x1d0e13, 0xeb9db3, 0xcb748d,
         0x322c2e, 0xece4e6, 0xe6dde0, 0x252021, 0x7a3d50,
         0xffffff, 0x574b4f, 0x716165, 0x141011, 0xf7f0f2,
-        0xff8f9f, 0x0d0a0b
+        0xff8f9f, 0x7bd88f, 0x0d0a0b
     });
 }
 
@@ -405,6 +413,7 @@ QString applyColorTokens(QString sheet, const UiColors& c,
         {QStringLiteral("@tooltipSurface"), c.tooltipSurface.name()},
         {QStringLiteral("@tooltipText"), c.tooltipText.name()},
         {QStringLiteral("@warning"), c.warning.name()},
+        {QStringLiteral("@success"), c.success.name()},
     };
     tokens += extra;
 

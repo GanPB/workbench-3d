@@ -1,5 +1,34 @@
 # Workbench — Status
 
+## Session 551 — Subtler positive confirmation button
+
+- **Recent-project confirmation (`src/ui/StartWindow.cpp`).** The **Yes** button is now a quiet
+  outlined green action on the normal control surface (green text and border, ordinary hover and
+  pressed fills) instead of a filled green button, matching the negative **Cancel** treatment.
+- **Theme roles (`src/ui/AppStyle.{h,cpp}`).** Removed the unused `successHover` and
+  `successPressed` roles and tokens; `success` remains the single positive colour.
+- **Verified.** Build clean; full `ctest` passes **14/14**. Re-rendered the dialog on the display
+  in light and dark themes.
+- **State.** Committed and pushed to `origin/dev` with the recent-project confirmation change.
+
+## Session 550 — Text-only positive/negative recent-project confirmations
+
+- **Confirmation dialog (`src/ui/StartWindow.cpp`).** Removing a recent project or deleting
+  recent file(s) now uses one confirmation helper instead of `QMessageBox::question`'s standard
+  buttons. The platform theme's Yes/Cancel icons are cleared, and the buttons carry semantic
+  colour instead: **Yes** is the filled green positive action and **Cancel** is the red outlined
+  negative action. Applies to single and bulk remove/delete confirmations; labels still translate.
+- **Theme roles (`src/ui/AppStyle.{h,cpp}`).** Added `success`, `successHover` and
+  `successPressed` to `UiColors`, the named palettes and the `@success*` stylesheet tokens so the
+  positive action has light- and dark-theme greens.
+- **Spanish.** Added `Yes` → `Sí` to `SpanishText.cpp` for the new confirmation label.
+- **Tests.** `ui_test` checks that the recent confirmation buttons are Yes and Cancel, carry no
+  icons, and have the positive/negative object names. Build clean; full `ctest` passes
+  **14/14**. Rendered the dialog on the display in light, dark and forest themes to confirm the
+  iconless green Yes and red Cancel.
+- **State.** Uncommitted on `dev`; the pre-existing local sample projects and `.gitignore` edit
+  were left alone.
+
 ## Session 549 — Linear stock: stock presets, clearer labels, piece section and size indicators
 
 - **Stock selector (`src/ui/StockLayoutWindow.{h,cpp}`).** The **Material** text field became an

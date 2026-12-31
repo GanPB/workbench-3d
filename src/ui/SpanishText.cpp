@@ -1128,6 +1128,7 @@ const Entry kSpanish[] = {
     {"The project is saved as a .wb file in this folder.",
      "El proyecto se guarda como archivo .wb en esta carpeta.", nullptr},
     {"Create project", "Crear proyecto", nullptr},
+    {"Yes", "Sí", nullptr},
     {"Cancel", "Cancelar", nullptr},
     {"Choose a folder", "Elegir una carpeta", nullptr},
     {"Give the project a name.", "Ponle un nombre al proyecto.", nullptr},

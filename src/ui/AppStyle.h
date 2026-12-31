@@ -125,6 +125,7 @@ struct UiColors {
     QColor tooltipSurface;
     QColor tooltipText;
     QColor warning;            ///< a refusal, which must not read as ordinary text
+    QColor success;            ///< an affirmative action, which reads as positive
     QColor shadow;
 };
 
