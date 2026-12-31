@@ -1532,7 +1532,12 @@ BoardSnapCandidate findBoardSnap(const Document& document, const BoardShape& mov
         }
         glm::dvec2 projected;
         if (!camera.project(floorCentre, projected)) return false;
-        return glm::distance(projected, screen) <= kNotchPixels;
+        if (glm::distance(projected, screen) > kNotchPixels) return false;
+        // The ray missed the floor quad, so the notch still fires at its floor
+        // centre: the caller projects this point, and leaving it unset made the
+        // snap depend on whatever was on the stack.
+        if (cursorPoint) *cursorPoint = floorCentre;
+        return true;
     };
 
     // A `forceCursor` candidate wins the cursor slot whenever it is within
@@ -1637,7 +1642,7 @@ BoardSnapCandidate findBoardSnap(const Document& document, const BoardShape& mov
                     moving.center + moving.axis[0] * movingNotch.along +
                     moving.axis[2] * (static_cast<double>(movingNotch.faceSign) *
                                       (moving.half[2] - movingNotch.depth));
-                Vec3 notchCursor;
+                Vec3 notchCursor{0.0};
                 const bool notchOnCursor =
                     cursorOnNotchFloor(target, targetNotch, targetFloorCentre, &notchCursor);
                 consider(targetGroup, BoardSnapKind::NotchSeat, targetFloorCentre,

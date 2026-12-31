@@ -56,6 +56,9 @@ public:
     explicit MainWindow(QWidget* parent = nullptr);
 
     Viewport* viewport() const { return viewport_; }
+    /// The open document, owned by the shell's controller.
+    wb::Document& document() { return controller_->document(); }
+    const wb::Document& document() const { return controller_->document(); }
 
     /// Replaces the document with the project at `path`, recording it in the
     /// recent-projects list. Offers to save the current model first. Returns

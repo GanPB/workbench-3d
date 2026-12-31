@@ -599,7 +599,7 @@ void Viewport::paintGL()
         const QString size = QString::fromStdString(
             wb::formatLength(controller_.scaleTool().currentSize(), unit_));
         const QString label =
-            controller_.scaleTool().handleMode() && controller_.scaleTool().handleAxis() >= 0
+            controller_.scaleHandleMode() && controller_.scaleTool().handleAxis() >= 0
                 ? QStringLiteral("%1: %2")
                       .arg(QLatin1Char("XYZ"[controller_.scaleTool().handleAxis()]))
                       .arg(size)
@@ -764,7 +764,7 @@ void Viewport::paintGL()
     // cut will land: this is how the placement is aimed before the click. The
     // drawing lives in render/JointLabels, so it can be painted into an image
     // and checked without a window.
-    if (tool_ == ToolKind::Joint && controller_.jointTool().hasFace() && !controller_.jointTool().gaps().empty()) {
+    if (tool_ == ToolKind::Joint && controller_.jointHasFace() && !controller_.jointTool().gaps().empty()) {
         WB_PROFILE_SCOPE("paint::jointLabels");
         std::vector<wb::PlacementGap> gaps;
         gaps.reserve(controller_.jointTool().gaps().size());
@@ -1164,7 +1164,7 @@ void Viewport::rebuildModel()
         if (scope.empty())
             endComponentEdit();
         else
-            controller_.selectTool().setFaceScope(scope);
+            controller_.setSelectFaceScope(scope);
     }
 
     // The grain direction a group or component carries goes with the mesh: the
@@ -1770,7 +1770,7 @@ void Viewport::endComponentEdit()
     editComponent_ = -1;
     controller_.setActiveComponent(-1);
     resetToolActions();
-    controller_.selectTool().setFaceScope({});
+    controller_.setSelectFaceScope({});
     if (hideRest_) rebuildModel();
     refreshHoverAtCursor();
     updateHighlight();
@@ -2941,22 +2941,22 @@ void Viewport::emitToolStatus()
                      .arg(QString::fromStdString(wb::formatLength(controller_.rectangleTool().width(), unit_)),
                           QString::fromStdString(wb::formatLength(controller_.rectangleTool().depth(), unit_))));
     } else if (tool_ == ToolKind::Joint) {
-        if (controller_.jointTool().patternMode()) {
+        if (controller_.jointPatternMode()) {
             // A repeated pattern is read by its socket count and depth; its
             // single-cut width is not part of it.
             emitHint(QStringLiteral("%1 × %2")
-                         .arg(controller_.jointTool().patternCount())
+                         .arg(controller_.jointPatternCount())
                          .arg(QString::fromStdString(
-                             wb::formatLength(controller_.jointTool().depth(), unit_))));
+                             wb::formatLength(controller_.jointDepth(), unit_))));
         } else {
-            const double width = controller_.jointTool().width();
+            const double width = controller_.jointWidth();
             if (width > 0.0)
                 emitHint(QStringLiteral("%1 × %2")
                              .arg(QString::fromStdString(wb::formatLength(width, unit_)),
                                   QString::fromStdString(
-                                      wb::formatLength(controller_.jointTool().depth(), unit_))));
+                                      wb::formatLength(controller_.jointDepth(), unit_))));
             else
-                emitHint(QString::fromStdString(wb::formatLength(controller_.jointTool().depth(), unit_)));
+                emitHint(QString::fromStdString(wb::formatLength(controller_.jointDepth(), unit_)));
         }
     } else if (tool_ == ToolKind::Board) {
         emitHint(QString::fromStdString(wb::formatLength(controller_.boardTool().length(), unit_)));
@@ -3025,7 +3025,7 @@ void Viewport::emitToolStatus()
     if (tool_ == ToolKind::Move && controller_.moveTool().boardSnap().valid)
         status += tr("  ·  %1").arg(boardSnapName(controller_.moveTool().boardSnap().kind));
     if (tool_ == ToolKind::Joint && pointerDevice_ == PointerDevice::Touchpad &&
-        controller_.jointTool().hasFace())
+        controller_.jointHasFace())
         status += tr("  ·  on a touchpad, Alt + swipe sizes it and Alt + Ctrl + swipe "
                      "deepens it");
     if (axisLock_ >= 0) {
@@ -3062,8 +3062,8 @@ bool Viewport::previewMeasurement(const QString& text)
     if (tool_ == ToolKind::None) return false;
     if (text.trimmed().isEmpty()) {
         rectangleMeasurementPreview_ = false;
-        if (tool_ == ToolKind::Move) controller_.moveTool().clearArrayPreview();
-        if (tool_ == ToolKind::Rotate) controller_.rotateTool().clearArrayPreview();
+        if (tool_ == ToolKind::Move) controller_.clearArrayPreview(ToolKind::Move);
+        if (tool_ == ToolKind::Rotate) controller_.clearArrayPreview(ToolKind::Rotate);
         refreshHoverAtCursor();
         return false;
     }
@@ -3079,13 +3079,13 @@ bool Viewport::previewMeasurement(const QString& text)
                                                           : wb::RotateTool::kMaxArrayCount;
             const bool previewed =
                 ok && count >= 2 && count <= maxCopies &&
-                (tool_ == ToolKind::Move ? controller_.moveTool().previewArray(count)
-                                         : controller_.rotateTool().previewArray(count));
+                (tool_ == ToolKind::Move ? controller_.previewArray(ToolKind::Move, count)
+                                         : controller_.previewArray(ToolKind::Rotate, count));
             if (!previewed) {
                 if (tool_ == ToolKind::Move)
-                    controller_.moveTool().clearArrayPreview();
+                    controller_.clearArrayPreview(ToolKind::Move);
                 else
-                    controller_.rotateTool().clearArrayPreview();
+                    controller_.clearArrayPreview(ToolKind::Rotate);
                 updateOverlay();
                 update();
                 return false;
@@ -3096,9 +3096,9 @@ bool Viewport::previewMeasurement(const QString& text)
             return true;
         }
         if (tool_ == ToolKind::Move)
-            controller_.moveTool().clearArrayPreview();
+            controller_.clearArrayPreview(ToolKind::Move);
         else
-            controller_.rotateTool().clearArrayPreview();
+            controller_.clearArrayPreview(ToolKind::Rotate);
     }
 
     // Angles and scale factors are plain numbers, not project lengths, so they
@@ -3110,7 +3110,7 @@ bool Viewport::previewMeasurement(const QString& text)
         double bulge = 0.0;
         if (parts.size() != 1 || !wb::parseLength(parts.front(), unit_, false, &bulge))
             return false;
-        if (!controller_.arcTool().previewBulge(bulge)) return false;
+        if (!controller_.previewBulge(bulge)) return false;
 
         updateOverlay();
         emitToolStatus();
@@ -3119,15 +3119,15 @@ bool Viewport::previewMeasurement(const QString& text)
     }
 
     if (tool_ == ToolKind::Rotate || tool_ == ToolKind::Scale) {
-        if (tool_ == ToolKind::Scale && draggingScaleHandle_ && controller_.scaleTool().handleMode()) {
+        if (tool_ == ToolKind::Scale && draggingScaleHandle_ && controller_.scaleHandleMode()) {
             bool isLength = false;
             double value = 0.0;
             if (!wb::ScaleTool::parseHandleTyped(text.trimmed().toStdString(), unit_, &isLength,
                                                  &value))
                 return false;
             const bool previewed = isLength
-                                       ? controller_.scaleTool().previewHandleLength(value)
-                                       : controller_.scaleTool().previewHandleFactor(scaleHandleAxis_, value);
+                                       ? controller_.previewHandleLength(value)
+                                       : controller_.previewScaleHandleFactor(scaleHandleAxis_, value);
             if (!previewed) {
                 emitToolStatus();
                 return false;
@@ -3147,10 +3147,10 @@ bool Viewport::previewMeasurement(const QString& text)
 
         const bool previewed =
             tool_ == ToolKind::Rotate
-                ? parts.size() == 1 && controller_.rotateTool().previewAngle(numbers[0] * kDegreesToRadians)
+                ? parts.size() == 1 && controller_.previewAngle(numbers[0] * kDegreesToRadians)
                 : parts.size() == 1
-                      ? controller_.scaleTool().previewFactor(numbers[0])
-                      : controller_.scaleTool().previewFactors(
+                      ? controller_.previewScaleFactor(numbers[0])
+                      : controller_.previewScaleFactors(
                             wb::Vec3(numbers[0], numbers[1], numbers[2]));
         if (!previewed) return false;
 
@@ -3180,7 +3180,7 @@ bool Viewport::previewMeasurement(const QString& text)
     bool previewed = false;
     switch (tool_) {
         case ToolKind::Line:
-            previewed = values.size() == 1 && controller_.lineTool().previewLength(values.front());
+            previewed = values.size() == 1 && controller_.previewLineLength(values.front());
             break;
         case ToolKind::Rectangle: {
             if (values.size() > 3) return false;
@@ -3188,8 +3188,8 @@ bool Viewport::previewMeasurement(const QString& text)
             // height and show the box before Enter commits it.
             const double depth = values.size() >= 2 ? values[1] : values.front();
             previewed = values.size() == 3
-                            ? controller_.rectangleTool().previewSize(values.front(), depth, values[2])
-                            : controller_.rectangleTool().previewSize(values.front(), depth);
+                            ? controller_.previewRectangleSize(values.front(), depth, values[2], true)
+                            : controller_.previewRectangleSize(values.front(), depth, 0.0, false);
             if (previewed) {
                 rectangleMeasurementPreview_ = true;
                 rectanglePreviewWidth_ = values.front();
@@ -3198,27 +3198,27 @@ bool Viewport::previewMeasurement(const QString& text)
             break;
         }
         case ToolKind::Circle:
-            previewed = values.size() == 1 && controller_.circleTool().previewRadius(values.front());
+            previewed = values.size() == 1 && controller_.previewCircleRadius(ToolKind::Circle, values.front());
             break;
         case ToolKind::Polygon:
-            previewed = values.size() == 1 && controller_.polygonTool().previewRadius(values.front());
+            previewed = values.size() == 1 && controller_.previewCircleRadius(ToolKind::Polygon, values.front());
             break;
         case ToolKind::PushPull:
-            previewed = values.size() == 1 && controller_.pushPullTool().previewDistance(values.front());
+            previewed = values.size() == 1 && controller_.previewPushPullDistance(values.front());
             break;
         case ToolKind::Offset:
-            previewed = values.size() == 1 && controller_.offsetTool().previewDistance(values.front());
+            previewed = values.size() == 1 && controller_.previewOffsetDistance(values.front());
             break;
         case ToolKind::Fillet:
-            previewed = values.size() == 1 && controller_.filletTool().previewRadius(values.front());
+            previewed = values.size() == 1 && controller_.previewFilletRadius(values.front());
             break;
         case ToolKind::Joint:
             if (values.empty() || values.size() > 2) return false;
-            previewed = controller_.jointTool().previewDimensions(
-                values.front(), values.size() == 2 ? values[1] : controller_.jointTool().depth());
+            previewed = controller_.previewJointDimensions(
+                values.front(), values.size() == 2 ? values[1] : controller_.jointDepth());
             break;
         case ToolKind::Board:
-            previewed = values.size() == 1 && controller_.boardTool().previewLength(values.front());
+            previewed = values.size() == 1 && controller_.previewBoardLength(values.front());
             break;
         case ToolKind::Router: {
             if (values.empty() || values.size() > 3) return false;
@@ -3233,24 +3233,24 @@ bool Viewport::previewMeasurement(const QString& text)
                 depth = values[1];
                 if (values.size() == 3) angle = values[2];
             }
-            previewed = controller_.routerTool().previewDimensions(size, depth, angle);
+            previewed = controller_.previewRouterDimensions(size, depth, angle);
             break;
         }
         case ToolKind::Move:
-            previewed = values.size() == 1 && controller_.moveTool().previewDistance(values.front());
+            previewed = values.size() == 1 && controller_.previewMoveDistance(values.front());
             break;
         case ToolKind::Mate:
             return false;
         case ToolKind::Rotate: {
             double degrees = 0.0;
             if (values.size() != 1 || !parsePlainNumber(text, &degrees)) return false;
-            previewed = controller_.rotateTool().previewAngle(degrees * kDegreesToRadians);
+            previewed = controller_.previewAngle(degrees * kDegreesToRadians);
             break;
         }
         case ToolKind::Scale: {
             double factor = 0.0;
             if (values.size() != 1 || !parsePlainNumber(text, &factor)) return false;
-            previewed = controller_.scaleTool().previewFactor(factor);
+            previewed = controller_.previewScaleFactor(factor);
             break;
         }
         case ToolKind::TapeMeasure:
@@ -3296,8 +3296,7 @@ bool Viewport::submitMeasurement(const QString& text, QString* error)
             if (tool_ == ToolKind::Rotate && count > wb::RotateTool::kMaxArrayCount)
                 return fail(tr("An array can have at most %1 copies.")
                                 .arg(wb::RotateTool::kMaxArrayCount));
-            const bool applied = tool_ == ToolKind::Move ? controller_.moveTool().applyArray(count)
-                                                          : controller_.rotateTool().applyArray(count);
+            const bool applied = controller_.applyArray(tool_, count);
             if (!applied)
                 return fail(tr("Place a copy with Alt first, then type *N to array it."));
             rebuildModel();
@@ -3312,8 +3311,7 @@ bool Viewport::submitMeasurement(const QString& text, QString* error)
     if (tool_ == ToolKind::Circle || tool_ == ToolKind::Polygon) {
         int sides = 0;
         if (parseSideCount(text, &sides)) {
-            wb::CircleTool& shape = tool_ == ToolKind::Circle ? controller_.circleTool() : controller_.polygonTool();
-            shape.setSegments(sides);
+            controller_.setCircleSegments(tool_, sides);
             emitToolStatus();
             update();
             return true;
@@ -3323,7 +3321,7 @@ bool Viewport::submitMeasurement(const QString& text, QString* error)
     if (tool_ == ToolKind::Text) {
         const QString label = text.trimmed();
         if (!controller_.textTool().hasAnchor()) return fail(tr("Click the point to label first."));
-        if (!controller_.textTool().setText(label.toStdString())) return fail(tr("Type a label first."));
+        if (!controller_.setTextLabel(label.toStdString())) return fail(tr("Type a label first."));
         rebuildModel();
         updateOverlay();
         emitToolStatus();
@@ -3343,7 +3341,7 @@ bool Viewport::submitMeasurement(const QString& text, QString* error)
             return fail(tr("Type the bulge distance."));
         if (!controller_.arcTool().hasStart() || !controller_.arcTool().hasEnd())
             return fail(tr("Click the arc's start and end first."));
-        if (!controller_.arcTool().applyBulge(bulge)) return fail(tr("That bulge was not usable."));
+        if (!controller_.applyBulge(bulge)) return fail(tr("That bulge was not usable."));
         rebuildModel();
         updateOverlay();
         emitToolStatus();
@@ -3357,7 +3355,7 @@ bool Viewport::submitMeasurement(const QString& text, QString* error)
             !parsePlainNumber(QString::fromStdString(parts.front()), &degrees))
             return fail(tr("Type an angle in degrees."));
         if (!controller_.rotateTool().hasPivot()) return fail(tr("Click the pivot point first."));
-        if (!controller_.rotateTool().applyAngle(degrees * kDegreesToRadians))
+        if (!controller_.applyRotateAngle(degrees * kDegreesToRadians))
             return fail(tr("That angle was not usable."));
         rebuildModel();
         updateHighlight();
@@ -3367,17 +3365,14 @@ bool Viewport::submitMeasurement(const QString& text, QString* error)
     }
 
     if (tool_ == ToolKind::Scale) {
-        if (draggingScaleHandle_ && controller_.scaleTool().handleMode()) {
+        if (draggingScaleHandle_ && controller_.scaleHandleMode()) {
             bool isLength = false;
             double value = 0.0;
             if (!wb::ScaleTool::parseHandleTyped(text.trimmed().toStdString(), unit_, &isLength,
                                                  &value))
                 return fail(tr("Type a target size like 900 mm, or a factor like 1.5x."));
             const bool changed =
-                isLength
-                    ? controller_.scaleTool().applyHandleLength(value)
-                    : (controller_.scaleTool().previewHandleFactor(scaleHandleAxis_, value) &&
-                       controller_.scaleTool().commitHandle());
+                controller_.applyScaleHandleTyped(isLength, value, scaleHandleAxis_);
             if (!changed) {
                 const QString message = promptText(controller_.scaleTool().prompt(unit_));
                 return fail(message.isEmpty() ? tr("That size was not usable.") : message);
@@ -3403,8 +3398,8 @@ bool Viewport::submitMeasurement(const QString& text, QString* error)
 
         const bool changed =
             parts.size() == 1
-                ? controller_.scaleTool().applyFactor(numbers[0])
-                : controller_.scaleTool().applyFactors(wb::Vec3(numbers[0], numbers[1], numbers[2]));
+                ? controller_.applyScaleFactor(numbers[0])
+                : controller_.applyScaleFactors(wb::Vec3(numbers[0], numbers[1], numbers[2]));
         if (!changed) {
             const QString message = promptText(controller_.scaleTool().prompt(unit_));
             return fail(message.isEmpty() ? tr("That factor was not usable.") : message);
@@ -3439,7 +3434,7 @@ bool Viewport::submitMeasurement(const QString& text, QString* error)
     if (tool_ == ToolKind::Line) {
         if (values.size() != 1) return fail(tr("The line tool takes a single length."));
         if (!controller_.lineTool().hasAnchor()) return fail(tr("Click a start point first."));
-        changed = controller_.lineTool().applyLength(values.front());
+        changed = controller_.applyLineLength(values.front());
     } else if (tool_ == ToolKind::Rectangle) {
         if (values.empty() || values.size() > 3)
             return fail(tr("Type width,depth — for example 20,30 in %1 — or one length for a "
@@ -3449,48 +3444,49 @@ bool Viewport::submitMeasurement(const QString& text, QString* error)
             return fail(tr("Click the first corner first."));
         const double depth = values.size() >= 2 ? values[1] : values.front();
         if (values.size() == 3) {
-            changed = controller_.rectangleTool().applySize(values[0], depth, values[2]);
+            changed = controller_.applyRectangleSize(values[0], depth, values[2], true);
             if (!changed) return fail(promptText(controller_.rectangleTool().prompt(unit_)));
         } else {
-            changed = controller_.rectangleTool().applySize(values[0], depth);
+            changed = controller_.applyRectangleSize(values[0], depth, 0.0, false);
         }
     } else if (tool_ == ToolKind::Circle || tool_ == ToolKind::Polygon) {
         if (values.size() != 1) return fail(tr("Type a single radius."));
-        wb::CircleTool& shape = tool_ == ToolKind::Circle ? controller_.circleTool() : controller_.polygonTool();
+        const wb::CircleTool& shape =
+            tool_ == ToolKind::Circle ? controller_.circleTool() : controller_.polygonTool();
         if (!shape.hasCentre() && !shape.hasLastRadius())
             return fail(tr("Click the centre first."));
-        changed = shape.applyRadius(values.front());
+        changed = controller_.applyCircleRadius(tool_, values.front());
     } else if (tool_ == ToolKind::Move) {
         if (values.size() != 1) return fail(tr("Move takes a single distance."));
         if (!controller_.moveTool().hasBase()) return fail(tr("Click a base point first."));
-        changed = controller_.moveTool().applyDistance(values.front());
+        changed = controller_.applyMoveDistance(values.front());
     } else if (tool_ == ToolKind::Offset) {
         if (values.size() != 1)
             return fail(tr("Offset takes a single distance - negative goes inward."));
         if (!controller_.offsetTool().hasFace() && !controller_.offsetTool().hasLastDistance())
             return fail(tr("Click a face first."));
-        changed = controller_.offsetTool().applyDistance(values.front());
+        changed = controller_.applyOffsetDistance(values.front());
     } else if (tool_ == ToolKind::Fillet) {
         if (values.size() != 1) return fail(tr("Fillet takes a single radius."));
         if (!controller_.filletTool().hasEdge()) return fail(tr("Click an edge first."));
-        changed = controller_.filletTool().applyRadius(values.front());
+        changed = controller_.applyFilletRadius(values.front());
         // A refused fillet carries its own sentence; the generic message below
         // would throw it away.
         if (!changed) return fail(promptText(controller_.filletTool().prompt(unit_)));
     } else if (tool_ == ToolKind::Joint) {
         if (values.empty() || values.size() > 2)
             return fail(tr("Joint takes a width, or width,depth."));
-        if (!controller_.jointTool().hasFace()) return fail(tr("Move over a board face first."));
-        const double depth = values.size() == 2 ? values[1] : controller_.jointTool().depth();
-        if (!controller_.jointTool().previewDimensions(values.front(), depth))
+        if (!controller_.jointHasFace()) return fail(tr("Move over a board face first."));
+        const double depth = values.size() == 2 ? values[1] : controller_.jointDepth();
+        if (!controller_.previewJointDimensions(values.front(), depth))
             return fail(tr("Those dimensions were not usable."));
-        changed = controller_.jointTool().applyDimensions();
+        changed = controller_.applyJointDimensions();
         if (!changed) return fail(promptText(controller_.jointTool().prompt(unit_)));
     } else if (tool_ == ToolKind::Board) {
         if (values.size() != 1) return fail(tr("Board takes a single length."));
         if (!controller_.boardTool().hasPoint())
             return fail(tr("Move over the ground or a face to place a board."));
-        changed = controller_.boardTool().applyLength(values.front());
+        changed = controller_.applyBoardLength(values.front());
         if (!changed) return fail(tr("That length was not usable."));
         emit boardSettingsChanged();
     } else if (tool_ == ToolKind::Router) {
@@ -3507,7 +3503,7 @@ bool Viewport::submitMeasurement(const QString& text, QString* error)
             depth = values[1];
             if (values.size() == 3) angle = values[2];
         }
-        if (!controller_.routerTool().previewDimensions(size, depth, angle))
+        if (!controller_.previewRouterDimensions(size, depth, angle))
             return fail(tr("Those router dimensions were not usable."));
         updateOverlay();
         emitToolStatus();
@@ -3521,7 +3517,7 @@ bool Viewport::submitMeasurement(const QString& text, QString* error)
             return fail(tr("Push/Pull takes a single distance — negative pushes in."));
         if (!controller_.pushPullTool().hasFace() && !controller_.pushPullTool().hasLastDistance())
             return fail(tr("Click a face first."));
-        changed = controller_.pushPullTool().applyDistance(values.front());
+        changed = controller_.applyPushPullDistance(values.front());
         // A refused pull carries its own sentence, like a refused fillet.
         if (!changed) return fail(promptText(controller_.pushPullTool().prompt(unit_)));
     }
@@ -3976,7 +3972,7 @@ void Viewport::mouseMoveEvent(QMouseEvent* event)
     }
 
     if (controller_.dimensionEditActive()) {
-        controller_.dimensionEditTool().hover(inferQueryAt(event->position()));
+        controller_.hoverDimensionEdit(inferQueryAt(event->position()));
         updateOverlay();
         update();
         event->accept();
@@ -4980,7 +4976,7 @@ void Viewport::wheelEvent(QWheelEvent* event)
     const bool ctrlDown = modifiers.testFlag(Qt::ControlModifier) ||
                           modifiers.testFlag(Qt::MetaModifier);
     const bool jointSizing =
-        tool_ == ToolKind::Joint && controller_.jointTool().hasFace() &&
+        tool_ == ToolKind::Joint && controller_.jointHasFace() &&
         (touchpadSwipe ? modifiers.testFlag(Qt::AltModifier)
                        : modifiers.testFlag(Qt::ShiftModifier) || ctrlDown);
     if (!jointSizing) {
@@ -4992,7 +4988,7 @@ void Viewport::wheelEvent(QWheelEvent* event)
             touchpadSwipe ? !ctrlDown : modifiers.testFlag(Qt::ShiftModifier);
         const int sizingMode =
             !sizingWidth ? 1
-            : controller_.jointTool().patternMode() ? (controller_.jointTool().fitEvenly() ? 2 : 3)
+            : controller_.jointPatternMode() ? (controller_.jointFitEvenly() ? 2 : 3)
                                        : 4;
         if (sizingMode != jointSizeMode_) {
             jointSizeRemainder_ = 0.0;
@@ -5045,30 +5041,30 @@ void Viewport::wheelEvent(QWheelEvent* event)
         constexpr double kMillimetre = 0.001;
         const double change = notches * kMillimetre;
         if (sizingWidth) {
-            if (controller_.jointTool().patternMode()) {
+            if (controller_.jointPatternMode()) {
                 // A repeated pattern's size is its socket count while it fits
                 // evenly, or its finger and gap widths when they are set by
                 // hand; the single-cut width is not used there.
-                if (controller_.jointTool().fitEvenly()) {
+                if (controller_.jointFitEvenly()) {
                     const int direction = notches > 0.0 ? 1 : -1;
                     const int amount =
                         std::max(1, static_cast<int>(std::lround(std::abs(notches))));
                     const int count =
-                        std::clamp(controller_.jointTool().patternCount() + direction * amount, 1, 40);
-                    setJointPatternSettings(count, controller_.jointTool().tailWidth(),
-                                            controller_.jointTool().pinWidth(),
-                                            controller_.jointTool().angleDegrees(), controller_.jointTool().depth(),
-                                            controller_.jointTool().fitEvenly());
+                        std::clamp(controller_.jointPatternCount() + direction * amount, 1, 40);
+                    setJointPatternSettings(count, controller_.jointTailWidth(),
+                                            controller_.jointPinWidth(),
+                                            controller_.jointAngleDegrees(), controller_.jointDepth(),
+                                            controller_.jointFitEvenly());
                 } else {
                     const double tail =
-                        std::max(kMillimetre, controller_.jointTool().tailWidth() + change);
-                    const double pin = std::max(kMillimetre, controller_.jointTool().pinWidth() + change);
-                    setJointPatternSettings(controller_.jointTool().patternCount(), tail, pin,
-                                            controller_.jointTool().angleDegrees(), controller_.jointTool().depth(),
-                                            controller_.jointTool().fitEvenly());
+                        std::max(kMillimetre, controller_.jointTailWidth() + change);
+                    const double pin = std::max(kMillimetre, controller_.jointPinWidth() + change);
+                    setJointPatternSettings(controller_.jointPatternCount(), tail, pin,
+                                            controller_.jointAngleDegrees(), controller_.jointDepth(),
+                                            controller_.jointFitEvenly());
                 }
             } else {
-                double width = controller_.jointTool().width() + change;
+                double width = controller_.jointWidth() + change;
                 if (width < kMillimetre) {
                     // A half lap's zero width means "half the face": scrolling
                     // below the smallest real width returns to it, while the
@@ -5077,16 +5073,16 @@ void Viewport::wheelEvent(QWheelEvent* event)
                     // 1 mm width instead.
                     width = jointPreset() == wb::JointPreset::HalfLap ? 0.0 : kMillimetre;
                 }
-                setJointDimensions(width, controller_.jointTool().depth());
+                setJointDimensions(width, controller_.jointDepth());
             }
         } else {
-            const double depth = std::max(kMillimetre, controller_.jointTool().depth() + change);
-            if (controller_.jointTool().patternMode()) {
-                setJointPatternSettings(controller_.jointTool().patternCount(), controller_.jointTool().tailWidth(),
-                                        controller_.jointTool().pinWidth(), controller_.jointTool().angleDegrees(), depth,
-                                        controller_.jointTool().fitEvenly());
+            const double depth = std::max(kMillimetre, controller_.jointDepth() + change);
+            if (controller_.jointPatternMode()) {
+                setJointPatternSettings(controller_.jointPatternCount(), controller_.jointTailWidth(),
+                                        controller_.jointPinWidth(), controller_.jointAngleDegrees(), depth,
+                                        controller_.jointFitEvenly());
             } else {
-                setJointDimensions(controller_.jointTool().width(), depth);
+                setJointDimensions(controller_.jointWidth(), depth);
             }
         }
         event->accept();

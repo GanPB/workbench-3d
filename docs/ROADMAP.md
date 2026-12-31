@@ -403,6 +403,11 @@ machine without one. Then fix the cause in the code or the test. Do not skip a t
 
 **Verify.** The `windows` job passes on GitHub after a push to `dev`.
 
+**State (Session 578).** The log showed two causes: an uninitialized cursor point in the
+near-notch snap (`src/infer/board.cpp`) and GL-dependent `ui_test` checks that cannot run on
+the raster offscreen Windows runner. Both are fixed in the working tree and the full Linux
+suite passes 14/14. Still needs a push to `dev` to confirm the `windows` job.
+
 ---
 
 ## Not planned

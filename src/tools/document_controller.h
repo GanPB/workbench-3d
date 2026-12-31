@@ -39,28 +39,28 @@ public:
     Document& document() { return document_; }
     const Document& document() const { return document_; }
 
-    SelectTool& selectTool() { return selectTool_; }
-    MoveTool& moveTool() { return moveTool_; }
-    MateTool& mateTool() { return mateTool_; }
-    RotateTool& rotateTool() { return rotateTool_; }
-    ScaleTool& scaleTool() { return scaleTool_; }
-    TapeMeasureTool& tapeTool() { return tapeTool_; }
-    DimensionEditTool& dimensionEditTool() { return dimensionEdit_; }
-    ProtractorTool& protractorTool() { return protractorTool_; }
-    TextTool& textTool() { return textTool_; }
-    LineTool& lineTool() { return lineTool_; }
-    RectangleTool& rectangleTool() { return rectangleTool_; }
-    CircleTool& circleTool() { return circleTool_; }
-    CircleTool& polygonTool() { return polygonTool_; }
-    ArcTool& arcTool() { return arcTool_; }
-    EraserTool& eraserTool() { return eraserTool_; }
-    PaintTool& paintTool() { return paintTool_; }
-    PushPullTool& pushPullTool() { return pushPullTool_; }
-    OffsetTool& offsetTool() { return offsetTool_; }
-    FilletTool& filletTool() { return filletTool_; }
-    RouterTool& routerTool() { return routerTool_; }
-    JointTool& jointTool() { return jointTool_; }
-    BoardTool& boardTool() { return boardTool_; }
+    const SelectTool& selectTool() const { return selectTool_; }
+    const MoveTool& moveTool() const { return moveTool_; }
+    const MateTool& mateTool() const { return mateTool_; }
+    const RotateTool& rotateTool() const { return rotateTool_; }
+    const ScaleTool& scaleTool() const { return scaleTool_; }
+    const TapeMeasureTool& tapeTool() const { return tapeTool_; }
+    const DimensionEditTool& dimensionEditTool() const { return dimensionEdit_; }
+    const ProtractorTool& protractorTool() const { return protractorTool_; }
+    const TextTool& textTool() const { return textTool_; }
+    const LineTool& lineTool() const { return lineTool_; }
+    const RectangleTool& rectangleTool() const { return rectangleTool_; }
+    const CircleTool& circleTool() const { return circleTool_; }
+    const CircleTool& polygonTool() const { return polygonTool_; }
+    const ArcTool& arcTool() const { return arcTool_; }
+    const EraserTool& eraserTool() const { return eraserTool_; }
+    const PaintTool& paintTool() const { return paintTool_; }
+    const PushPullTool& pushPullTool() const { return pushPullTool_; }
+    const OffsetTool& offsetTool() const { return offsetTool_; }
+    const FilletTool& filletTool() const { return filletTool_; }
+    const RouterTool& routerTool() const { return routerTool_; }
+    const JointTool& jointTool() const { return jointTool_; }
+    const BoardTool& boardTool() const { return boardTool_; }
 
     /// Abandons every tool's in-progress action without touching the document.
     void resetTools();
@@ -146,6 +146,47 @@ public:
     Vec3 textLabelPosition() const { return textTool_.labelPosition(); }
     bool setTextLabel(const std::string& text) { return textTool_.setText(text); }
     void clearTextPending() { textTool_.clearPending(); }
+
+    /// Typed measurement operations. The viewport keeps parsing and translated
+    /// messages; the controller performs every tool call.
+    void clearArrayPreview(ToolKind tool);
+    bool previewArray(ToolKind tool, int count);
+    bool previewBulge(double value);
+    bool previewAngle(double radians);
+    bool previewScaleFactor(double factor);
+    bool previewScaleFactors(const Vec3& factors);
+    bool previewHandleLength(double value);
+    bool applyArray(ToolKind tool, int count);
+    void setCircleSegments(ToolKind tool, int sides);
+    bool applyBulge(double value);
+    bool applyRotateAngle(double radians);
+    bool applyScaleHandleTyped(bool isLength, double value, int axis);
+    bool applyScaleFactor(double factor);
+    bool applyScaleFactors(const Vec3& factors);
+    bool applyLineLength(double value);
+    bool applyRectangleSize(double width, double depth, double height, bool hasHeight);
+    bool applyCircleRadius(ToolKind tool, double radius);
+    bool applyMoveDistance(double value);
+    bool applyOffsetDistance(double value);
+    bool applyFilletRadius(double value);
+    bool applyJointDimensions();
+    bool applyBoardLength(double value);
+    bool previewLineLength(double value);
+    bool previewRectangleSize(double width, double depth, double height, bool hasHeight);
+    bool previewCircleRadius(ToolKind tool, double radius);
+    bool previewPushPullDistance(double value);
+    bool previewOffsetDistance(double value);
+    bool previewFilletRadius(double value);
+    bool previewMoveDistance(double value);
+    bool previewJointDimensions(double width, double depth);
+    bool previewBoardLength(double value);
+    bool previewRouterDimensions(double size, double depth, double angleDegrees);
+    bool applyPushPullDistance(double value);
+    bool jointHasFace() const { return jointTool_.hasFace(); }
+    bool jointPatternMode() const { return jointTool_.patternMode(); }
+    bool scaleHandleMode() const { return scaleTool_.handleMode(); }
+    void hoverDimensionEdit(const InferQuery& query) { dimensionEdit_.hover(query); }
+    Prompt toolPrompt(ToolKind tool, Unit unit) const;
 
     ToolKeyOutcome keyPressTool(ToolKind tool, ToolKey key);
     ToolKeyOutcome keyReleaseTool(ToolKind tool, ToolKey key);

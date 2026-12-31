@@ -37,9 +37,10 @@ struct CanvasTheme {
     bool dark() const;
 };
 
-/// The 3D viewport: owns the GL context, the camera and the renderer, and turns
-/// mouse input into tool calls. The document and the tool state machines belong
-/// to the controller the shell hands in.
+/// The 3D viewport: owns the GL context, the camera and the renderer, forwards
+/// mouse and keyboard input to the controller, and reads the document and tool
+/// state only through const access for drawing. The document and the tool state
+/// machines belong to the controller the shell hands in.
 class QLineEdit;
 
 class Viewport : public QOpenGLWidget, protected QOpenGLFunctions_3_3_Core {
@@ -92,7 +93,6 @@ public:
     SwipeAction swipeAction() const { return swipeAction_; }
     const Camera& camera() const { return camera_; }
 
-    wb::Document& document() { return controller_.document(); }
     const wb::Document& document() const { return controller_.document(); }
 
     /// True once the GL context and shaders are up.

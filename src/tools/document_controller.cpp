@@ -202,6 +202,134 @@ bool DocumentController::commitScaleHandle() { return scaleTool_.commitHandle();
 bool DocumentController::endEraserStroke() { return eraserTool_.endStroke(); }
 bool DocumentController::commitDimensionEdit() { return dimensionEdit_.commit(); }
 
+void DocumentController::clearArrayPreview(ToolKind tool)
+{
+    if (tool == ToolKind::Move) moveTool_.clearArrayPreview();
+    if (tool == ToolKind::Rotate) rotateTool_.clearArrayPreview();
+}
+
+bool DocumentController::previewArray(ToolKind tool, int count)
+{
+    return tool == ToolKind::Move ? moveTool_.previewArray(count)
+                                  : rotateTool_.previewArray(count);
+}
+
+bool DocumentController::previewBulge(double value) { return arcTool_.previewBulge(value); }
+bool DocumentController::previewAngle(double radians) { return rotateTool_.previewAngle(radians); }
+bool DocumentController::previewScaleFactor(double factor) { return scaleTool_.previewFactor(factor); }
+bool DocumentController::previewScaleFactors(const Vec3& factors)
+{
+    return scaleTool_.previewFactors(factors);
+}
+bool DocumentController::previewHandleLength(double value)
+{
+    return scaleTool_.previewHandleLength(value);
+}
+
+bool DocumentController::applyArray(ToolKind tool, int count)
+{
+    return tool == ToolKind::Move ? moveTool_.applyArray(count) : rotateTool_.applyArray(count);
+}
+
+void DocumentController::setCircleSegments(ToolKind tool, int sides)
+{
+    if (tool == ToolKind::Circle) circleTool_.setSegments(sides);
+    else polygonTool_.setSegments(sides);
+}
+
+bool DocumentController::applyBulge(double value) { return arcTool_.applyBulge(value); }
+bool DocumentController::applyRotateAngle(double radians) { return rotateTool_.applyAngle(radians); }
+
+bool DocumentController::applyScaleHandleTyped(bool isLength, double value, int axis)
+{
+    if (isLength) return scaleTool_.applyHandleLength(value);
+    return scaleTool_.previewHandleFactor(axis, value) && scaleTool_.commitHandle();
+}
+
+bool DocumentController::applyScaleFactor(double factor) { return scaleTool_.applyFactor(factor); }
+bool DocumentController::applyScaleFactors(const Vec3& factors)
+{
+    return scaleTool_.applyFactors(factors);
+}
+bool DocumentController::applyLineLength(double value) { return lineTool_.applyLength(value); }
+bool DocumentController::applyRectangleSize(double width, double depth, double height, bool hasHeight)
+{
+    return hasHeight ? rectangleTool_.applySize(width, depth, height)
+                     : rectangleTool_.applySize(width, depth);
+}
+bool DocumentController::applyCircleRadius(ToolKind tool, double radius)
+{
+    return tool == ToolKind::Circle ? circleTool_.applyRadius(radius)
+                                    : polygonTool_.applyRadius(radius);
+}
+bool DocumentController::applyMoveDistance(double value) { return moveTool_.applyDistance(value); }
+bool DocumentController::applyOffsetDistance(double value) { return offsetTool_.applyDistance(value); }
+bool DocumentController::applyFilletRadius(double value) { return filletTool_.applyRadius(value); }
+bool DocumentController::applyJointDimensions() { return jointTool_.applyDimensions(); }
+bool DocumentController::applyBoardLength(double value) { return boardTool_.applyLength(value); }
+
+Prompt DocumentController::toolPrompt(ToolKind tool, Unit unit) const
+{
+    switch (tool) {
+        case ToolKind::Select: return selectTool_.prompt();
+        case ToolKind::Move: return moveTool_.prompt(unit);
+        case ToolKind::Mate: return mateTool_.prompt();
+        case ToolKind::Rotate: return rotateTool_.prompt(unit);
+        case ToolKind::Scale: return scaleTool_.prompt(unit);
+        case ToolKind::Line: return lineTool_.prompt(unit);
+        case ToolKind::Rectangle: return rectangleTool_.prompt(unit);
+        case ToolKind::Circle: return circleTool_.prompt(unit);
+        case ToolKind::Polygon: return polygonTool_.prompt(unit);
+        case ToolKind::Eraser: return eraserTool_.prompt(unit);
+        case ToolKind::Paint: return paintTool_.prompt();
+        case ToolKind::PushPull: return pushPullTool_.prompt(unit);
+        case ToolKind::Offset: return offsetTool_.prompt(unit);
+        case ToolKind::Fillet: return filletTool_.prompt(unit);
+        case ToolKind::Router: return routerTool_.prompt(unit);
+        case ToolKind::TapeMeasure: return tapeTool_.prompt(unit);
+        case ToolKind::Protractor: return protractorTool_.prompt(unit);
+        case ToolKind::Joint: return jointTool_.prompt(unit);
+        case ToolKind::Board: return boardTool_.prompt(unit);
+        case ToolKind::Text: return textTool_.prompt();
+        case ToolKind::Arc: return arcTool_.prompt(unit);
+        case ToolKind::None: return Prompt{};
+    }
+    return Prompt{};
+}
+
+bool DocumentController::previewLineLength(double value) { return lineTool_.previewLength(value); }
+bool DocumentController::previewRectangleSize(double width, double depth, double height,
+                                             bool hasHeight)
+{
+    return hasHeight ? rectangleTool_.previewSize(width, depth, height)
+                     : rectangleTool_.previewSize(width, depth);
+}
+bool DocumentController::previewCircleRadius(ToolKind tool, double radius)
+{
+    return tool == ToolKind::Circle ? circleTool_.previewRadius(radius)
+                                    : polygonTool_.previewRadius(radius);
+}
+bool DocumentController::previewPushPullDistance(double value)
+{
+    return pushPullTool_.previewDistance(value);
+}
+bool DocumentController::previewOffsetDistance(double value) { return offsetTool_.previewDistance(value); }
+bool DocumentController::previewFilletRadius(double value) { return filletTool_.previewRadius(value); }
+bool DocumentController::previewMoveDistance(double value) { return moveTool_.previewDistance(value); }
+bool DocumentController::previewJointDimensions(double width, double depth)
+{
+    return jointTool_.previewDimensions(width, depth);
+}
+bool DocumentController::previewBoardLength(double value) { return boardTool_.previewLength(value); }
+bool DocumentController::previewRouterDimensions(double size, double depth, double angleDegrees)
+{
+    return routerTool_.previewDimensions(size, depth, angleDegrees);
+}
+bool DocumentController::applyPushPullDistance(double value)
+{
+    return pushPullTool_.applyDistance(value);
+}
+
 ToolKeyOutcome DocumentController::keyPressTool(ToolKind tool, ToolKey key)
 {
     ToolKeyOutcome outcome;

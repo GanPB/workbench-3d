@@ -34,6 +34,9 @@
 #include <QPalette>
 #include <QScrollArea>
 #include <QScrollBar>
+#include <QOffscreenSurface>
+#include <QOpenGLContext>
+#include <QOpenGLFunctions_3_3_Core>
 #include <QSettings>
 #include <QStackedWidget>
 #include <QStatusBar>
@@ -79,6 +82,29 @@ namespace {
 
 int failures = 0;
 
+/// True when this machine can create a GL 3.3 core offscreen context. The parts
+/// PDF still images and the 3D sheet view need one; the Windows runner's raster
+/// offscreen plugin has none, so checks that draw through OpenGL are skipped
+/// there instead of failing.
+bool openGlAvailable()
+{
+    QSurfaceFormat format;
+    format.setRenderableType(QSurfaceFormat::OpenGL);
+    format.setVersion(3, 3);
+    format.setProfile(QSurfaceFormat::CoreProfile);
+    QOffscreenSurface surface;
+    surface.setFormat(format);
+    surface.create();
+    if (!surface.isValid()) return false;
+    QOpenGLContext context;
+    context.setFormat(format);
+    if (!context.create() || !context.makeCurrent(&surface)) return false;
+    QOpenGLFunctions_3_3_Core functions;
+    const bool ok = functions.initializeOpenGLFunctions();
+    context.doneCurrent();
+    return ok;
+}
+
 /// Set WB_TEST_TRACE=1 to have every check named as it completes, not only the
 /// ones that fail. A check that hangs -- as the shell checks did on the Windows
 /// runner -- prints nothing at all otherwise, so the log cannot say which one.
@@ -108,6 +134,7 @@ int main(int argc, char** argv)
     tracing = qEnvironmentVariableIsSet("WB_TEST_TRACE");
 
     QApplication app(argc, argv);
+    const bool glAvailable = openGlAvailable();
 
     // The window reads and writes QSettings while it is being built, so those go
     // to a scratch directory rather than to the machine's real settings.
@@ -242,7 +269,7 @@ int main(int argc, char** argv)
     check(wb::saveDocumentFile(document, path.toStdString(), &error),
           "a document is written to the scratch directory");
     check(window.openProject(path), "the window opens that document");
-    check(window.viewport()->document().mesh().faceCount() == 0,
+    check(window.document().mesh().faceCount() == 0,
           "the opened document is the empty one that was written");
 
     // Selecting the Text tool used to take every tool key away for as long as the
@@ -414,9 +441,9 @@ int main(int argc, char** argv)
         if (scenesAction && panel && list && add) {
             scenesAction->setChecked(true);
             check(!panel->isHidden(), "the Scenes menu action opens the card");
-            panel->setDocument(&viewport->document());
+            panel->setDocument(&window.document());
 
-            const std::size_t before = viewport->document().scenes().size();
+            const std::size_t before = window.document().scenes().size();
             CameraView wanted;
             wanted.target = wb::Vec3(0.75, -1.25, 0.5);
             wanted.distance = 5.5;
@@ -426,9 +453,9 @@ int main(int argc, char** argv)
             wanted.orthographic = true;
             check(viewport->camera().setView(wanted), "the viewport takes the scene's view");
             add->click();
-            check(viewport->document().scenes().size() == before + 1,
+            check(window.document().scenes().size() == before + 1,
                   "Add scene saves the current camera view");
-            check(list->count() == static_cast<int>(viewport->document().scenes().size()),
+            check(list->count() == static_cast<int>(window.document().scenes().size()),
                   "the new scene shows up in the card");
 
             // Move the camera somewhere else, then click the new row.
@@ -498,7 +525,7 @@ int main(int argc, char** argv)
             check(canvas->hiddenRestComponent() < 0,
                   "outside a component edit nothing is filtered");
 
-            wb::Document& doc = canvas->document();
+            wb::Document& doc = window.document();
             const int face = doc.mesh().faceCount();
             check(doc.addFace({wb::Vec3(40.0, 0.0, 0.0), wb::Vec3(42.0, 0.0, 0.0),
                                wb::Vec3(42.0, 2.0, 0.0), wb::Vec3(40.0, 2.0, 0.0)}),
@@ -557,12 +584,12 @@ int main(int argc, char** argv)
         QKeyEvent enter(QEvent::KeyPress, Qt::Key_Return, Qt::NoModifier);
         QCoreApplication::sendEvent(editor, &enter);
 
-        check(viewport->document().texts().size() == 1, "Enter places the label");
-        check(viewport->document().texts().size() == 1 &&
-                  viewport->document().texts().front().text == std::string("Plate"),
+        check(window.document().texts().size() == 1, "Enter places the label");
+        check(window.document().texts().size() == 1 &&
+                  window.document().texts().front().text == std::string("Plate"),
               "the label is the text that was typed");
-        check(viewport->document().texts().size() == 1 &&
-                  viewport->document().texts().front().hasLeader,
+        check(window.document().texts().size() == 1 &&
+                  window.document().texts().front().hasLeader,
               "the label keeps the line as its leader");
         check(editor->isHidden(), "the box closes once the label is placed");
     }
@@ -576,12 +603,12 @@ int main(int argc, char** argv)
                                    .translated(secondAt.x() + 12.0, secondAt.y() - 10.0)
                                    .center();
     clickAt(labelClick);
-    check(viewport->document().selection().texts.size() == 1,
+    check(window.document().selection().texts.size() == 1,
           "clicking the label's box selects it");
     check(viewport->deleteSelection(), "Delete removes the selected label");
-    check(viewport->document().texts().empty(), "the label is gone");
+    check(window.document().texts().empty(), "the label is gone");
     check(viewport->undo(), "the delete is one undo step");
-    check(viewport->document().texts().size() == 1, "undo brings the label back");
+    check(window.document().texts().size() == 1, "undo brings the label back");
 
     // Rewriting a label happens in the same field, over the label, not in a
     // dialog: a double-click opens it carrying the current text.
@@ -594,8 +621,8 @@ int main(int argc, char** argv)
         editor->setText(QStringLiteral("Sign"));
         QKeyEvent commitEdit(QEvent::KeyPress, Qt::Key_Return, Qt::NoModifier);
         QCoreApplication::sendEvent(editor, &commitEdit);
-        check(viewport->document().texts().size() == 1 &&
-                  viewport->document().texts().front().text == std::string("Sign"),
+        check(window.document().texts().size() == 1 &&
+                  window.document().texts().front().text == std::string("Sign"),
               "Enter rewrites the label in place");
         check(editor->isHidden(), "and the field closes");
     }
@@ -605,7 +632,7 @@ int main(int argc, char** argv)
     // through the viewport, where the pick happens — tools_test only calls
     // SelectTool::selectDimension directly.
     {
-        wb::Document& doc = viewport->document();
+        wb::Document& doc = window.document();
         Camera& camera = viewport->camera();
         camera.setViewport(800, 600);
         camera.setTarget(wb::Vec3(0.5, 0.5, 0.0));
@@ -683,7 +710,7 @@ int main(int argc, char** argv)
     // gesture the circle and polygon take. Only the second press used to commit,
     // so dragging left the preview on screen and no face at all.
     {
-        wb::Document& doc = viewport->document();
+        wb::Document& doc = window.document();
         check(doc.addFace({wb::Vec3(0.0, 0.0, 0.0), wb::Vec3(1.0, 0.0, 0.0),
                            wb::Vec3(1.0, 1.0, 0.0), wb::Vec3(0.0, 1.0, 0.0)}),
               "the drag test has a base face");
@@ -722,7 +749,7 @@ int main(int argc, char** argv)
     // Auto-save writes a recovery snapshot, separate from the user's file, with no
     // dialog. The timer is private and would take minutes, so the slot it fires is
     // called the way the timer would.
-    check(viewport->document().texts().size() == 1, "the canvas has the label to save");
+    check(window.document().texts().size() == 1, "the canvas has the label to save");
     std::string reloadError;
     check(QMetaObject::invokeMethod(&window, "autoSave"), "the auto-save runs");
     wb::Document originalFile;
@@ -760,7 +787,7 @@ int main(int argc, char** argv)
                   "the idle auto-save tick runs");
             check(toastText->text() == QStringLiteral("unchanged"),
                   "an idle auto-save tick shows no notification");
-            wb::Document& doc = viewport->document();
+            wb::Document& doc = window.document();
             check(doc.addText(wb::Vec3(4.0, 4.0, 0.0), "Changed"),
                   "the auto-save test changes the document");
             check(QMetaObject::invokeMethod(&window, "autoSave"),
@@ -803,7 +830,7 @@ int main(int argc, char** argv)
     // it as an unsaved document bearing the original path, without touching the
     // original project file.
     {
-        wb::Document& doc = viewport->document();
+        wb::Document& doc = window.document();
         check(doc.addText(wb::Vec3(2.0, 2.0, 0.0), "Recovered"),
               "the crash test adds an unsaved label");
         check(QMetaObject::invokeMethod(&window, "autoSave"), "the crash test auto-saves");
@@ -816,8 +843,8 @@ int main(int argc, char** argv)
             QString restoreError;
             check(window.restoreRecoverySnapshot(pending.front(), &restoreError),
                   "the waiting recovery snapshot is restored");
-            check(viewport->document().texts().size() == 2 &&
-                      viewport->document().texts().back().text == std::string("Recovered"),
+            check(window.document().texts().size() == 2 &&
+                      window.document().texts().back().text == std::string("Recovered"),
                   "the restored document holds the snapshot's work");
             check(window.windowTitle().contains(QStringLiteral("*")),
                   "recovered work opens marked as unsaved");
@@ -828,7 +855,7 @@ int main(int argc, char** argv)
             check(window.recoverySnapshots().empty(),
                   "restoring consumes the recovery snapshot");
             // Put the document back the way later checks expect it.
-            check(viewport->document().eraseText(1), "the recovered test label is removed");
+            check(window.document().eraseText(1), "the recovered test label is removed");
             check(QMetaObject::invokeMethod(&window, "saveDocument"),
                   "the restored document is saved clean again");
         }
@@ -1439,7 +1466,7 @@ int main(int argc, char** argv)
     // forgets that cut so the checkbox cannot arm a mate for a vanished board.
     {
         Viewport* canvas = window.viewport();
-        wb::Document& doc = canvas->document();
+        wb::Document& doc = window.document();
         Camera& camera = canvas->camera();
         camera.setViewport(800, 600);
         camera.setTarget(wb::Vec3(100.1, 50.05, 0.02));
@@ -1554,7 +1581,7 @@ int main(int argc, char** argv)
             check(!finish->isVisible(), "the materials panel starts closed");
             check(oak->isEnabled(), "a swatch can be chosen before anything is selected");
 
-            wb::Document& model = window.viewport()->document();
+            wb::Document& model = window.document();
             check(model.addFace({wb::Vec3(0.0, 0.0, 0.0), wb::Vec3(1.0, 0.0, 0.0),
                                     wb::Vec3(1.0, 1.0, 0.0), wb::Vec3(0.0, 1.0, 0.0)}),
                   "a face is drawn for the materials panel");
@@ -1712,7 +1739,7 @@ int main(int argc, char** argv)
             // component then fills all its faces as one undo step.
             {
                 Viewport* canvas = window.viewport();
-                wb::Document& componentModel = canvas->document();
+                wb::Document& componentModel = window.document();
                 canvas->selectFaces({});
                 const int beforeFaces = componentModel.mesh().faceCount();
                 check(componentModel.addFaceAndExtrude(
@@ -2552,7 +2579,7 @@ int main(int argc, char** argv)
         camera.setDistance(12.0);
         camera.setViewport(canvas->width(), canvas->height());
 
-        wb::Document& doc = canvas->document();
+        wb::Document& doc = window.document();
         while (!doc.texts().empty()) check(doc.eraseText(0), "the label is cleared first");
         const int facesBefore = doc.mesh().faceCount();
 
@@ -2593,7 +2620,7 @@ int main(int argc, char** argv)
         // projected point lands on it.
         camera.setViewport(canvas->width(), canvas->height());
 
-        wb::Document& doc = canvas->document();
+        wb::Document& doc = window.document();
         // The label from the text test sits over the middle of the view and
         // would take the click meant for the component's face.
         while (!doc.texts().empty()) check(doc.eraseText(0), "the label is cleared first");
@@ -2636,7 +2663,7 @@ int main(int argc, char** argv)
         camera.setDistance(8.0);
         camera.setViewport(canvas->width(), canvas->height());
 
-        wb::Document& doc = canvas->document();
+        wb::Document& doc = window.document();
         while (!doc.texts().empty()) check(doc.eraseText(0), "labels are cleared first");
         const int facesBefore = doc.mesh().faceCount();
         const std::size_t looseBefore = doc.looseEdges().size();
@@ -2686,7 +2713,7 @@ int main(int argc, char** argv)
         camera.setDistance(8.0);
         camera.setViewport(canvas->width(), canvas->height());
 
-        wb::Document& doc = canvas->document();
+        wb::Document& doc = window.document();
         check(doc.addFace({wb::Vec3(50.0, 0.0, 0.0), wb::Vec3(52.0, 0.0, 0.0),
                           wb::Vec3(52.0, 2.0, 0.0), wb::Vec3(50.0, 2.0, 0.0)}),
               "the joint wheel test's face is drawn");
@@ -2847,7 +2874,7 @@ int main(int argc, char** argv)
         camera.setDistance(8.0);
         camera.setViewport(canvas->width(), canvas->height());
 
-        wb::Document& doc = canvas->document();
+        wb::Document& doc = window.document();
         while (!doc.texts().empty()) check(doc.eraseText(0), "labels are cleared first");
         const int facesBefore = doc.mesh().faceCount();
         check(doc.addFace({wb::Vec3(70.0, 0.0, 0.0), wb::Vec3(72.0, 0.0, 0.0),
@@ -3106,7 +3133,7 @@ int main(int argc, char** argv)
             canvas->camera().setTarget(glm::dvec3(0.0, 100.0, 1.0));
             check(canvas->camera().standAt(glm::dvec3(0.0, 104.0, 2.0)),
                   "the walk test places the eye facing the wall");
-            check(canvas->document().mesh().addFaceWelded(
+            check(window.document().mesh().addFaceWelded(
                       {wb::Vec3(-2.0, 102.0, 0.0), wb::Vec3(2.0, 102.0, 0.0),
                        wb::Vec3(2.0, 102.0, 3.0), wb::Vec3(-2.0, 102.0, 3.0)}) >= 0,
                   "a wall is built across the walk path");
@@ -3177,7 +3204,7 @@ int main(int argc, char** argv)
             canvas->camera().setTarget(glm::dvec3(20.0, 110.0, 2.0));
             check(canvas->camera().standAt(glm::dvec3(20.0, 114.0, 2.0)),
                   "the walk test places the eye under the beam");
-            check(canvas->document().mesh().addFaceWelded(
+            check(window.document().mesh().addFaceWelded(
                       {wb::Vec3(19.0, 108.0, 2.10), wb::Vec3(21.0, 108.0, 2.10),
                        wb::Vec3(21.0, 112.0, 2.10), wb::Vec3(19.0, 112.0, 2.10)}) >= 0,
                   "a low beam is built over the walk path");
@@ -3189,7 +3216,7 @@ int main(int argc, char** argv)
             canvas->camera().setTarget(glm::dvec3(40.0, 110.0, 2.0));
             check(canvas->camera().standAt(glm::dvec3(40.0, 114.0, 2.0)),
                   "the walk test places the eye beside the thin post");
-            check(canvas->document().mesh().addFaceWelded(
+            check(window.document().mesh().addFaceWelded(
                       {wb::Vec3(40.12, 110.0, 0.0), wb::Vec3(40.12, 113.0, 0.0),
                        wb::Vec3(40.12, 113.0, 3.0), wb::Vec3(40.12, 110.0, 3.0)}) >= 0,
                   "a thin post is built beside the walk path");
@@ -3298,7 +3325,7 @@ int main(int argc, char** argv)
     // the side card, and clearing or mixing the selection removes the highlight.
     {
         Viewport* canvas = window.viewport();
-        wb::Document& model = canvas->document();
+        wb::Document& model = window.document();
         QAction* collectionsAction = nullptr;
         for (QAction* action : window.findChildren<QAction*>()) {
             if (action->text() == QStringLiteral("G&roups & Components"))
@@ -3784,7 +3811,7 @@ int main(int argc, char** argv)
         }
 
         Viewport* canvas = window.viewport();
-        wb::Document& viewportModel = canvas->document();
+        wb::Document& viewportModel = window.document();
         check(viewportModel.addFace({wb::Vec3(0.0, 300.0, 0.0), wb::Vec3(1.0, 300.0, 0.0),
                                      wb::Vec3(1.0, 301.0, 0.0), wb::Vec3(0.0, 301.0, 0.0)}),
               "a viewport face is drawn for the nested selection check");
@@ -4293,8 +4320,9 @@ int main(int argc, char** argv)
         check(viewStack && view3D && viewStack->currentWidget() == view3D,
               "the 3D view is shown in place of the flat one");
         check(!sheetWindow.grab().isNull(), "the 3D sheet view renders");
-        check(view3D && view3D->property("rendered").toBool(),
-              "the 3D view draws the sheet with the mesh renderer");
+        if (glAvailable)
+            check(view3D && view3D->property("rendered").toBool(),
+                  "the 3D view draws the sheet with the mesh renderer");
         sheetWindow.setViewMode(SheetLayoutWindow::ViewMode::TwoD);
         check(viewStack && viewStack->currentWidget() != view3D,
               "the flat view comes back");
@@ -4831,15 +4859,17 @@ int main(int argc, char** argv)
         QTemporaryDir dir;
         const QString pdfPath = dir.filePath(QStringLiteral("parts.pdf"));
         std::string pdfError;
-        const bool exported = exportPartsDocumentPdf(partsDocument, QStringLiteral("Test table"),
-                                                     wb::Unit::Centimeter, pdfPath, &pdfError);
-        check(exported, ("the parts PDF is exported: " + pdfError).c_str());
-        if (exported) {
-            QFile file(pdfPath);
-            const bool opened = file.open(QIODevice::ReadOnly);
-            const QByteArray head = opened ? file.read(5) : QByteArray();
-            check(head == "%PDF-" && file.size() > 10000,
-                  "the exported file is a PDF of real size");
+        if (glAvailable) {
+            const bool exported = exportPartsDocumentPdf(partsDocument, QStringLiteral("Test table"),
+                                                         wb::Unit::Centimeter, pdfPath, &pdfError);
+            check(exported, ("the parts PDF is exported: " + pdfError).c_str());
+            if (exported) {
+                QFile file(pdfPath);
+                const bool opened = file.open(QIODevice::ReadOnly);
+                const QByteArray head = opened ? file.read(5) : QByteArray();
+                check(head == "%PDF-" && file.size() > 10000,
+                      "the exported file is a PDF of real size");
+            }
         }
 
         // The pre-export summary matches the export, and the progress callback
@@ -4849,40 +4879,42 @@ int main(int argc, char** argv)
         check(summary.uniqueParts >= 2, "the summary counts unique parts");
         check(summary.pages == 1 + (summary.hasExploded ? 1 : 0) + summary.uniqueParts,
               "the summary page count adds the views and the part pages");
-        const QString progressPath = dir.filePath(QStringLiteral("progress.pdf"));
-        int progressCalls = 0;
-        int lastDone = 0;
-        int lastTotal = 0;
-        QString lastStage;
-        const bool progressExported = exportPartsDocumentPdf(
-            partsDocument, QStringLiteral("Test table"), wb::Unit::Millimeter, progressPath,
-            &pdfError,
-            [&](int done, int total, const QString& stage) {
-                ++progressCalls;
-                lastDone = done;
-                lastTotal = total;
-                lastStage = stage;
-                return true;
-            });
-        check(progressExported && QFile::exists(progressPath),
-              "the export with a progress callback writes the PDF");
-        check(progressCalls == lastTotal && lastDone == lastTotal - 1,
-              "the progress callback runs once per step");
-        check(!lastStage.isEmpty(), "the progress callback names the step");
+        if (glAvailable) {
+            const QString progressPath = dir.filePath(QStringLiteral("progress.pdf"));
+            int progressCalls = 0;
+            int lastDone = 0;
+            int lastTotal = 0;
+            QString lastStage;
+            const bool progressExported = exportPartsDocumentPdf(
+                partsDocument, QStringLiteral("Test table"), wb::Unit::Millimeter, progressPath,
+                &pdfError,
+                [&](int done, int total, const QString& stage) {
+                    ++progressCalls;
+                    lastDone = done;
+                    lastTotal = total;
+                    lastStage = stage;
+                    return true;
+                });
+            check(progressExported && QFile::exists(progressPath),
+                  "the export with a progress callback writes the PDF");
+            check(progressCalls == lastTotal && lastDone == lastTotal - 1,
+                  "the progress callback runs once per step");
+            check(!lastStage.isEmpty(), "the progress callback names the step");
 
-        // Cancel stops the export and removes the part-written file.
-        const QString cancelPath = dir.filePath(QStringLiteral("cancel.pdf"));
-        int cancelCalls = 0;
-        std::string cancelError;
-        const bool cancelled = exportPartsDocumentPdf(
-            partsDocument, QStringLiteral("Test table"), wb::Unit::Millimeter, cancelPath,
-            &cancelError, [&](int, int, const QString&) {
-                ++cancelCalls;
-                return false;
-            });
-        check(!cancelled && cancelError == "Export cancelled." && cancelCalls == 1,
-              "the progress callback can cancel the export");
-        check(!QFile::exists(cancelPath), "a cancelled export leaves no file");
+            // Cancel stops the export and removes the part-written file.
+            const QString cancelPath = dir.filePath(QStringLiteral("cancel.pdf"));
+            int cancelCalls = 0;
+            std::string cancelError;
+            const bool cancelled = exportPartsDocumentPdf(
+                partsDocument, QStringLiteral("Test table"), wb::Unit::Millimeter, cancelPath,
+                &cancelError, [&](int, int, const QString&) {
+                    ++cancelCalls;
+                    return false;
+                });
+            check(!cancelled && cancelError == "Export cancelled." && cancelCalls == 1,
+                  "the progress callback can cancel the export");
+            check(!QFile::exists(cancelPath), "a cancelled export leaves no file");
+        }
 
         // Kerf keeps a decimal in millimetres while normal lengths stay whole
         // millimetres; zero and typed fractional kerfs are accepted.

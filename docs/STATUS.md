@@ -6,20 +6,71 @@ the plan; `docs/PROJECT_ANALYSIS.md` has the current review findings.
 
 ## Current state
 
-- **Branch:** `dev`. Session 575 (H3 completion) is in the working tree on top of `469cb6f`,
-  uncommitted. Sessions 571–574 are committed there.
+- **Branch:** `dev`. Sessions 576–578 (H3 read-only accessors, non-const document accessor
+  removed, H1 Windows CI fixes) are in the working tree on top of `b39362e`, uncommitted.
 - **Version:** 0.2.0. Published releases: `v0.1.0`, `v0.2.0`.
 - **Build and tests:** Debug build is up to date; `ctest` passes 14/14 (last full run:
-  session 575).
-- **Broken:** the Windows CI job fails at its `Test` step and blocks the `release` job
-  (analysis H1). The `linux`, `linux-release` and `sanitizers` jobs pass. No known
-  kernel test failures; the bent second fillet corner is now refused instead of producing
-  a non-planar cap.
-- **Next:** the only open analysis item is H1 (Windows CI test failure). Roadmap item 34
-  (mixed linear stock inventory) is the next planned feature. H2 (split `tools.cpp`), H3
-  (viewport controller) and the Low items (L1–L14) are done.
-- **History:** sessions 537–575 are below. Sessions 2–536 are in `docs/STATUS_ARCHIVE.md`,
+  session 578).
+- **Broken:** nothing known locally. The Windows CI job failed its `Test` step since run 176;
+  the two causes are fixed in the working tree (session 578) but not yet pushed, so the
+  Windows job is still red on GitHub until the next push to `dev` runs.
+- **Next:** push `dev` and check that the `windows` job passes (H1, roadmap item 33). Then
+  roadmap item 34 (mixed linear stock inventory). All analysis items (H1–H3, M1–M11,
+  L1–L14) now have a fix.
+- **History:** sessions 537–578 are below. Sessions 2–536 are in `docs/STATUS_ARCHIVE.md`,
   an internal file like this one.
+
+## Session 578 — Fix both causes of the Windows CI test failure (H1)
+
+- **Read the failing log** through `gh run view 53028136171 --log-failed`. The failure began at
+  run 176 (`d91fd32`), not at the docs-only `19f987d` as the roadmap said. Two checks failed on
+  Windows only:
+  - `tools_test` `near notch: a pointer a few pixels beside the floor still offers the notch
+    match` (`tests/tools_test_board.cpp:2337`).
+  - `ui_test`: the 3D sheet view `rendered` check, and the parts PDF export checks
+    (`OpenGL 3.3 is unavailable for the document images.`).
+- **Near-notch bug (`src/infer/board.cpp`).** `cursorOnNotchFloor` returns true when the floor
+  centre is within 12 px of the pointer, but that fallback did not write `cursorPoint`. The
+  caller then projected an uninitialized `Vec3`, so the snap depended on stack contents: it
+  passed on Linux and failed on MSVC. The fallback now sets `cursorPoint` to the floor centre,
+  and the caller initializes `notchCursor`.
+- **GL-dependent ui_test checks (`tests/ui_test.cpp`).** Added `openGlAvailable()`, which tries
+  to create a GL 3.3 core offscreen context. The 3D sheet view `rendered` check and the parts
+  PDF export, progress and cancel checks run only when it succeeds; the Windows runner's raster
+  offscreen plugin has no GL 3.3. The parts summary and kerf checks still run everywhere.
+- **Verified:** `cmake --build build` clean (existing warnings only); `cd build &&
+  ctest --output-on-failure` 14/14 passed. Also ran `ui_test` with the GL flag forced off to
+  exercise the skip path on Linux; all checks passed. The Windows runner itself was not run.
+- **Still open:** the Windows job must pass on GitHub after a push to `dev`.
+
+## Session 577 — Close H3: the viewport can no longer get a writable document
+
+- **Removed the non-const `Viewport::document()` overload** from `src/render/Viewport.h`; the
+  viewport keeps only the `const` accessor. It cannot call a document mutator through its own
+  header any more, matching the const tool accessors from session 576 and rule 9.
+- **Added `MainWindow::document()`** (mutable and const) in `src/ui/MainWindow.h`, because the
+  shell owns the controller. Updated the `tests/ui_test.cpp` calls that used
+  `viewport->document()` / `canvas->document()` to use it.
+- **Updated the `Viewport` class comment** to say that it forwards input to the controller and
+  reads state for drawing.
+- **Verified:** `cmake --build build` with no warnings; `cd build && ctest --output-on-failure`
+  14/14 passed.
+- **Still open:** H1 (Windows CI). H3 is now fully closed.
+
+## Session 576 — Make the controller's tool accessors read-only
+
+- **Follow-up to the session 575 review.** `DocumentController` now exposes only `const` tool
+  references. `Viewport` can read preview, hover, prompt and snap state for drawing, status and
+  the measurements box, but it cannot call a tool mutator through them; the compiler enforces
+  this now.
+- **Moved the remaining mutating calls into controller methods:** typed measurement preview and
+  apply operations (arrays, bulge, angle, scale factors and handles, line, rectangle, circle,
+  polygon, move, offset, fillet, joint, board, router, push/pull, text and side count), the
+  joint wheel sizing reads, the dimension hover, the select face scope and the text label set.
+- **Verified:** `cmake --build build` with no warnings; `cd build && ctest --output-on-failure`
+  14/14 passed.
+- **Still open:** H1 (Windows CI). Read-only overlay and status queries still go through the
+  const tool accessors; measurement and wheel edits all go through controller methods.
 
 ## Session 575 — Finish H3: Viewport has no model or tool objects of its own
 
