@@ -2,6 +2,7 @@
 
 #include "ui/AppStyle.h"
 #include "ui/Kerf.h"
+#include "ui/LayoutShared.h"
 #include "ui/PdfReportStyle.h"
 
 #include <QAbstractItemView>
@@ -44,14 +45,9 @@
 #include "tools/tools.h"
 #include "units/units.h"
 
-namespace {
+using namespace wb::ui::layout;
 
-QColor mixColor(const QColor& a, const QColor& b, double t)
-{
-    return QColor::fromRgbF(static_cast<float>(a.redF() + (b.redF() - a.redF()) * t),
-                            static_cast<float>(a.greenF() + (b.greenF() - a.greenF()) * t),
-                            static_cast<float>(a.blueF() + (b.blueF() - a.blueF()) * t));
-}
+namespace {
 
 QColor stockFillColor()
 {
@@ -65,35 +61,6 @@ QColor stockOutlineColor()
     const UiColors& colors = uiColors();
     if (appTheme() == Theme::Dark) return mixColor(colors.surface, colors.ink, 0.42);
     return colors.border;
-}
-
-/// A distinct colour for the piece row at `index`: the hue steps by the golden
-/// ratio, so neighbouring rows land far apart on the wheel.
-QColor pieceColor(int index, bool print = false)
-{
-    const int i = std::max(0, index);
-    double hue = std::fmod(0.07 + static_cast<double>(i) * 0.6180339887498949, 1.0);
-    if (hue < 0.0) hue += 1.0;
-    const bool dark = !print && appTheme() == Theme::Dark;
-    return QColor::fromHsvF(hue, dark ? 0.32 : 0.34, dark ? 0.80 : 0.72);
-}
-
-/// Label ink that stays readable on `fill`.
-QColor textOn(const QColor& fill)
-{
-    const auto linear = [](double c) {
-        return c <= 0.04045 ? c / 12.92 : std::pow((c + 0.055) / 1.055, 2.4);
-    };
-    const double luminance = 0.2126 * linear(fill.redF()) + 0.7152 * linear(fill.greenF()) +
-                             0.0722 * linear(fill.blueF());
-    return luminance > 0.22 ? QColor(16, 22, 34) : QColor(255, 255, 255);
-}
-
-double parseMetres(const QString& text, wb::Unit unit)
-{
-    double metres = 0.0;
-    if (!wb::parseLength(text.trimmed().toStdString(), unit, false, &metres)) return 0.0;
-    return metres;
 }
 
 QString csvField(const QString& text)
@@ -527,25 +494,14 @@ bool writeStockPlanPdf(const wb::CutPlan& plan, const std::vector<wb::CutItem>& 
     if (items.empty()) return fail("Add a piece before exporting a layout.");
     if (!(stockLength > 0.0)) return fail("The stock length must be positive.");
 
-    QPdfWriter writer(path);
-    const double pageW = 842.0;
-    const double pageH = 595.0;
-    writer.setPageSize(QPageSize(QPageSize::A4));
-    writer.setPageOrientation(QPageLayout::Landscape);
-    writer.setResolution(300);
-    writer.setPageMargins(QMarginsF(0.0, 0.0, 0.0, 0.0));
     const QString title = projectName.trimmed().isEmpty()
                               ? QStringLiteral("Linear Stock")
                               : projectName.trimmed() + QStringLiteral(" — Linear Stock");
-    writer.setTitle(title);
-    writer.setCreator(QStringLiteral("Workbench 3D"));
-
-    QPainter painter;
-    if (!painter.begin(&writer)) return fail("Could not create the PDF file.");
-    painter.setRenderHint(QPainter::Antialiasing, true);
-    painter.setRenderHint(QPainter::TextAntialiasing, true);
-    const double scaleX = writer.width() / pageW;
-    const double scaleY = writer.height() / pageH;
+    wb::ui::pdf::ReportPage page(path, title, false);
+    if (!page.begin()) return fail("Could not create the PDF file.");
+    QPainter& painter = page.painter;
+    const double pageW = page.pageWidth;
+    const double pageH = page.pageHeight;
     const QColor ink = wb::ui::pdf::ink();
     const QColor muted = wb::ui::pdf::muted();
     const QColor warning(140, 75, 15);
@@ -584,16 +540,12 @@ bool writeStockPlanPdf(const wb::CutPlan& plan, const std::vector<wb::CutItem>& 
                                   QCoreApplication::translate("StockLayoutWindow", "Kerf %1")
                                       .arg(wb::formatKerf(kerf, unit));
     const auto beginPage = [&](int pageIndex) -> bool {
-        if (pageIndex > 0 && !writer.newPage()) return false;
-        painter.setWorldTransform(QTransform::fromScale(scaleX, scaleY));
-        painter.fillRect(QRectF(0.0, 0.0, pageW, pageH), Qt::white);
-        wb::ui::pdf::drawHeader(painter, pageW, title,
-                                QCoreApplication::translate("StockLayoutWindow", "Linear stock"),
-                                reportDetails);
-        return true;
+        return page.beginPage(pageIndex, title,
+                              QCoreApplication::translate("StockLayoutWindow", "Linear stock"),
+                              reportDetails);
     };
     const auto drawFooter = [&](int pageIndex) {
-        wb::ui::pdf::drawFooter(painter, pageW, pageH, title, pageIndex + 1, totalPages);
+        page.drawFooter(pageIndex, title, totalPages);
     };
 
     // Cut list table: one row per listed piece with its ID, sizes, quantity and
@@ -921,23 +873,10 @@ StockLayoutWindow::StockLayoutWindow(wb::Document* document, QWidget* parent)
         tr("How many lengths you already have on hand. Boards beyond this are listed as "
            "need to buy."));
 
-    stockKerf_ = new QComboBox(this);
-    stockKerf_->setObjectName(QStringLiteral("stockKerf"));
-    stockKerf_->setEditable(true);
-    stockKerf_->setInsertPolicy(QComboBox::NoInsert);
-    stockKerf_->setFocusPolicy(Qt::ClickFocus);
-    stockKerf_->setMinimumWidth(64);
-    if (stockKerf_->lineEdit()) {
-        stockKerf_->lineEdit()->setAlignment(Qt::AlignRight);
-        connect(stockKerf_->lineEdit(), &QLineEdit::editingFinished, this, [this] {
-            if (!updating_) recompute();
-        });
-    }
-    connect(stockKerf_, &QComboBox::activated, this, [this](int) {
-        if (!updating_) recompute();
-    });
-    styleComboBoxPopup(stockKerf_);
-    wb::fillKerfCombo(stockKerf_, wb::kDefaultKerf, unit_, false);
+    stockKerf_ = makeKerfCombo(this, QStringLiteral("stockKerf"), this, wb::kDefaultKerf, unit_,
+                               [this] {
+                                   if (!updating_) recompute();
+                               });
     stockKerf_->setToolTip(tr("Common saw kerfs. Type another value if you need it."));
 
     connect(stockLength_, QOverload<double>::of(&QDoubleSpinBox::valueChanged), this,
@@ -1839,13 +1778,9 @@ void StockLayoutWindow::exportLayoutPdfDialog()
         note(tr("Add a piece before exporting a layout."));
         return;
     }
-    QSettings settings;
-    QString folder = settings.value(QStringLiteral("export/stockFolder")).toString();
-    if (folder.isEmpty() || !QFileInfo(folder).isDir())
-        folder = QStandardPaths::writableLocation(QStandardPaths::DocumentsLocation);
-    const QString path = QFileDialog::getSaveFileName(
-        this, tr("Export Stock Layout PDF"), QDir(folder).filePath(defaultLayoutFileName()),
-        tr("PDF files (*.pdf);;All files (*)"));
+    const QString path = chooseExportPath(this, QStringLiteral("export/stockFolder"),
+                                          tr("Export Stock Layout PDF"), defaultLayoutFileName(),
+                                          tr("PDF files (*.pdf);;All files (*)"));
     if (path.isEmpty()) return;
 
     std::string error;
@@ -1862,13 +1797,9 @@ void StockLayoutWindow::exportReport()
         note(tr("Add a piece before exporting a report."));
         return;
     }
-    QSettings settings;
-    QString folder = settings.value(QStringLiteral("export/stockFolder")).toString();
-    if (folder.isEmpty() || !QFileInfo(folder).isDir())
-        folder = QStandardPaths::writableLocation(QStandardPaths::DocumentsLocation);
-    const QString path = QFileDialog::getSaveFileName(
-        this, tr("Export Cutting Plan Report"), QDir(folder).filePath(defaultReportFileName()),
-        tr("CSV files (*.csv);;All files (*)"));
+    const QString path = chooseExportPath(this, QStringLiteral("export/stockFolder"),
+                                          tr("Export Cutting Plan Report"), defaultReportFileName(),
+                                          tr("CSV files (*.csv);;All files (*)"));
     if (path.isEmpty()) return;
 
     std::string error;

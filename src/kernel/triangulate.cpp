@@ -38,7 +38,7 @@ double signedArea(const std::vector<Point2>& polygon)
 
 bool samePoint(const Point2& a, const Point2& b)
 {
-    return std::abs(a.x - b.x) <= 1e-12 && std::abs(a.y - b.y) <= 1e-12;
+    return std::abs(a.x - b.x) <= kOrientationEpsilon && std::abs(a.y - b.y) <= kOrientationEpsilon;
 }
 
 bool pointInTriangle(const Point2& point, const Point2& a, const Point2& b, const Point2& c)
@@ -54,8 +54,8 @@ bool pointInTriangle(const Point2& point, const Point2& a, const Point2& b, cons
 bool pointOnSegment(const Point2& a, const Point2& b, const Point2& point)
 {
     if (std::abs(area2(a, b, point)) > kAreaEpsilon) return false;
-    return point.x >= std::min(a.x, b.x) - 1e-12 && point.x <= std::max(a.x, b.x) + 1e-12 &&
-           point.y >= std::min(a.y, b.y) - 1e-12 && point.y <= std::max(a.y, b.y) + 1e-12;
+    return point.x >= std::min(a.x, b.x) - kOrientationEpsilon && point.x <= std::max(a.x, b.x) + kOrientationEpsilon &&
+           point.y >= std::min(a.y, b.y) - kOrientationEpsilon && point.y <= std::max(a.y, b.y) + kOrientationEpsilon;
 }
 
 bool segmentsTouch(const Point2& a, const Point2& b, const Point2& c, const Point2& d)
@@ -314,7 +314,7 @@ Vec3 principalAxis(const std::array<double, 6>& cov, const Vec3& fallback, doubl
     if (l0 <= 1e-18 || l0 <= 1.08 * l1) return fallback;
     Vec3 dir(v[0][order[0]], v[1][order[0]], v[2][order[0]]);
     const double len = glm::length(dir);
-    if (len <= 1e-12) return fallback;
+    if (len <= kOrientationEpsilon) return fallback;
     dir /= len;
     // Canonical sign so flipped normals or vertex order do not flip the axis.
     if (std::abs(dir.x) >= std::abs(dir.y) && std::abs(dir.x) >= std::abs(dir.z)) {
@@ -433,7 +433,7 @@ std::vector<FinishSpace> finishSpaces(const Mesh& mesh, const std::vector<Vec3>&
         // Those pieces get a grain direction in each face's own plane instead,
         // so every face reads as long grain and none is treated as a cut end.
         const bool clearAxis = maxSpan > 1.35 * midSpan;
-        if (storedLength > 1e-9) {
+        if (storedLength > kGeometryEpsilon) {
             space.axis = stored / storedLength;
         } else if (clearAxis) {
             space.axis = componentAxis;
@@ -462,7 +462,7 @@ std::vector<FinishSpace> finishSpaces(const Mesh& mesh, const std::vector<Vec3>&
         double sorted[3] = {size.x, size.y, size.z};
         std::sort(sorted, sorted + 3);
         double aspect = (sorted[1] > 1e-6 * space.extent) ? (sorted[1] / space.extent) : 1.0;
-        if (maxSpan > 1e-9 && midSpan > 1e-6 * maxSpan)
+        if (maxSpan > kGeometryEpsilon && midSpan > 1e-6 * maxSpan)
             aspect = std::min(aspect, midSpan / maxSpan);
         aspect = std::clamp(aspect, 0.08, 1.0);
         space.crossScale = 1.0 / aspect;
@@ -544,7 +544,7 @@ RenderMesh triangulate(const Mesh& mesh, const std::vector<Vec3>& faceGrain)
             const int face = static_cast<int>(keyOf[i] % cornerStride);
             const Vec3 sum = sums[root];
             cornerNormals[keyOf[i]] =
-                glm::length(sum) > 1e-12 ? glm::normalize(sum) : mesh.faceNormal(face);
+                glm::length(sum) > kOrientationEpsilon ? glm::normalize(sum) : mesh.faceNormal(face);
         }
     }
 

@@ -12,14 +12,11 @@ find_package(Qt6 6.4 REQUIRED COMPONENTS Widgets OpenGL OpenGLWidgets)
 find_package(OpenGL REQUIRED)
 find_package(glm QUIET)
 
-# Tracy profiling is on by default in Debug builds. It is an interface target
-# so every library and test gets the same WB_TRACY definition and include path;
-# normal and release builds compile the macros out completely.
-set(_workbench_tracy_default OFF)
-if(CMAKE_BUILD_TYPE STREQUAL "Debug")
-    set(_workbench_tracy_default ON)
-endif()
-option(WORKBENCH_TRACY "Build the Tracy profiler client into Workbench" ${_workbench_tracy_default})
+# Tracy profiling is off by default, like OpenSKP: a default configure must not
+# download anything. Pass -DWORKBENCH_TRACY=ON to build the client in. It is an
+# interface target so every library and test gets the same WB_TRACY definition
+# and include path; when off the profiling macros compile out completely.
+option(WORKBENCH_TRACY "Build the Tracy profiler client into Workbench (downloads Tracy)" OFF)
 
 add_library(wb_profile INTERFACE)
 target_include_directories(wb_profile INTERFACE src)

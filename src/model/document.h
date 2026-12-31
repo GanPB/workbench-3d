@@ -1062,6 +1062,9 @@ private:
     /// through it is not worth the complexity for these infrequent edits.
     std::vector<UndoEntry> undo_;
     std::vector<UndoEntry> redo_;
+    /// Sum of `entryBytes` over `undo_`, kept current as entries are pushed,
+    /// evicted, undone and redone so a commit does not walk the whole stack.
+    std::size_t undoBytes_ = 0;
     bool historySuspended_ = false;
 };
 

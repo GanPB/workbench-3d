@@ -100,7 +100,7 @@ int main()
         documentAddMs = elapsed;
         check(added == 600, "all 600 quads were added");
         check(document.mesh().faceCount() == 600, "the document holds 600 faces");
-        checkTime("600 faces added one at a time", elapsed, 2500.0);
+        checkTime("600 faces added one at a time", elapsed, 1200.0);
     }
 
     // The same quads welded straight into a mesh, with no document behind it.
@@ -187,7 +187,7 @@ int main()
         }
         const double built = milliseconds(buildStart, Clock::now());
         check(document.mesh().faceCount() == kFaces, "the large model holds its faces");
-        checkTime("1020 faces built one at a time", built, 6500.0);
+        checkTime("1020 faces built one at a time", built, 2500.0);
 
         const auto addStart = Clock::now();
         const bool added = document.addFace({wb::Vec3(0.0, 0.0, 0.02), wb::Vec3(0.04, 0.0, 0.02),

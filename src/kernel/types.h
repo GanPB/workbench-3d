@@ -74,8 +74,21 @@ struct Dimension {
     double length() const { return glm::length(b - a); }
 };
 
-/// Tolerance for exact-ish geometric comparisons (orientation, coplanarity).
+/// Tolerance for exact-ish geometric comparisons (small lengths, zero vectors).
 inline constexpr double kGeometryEpsilon = 1e-9;
+
+/// Loose linear tolerance for coplanarity, on-edge and near-point tests. The
+/// kernel used to mix 1e-7 and 1e-6 in these checks; use this constant so the
+/// same distance means the same thing everywhere.
+inline constexpr double kPlaneTolerance = 1e-7;
+
+/// Determinant tolerance for 2D orientation, signed area and cross products:
+/// values at or below this read as zero.
+inline constexpr double kOrientationEpsilon = 1e-12;
+
+/// How far two unit normals may point apart and still read as parallel
+/// (`|dot| >= 1 - kParallelTolerance`).
+inline constexpr double kParallelTolerance = 1e-6;
 
 /// Distance at which two vertices are considered the same point when drawing.
 /// 1e-6 world units is 1 micrometre at 1 unit = 1 metre: far below anything a

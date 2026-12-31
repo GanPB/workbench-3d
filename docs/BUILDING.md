@@ -45,18 +45,17 @@ ctest --test-dir build --output-on-failure
 
 ## Profiling with Tracy
 
-Debug builds include the Tracy client by default (`-DWORKBENCH_TRACY=ON`). The first configure
-downloads the pinned Tracy source from GitHub. Normal and Release builds compile the profiling
-macros out unless `WORKBENCH_TRACY` is set explicitly.
+Tracy is off by default, so a normal configure needs no network. To profile, configure with
+`-DWORKBENCH_TRACY=ON`: the first configure downloads the pinned Tracy source from GitHub
+(or uses an installed `Tracy` package). Without it the profiling macros compile out.
+
+```bash
+cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Debug -DWORKBENCH_TRACY=ON
+```
 
 Start Workbench, then connect a Tracy client to it. Capture is on demand, so the app does no
 recording until a client connects. The viewport frame, render passes, document edits, kernel
-rebuilds, inference and picking, and tool clicks have named zones. To build without Tracy,
-configure with:
-
-```bash
-cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Debug -DWORKBENCH_TRACY=OFF
-```
+rebuilds, inference and picking, and tool clicks have named zones.
 
 ### Profiling through the MCP server
 

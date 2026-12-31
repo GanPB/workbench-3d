@@ -3,9 +3,14 @@
 #include <QColor>
 #include <QFont>
 #include <QFontMetricsF>
+#include <QMarginsF>
+#include <QPageLayout>
+#include <QPageSize>
 #include <QPainter>
+#include <QPdfWriter>
 #include <QRectF>
 #include <QString>
+#include <QTransform>
 
 #include <vector>
 
@@ -131,5 +136,58 @@ inline void drawFooter(QPainter& painter, double pageWidth, double pageHeight,
                      QStringLiteral("%1 / %2").arg(pageNumber).arg(totalPages));
     painter.restore();
 }
+
+/// The shared page scaffold for the layout report PDFs: an A4 PDF writer at
+/// 300 dpi with no margins, the painter scaled to a 72 dpi page space, the
+/// white page fill, and the header and footer drawn in the same style. The
+/// sheet and stock reports used to copy all of this.
+struct ReportPage {
+    QPdfWriter writer;
+    QPainter painter;
+    double pageWidth = 595.0;
+    double pageHeight = 842.0;
+    double scaleX = 1.0;
+    double scaleY = 1.0;
+
+    ReportPage(const QString& path, const QString& title, bool portrait)
+        : writer(path),
+          pageWidth(portrait ? 595.0 : 842.0),
+          pageHeight(portrait ? 842.0 : 595.0)
+    {
+        writer.setPageSize(QPageSize(QPageSize::A4));
+        writer.setPageOrientation(portrait ? QPageLayout::Portrait : QPageLayout::Landscape);
+        writer.setResolution(300);
+        writer.setPageMargins(QMarginsF(0.0, 0.0, 0.0, 0.0));
+        writer.setTitle(title);
+        writer.setCreator(QStringLiteral("Workbench 3D"));
+    }
+
+    /// Starts the painter and computes the page-space scale.
+    bool begin()
+    {
+        if (!painter.begin(&writer)) return false;
+        painter.setRenderHint(QPainter::Antialiasing, true);
+        painter.setRenderHint(QPainter::TextAntialiasing, true);
+        scaleX = writer.width() / pageWidth;
+        scaleY = writer.height() / pageHeight;
+        return true;
+    }
+
+    /// Starts page `pageIndex` (0 based): white fill and the report header.
+    bool beginPage(int pageIndex, const QString& title, const QString& reportType,
+                   const QString& details)
+    {
+        if (pageIndex > 0 && !writer.newPage()) return false;
+        painter.setWorldTransform(QTransform::fromScale(scaleX, scaleY));
+        painter.fillRect(QRectF(0.0, 0.0, pageWidth, pageHeight), Qt::white);
+        drawHeader(painter, pageWidth, title, reportType, details);
+        return true;
+    }
+
+    void drawFooter(int pageIndex, const QString& title, int totalPages)
+    {
+        wb::ui::pdf::drawFooter(painter, pageWidth, pageHeight, title, pageIndex + 1, totalPages);
+    }
+};
 
 }  // namespace wb::ui::pdf

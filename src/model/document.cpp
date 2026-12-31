@@ -278,7 +278,7 @@ std::vector<int> candidateFacesForPolygon(const Mesh& mesh, const std::vector<Ve
         faces.push_back(face);
         return true;
     });
-    std::sort(faces.begin(), faces.end());
+    // facesInBox visits faces in ascending order, like the full scan did.
     return faces;
 }
 
@@ -6477,13 +6477,16 @@ void Document::commitEdit(UndoEntry& entry)
         captureIntoActiveComponent(entry.firstNewFaceId);
     }
 
+    undoBytes_ += entryBytes(entry);
     undo_.push_back(std::move(entry));
-    if (undo_.size() > kMaxUndo) undo_.erase(undo_.begin());
-
-    std::size_t bytes = 0;
-    for (const UndoEntry& step : undo_) bytes += entryBytes(step);
-    while (undo_.size() > 1 && bytes > kMaxUndoBytes) {
-        bytes -= entryBytes(undo_.front());
+    while (undo_.size() > kMaxUndo) {
+        undoBytes_ -= entryBytes(undo_.front());
+        undo_.erase(undo_.begin());
+    }
+    // The stack's size is kept as entries come and go: walking the whole
+    // history on every commit made adding faces cost more as the model grew.
+    while (undo_.size() > 1 && undoBytes_ > kMaxUndoBytes) {
+        undoBytes_ -= entryBytes(undo_.front());
         undo_.erase(undo_.begin());
     }
 
@@ -6543,6 +6546,7 @@ bool Document::undo()
 
     UndoEntry entry = std::move(undo_.back());
     undo_.pop_back();
+    undoBytes_ -= entryBytes(entry);
     applyUndoEntry(entry);
     redo_.push_back(std::move(entry));
     return true;
@@ -6557,6 +6561,7 @@ bool Document::redo()
     UndoEntry entry = std::move(redo_.back());
     redo_.pop_back();
     applyUndoEntry(entry);
+    undoBytes_ += entryBytes(entry);
     undo_.push_back(std::move(entry));
     return true;
 }
@@ -6565,6 +6570,7 @@ void Document::clearHistory()
 {
     undo_.clear();
     redo_.clear();
+    undoBytes_ = 0;
 }
 
 void Document::bounds(Vec3& min, Vec3& max) const

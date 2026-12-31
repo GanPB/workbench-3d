@@ -141,10 +141,10 @@ JointPattern jointPattern2D(const JointPatternSettings& settings, JointPatternRe
         }
         const double span = settings.count * settings.tailWidth +
                             (settings.count - 1) * settings.pinWidth;
-        if (span > settings.width + 1e-9) return refuse(JointPatternRefusal::DoesNotFit);
+        if (span > settings.width + kGeometryEpsilon) return refuse(JointPatternRefusal::DoesNotFit);
         double margin = (settings.width - span) * 0.5;
         if (settings.start >= 0.0) {
-            if (settings.start > settings.width - span + 1e-9) {
+            if (settings.start > settings.width - span + kGeometryEpsilon) {
                 return refuse(JointPatternRefusal::DoesNotFit);
             }
             margin = settings.start;
@@ -163,11 +163,11 @@ JointPattern jointPattern2D(const JointPatternSettings& settings, JointPatternRe
             far.low -= flare;
             far.high += flare;
         }
-        if (mouth.low < -1e-9 || mouth.high > settings.width + 1e-9 ||
-            far.low < -1e-9 || far.high > settings.width + 1e-9) {
+        if (mouth.low < -kGeometryEpsilon || mouth.high > settings.width + kGeometryEpsilon ||
+            far.low < -kGeometryEpsilon || far.high > settings.width + kGeometryEpsilon) {
             return refuse(JointPatternRefusal::DoesNotFit);
         }
-        if (!pieces.empty() && far.low <= pieces.back().farHigh + 1e-9) {
+        if (!pieces.empty() && far.low <= pieces.back().farHigh + kGeometryEpsilon) {
             return refuse(JointPatternRefusal::Overlap);
         }
         pieces.push_back({mouth.low, mouth.high, far.low, far.high});

@@ -6,20 +6,53 @@ the plan; `docs/PROJECT_ANALYSIS.md` has the current review findings.
 
 ## Current state
 
-- **Branch:** `dev`. Session 569 work is committed on top of `e481246` and pushed.
+- **Branch:** `dev`. Session 570 work is committed on top of `d7f462b` and pushed.
 - **Version:** 0.2.0. Published releases: `v0.1.0`, `v0.2.0`.
 - **Build and tests:** Debug build is up to date; `ctest` passes 14/14 (last full run:
-  session 569).
+  session 570).
 - **Broken:** the Windows CI job fails at its `Test` step and blocks the `release` job
-  (analysis H1). The `linux`, `linux-release` and `sanitizers` jobs pass. The second fillet
-  corner cap is a non-planar 8-gon face (deviation 0.024548 m); `Mesh::validate` no longer
-  checks planarity and the code has a comment about it.
+  (analysis H1). The `linux`, `linux-release` and `sanitizers` jobs pass. No known
+  kernel test failures; the bent second fillet corner is now refused instead of producing
+  a non-planar cap.
 - **Next:** the remaining analysis items: H1 Windows CI test failure, H2 split `tools.cpp`,
-  H3 move the document out of `Viewport`, L1 tolerances, L7/L8 stray files (ask the user),
-  L12 duplicate layout-window helpers, L13 push/pull guard sampling and L14 Tracy download
-  default. Roadmap item 34 (mixed linear stock inventory) is the next planned feature.
-- **History:** sessions 537–569 are below. Sessions 2–536 are in `docs/STATUS_ARCHIVE.md`,
+  H3 move the document out of `Viewport`. Roadmap item 34 (mixed linear stock inventory)
+  is the next planned feature. The analysis Low items (L1–L14) are all closed.
+- **History:** sessions 537–570 are below. Sessions 2–536 are in `docs/STATUS_ARCHIVE.md`,
   an internal file like this one.
+
+## Session 570 — Close the analysis low items, refuse bent fillet corners, trim per-add cost
+
+- **Review of sessions 568–569.** Re-read the analysis fixes in `e481246` and the test split in
+  `d7f462b`; full `ctest` passes 14/14 and no regressions were found. The two known open
+  points were fixed here: the bent second fillet corner and the remaining per-add cost in M8.
+- **L1 tolerances.** Added named constants in `src/kernel/types.h` (`kPlaneTolerance`,
+  `kOrientationEpsilon`, `kParallelTolerance`) and replaced the raw `1e-7`, `1e-12`, `1e-9`
+  and normal-parallel/plane `1e-6` literals across `src/kernel/*.cpp` with them (scratch
+  plane checks now use `kRimPlanarTolerance`).
+- **L13 push/pull guard.** `wallSweepsIntoNeighbour` in `src/kernel/mesh.cpp` now clips the
+  swept segment against every boundary loop and tests the interval midpoints and endpoints
+  instead of sampling four fixed fractions, so a thin neighbour cannot sit between samples.
+- **L7/L8 cleanup.** Removed the 62 stray root `render_*.png` files, the probe `.cpp`/`.log`
+  files in `build/`, and the extra `build-*` directories (about 6.4 GB down to the one `build`
+  directory). Untracked `projects/*`, `screenshots/` were left alone.
+- **L12 shared layout helpers.** Added `src/ui/LayoutShared.h` (colour mixing, piece colour,
+  label ink, length parsing, editable/kerf combos, export path dialog) and `ReportPage` in
+  `src/ui/PdfReportStyle.h`; `SheetLayoutWindow` and `StockLayoutWindow` now use them instead
+  of repeated copies.
+- **L14 Tracy default.** `WORKBENCH_TRACY` is now off by default in `CMakeLists.txt`; the
+  profiler is opted into with `-DWORKBENCH_TRACY=ON` as documented in `docs/BUILDING.md`.
+- **Bent fillet corner.** `Mesh::filletEdge` refuses a second fillet whose end-cap face is not
+  perpendicular to the fillet edge (`FilletRefusal::RoundedCorner`), instead of leaving a
+  non-planar corner. Re-enabled the planarity check in `Mesh::validate` with
+  `kPlaneTolerance`; `kernel_test` covers the refusal.
+- **M8 remaining per-add cost.** `Mesh::facesInBox` now scans cached per-face boxes (built on
+  demand and invalidated with the face BVH) instead of rebuilding the BVH per query, and
+  `Document` tracks undo stack bytes incrementally in `commitEdit`. `perf_test`: 600 faces
+  added 271 ms (was ~470), 1,020 faces built 637 ms (was ~1,254), one face added to 1,020
+  is 1.0 ms. Ceilings tightened to 1,200 ms and 2,500 ms.
+- **Verified:** `cmake --build build`; `cd build && ctest --output-on-failure` 14/14 passed;
+  `perf_test` above.
+- **Broken:** H1 Windows CI is still blocked on the runner logs; no new breakage known.
 
 ## Session 569 — Finish M7: split the tool tests, cancel tests, fuzz coverage
 

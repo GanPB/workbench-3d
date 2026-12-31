@@ -742,44 +742,23 @@ public:
     }
 
     /// Visits faces whose bounding boxes intersect the axis-aligned box
-    /// `[boxMin, boxMax]`. The visitor gets each face index; returning false
-    /// stops the walk. A coplanar search over a small shape uses this to look
-    /// at the few faces near it instead of every face in the model.
+    /// `[boxMin, boxMax]`, in ascending face order. The visitor gets each face
+    /// index; returning false stops the walk. It scans the cached per-face
+    /// boxes instead of the face BVH: the BVH is rebuilt from scratch after
+    /// every edit, and a coplanar search runs several times per added face, so
+    /// rebuilding it each time made adding faces grow faster than linearly.
     template <typename Visitor>
     void facesInBox(const Vec3& boxMin, const Vec3& boxMax, Visitor&& visitor) const
     {
         if (faces_.empty()) return;
-        ensureFaceBvh();
-        if (faceBvh_.nodes.empty()) return;
-
-        const auto intersects = [&boxMin, &boxMax](const Vec3& nodeMin, const Vec3& nodeMax) {
-            for (int axis = 0; axis < 3; ++axis) {
-                if (nodeMax[axis] < boxMin[axis] || nodeMin[axis] > boxMax[axis]) return false;
-            }
-            return true;
-        };
-
-        if (!intersects(faceBvh_.nodes[0].min, faceBvh_.nodes[0].max)) return;
-        std::array<int, 64> stack{};
-        int sp = 0;
-        stack[sp++] = 0;
-        while (sp > 0) {
-            const FaceBvhNode& node = faceBvh_.nodes[stack[--sp]];
-            if (node.count > 0) {
-                for (int i = 0; i < node.count; ++i) {
-                    const int face = faceBvh_.faceIndices[static_cast<std::size_t>(node.left + i)];
-                    if (!visitor(face)) return;
-                }
+        ensureFaceBoxes();
+        for (int face = 0; face < static_cast<int>(faceBoxes_.size()); ++face) {
+            const FaceBox& box = faceBoxes_[static_cast<std::size_t>(face)];
+            if (!box.valid) continue;
+            if (box.max.x < boxMin.x || box.min.x > boxMax.x || box.max.y < boxMin.y ||
+                box.min.y > boxMax.y || box.max.z < boxMin.z || box.min.z > boxMax.z)
                 continue;
-            }
-            if (node.left >= 0 && intersects(faceBvh_.nodes[node.left].min,
-                                             faceBvh_.nodes[node.left].max)) {
-                if (sp < static_cast<int>(stack.size())) stack[sp++] = node.left;
-            }
-            if (node.right >= 0 && intersects(faceBvh_.nodes[node.right].min,
-                                              faceBvh_.nodes[node.right].max)) {
-                if (sp < static_cast<int>(stack.size())) stack[sp++] = node.right;
-            }
+            if (!visitor(face)) return;
         }
     }
 
@@ -970,8 +949,20 @@ private:
         FaceBvhCache& operator=(FaceBvhCache&&) noexcept = default;
     };
 
+    /// One face's axis-aligned bounds, padded like the BVH boxes. Cached so the
+    /// box search does not walk every face loop for every query.
+    struct FaceBox {
+        Vec3 min{0.0};
+        Vec3 max{0.0};
+        bool valid = false;
+    };
+    void ensureFaceBoxes() const;
     void ensureFaceBvh() const;
-    void invalidateFaceBvh() { faceBvh_.dirty = true; }
+    void invalidateFaceBvh()
+    {
+        faceBvh_.dirty = true;
+        faceBoxesDirty_ = true;
+    }
 
     void recordVertexBefore(int index);
     void recordHalfEdgeBefore(int index);
@@ -1013,6 +1004,8 @@ private:
     };
 
     mutable FaceBvhCache faceBvh_;
+    mutable std::vector<FaceBox> faceBoxes_;
+    mutable bool faceBoxesDirty_ = true;
     DeltaJournal deltaJournal_;
 };
 

@@ -2,6 +2,7 @@
 
 #include "ui/AppStyle.h"
 #include "ui/Kerf.h"
+#include "ui/LayoutShared.h"
 #include "ui/PdfReportStyle.h"
 #include "ui/PartsDocument.h"
 
@@ -57,14 +58,9 @@
 #include "render/MeshRenderer.h"
 #include "units/units.h"
 
-namespace {
+using namespace wb::ui::layout;
 
-QColor mixColor(const QColor& a, const QColor& b, double t)
-{
-    return QColor::fromRgbF(static_cast<float>(a.redF() + (b.redF() - a.redF()) * t),
-                            static_cast<float>(a.greenF() + (b.greenF() - a.greenF()) * t),
-                            static_cast<float>(a.blueF() + (b.blueF() - a.blueF()) * t));
-}
+namespace {
 
 /// The sheet's own fill in the flat view: pale on a light theme, and clearly
 /// above the dark surface on a dark one, where the disabled colour vanished.
@@ -88,30 +84,6 @@ QColor sheet3DColor()
 {
     if (appTheme() == Theme::Dark) return QColor(150, 159, 176);
     return QColor(228, 233, 241);
-}
-
-/// A distinct colour for the piece row at `index`: the hue steps by the golden
-/// ratio, so neighbouring rows land far apart on the wheel.
-QColor pieceColor(int index, bool print = false)
-{
-    const int i = std::max(0, index);
-    double hue = std::fmod(0.07 + static_cast<double>(i) * 0.6180339887498949, 1.0);
-    if (hue < 0.0) hue += 1.0;
-    const bool dark = !print && appTheme() == Theme::Dark;
-    // Muted rather than vivid: the hues stay far apart, but the pieces read
-    // as coloured wood/paper tones and do not glare on either theme.
-    return QColor::fromHsvF(hue, dark ? 0.32 : 0.34, dark ? 0.80 : 0.72);
-}
-
-/// Label ink that stays readable on `fill`.
-QColor textOn(const QColor& fill)
-{
-    const auto linear = [](double c) {
-        return c <= 0.04045 ? c / 12.92 : std::pow((c + 0.055) / 1.055, 2.4);
-    };
-    const double luminance = 0.2126 * linear(fill.redF()) + 0.7152 * linear(fill.greenF()) +
-                             0.0722 * linear(fill.blueF());
-    return luminance > 0.22 ? QColor(16, 22, 34) : QColor(255, 255, 255);
 }
 
 std::vector<double> presetSizes(std::initializer_list<double> millimetres)
@@ -752,13 +724,6 @@ private:
 
 namespace {
 
-double parseMetres(const QString& text, wb::Unit unit)
-{
-    double metres = 0.0;
-    if (!wb::parseLength(text.trimmed().toStdString(), unit, false, &metres)) return 0.0;
-    return metres;
-}
-
 bool writeSheetLayoutPdf(const wb::SheetLayout& layout, const std::vector<wb::SheetItem>& items,
                          double sheetWidth, double sheetLength, double kerf, wb::Unit unit,
                          const QString& projectName, const QString& path, std::string* error)
@@ -771,25 +736,14 @@ bool writeSheetLayoutPdf(const wb::SheetLayout& layout, const std::vector<wb::Sh
     if (!(sheetWidth > 0.0) || !(sheetLength > 0.0))
         return fail("The sheet size must be positive.");
 
-    QPdfWriter writer(path);
     const bool portrait = sheetLength > sheetWidth;
-    const double pageW = portrait ? 595.0 : 842.0;
-    const double pageH = portrait ? 842.0 : 595.0;
-    writer.setPageSize(QPageSize(QPageSize::A4));
-    writer.setPageOrientation(portrait ? QPageLayout::Portrait : QPageLayout::Landscape);
-    writer.setResolution(300);
-    writer.setPageMargins(QMarginsF(0.0, 0.0, 0.0, 0.0));
     const QString title = projectName.trimmed().isEmpty() ? QStringLiteral("Sheet Layout")
                                                           : projectName.trimmed();
-    writer.setTitle(title);
-    writer.setCreator(QStringLiteral("Workbench 3D"));
-
-    QPainter painter;
-    if (!painter.begin(&writer)) return fail("Could not create the PDF file.");
-    painter.setRenderHint(QPainter::Antialiasing, true);
-    painter.setRenderHint(QPainter::TextAntialiasing, true);
-    const double scaleX = writer.width() / pageW;
-    const double scaleY = writer.height() / pageH;
+    wb::ui::pdf::ReportPage page(path, title, portrait);
+    if (!page.begin()) return fail("Could not create the PDF file.");
+    QPainter& painter = page.painter;
+    const double pageW = page.pageWidth;
+    const double pageH = page.pageHeight;
     const QColor ink = wb::ui::pdf::ink();
     const QColor muted = wb::ui::pdf::muted();
     const QColor warning(140, 75, 15);
@@ -824,16 +778,12 @@ bool writeSheetLayoutPdf(const wb::SheetLayout& layout, const std::vector<wb::Sh
         QCoreApplication::translate("SheetLayoutWindow", "Sheet: %1 × %2  ·  Kerf %3")
             .arg(qLength(sheetWidth), qLength(sheetLength), formatKerf(kerf, unit));
     const auto beginPage = [&](int pageIndex) -> bool {
-        if (pageIndex > 0 && !writer.newPage()) return false;
-        painter.setWorldTransform(QTransform::fromScale(scaleX, scaleY));
-        painter.fillRect(QRectF(0.0, 0.0, pageW, pageH), Qt::white);
-        wb::ui::pdf::drawHeader(painter, pageW, heading,
-                                QCoreApplication::translate("SheetLayoutWindow", "Sheet layout"),
-                                reportDetails);
-        return true;
+        return page.beginPage(pageIndex, heading,
+                              QCoreApplication::translate("SheetLayoutWindow", "Sheet layout"),
+                              reportDetails);
     };
     const auto drawFooter = [&](int pageIndex) {
-        wb::ui::pdf::drawFooter(painter, pageW, pageH, title, pageIndex + 1, totalPages);
+        page.drawFooter(pageIndex, title, totalPages);
     };
 
     // Cut list table: one row per piece with its ID, sides, quantity and the
@@ -1116,22 +1066,9 @@ SheetLayoutWindow::SheetLayoutWindow(wb::Document* document, QWidget* parent)
     // any other value the user needs.
     const auto makeCombo = [&](const QString& name, double initial, const std::vector<double>& presets,
                                bool kerf) {
-        auto* combo = new QComboBox(this);
-        combo->setObjectName(name);
-        combo->setEditable(true);
-        combo->setInsertPolicy(QComboBox::NoInsert);
-        combo->setFocusPolicy(Qt::ClickFocus);
-        combo->setMinimumWidth(64);
-        if (combo->lineEdit()) {
-            combo->lineEdit()->setAlignment(Qt::AlignRight);
-            connect(combo->lineEdit(), &QLineEdit::editingFinished, this, [this] {
-                if (!updating_) recompute();
-            });
-        }
-        connect(combo, &QComboBox::activated, this, [this](int) {
+        auto* combo = makeEditableCombo(this, name, this, [this] {
             if (!updating_) recompute();
         });
-        styleComboBoxPopup(combo);
         if (kerf)
             wb::fillKerfCombo(combo, initial, unit_, false);
         else
@@ -1842,13 +1779,9 @@ void SheetLayoutWindow::exportLayoutPdfDialog()
         note(tr("Add a piece before exporting a layout."));
         return;
     }
-    QSettings settings;
-    QString folder = settings.value(QStringLiteral("export/sheetFolder")).toString();
-    if (folder.isEmpty() || !QFileInfo(folder).isDir())
-        folder = QStandardPaths::writableLocation(QStandardPaths::DocumentsLocation);
-    const QString path = QFileDialog::getSaveFileName(
-        this, tr("Export Sheet Layout PDF"), QDir(folder).filePath(defaultLayoutFileName()),
-        tr("PDF files (*.pdf);;All files (*)"));
+    const QString path = chooseExportPath(this, QStringLiteral("export/sheetFolder"),
+                                          tr("Export Sheet Layout PDF"), defaultLayoutFileName(),
+                                          tr("PDF files (*.pdf);;All files (*)"));
     if (path.isEmpty()) return;
 
     std::string error;
@@ -1865,13 +1798,9 @@ void SheetLayoutWindow::exportReport()
         note(tr("Add a piece before exporting a report."));
         return;
     }
-    QSettings settings;
-    QString folder = settings.value(QStringLiteral("export/sheetFolder")).toString();
-    if (folder.isEmpty() || !QFileInfo(folder).isDir())
-        folder = QStandardPaths::writableLocation(QStandardPaths::DocumentsLocation);
-    const QString path = QFileDialog::getSaveFileName(
-        this, tr("Export Sheet Report"), QDir(folder).filePath(defaultReportFileName()),
-        tr("CSV files (*.csv);;All files (*)"));
+    const QString path = chooseExportPath(this, QStringLiteral("export/sheetFolder"),
+                                          tr("Export Sheet Report"), defaultReportFileName(),
+                                          tr("CSV files (*.csv);;All files (*)"));
     if (path.isEmpty()) return;
 
     std::string error;

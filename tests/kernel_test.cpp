@@ -1258,14 +1258,17 @@ void testFilletingEdges()
     checkValid(box, "the box is untouched after the corner refusal");
     check(box.faceCount() == 10, "the refused corner fillet changes nothing");
 
-    // With a radius that fits, the second fillet goes through and the first
-    // fillet's strip supplies the end cap. That is not a true blend surface —
-    // the corner is a shared face, not a rounded patch — but the result is a
-    // closed, valid mesh.
-    check(box.filletEdge(topEdge, 0.05, 4) >= 0,
-          "a second fillet that fits the rounded corner is applied");
-    checkValid(box, "the mesh stays valid after the second fillet");
-    check(box.faceCount() == 14, "the second fillet adds four more faces");
+    // With a radius that fits, the edge still ends at a rounded corner: the
+    // face beside it is one of the first fillet's tilted strips, and replacing
+    // its corner with the arc would bend it off its plane. The edit is refused
+    // instead of building a non-planar face.
+    wb::FilletRefusal secondRefusal = wb::FilletRefusal::None;
+    check(box.filletEdge(topEdge, 0.05, 4, &secondRefusal) == -1,
+          "a second fillet into a rounded corner is refused");
+    check(secondRefusal == wb::FilletRefusal::RoundedCorner,
+          "the refusal names the rounded corner");
+    checkValid(box, "the mesh stays valid after the second fillet refusal");
+    check(box.faceCount() == 10, "the refused second fillet changes nothing");
 }
 
 /// A face can carry several inner boundaries, and the render mesh leaves the
