@@ -304,11 +304,11 @@ const Entry kSpanish[] = {
     {"Nominal thickness:", "Grosor nominal:", nullptr},
     {"On hand:", "Disponibles:", nullptr},
     {"Board:", "Tabla:", nullptr},
-    {"Stock size: pick a lumber preset, pick Custom… and type your own name, or type a "
-     "name directly. Picking a preset also sets the nominal width and thickness.",
-     "Medida de la madera: elige un tamaño de la lista, elige Personalizado… y escribe tu "
-     "propio nombre, o escribe un nombre directamente. Elegir un tamaño también fija el ancho "
-     "y el grosor nominales.",
+    {"Stock size: pick a lumber preset, or pick Custom… and type the nominal width "
+     "and thickness. Picking a preset also sets the nominal width and thickness.",
+     "Medida de la madera: elige un tamaño de la lista o elige Personalizado… y escribe el "
+     "ancho y el grosor nominales. Elegir un tamaño también fija el ancho y el grosor "
+     "nominales.",
      nullptr},
     {"Custom…", "Personalizado…", nullptr},
     {"Nominal stock width. Pieces wider than this do not fit.",

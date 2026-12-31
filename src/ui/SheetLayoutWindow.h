@@ -95,6 +95,10 @@ private:
     void addPieceRow(const QString& name, double length, double width, int quantity);
     void removeSelectedPieces();
     void recompute();
+    /// Reads the saved sheet settings and writes them back on each change, so
+    /// the setup survives between sessions.
+    void loadSettings();
+    void saveSettings();
     void note(const QString& text);
     void exportReport();
     void exportLayoutPdfDialog();
@@ -103,6 +107,7 @@ private:
     QString projectName_;
     wb::Unit unit_ = wb::Unit::Millimeter;
     bool updating_ = false;
+    bool settingsReady_ = false;
     int sheetIndex_ = 0;
     ViewMode viewMode_ = ViewMode::TwoD;
 

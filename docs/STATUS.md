@@ -1,5 +1,60 @@
 # Workbench — Status
 
+## Session 559 — Piece rows follow a Custom stock section
+
+- **Stock section tracking (`src/ui/StockLayoutWindow.{h,cpp}`).** The window now keeps the last
+  nominal stock section in metres (`stockSectionWidth_`, `stockSectionThickness_`). When the
+  user changes the nominal width or thickness in **Custom** mode, `applyStockSectionChange()`
+  moves every piece row that carried the old stock section to the new one (the same way
+  picking a preset does), then recomputes. Preset picks, `setStockSection()`, `setUnit()` and
+  `loadSettings()` keep the stored section in sync.
+- **Why.** After picking 4×4 the piece rows held 89 × 89 mm. Picking Custom and typing a smaller
+  section left those rows at 89 × 89, so pieces that matched the stock section stopped fitting.
+- **Tests (`tests/ui_test.cpp`).** Checks that a Custom width and thickness move the matching
+  piece rows and the pieces still fit.
+- **Verified.** Build clean; `ui_test` passes. A probe confirmed 4×4 → Custom → 100 × 100 mm
+  and 90 × 90 mm keeps all 10 pieces placed. The window was not viewed on a display.
+- **State.** Uncommitted on `dev` with the earlier layout changes.
+
+## Session 558 — Linear stock list is read-only and Custom keeps its place
+
+- **Stock list (`src/ui/StockLayoutWindow.{h,cpp}`).** The **Stock** combo box is no longer
+  editable: the user picks a lumber preset or **Custom…** and cannot type into it. Picking
+  **Custom…** keeps the nominal width and thickness (the combo shows `Custom…` instead of going
+  blank) and the plan packs pieces with the typed section. Changing width or thickness on a
+  preset still switches the stock to **Custom…**. `stockMaterial()` returns the preset name only,
+  so the Custom entry has no preset name beside the stock length. Saved settings store an empty
+  name for Custom and a new window restores the Custom entry; an old typed name falls back to
+  Custom.
+- **Tooltip, Spanish and guide.** Updated the stock tooltip, its Spanish entry and the Linear
+  stock paragraph in `docs/USER_GUIDE.md` to match the read-only list.
+- **Tests (`tests/ui_test.cpp`).** Checks the combo is read-only, `setEditText` is refused,
+  Custom stays `Custom…` with its section, a Custom stock with a typed section still packs the
+  pieces, and the saved Custom state restores.
+- **Verified.** Build clean; `ui_test` passes and `language_test` passes. The window was not
+  viewed on a display.
+- **State.** Uncommitted on `dev` with the earlier layout changes.
+
+## Session 557 — Layout stock switches to Custom and layout settings persist
+
+- **Linear stock preset becomes Custom (`src/ui/StockLayoutWindow.{h,cpp}`).** When a preset stock
+  is selected and the user changes the nominal width or thickness (or `setStockSection()` changes
+  them), the stock name switches to `Custom…`. Programmatic preset picks do not trigger this.
+- **Saved layout settings.** Both tabs now store their fields in QSettings under `layout/stock/`
+  (name, length, on hand, width, thickness, kerf) and `layout/sheet/` (width, length, thickness,
+  kerf), in metres, and load them when the window is built. This keeps the setup between sessions.
+- **Verified.** Build clean; `ui_test` passes, including new checks for the Custom switch and for
+  a new window restoring saved stock settings.
+
+## Session 556 — Bigger cut list table in layout PDFs
+
+- **Both layout PDFs (`writeStockPlanPdf`, `writeSheetLayoutPdf`).** The cut list table now uses
+  its own 12 px font, 26 px header row and 28 px body rows (was 9 px text, 20 px header, 18 px
+  rows). The colour swatch is 14 px. A table page holds at most 15 rows, so the list stays short
+  per page and reads more easily.
+- **Verified.** Build clean; `ui_test` and `cutting_test` pass. The generated PDF pages were not
+  inspected by hand.
+
 ## Session 555 — Cut list table in layout PDFs
 
 - **Linear stock PDF (`writeStockPlanPdf`, `src/ui/StockLayoutWindow.cpp`).** Added a cut list

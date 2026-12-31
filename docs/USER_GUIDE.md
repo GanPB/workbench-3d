@@ -580,11 +580,12 @@ were. The next Esc clears the selection, and inside a component it leaves the co
     boxes (thickness from the **Thickness** field). In 3D, drag to orbit, use the wheel to
     zoom, and double-click to go back to the default three-quarter view.
   - **Linear stock** plans cuts along long stock, such as a 2×2 board of 3.2 m. Set the
-    **Stock** (pick a lumber size such as `2×2` or `2×4` from the list, pick **Custom…** or
-    type your own name for a board that is not a preset), **Stock length**, **On hand** (how
+    **Stock** (pick a lumber size such as `2×2` or `2×4` from the list, or pick **Custom…**
+    for a board that is not a preset), **Stock length**, **On hand** (how
     many lengths you already own), **Kerf**, and the **Nominal width** and **Nominal
     thickness** (picking a stock size fills its dressed section, for example 38 × 38 mm for 2×2
-    or 89 × 38 mm for 2×4; for a custom stock, type the section yourself). Type pieces into the table
+    or 89 × 38 mm for 2×4; for a custom stock, type the section yourself, and changing the
+    width or thickness of a preset switches the stock to **Custom…**). Type pieces into the table
     (**Name**, **Length**, **Width**, **Thickness**, **Qty**) with **Add piece** and **Remove**;
     **Add piece** starts a piece with the stock's nominal width and thickness, and changing the
     stock size updates the rows that carried the old stock section. Press **From project** to add

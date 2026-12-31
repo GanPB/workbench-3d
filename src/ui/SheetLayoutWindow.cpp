@@ -802,12 +802,12 @@ bool writeSheetLayoutPdf(const wb::SheetLayout& layout, const std::vector<wb::Sh
                                 : projectName.trimmed() + QStringLiteral(" — Sheet Layout");
 
     // The first pages are the cut list table, then one page per sheet.
-    const double tableTop = 98.0;
-    const double headerHeight = 20.0;
-    const double rowHeight = 18.0;
+    const double tableTop = 100.0;
+    const double headerHeight = 26.0;
+    const double rowHeight = 28.0;
     const double footerLineY = pageH - 26.0;
-    const int rowsPerPage = std::max(
-        1, static_cast<int>((footerLineY - 14.0 - tableTop - headerHeight) / rowHeight));
+    const int rowsPerPage = std::min(
+        15, std::max(1, static_cast<int>((footerLineY - 14.0 - tableTop - headerHeight) / rowHeight)));
     const int rowCount = static_cast<int>(items.size());
     const int tablePages = std::max(1, (rowCount + rowsPerPage - 1) / rowsPerPage);
     const int totalPages = tablePages + sheets;
@@ -818,6 +818,9 @@ bool writeSheetLayoutPdf(const wb::SheetLayout& layout, const std::vector<wb::Sh
     QFont bodyFont = painter.font();
     bodyFont.setPixelSize(9);
     bodyFont.setBold(false);
+    QFont tableFont = painter.font();
+    tableFont.setPixelSize(12);
+    tableFont.setBold(false);
 
     const auto beginPage = [&](int pageIndex) -> bool {
         if (pageIndex > 0 && !writer.newPage()) return false;
@@ -912,7 +915,7 @@ bool writeSheetLayoutPdf(const wb::SheetLayout& layout, const std::vector<wb::Sh
 
         painter.fillRect(QRectF(tableLeft, tableTop, tableWidth, headerHeight),
                          QColor(238, 242, 248));
-        QFont headFont = bodyFont;
+        QFont headFont = tableFont;
         headFont.setBold(true);
         painter.setFont(headFont);
         painter.setPen(ink);
@@ -927,17 +930,17 @@ bool writeSheetLayoutPdf(const wb::SheetLayout& layout, const std::vector<wb::Sh
 
         const int rowStart = tablePage * rowsPerPage;
         const int rowEnd = std::min(rowCount, rowStart + rowsPerPage);
-        const QFontMetricsF metrics(bodyFont);
+        const QFontMetricsF metrics(tableFont);
         double y = tableTop + headerHeight;
         for (int index = rowStart; index < rowEnd; ++index) {
             const wb::SheetItem& item = items[static_cast<std::size_t>(index)];
-            painter.setFont(bodyFont);
+            painter.setFont(tableFont);
             const QColor fill = pieceColor(index, true);
             painter.setPen(QPen(fill.darker(150), 0.6));
             painter.setBrush(fill);
-            painter.drawRoundedRect(QRectF(columns[0].x + 5.0, y + 4.5, 9.0, 9.0), 1.5, 1.5);
+            painter.drawRoundedRect(QRectF(columns[0].x + 5.0, y + 7.0, 14.0, 14.0), 2.0, 2.0);
             painter.setPen(ink);
-            painter.drawText(QRectF(columns[0].x + 18.0, y, columns[0].width - 18.0, rowHeight),
+            painter.drawText(QRectF(columns[0].x + 24.0, y, columns[0].width - 24.0, rowHeight),
                              columns[0].align, QString::number(index + 1));
             const QString fitted = metrics.elidedText(QString::fromStdString(item.name),
                                                       Qt::ElideRight, columns[1].width - 8.0);
@@ -1357,7 +1360,45 @@ SheetLayoutWindow::SheetLayoutWindow(wb::Document* document, QWidget* parent)
             note(tr("The selected piece needs a positive length and width."));
     });
 
+    loadSettings();
     recompute();
+}
+
+void SheetLayoutWindow::loadSettings()
+{
+    QSettings settings;
+    const double scale = wb::unitInMeters(unit_);
+    if (settings.contains(QStringLiteral("layout/sheet/width"))) {
+        const double width = settings.value(QStringLiteral("layout/sheet/width")).toDouble();
+        const QSignalBlocker block(sheetWidth_);
+        sheetWidth_->setValue(width / scale);
+    }
+    if (settings.contains(QStringLiteral("layout/sheet/length"))) {
+        const double length = settings.value(QStringLiteral("layout/sheet/length")).toDouble();
+        const QSignalBlocker block(sheetLength_);
+        sheetLength_->setValue(length / scale);
+    }
+    if (settings.contains(QStringLiteral("layout/sheet/thickness"))) {
+        const double thickness = settings.value(QStringLiteral("layout/sheet/thickness")).toDouble();
+        if (thickness > 0.0)
+            fillPresetCombo(sheetThickness_, thicknessPresets(), thickness, unit_);
+    }
+    if (settings.contains(QStringLiteral("layout/sheet/kerf"))) {
+        const double kerf = settings.value(QStringLiteral("layout/sheet/kerf")).toDouble();
+        wb::fillKerfCombo(sheetKerf_, kerf, unit_, false);
+    }
+    settingsReady_ = true;
+}
+
+void SheetLayoutWindow::saveSettings()
+{
+    if (!sheetWidth_ || !sheetLength_) return;
+    const double scale = wb::unitInMeters(unit_);
+    QSettings settings;
+    settings.setValue(QStringLiteral("layout/sheet/width"), sheetWidth_->value() * scale);
+    settings.setValue(QStringLiteral("layout/sheet/length"), sheetLength_->value() * scale);
+    settings.setValue(QStringLiteral("layout/sheet/thickness"), comboMetres(sheetThickness_, unit_));
+    settings.setValue(QStringLiteral("layout/sheet/kerf"), wb::kerfFromCombo(sheetKerf_, unit_));
 }
 
 void SheetLayoutWindow::setDocument(wb::Document* document)
@@ -1682,6 +1723,7 @@ void SheetLayoutWindow::recompute()
             notFitting_->setVisible(true);
         }
     }
+    if (settingsReady_) saveSettings();
 }
 
 int SheetLayoutWindow::addPiecesToEditor()

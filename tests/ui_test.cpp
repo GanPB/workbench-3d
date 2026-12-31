@@ -4351,9 +4351,9 @@ int main(int argc, char** argv)
             stockWindow.findChild<QDoubleSpinBox*>(QStringLiteral("stockWidth"));
         QDoubleSpinBox* stockThicknessSpin =
             stockWindow.findChild<QDoubleSpinBox*>(QStringLiteral("stockThickness"));
-        check(stockMaterialCombo && stockMaterialCombo->isEditable() &&
+        check(stockMaterialCombo && !stockMaterialCombo->isEditable() &&
                   stockMaterialCombo->currentText() == QStringLiteral("2×2"),
-              "the linear stock window starts with the 2×2 stock set");
+              "the linear stock window starts with the 2×2 stock set and a read-only list");
         check(stockMaterialCombo && stockMaterialCombo->count() == 10 &&
                   stockMaterialCombo->itemText(0) == QStringLiteral("1×2") &&
                   stockMaterialCombo->findText(QStringLiteral("2×6")) >= 0 &&
@@ -4445,19 +4445,61 @@ int main(int argc, char** argv)
                       cutRows->item(0, 2)->text() == QStringLiteral("38"),
                   "picking 2×2 again brings the section and pieces back to 38 mm");
 
-            // Custom clears the name for a board that is not a preset, keeping
-            // the nominal section editable.
+            // Custom keeps the nominal section for the user to edit and the
+            // stock list does not accept typed text.
             const int custom = stockMaterialCombo->count() - 1;
             stockMaterialCombo->setCurrentIndex(custom);
             QMetaObject::invokeMethod(stockMaterialCombo, "activated", Qt::DirectConnection,
                                       Q_ARG(int, custom));
-            check(stockMaterialCombo->currentText().isEmpty() &&
+            check(!stockMaterialCombo->isEditable() &&
+                      stockMaterialCombo->currentText() == QStringLiteral("Custom…") &&
                       stockWidthSpin && stockWidthSpin->value() == 38.0 &&
                       stockThicknessSpin && stockThicknessSpin->value() == 38.0,
-                  "Custom clears the stock name and keeps the nominal section");
+                  "Custom keeps the nominal section and the stock list is read-only");
             stockMaterialCombo->setEditText(QStringLiteral("Old oak 45×90"));
+            check(stockMaterialCombo->currentText() == QStringLiteral("Custom…") &&
+                      stockWindow.packedPlan().stockWidth == 0.038,
+                  "a typed stock name is refused and the section does not change");
+            if (stockWidthSpin) stockWidthSpin->setValue(100.0);
+            check(stockMaterialCombo->currentText() == QStringLiteral("Custom…") &&
+                      stockWindow.packedPlan().stockWidth == 0.1 &&
+                      stockWindow.packedPlan().unplaced.empty(),
+                  "a Custom stock packs pieces with the typed section and stays Custom");
+            check(cutRows && cutRows->item(0, 2) &&
+                      cutRows->item(0, 2)->text() == QStringLiteral("100") &&
+                      cutRows->item(0, 3) &&
+                      cutRows->item(0, 3)->text() == QStringLiteral("38"),
+                  "piece rows that carried the old stock section follow a Custom width");
+            if (stockThicknessSpin) stockThicknessSpin->setValue(30.0);
+            check(stockWindow.packedPlan().stockThickness == 0.03 &&
+                      stockWindow.packedPlan().unplaced.empty() &&
+                      cutRows && cutRows->item(0, 3) &&
+                      cutRows->item(0, 3)->text() == QStringLiteral("30"),
+                  "piece rows follow a Custom thickness and the pieces still fit");
+            stockThicknessSpin->setValue(38.0);
+            stockWidthSpin->setValue(38.0);
+            stockMaterialCombo->setCurrentIndex(twoByTwo);
+            QMetaObject::invokeMethod(stockMaterialCombo, "activated", Qt::DirectConnection,
+                                      Q_ARG(int, twoByTwo));
             check(stockWindow.packedPlan().stockWidth == 0.038,
-                  "a typed custom stock name keeps its own nominal section");
+                  "picking 2×2 again brings the section back to 38 mm");
+
+            // Changing the nominal section of a preset turns the stock into
+            // Custom, and the window keeps its settings between sessions.
+            if (stockWidthSpin) stockWidthSpin->setValue(40.0);
+            check(stockMaterialCombo->currentText() == QStringLiteral("Custom…"),
+                  "changing the width of a preset stock switches it to Custom");
+            {
+                StockLayoutWindow restored(nullptr);
+                restored.setUnit(wb::Unit::Millimeter);
+                QComboBox* restoredName =
+                    restored.findChild<QComboBox*>(QStringLiteral("stockName"));
+                QDoubleSpinBox* restoredWidth =
+                    restored.findChild<QDoubleSpinBox*>(QStringLiteral("stockWidth"));
+                check(restoredName && restoredName->currentText() == QStringLiteral("Custom…") &&
+                          restoredWidth && restoredWidth->value() == 40.0,
+                      "a new linear stock window restores the last stock settings");
+            }
             stockMaterialCombo->setCurrentIndex(twoByTwo);
             QMetaObject::invokeMethod(stockMaterialCombo, "activated", Qt::DirectConnection,
                                       Q_ARG(int, twoByTwo));

@@ -101,12 +101,28 @@ private:
     void exportLayoutPdfDialog();
     QString stockMaterial() const;
     QString boardTitle(int board, const wb::CutPlan& plan) const;
+    /// Reads the saved stock settings and writes them back on each change, so
+    /// the setup survives between sessions.
+    void loadSettings();
+    void saveSettings();
+    /// Switches the stock name to Custom when the nominal width or thickness no
+    /// longer matches the selected preset.
+    void markStockCustom();
+    /// Applies a changed nominal width or thickness: switches the stock to
+    /// Custom, moves the piece rows that carried the old stock section to the
+    /// new one, and recomputes the plan.
+    void applyStockSectionChange();
 
     wb::Document* document_ = nullptr;
     QString projectName_;
     wb::Unit unit_ = wb::Unit::Millimeter;
     bool updating_ = false;
+    bool settingsReady_ = false;
     int boardIndex_ = 0;
+    /// Last nominal stock section in metres, used to update the piece rows that
+    /// followed the old stock section.
+    double stockSectionWidth_ = 0.038;
+    double stockSectionThickness_ = 0.038;
 
     QComboBox* stockName_ = nullptr;
     QDoubleSpinBox* stockLength_ = nullptr;

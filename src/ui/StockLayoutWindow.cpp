@@ -504,12 +504,12 @@ bool writeStockPlanPdf(const wb::CutPlan& plan, const std::vector<wb::CutItem>& 
     const QString sectionText = sectionLabel(plan.stockWidth, plan.stockThickness, unit);
 
     // The first pages are the cut list table, then one page per board.
-    const double tableTop = 98.0;
-    const double headerHeight = 20.0;
-    const double rowHeight = 18.0;
+    const double tableTop = 100.0;
+    const double headerHeight = 26.0;
+    const double rowHeight = 28.0;
     const double footerLineY = 569.0;
-    const int rowsPerPage = std::max(
-        1, static_cast<int>((footerLineY - 14.0 - tableTop - headerHeight) / rowHeight));
+    const int rowsPerPage = std::min(
+        15, std::max(1, static_cast<int>((footerLineY - 14.0 - tableTop - headerHeight) / rowHeight)));
     const int rowCount = static_cast<int>(items.size());
     const int tablePages = std::max(1, (rowCount + rowsPerPage - 1) / rowsPerPage);
     const int totalPages = tablePages + boards;
@@ -520,6 +520,9 @@ bool writeStockPlanPdf(const wb::CutPlan& plan, const std::vector<wb::CutItem>& 
     QFont bodyFont = painter.font();
     bodyFont.setPixelSize(9);
     bodyFont.setBold(false);
+    QFont tableFont = painter.font();
+    tableFont.setPixelSize(12);
+    tableFont.setBold(false);
 
     const auto beginPage = [&](int pageIndex) -> bool {
         if (pageIndex > 0 && !writer.newPage()) return false;
@@ -618,7 +621,7 @@ bool writeStockPlanPdf(const wb::CutPlan& plan, const std::vector<wb::CutItem>& 
 
         painter.fillRect(QRectF(tableLeft, tableTop, tableWidth, headerHeight),
                          QColor(238, 242, 248));
-        QFont headFont = bodyFont;
+        QFont headFont = tableFont;
         headFont.setBold(true);
         painter.setFont(headFont);
         painter.setPen(ink);
@@ -633,18 +636,18 @@ bool writeStockPlanPdf(const wb::CutPlan& plan, const std::vector<wb::CutItem>& 
 
         const int rowStart = tablePage * rowsPerPage;
         const int rowEnd = std::min(rowCount, rowStart + rowsPerPage);
-        const QFontMetricsF metrics(bodyFont);
+        const QFontMetricsF metrics(tableFont);
         double y = tableTop + headerHeight;
         for (int index = rowStart; index < rowEnd; ++index) {
             const wb::CutItem& item = items[static_cast<std::size_t>(index)];
-            painter.setFont(bodyFont);
+            painter.setFont(tableFont);
             // Colour swatch matching the piece colour on the board pages.
             const QColor fill = pieceColor(index, true);
             painter.setPen(QPen(fill.darker(150), 0.6));
             painter.setBrush(fill);
-            painter.drawRoundedRect(QRectF(columns[0].x + 5.0, y + 4.5, 9.0, 9.0), 1.5, 1.5);
+            painter.drawRoundedRect(QRectF(columns[0].x + 5.0, y + 7.0, 14.0, 14.0), 2.0, 2.0);
             painter.setPen(ink);
-            painter.drawText(QRectF(columns[0].x + 18.0, y, columns[0].width - 18.0, rowHeight),
+            painter.drawText(QRectF(columns[0].x + 24.0, y, columns[0].width - 24.0, rowHeight),
                              columns[0].align, QString::number(index + 1));
             const QString name = QString::fromStdString(item.name);
             const QString fitted =
@@ -847,14 +850,12 @@ StockLayoutWindow::StockLayoutWindow(wb::Document* document, QWidget* parent)
 
     stockName_ = new QComboBox(this);
     stockName_->setObjectName(QStringLiteral("stockName"));
-    stockName_->setEditable(true);
-    stockName_->setInsertPolicy(QComboBox::NoInsert);
     stockName_->setFocusPolicy(Qt::ClickFocus);
     stockName_->setMinimumWidth(96);
     stockName_->setMaximumWidth(140);
     stockName_->setToolTip(
-        tr("Stock size: pick a lumber preset, pick Custom… and type your own name, or type a "
-           "name directly. Picking a preset also sets the nominal width and thickness."));
+        tr("Stock size: pick a lumber preset, or pick Custom… and type the nominal width "
+           "and thickness. Picking a preset also sets the nominal width and thickness."));
     for (int i = 0; i <= static_cast<int>(wb::BoardPreset::FourByFour); ++i) {
         QString name =
             QString::fromLatin1(wb::boardPresetName(static_cast<wb::BoardPreset>(i)));
@@ -862,12 +863,6 @@ StockLayoutWindow::StockLayoutWindow(wb::Document* document, QWidget* parent)
         stockName_->addItem(name);
     }
     stockName_->addItem(tr("Custom…"));
-    if (stockName_->lineEdit()) {
-        stockName_->lineEdit()->setPlaceholderText(QStringLiteral("2×2"));
-        connect(stockName_->lineEdit(), &QLineEdit::textChanged, this, [this] {
-            if (!updating_) recompute();
-        });
-    }
     connect(stockName_, QOverload<int>::of(&QComboBox::activated), this, [this](int index) {
         if (!updating_) applyStockPreset(index);
     });
@@ -924,11 +919,11 @@ StockLayoutWindow::StockLayoutWindow(wb::Document* document, QWidget* parent)
             });
     connect(stockWidth_, QOverload<double>::of(&QDoubleSpinBox::valueChanged), this,
             [this](double) {
-                if (!updating_) recompute();
+                if (!updating_) applyStockSectionChange();
             });
     connect(stockThickness_, QOverload<double>::of(&QDoubleSpinBox::valueChanged), this,
             [this](double) {
-                if (!updating_) recompute();
+                if (!updating_) applyStockSectionChange();
             });
     connect(stockAvailable_, QOverload<int>::of(&QSpinBox::valueChanged), this,
             [this](int) {
@@ -1109,6 +1104,7 @@ StockLayoutWindow::StockLayoutWindow(wb::Document* document, QWidget* parent)
     connect(exportPdfButton, &QPushButton::clicked, this,
             &StockLayoutWindow::exportLayoutPdfDialog);
 
+    loadSettings();
     recompute();
 }
 
@@ -1149,6 +1145,8 @@ void StockLayoutWindow::setUnit(wb::Unit unit)
         if (stockWidth_) stockWidth_->setValue(width / newScale);
         if (stockThickness_) stockThickness_->setValue(thickness / newScale);
     }
+    stockSectionWidth_ = stockWidth_ ? stockWidth_->value() * newScale : 0.0;
+    stockSectionThickness_ = stockThickness_ ? stockThickness_->value() * newScale : 0.0;
     wb::fillKerfCombo(stockKerf_, kerf, unit_, false);
     for (QLabel* label : findChildren<QLabel*>(QStringLiteral("layoutUnit")))
         label->setText(QString::fromLatin1(wb::unitSuffix(unit_)));
@@ -1193,6 +1191,10 @@ void StockLayoutWindow::setStockSection(double width, double thickness)
     const QSignalBlocker thicknessBlock(stockThickness_);
     stockWidth_->setValue(std::max(0.0, width) / scale);
     stockThickness_->setValue(std::max(0.0, thickness) / scale);
+    markStockCustom();
+    updateRowsSection(stockSectionWidth_, stockSectionThickness_, width, thickness);
+    stockSectionWidth_ = std::max(0.0, width);
+    stockSectionThickness_ = std::max(0.0, thickness);
     recompute();
 }
 
@@ -1201,11 +1203,17 @@ void StockLayoutWindow::setStockName(const QString& name)
     if (!stockName_) return;
     const QSignalBlocker block(stockName_);
     const QString trimmed = name.trimmed();
-    const int index = stockName_->findText(trimmed, Qt::MatchFixedString);
-    if (index >= 0)
-        stockName_->setCurrentIndex(index);
-    else
-        stockName_->setEditText(trimmed);
+    const int custom = stockName_->count() - 1;
+    int index = -1;
+    if (!trimmed.isEmpty()) {
+        for (int i = 0; i < custom; ++i) {
+            if (stockName_->itemText(i).trimmed() == trimmed) {
+                index = i;
+                break;
+            }
+        }
+    }
+    stockName_->setCurrentIndex(index >= 0 ? index : custom);
     recompute();
 }
 
@@ -1213,13 +1221,8 @@ void StockLayoutWindow::applyStockPreset(int index)
 {
     if (index < 0) return;
     if (index == stockName_->count() - 1) {
-        // Custom stock: clear the name so the user can type their own board.
-        // The nominal width and thickness stay as they are for the user to edit.
-        if (stockName_->lineEdit()) {
-            const QSignalBlocker block(stockName_->lineEdit());
-            stockName_->lineEdit()->clear();
-            stockName_->lineEdit()->setFocus();
-        }
+        // Custom stock: keep the nominal width and thickness as they are for
+        // the user to edit.
         recompute();
         return;
     }
@@ -1228,16 +1231,103 @@ void StockLayoutWindow::applyStockPreset(int index)
     const double width = wb::boardPresetWidth(preset);
     const double thickness = wb::boardPresetThickness(preset);
     const double scale = wb::unitInMeters(unit_);
-    const double oldWidth = stockWidth_ ? stockWidth_->value() * scale : 0.0;
-    const double oldThickness = stockThickness_ ? stockThickness_->value() * scale : 0.0;
     {
         const QSignalBlocker widthBlock(stockWidth_);
         const QSignalBlocker thicknessBlock(stockThickness_);
         if (stockWidth_) stockWidth_->setValue(width / scale);
         if (stockThickness_) stockThickness_->setValue(thickness / scale);
     }
-    updateRowsSection(oldWidth, oldThickness, width, thickness);
+    updateRowsSection(stockSectionWidth_, stockSectionThickness_, width, thickness);
+    stockSectionWidth_ = width;
+    stockSectionThickness_ = thickness;
     recompute();
+}
+
+void StockLayoutWindow::applyStockSectionChange()
+{
+    if (!stockWidth_ || !stockThickness_) return;
+    const double scale = wb::unitInMeters(unit_);
+    const double width = stockWidth_->value() * scale;
+    const double thickness = stockThickness_->value() * scale;
+    markStockCustom();
+    updateRowsSection(stockSectionWidth_, stockSectionThickness_, width, thickness);
+    stockSectionWidth_ = width;
+    stockSectionThickness_ = thickness;
+    recompute();
+}
+
+void StockLayoutWindow::markStockCustom()
+{
+    if (!stockName_) return;
+    const int last = stockName_->count() - 1;
+    const int current = stockName_->currentIndex();
+    // Only a preset entry turns into Custom; Custom itself stays as it is.
+    if (current < 0 || current >= last) return;
+    const QSignalBlocker block(stockName_);
+    stockName_->setCurrentIndex(last);
+}
+
+void StockLayoutWindow::loadSettings()
+{
+    QSettings settings;
+    const double scale = wb::unitInMeters(unit_);
+    if (settings.contains(QStringLiteral("layout/stock/length"))) {
+        const double length = settings.value(QStringLiteral("layout/stock/length")).toDouble();
+        const QSignalBlocker block(stockLength_);
+        stockLength_->setValue(length / scale);
+    }
+    if (settings.contains(QStringLiteral("layout/stock/available"))) {
+        const QSignalBlocker block(stockAvailable_);
+        stockAvailable_->setValue(settings.value(QStringLiteral("layout/stock/available")).toInt());
+    }
+    if (settings.contains(QStringLiteral("layout/stock/width")) && stockWidth_) {
+        const double width = settings.value(QStringLiteral("layout/stock/width")).toDouble();
+        const QSignalBlocker block(stockWidth_);
+        stockWidth_->setValue(width / scale);
+    }
+    if (settings.contains(QStringLiteral("layout/stock/thickness")) && stockThickness_) {
+        const double thickness = settings.value(QStringLiteral("layout/stock/thickness")).toDouble();
+        const QSignalBlocker block(stockThickness_);
+        stockThickness_->setValue(thickness / scale);
+    }
+    if (settings.contains(QStringLiteral("layout/stock/kerf"))) {
+        const double kerf = settings.value(QStringLiteral("layout/stock/kerf")).toDouble();
+        wb::fillKerfCombo(stockKerf_, kerf, unit_, false);
+    }
+    if (settings.contains(QStringLiteral("layout/stock/name")) && stockName_) {
+        const QString name = settings.value(QStringLiteral("layout/stock/name")).toString().trimmed();
+        const QSignalBlocker block(stockName_);
+        const int custom = stockName_->count() - 1;
+        int index = -1;
+        if (!name.isEmpty()) {
+            for (int i = 0; i < custom; ++i) {
+                if (stockName_->itemText(i).trimmed() == name) {
+                    index = i;
+                    break;
+                }
+            }
+        }
+        stockName_->setCurrentIndex(index >= 0 ? index : custom);
+    }
+    if (stockWidth_) stockSectionWidth_ = stockWidth_->value() * scale;
+    if (stockThickness_) stockSectionThickness_ = stockThickness_->value() * scale;
+    settingsReady_ = true;
+}
+
+void StockLayoutWindow::saveSettings()
+{
+    if (!stockLength_) return;
+    const double scale = wb::unitInMeters(unit_);
+    QSettings settings;
+    settings.setValue(QStringLiteral("layout/stock/name"), stockMaterial());
+    settings.setValue(QStringLiteral("layout/stock/length"), stockLength_->value() * scale);
+    settings.setValue(QStringLiteral("layout/stock/available"),
+                      stockAvailable_ ? stockAvailable_->value() : 0);
+    settings.setValue(QStringLiteral("layout/stock/width"),
+                      stockWidth_ ? stockWidth_->value() * scale : 0.0);
+    settings.setValue(QStringLiteral("layout/stock/thickness"),
+                      stockThickness_ ? stockThickness_->value() * scale : 0.0);
+    settings.setValue(QStringLiteral("layout/stock/kerf"), wb::kerfFromCombo(stockKerf_, unit_));
 }
 
 void StockLayoutWindow::updateRowsSection(double oldWidth, double oldThickness,
@@ -1387,7 +1477,12 @@ int StockLayoutWindow::pieceCount() const
 
 QString StockLayoutWindow::stockMaterial() const
 {
-    return stockName_ ? stockName_->currentText().trimmed() : QString();
+    if (!stockName_) return QString();
+    const int current = stockName_->currentIndex();
+    // The Custom entry stands for a board with its own section, so it has no
+    // preset name to show beside the stock length.
+    if (current < 0 || current >= stockName_->count() - 1) return QString();
+    return stockName_->itemText(current).trimmed();
 }
 
 QString StockLayoutWindow::boardTitle(int board, const wb::CutPlan& plan) const
@@ -1586,6 +1681,7 @@ void StockLayoutWindow::recompute()
             notFitting_->setVisible(true);
         }
     }
+    if (settingsReady_) saveSettings();
 }
 
 bool StockLayoutWindow::exportReportCsv(const QString& path, std::string* error) const
