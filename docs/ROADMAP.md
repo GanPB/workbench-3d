@@ -12,8 +12,9 @@ the meaning they had in `docs/STATUS.md`.
 more of a user's work into our own files (the save format, export) needs the durability to match
 before it ships.
 
-**Next up (December 2026).** Fix item 33 (Windows CI failure) so `dev` is green everywhere.
-Then item 28 (SVG and DXF outline export), followed by item 12 (component instancing).
+**Next up (December 2026).** Item 34 (multiple linear stock options and inventory), requested as
+the next implementation session. Then fix item 33 (Windows CI failure), item 28 (SVG and DXF
+outline export), followed by item 12 (component instancing).
 
 | # | Task | Kind | Effort |
 |---|---|---|---|
@@ -27,6 +28,49 @@ Then item 28 (SVG and DXF outline export), followed by item 12 (component instan
 | 31 | Improve the parts PDF export | planned feature | M–L |
 | 32 | Joint details in the parts document (idea) | planned feature | S–M |
 | 33 | Fix the Windows CI failure | correctness | S–M |
+| 34 | Linear stock inventory and mixed-board optimization | planned feature | M–L |
+
+---
+
+## 34. Linear stock inventory and mixed-board optimization — next session
+
+**Why.** Linear Stock currently plans against one nominal board size and one stock count. Real
+shops often have several lengths and cross-sections on hand, and a cut list may be best served by
+a mix of them. The report should show how to use existing stock and what extra boards would cover
+any remaining pieces.
+
+**Stock option.** Each editable inventory row describes one board type:
+
+- Material or stock name, so boards that must stay separate are never mixed.
+- Length, width, and thickness, using the project unit for entry and display.
+- Number currently on hand. The plan tracks which boards consume this finite quantity.
+
+Keep the current single-stock workflow as one stock option by default. Let the user add, edit, and
+remove options. A future cost field can support cost-based choices, but cost entry is not required
+for the first implementation.
+
+**Planning behavior.** Plan the whole cut list across the available options, allowing every board
+to use its own length and section. Preserve the existing cross-section packing, rotation, kerf,
+placement coordinates, and cut-list piece dimensions. Prefer plans in this order: place as many
+pieces as possible; use on-hand inventory before recommending purchases; among plans with the same
+placement and purchase count, reduce purchased material and unusable waste while retaining useful
+offcuts. Report any piece that still cannot fit. Do not choose a low-waste plan that buys extra
+boards while equivalent usable inventory is available. Keep material/stock names visible on every
+board so the source option is clear.
+
+**UI and exports.** Show the stock options and available counts in Linear Stock. The plan should
+identify each board's stock option, dimensions, whether it is on hand or to buy, its assigned
+pieces, and its remaining offcut. Summaries should separate boards used from inventory and boards
+to buy. Update CSV and PDF exports with each board's source stock option and status, and include
+purchase recommendations and not-fitting pieces.
+
+**Verify.** Add planner tests for: (1) a cut list that uses two available board lengths; (2) mixed
+sections where pieces fit only one option; (3) finite inventory being consumed before extra boards
+are recommended; (4) a shortage that reports the additional board option/count and any pieces that
+still do not fit; (5) kerf, cross-section rotation, bounds, and non-overlap across all board types;
+and (6) one stock option reproducing existing single-stock behavior. Add UI/export checks that
+board source, in-stock/to-buy status, and purchase totals survive export. Confirm planning does not
+change the model or piece dimensions.
 
 ---
 

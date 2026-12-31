@@ -1,5 +1,18 @@
 # Workbench — Status
 
+## Session 565 — Plan multi-option linear stock
+
+- **Roadmap (`docs/ROADMAP.md`).** Added item 34 and set it as the next implementation session:
+  multiple named stock options with finite on-hand quantities, mixed-board planning, purchase
+  recommendations, and board-level stock source/status in CSV and PDF exports.
+- **Planner direction.** Prefer full placement, consume available inventory before recommending
+  purchases, then reduce purchased material and unusable waste. Preserve per-board dimensions,
+  material identity, kerf, rotations, and useful offcuts. Cost-based planning is deferred; the
+  current single-stock flow remains the default one-option case.
+- **Verification plan.** Roadmap item 34 lists planner, UI, export, inventory, and compatibility
+  acceptance cases. No application code changed in this session.
+- **State.** Documentation changes are uncommitted on `dev`.
+
 ## Session 559 — Piece rows follow a Custom stock section
 
 - **Stock section tracking (`src/ui/StockLayoutWindow.{h,cpp}`).** The window now keeps the last
