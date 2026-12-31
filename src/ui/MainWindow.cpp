@@ -593,7 +593,8 @@ MainWindow::MainWindow(QWidget* parent)
     alertLabel_->hide();
     statusBar()->addWidget(alertLabel_, 0);
 
-    viewport_ = new Viewport;
+    controller_ = std::make_unique<wb::DocumentController>();
+    viewport_ = new Viewport(*controller_);
     saveToast_ = new QFrame(viewport_);
     saveToast_->setObjectName(QStringLiteral("saveToast"));
     saveToast_->setAttribute(Qt::WA_StyledBackground, true);
@@ -678,7 +679,7 @@ MainWindow::MainWindow(QWidget* parent)
     });
     connect(viewport_, &Viewport::emptyContextMenuRequested, this,
             &MainWindow::showQuickToolsMenu);
-    savedRevision_ = viewport_->document().revision();
+    savedRevision_ = controller_->document().revision();
     updateWindowTitle();
     refreshProperties();
     connect(viewport_, &Viewport::toolStatusChanged, this,
@@ -925,7 +926,7 @@ void MainWindow::createActions()
     copyAct_->setEnabled(false);
     copyAct_->setStatusTip(tr("Copy the selected faces or placements so they can be pasted."));
     connect(copyAct_, &QAction::triggered, this, [this] {
-        if (viewport_->document().copySelectionToClipboard() == 0) {
+        if (controller_->document().copySelectionToClipboard() == 0) {
             showStatusMessage(tr("Select a face or placement to copy first."), 3000, true);
             return;
         }
@@ -1015,7 +1016,7 @@ void MainWindow::createMenus()
     ungroupAct->setShortcut(QKeySequence(tr("Ctrl+Shift+G")));
     ungroupAct->setShortcutContext(Qt::WidgetWithChildrenShortcut);
     connect(ungroupAct, &QAction::triggered, this, [this] {
-        wb::Document& document = viewport_->document();
+        wb::Document& document = controller_->document();
         const std::vector<int>& faces = document.selection().faces;
         if (faces.empty()) return;
 
@@ -1061,7 +1062,7 @@ void MainWindow::createMenus()
     viewMenu->addAction(resetViewAct_);
     QAction* unhideAct = viewMenu->addAction(tr("Unhide All"));
     connect(unhideAct, &QAction::triggered, this, [this] {
-        if (!viewport_->document().unhideAll()) return;
+        if (!controller_->document().unhideAll()) return;
         viewport_->refreshModel();
         refreshProperties();
         updateWindowTitle();
@@ -1215,7 +1216,7 @@ bool MainWindow::restoreRecoverySnapshot(const wb::RecoverySnapshot& snapshot, Q
         return false;
     }
     setSectionAxis(-1);
-    viewport_->document() = std::move(restored);
+    controller_->document() = std::move(restored);
     currentPath_ = QString::fromStdString(snapshot.originalPath);
     // Recovered work has not been saved by the user yet, so it opens modified:
     // the title keeps its star and Save writes it to the original path.
@@ -1272,7 +1273,7 @@ void MainWindow::autoSave()
     // again and showing the toast on every tick is noise. Remembering the
     // revision the snapshot was written at keeps the timer quiet until the
     // document changes again.
-    const std::uint64_t revision = viewport_->document().revision();
+    const std::uint64_t revision = controller_->document().revision();
     if (revision == autoSavedRevision_) return;
 
     // The snapshot is a separate recovery file: the user's own document is only
@@ -1280,7 +1281,7 @@ void MainWindow::autoSave()
     // document modified so the next tick tries again and a manual save still
     // reports it.
     std::string error;
-    if (!wb::writeRecoverySnapshot(viewport_->document(), recoveryDirectory().toStdString(),
+    if (!wb::writeRecoverySnapshot(controller_->document(), recoveryDirectory().toStdString(),
                                    currentPath_.toStdString(), &error))
         return;
     autoSavedRevision_ = revision;
@@ -2210,7 +2211,7 @@ void MainWindow::createBottomBar()
             [this](int index, const QString& text) {
                 const QString value = text.trimmed();
                 if (value.isEmpty() ||
-                    !viewport_->document().setText(index, value.toStdString())) {
+                    !controller_->document().setText(index, value.toStdString())) {
                     refreshProperties();
                     return;
                 }
@@ -2312,13 +2313,13 @@ void MainWindow::createSidePanels()
     scenesShadow->setColor(QColor(28, 38, 58, 80));
     scenesPanel_->setGraphicsEffect(scenesShadow);
     scenesPanel_->setVisible(false);
-    scenesPanel_->setDocument(&viewport_->document());
+    scenesPanel_->setDocument(&controller_->document());
 
     connect(scenesPanel_, &ScenesPanel::collapseRequested, this, [this] {
         setScenesVisible(false);
     });
     connect(scenesPanel_, &ScenesPanel::addSceneRequested, this, [this] {
-        wb::Document& document = viewport_->document();
+        wb::Document& document = controller_->document();
         if (document.addScene(std::string(), viewport_->camera().view()) < 0) return;
         scenesPanel_->refresh();
         refreshProperties();
@@ -2326,7 +2327,7 @@ void MainWindow::createSidePanels()
         showStatusMessage(tr("Scene added."), 2000);
     });
     connect(scenesPanel_, &ScenesPanel::sceneChosen, this, [this](int id) {
-        wb::Document& document = viewport_->document();
+        wb::Document& document = controller_->document();
         const wb::Scene* scene = document.scene(id);
         if (!scene) return;
         const CameraView view = scene->view;
@@ -2378,9 +2379,9 @@ void MainWindow::createSidePanels()
                 // face clicked takes the material just chosen.
                 activateTool(ToolKind::Paint);
 
-                const std::vector<int> faces = viewport_->document().selection().faces;
+                const std::vector<int> faces = controller_->document().selection().faces;
                 if (faces.empty() ||
-                    !viewport_->document().applyMaterial(faces, material)) {
+                    !controller_->document().applyMaterial(faces, material)) {
                     // Nothing changed, so there is nothing to redraw; the panel
                     // already shows what the faces carry.
                     return;
@@ -2393,7 +2394,7 @@ void MainWindow::createSidePanels()
     connect(finishPanel_, &FinishPanel::grainRequested, this, [this](wb::Vec3 direction) {
         // The direction is stored on the object, so it goes on every group and
         // component the selected faces belong to. One undo step for the row.
-        wb::Document& document = viewport_->document();
+        wb::Document& document = controller_->document();
         std::vector<int> groups;
         std::vector<int> components;
         for (int face : document.selection().faces) {
@@ -2422,7 +2423,7 @@ void MainWindow::createSidePanels()
     connect(finishPanel_, &FinishPanel::faceGrainRequested, this, [this](wb::Vec3 direction) {
         // A per-face direction is stored on the selected faces' stable ids and
         // wins over the object's direction until cleared. One undo step.
-        wb::Document& document = viewport_->document();
+        wb::Document& document = controller_->document();
         const std::vector<int>& faces = document.selection().faces;
         if (faces.empty() || !document.setFaceGrains(faces, direction)) return;
 
@@ -2637,7 +2638,7 @@ void MainWindow::setScenesVisible(bool visible)
         if (routerPanel_ && !routerPanel_->isHidden()) setRouterVisible(false);
     }
     scenesPanel_->setVisible(visible);
-    if (visible) scenesPanel_->setDocument(&viewport_->document());
+    if (visible) scenesPanel_->setDocument(&controller_->document());
     layoutSidePanels();
 
     if (scenesAct_ && scenesAct_->isChecked() != visible) scenesAct_->setChecked(visible);
@@ -2655,7 +2656,7 @@ void MainWindow::setFinishVisible(bool visible)
         if (routerPanel_ && !routerPanel_->isHidden()) setRouterVisible(false);
     }
     finishPanel_->setVisible(visible);
-    if (visible) finishPanel_->setDocument(viewport_->document());
+    if (visible) finishPanel_->setDocument(controller_->document());
     layoutSidePanels();
 
     if (finishAct_ && finishAct_->isChecked() != visible) finishAct_->setChecked(visible);
@@ -2815,10 +2816,10 @@ void MainWindow::layoutSidePanels()
 void MainWindow::refreshProperties()
 {
     if (propertiesPanel_ && viewport_)
-        propertiesPanel_->setDocument(viewport_->document(), viewport_->unit());
+        propertiesPanel_->setDocument(controller_->document(), viewport_->unit());
     if (collectionsPanel_ && !collectionsPanel_->isHidden()) collectionsPanel_->refresh();
     if (scenesPanel_ && !scenesPanel_->isHidden()) scenesPanel_->refresh();
-    if (finishPanel_) finishPanel_->setDocument(viewport_->document());
+    if (finishPanel_) finishPanel_->setDocument(controller_->document());
     updateEditActions();
 }
 
@@ -2826,26 +2827,26 @@ void MainWindow::updateEditActions()
 {
     if (!viewport_) return;
     if (copyAct_) {
-        const wb::Selection& selection = viewport_->document().selection();
+        const wb::Selection& selection = controller_->document().selection();
         copyAct_->setEnabled(!selection.faces.empty() || !selection.instances.empty());
     }
-    if (pasteAct_) pasteAct_->setEnabled(!viewport_->document().clipboardEmpty());
+    if (pasteAct_) pasteAct_->setEnabled(!controller_->document().clipboardEmpty());
 }
 
 void MainWindow::refreshCollections()
 {
     if (collectionsPanel_ && viewport_)
-        collectionsPanel_->setDocument(&viewport_->document());
+        collectionsPanel_->setDocument(&controller_->document());
 }
 
 void MainWindow::makeGroup()
 {
-    const std::vector<int> faces = viewport_->document().selection().faces;
+    const std::vector<int> faces = controller_->document().selection().faces;
     if (faces.empty()) {
         showStatusMessage(tr("Select faces to group first."), 3000, true);
         return;
     }
-    if (viewport_->document().createGroup(faces, std::string()) < 0) {
+    if (controller_->document().createGroup(faces, std::string()) < 0) {
         showStatusMessage(tr("Could not group that selection."), 3000, true);
         return;
     }
@@ -2858,7 +2859,7 @@ void MainWindow::makeGroup()
 
 void MainWindow::makeComponent()
 {
-    const std::vector<int> faces = viewport_->document().selection().faces;
+    const std::vector<int> faces = controller_->document().selection().faces;
     if (faces.empty()) {
         showStatusMessage(tr("Select faces to make a component first."), 3000, true);
         return;
@@ -2869,7 +2870,7 @@ void MainWindow::makeComponent()
         this, tr("Make Component"), tr("Name:"), QLineEdit::Normal, tr("Component"), &accepted);
     if (!accepted) return;
 
-    if (viewport_->document().createComponent(faces, name.trimmed().toStdString()) < 0) {
+    if (controller_->document().createComponent(faces, name.trimmed().toStdString()) < 0) {
         showStatusMessage(tr("Could not make a component from that selection."), 3000, true);
         return;
     }
@@ -2886,13 +2887,13 @@ void MainWindow::newDocument()
     wb::clearRecoverySnapshot(recoveryDirectory().toStdString(), currentPath_.toStdString());
     autoSavedRevision_ = 0;
 
-    viewport_->document().clear();
-    viewport_->document().clearHistory();
+    controller_->document().clear();
+    controller_->document().clearHistory();
     // A plane's position is a world coordinate from the old model, so it goes
     // with it rather than cutting the new one somewhere arbitrary.
     setSectionAxis(-1);
     currentPath_.clear();
-    savedRevision_ = viewport_->document().revision();
+    savedRevision_ = controller_->document().revision();
     updateWindowTitle();
     viewport_->reloadDocument();
     refreshProperties();
@@ -2907,8 +2908,8 @@ bool MainWindow::openProject(const QString& path)
     const QFileInfo info(path);
     const bool sketchUp = info.suffix().compare(QLatin1String("skp"), Qt::CaseInsensitive) == 0;
     std::string error;
-    const bool loaded = sketchUp ? wb::loadSkpFile(viewport_->document(), path.toStdString(), &error)
-                                 : wb::loadDocumentFile(viewport_->document(),
+    const bool loaded = sketchUp ? wb::loadSkpFile(controller_->document(), path.toStdString(), &error)
+                                 : wb::loadDocumentFile(controller_->document(),
                                                         path.toStdString(), &error);
     if (!loaded) {
         QMessageBox::warning(this, tr("Workbench 3D"),
@@ -2921,7 +2922,7 @@ bool MainWindow::openProject(const QString& path)
     // A SketchUp import has no Workbench path yet: saving asks for a `.wb`
     // name instead of overwriting the original `.skp` file with text.
     currentPath_ = sketchUp ? QString() : info.absoluteFilePath();
-    savedRevision_ = viewport_->document().revision();
+    savedRevision_ = controller_->document().revision();
     updateWindowTitle();
     viewport_->reloadDocument();
     if (!currentPath_.isEmpty()) noteRecentProject(currentPath_);
@@ -2935,13 +2936,13 @@ bool MainWindow::createProject(const QString& path)
     wb::clearRecoverySnapshot(recoveryDirectory().toStdString(), currentPath_.toStdString());
     autoSavedRevision_ = 0;
 
-    viewport_->document().clear();
-    viewport_->document().clearHistory();
+    controller_->document().clear();
+    controller_->document().clearHistory();
     currentPath_ = QFileInfo(path).absoluteFilePath();
-    savedRevision_ = viewport_->document().revision();
+    savedRevision_ = controller_->document().revision();
 
     std::string error;
-    if (!wb::saveDocumentFile(viewport_->document(), currentPath_.toStdString(), &error)) {
+    if (!wb::saveDocumentFile(controller_->document(), currentPath_.toStdString(), &error)) {
         QMessageBox::warning(this, tr("Workbench 3D"),
                              tr("Could not create that project.\n\n%1")
                                  .arg(QString::fromStdString(error)));
@@ -2974,13 +2975,13 @@ bool MainWindow::saveDocument()
     if (currentPath_.isEmpty()) return saveDocumentAs();
 
     std::string error;
-    if (!wb::saveDocumentFile(viewport_->document(), currentPath_.toStdString(), &error)) {
+    if (!wb::saveDocumentFile(controller_->document(), currentPath_.toStdString(), &error)) {
         QMessageBox::warning(this, tr("Workbench 3D"),
                              tr("Could not save the document.\n\n%1")
                                  .arg(QString::fromStdString(error)));
         return false;
     }
-    savedRevision_ = viewport_->document().revision();
+    savedRevision_ = controller_->document().revision();
     autoSavedRevision_ = 0;
     wb::clearRecoverySnapshot(recoveryDirectory().toStdString(), currentPath_.toStdString());
     updateWindowTitle();
@@ -3002,7 +3003,7 @@ bool MainWindow::saveDocumentAs()
     // write does not leave the window claiming a file that is not there.
     const QString previousPath = currentPath_;
     std::string error;
-    if (!wb::saveDocumentFile(viewport_->document(), path.toStdString(), &error)) {
+    if (!wb::saveDocumentFile(controller_->document(), path.toStdString(), &error)) {
         QMessageBox::warning(this, tr("Workbench 3D"),
                              tr("Could not save the document.\n\n%1")
                                  .arg(QString::fromStdString(error)));
@@ -3014,7 +3015,7 @@ bool MainWindow::saveDocumentAs()
     wb::clearRecoverySnapshot(recoveryDirectory().toStdString(), path.toStdString());
     autoSavedRevision_ = 0;
     currentPath_ = path;
-    savedRevision_ = viewport_->document().revision();
+    savedRevision_ = controller_->document().revision();
     updateWindowTitle();
     noteRecentProject(currentPath_);
     capturePreview();
@@ -3024,7 +3025,7 @@ bool MainWindow::saveDocumentAs()
 
 void MainWindow::exportPartsDocument()
 {
-    const wb::Document& document = viewport_->document();
+    const wb::Document& document = controller_->document();
     const PartsDocumentSummary summary = summarizePartsDocument(document);
     if (summary.uniqueParts == 0) {
         QMessageBox::information(this, tr("Export Parts PDF"),
@@ -3252,7 +3253,7 @@ void MainWindow::exportPartsDocument()
 void MainWindow::openLayout()
 {
     if (!layoutWindow_) {
-        layoutWindow_ = new LayoutWindow(&viewport_->document(), this);
+        layoutWindow_ = new LayoutWindow(&controller_->document(), this);
         layoutWindow_->setUnit(viewport_->unit());
         connect(layoutWindow_, &LayoutWindow::documentEdited, this, [this] {
             // The boards were added to the document outside the viewport, so
@@ -3267,7 +3268,7 @@ void MainWindow::openLayout()
             updateWindowTitle();
         });
         // Start both tabs from the project's board parts when the model has any.
-        if (!wb::sheetItemsFromParts(wb::collectParts(viewport_->document())).empty())
+        if (!wb::sheetItemsFromParts(wb::collectParts(controller_->document())).empty())
             layoutWindow_->useProjectParts();
     } else {
         layoutWindow_->setUnit(viewport_->unit());
@@ -3282,7 +3283,7 @@ void MainWindow::openLayout()
 
 void MainWindow::exportSheetReport()
 {
-    const wb::Document& document = viewport_->document();
+    const wb::Document& document = controller_->document();
     const std::vector<wb::SheetItem> items =
         wb::sheetItemsFromParts(wb::collectParts(document));
     if (items.empty()) {
@@ -3406,7 +3407,7 @@ void MainWindow::exportSheetReport()
 
 void MainWindow::exportCutList()
 {
-    const wb::Document& document = viewport_->document();
+    const wb::Document& document = controller_->document();
     if (wb::collectParts(document).parts.empty()) {
         QMessageBox::information(this, tr("Export Cut List"),
                                  tr("This model has no grouped parts. Group each part first."));
@@ -3467,10 +3468,10 @@ void MainWindow::exportGeometry()
 
     std::string error;
     const bool exported = chosen == QLatin1String("skp")
-                              ? wb::exportSkpFile(viewport_->document(),
+                              ? wb::exportSkpFile(controller_->document(),
                                                   path.toStdString(), &error)
                               : wb::exportDocumentFile(
-                                    viewport_->document(),
+                                    controller_->document(),
                                     chosen == QLatin1String("obj") ? wb::ExportFormat::Obj
                                                                    : wb::ExportFormat::Stl,
                                     path.toStdString(), &error);
@@ -3485,7 +3486,7 @@ void MainWindow::exportGeometry()
 
 bool MainWindow::isModified() const
 {
-    return viewport_ && viewport_->document().revision() != savedRevision_;
+    return viewport_ && controller_->document().revision() != savedRevision_;
 }
 
 void MainWindow::capturePreview()
@@ -3608,7 +3609,7 @@ void MainWindow::setSectionAxis(int axis)
     // either way, which is enough to see the plane do something.
     wb::Vec3 low(0.0);
     wb::Vec3 high(0.0);
-    const wb::Document& document = viewport_->document();
+    const wb::Document& document = controller_->document();
     if (!document.empty()) document.bounds(low, high);
     double from = low[axis];
     double to = high[axis];
@@ -3718,7 +3719,7 @@ void MainWindow::refreshStatus()
                               : viewport_->editingComponent() >= 0
                                     ? tr("Editing %1").arg(viewport_->editingComponentName())
                                     : camera.orthographic() ? tr("Parallel") : tr("Perspective");
-    const int faces = viewport_->document().mesh().faceCount();
+    const int faces = controller_->document().mesh().faceCount();
     const QString status = tr("%1  ·  distance %2  ·  %n face(s)", nullptr, faces)
                                .arg(mode)
                                .arg(QString::fromStdString(
@@ -3732,11 +3733,11 @@ void MainWindow::refreshStatus()
     }
 
     if (undoAct_) {
-        const bool canUndo = viewport_->document().canUndo();
+        const bool canUndo = controller_->document().canUndo();
         if (undoAct_->isEnabled() != canUndo) undoAct_->setEnabled(canUndo);
     }
     if (redoAct_) {
-        const bool canRedo = viewport_->document().canRedo();
+        const bool canRedo = controller_->document().canRedo();
         if (redoAct_->isEnabled() != canRedo) redoAct_->setEnabled(canRedo);
     }
 }
@@ -3879,7 +3880,7 @@ QMenu* MainWindow::createQuickToolsMenu()
     menu->addAction(rowAction);
 
     // A copy waiting on the clipboard is the other thing an empty patch can do.
-    if (!viewport_->document().clipboardEmpty()) {
+    if (!controller_->document().clipboardEmpty()) {
         menu->addSeparator();
         QAction* paste = menu->addAction(tr("Paste"));
         connect(paste, &QAction::triggered, menu, [this] { viewport_->pasteClipboard(); });

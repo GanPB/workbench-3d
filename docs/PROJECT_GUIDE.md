@@ -156,9 +156,14 @@ ui/  ──────────►  tools/  ──────────�
 
 - `kernel` knows nothing about Qt, GL, or the document.
 - `model` owns entity identity, groups/transforms, and dirty flags.
-- `tools` translate input into commands; they never touch GL.
-- `render` consumes the model's triangle/line buffers. It never mutates the model.
-- `ui` wires Qt widgets to tools and cameras.
+- `tools` translate input into commands; they never touch GL. `DocumentController` owns the
+  document and the tool state machines for one window and runs undo, redo, delete and clipboard
+  edits.
+- `render` consumes the model's triangle/line buffers. It does not own the document; the shell
+  hands the controller to `Viewport`; tool option state and hover/click dispatch live in the
+  controller, as are drag modifiers, release commits and tool key actions; typed measurement
+  preview/submit and mouse-move previews are still being moved out of `Viewport`.
+- `ui` wires Qt widgets to tools and cameras; `MainWindow` owns the controller.
 
 ### Invariants
 
@@ -320,9 +325,10 @@ anchor lands on that axis and shows the axis colour — that is deliberate, and 
 `idle → collecting points → preview → commit → (chain for repeated tools)`. The tools follow
 this loop by convention, not through a shared base class: each tool declares `activate`, `cancel`,
 `hover`, `click`, `previewLines`, `prompt` and the apply/preview pair for typed values, takes its
-points from `infer()`, and commits a document edit. `tools.cpp` still holds all of them in one
-file; splitting it per tool and adding the base class is planned work (see
-`docs/PROJECT_ANALYSIS.md`, H2).
+points from `infer()`, and commits a document edit. Each tool has its own `.cpp` file in
+`src/tools/` (for example `joint_tool.cpp` and `push_pull_tool.cpp`); `src/tools/tools.h` declares
+the tool classes and `src/tools/tools_internal.h` holds the shared helpers in `wb::detail`.
+`tools_common.cpp` holds the few helpers that are part of the public tool interface.
 
 ### 7.9 Units: metres inside, the project unit at the edges
 

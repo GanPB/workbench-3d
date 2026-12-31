@@ -125,7 +125,7 @@ attempt log below.
        and clips each strip to neighbouring cut faces' **planes**;
     4. splits existing edges at new points, adds the strips, and adds an end
        cap (`addCap`) only where no neighbour cut was found.
-- `src/tools/tools.cpp` — `RouterTool` (preview, base outline, refusal text);
+- `src/tools/router_tool.cpp` — `RouterTool` (preview, base outline, refusal text);
   `Document::routerEdge` wraps the kernel call in one undo step.
 - `src/render/RouterCues.*` — reference/bearing face tint.
 

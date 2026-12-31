@@ -17,33 +17,9 @@ class QMenu;
 #include "Grid.h"
 #include "MeshRenderer.h"
 #include "model/document.h"
+#include "tools/document_controller.h"
+#include "tools/tool_kind.h"
 #include "tools/tools.h"
-
-/// Which tool the viewport is running.
-enum class ToolKind {
-    None,
-    Select,
-    Move,
-    Mate,
-    Rotate,
-    Scale,
-    Eraser,
-    Line,
-    Rectangle,
-    Circle,
-    Polygon,
-    Arc,
-    PushPull,
-    Offset,
-    Fillet,
-    Router,
-    TapeMeasure,
-    Protractor,
-    Joint,
-    Board,
-    Paint,
-    Text
-};
 
 /// The canvas backdrop and the colours of the line work drawn on it. The shell
 /// picks the whole set from the active theme: a dark backdrop needs light edges
@@ -61,16 +37,19 @@ struct CanvasTheme {
     bool dark() const;
 };
 
-/// The 3D viewport: owns the GL context, the camera, the document and the tool
-/// state machines, and turns mouse input into geometry.
+/// The 3D viewport: owns the GL context, the camera and the renderer, and turns
+/// mouse input into tool calls. The document and the tool state machines belong
+/// to the controller the shell hands in.
 class QLineEdit;
 
 class Viewport : public QOpenGLWidget, protected QOpenGLFunctions_3_3_Core {
     Q_OBJECT
 
 public:
-    explicit Viewport(QWidget* parent = nullptr);
+    explicit Viewport(wb::DocumentController& controller, QWidget* parent = nullptr);
     ~Viewport() override;
+
+    using ToolKind = ::ToolKind;
 
     Camera& camera() { return camera_; }
 
@@ -83,7 +62,11 @@ public:
 
     /// Whether a picked line length is rounded to a whole millimetre. Read from
     /// Preferences and handed to the line tool; off unless the user asks.
-    void setLengthRounding(bool on) { lengthRounding_ = on; lineTool_.setLengthRounding(on); }
+    void setLengthRounding(bool on)
+    {
+        lengthRounding_ = on;
+        controller_.setLengthRounding(on);
+    }
     bool lengthRounding() const { return lengthRounding_; }
 
     /// Whether dragged and typed line or board lengths snap up to the next
@@ -91,15 +74,14 @@ public:
     void setStockLengthSnap(bool on)
     {
         stockLengthSnap_ = on;
-        lineTool_.setStockLengthSnap(on);
-        boardTool_.setStockLengthSnap(on);
+        controller_.setStockLengthSnap(on);
     }
     bool stockLengthSnap() const { return stockLengthSnap_; }
 
     /// Whether a board dragged with Move snaps to other boards. On by default;
     /// Preferences can turn it off for free placement.
-    void setBoardSnapping(bool on) { moveTool_.setBoardSnapping(on); }
-    bool boardSnapping() const { return moveTool_.boardSnapping(); }
+    void setBoardSnapping(bool on) { controller_.setBoardSnapping(on); }
+    bool boardSnapping() const { return controller_.boardSnapping(); }
 
     /// What an unmodified two-finger swipe does. Shift and Ctrl take the other
     /// two motions: for an orbit base Shift pans and Ctrl zooms, for a pan base
@@ -216,13 +198,13 @@ public:
     void setRouterBitDimensions(double size, double depth, double angleDegrees);
     void setRouterBitInset(double inset);
 
-    wb::BoardPreset boardPreset() const { return boardTool_.preset(); }
+    wb::BoardPreset boardPreset() const { return controller_.boardPreset(); }
     void setBoardPreset(wb::BoardPreset preset);
-    double boardLength() const { return boardTool_.length(); }
+    double boardLength() const { return controller_.boardLength(); }
     void setBoardLength(double length);
 
     /// The material the Paint tool applies, chosen in the materials panel.
-    void setPaintMaterial(const wb::Material& material) { paintTool_.setMaterial(material); }
+    void setPaintMaterial(const wb::Material& material) { controller_.setPaintMaterial(material); }
 
     /// X-ray drawing: glassy faces with every edge of the model visible.
     bool xray() const { return xray_; }
@@ -513,29 +495,30 @@ private:
     /// near the geometry so the GPU's f32 maths keeps millimetre detail even
     /// when the model sits far from the world origin.
     wb::Vec3 renderReference_{0.0};
-    wb::Document document_;
-    wb::SelectTool selectTool_;
-    wb::MoveTool moveTool_;
-    wb::MateTool mateTool_;
-    wb::RotateTool rotateTool_;
-    wb::ScaleTool scaleTool_;
-    wb::TapeMeasureTool tapeTool_;
-    wb::DimensionEditTool dimensionEdit_;
-    wb::ProtractorTool protractorTool_;
-    wb::TextTool textTool_;
-    wb::LineTool lineTool_;
-    wb::RectangleTool rectangleTool_;
-    wb::CircleTool circleTool_;
-    wb::CircleTool polygonTool_;
-    wb::ArcTool arcTool_;
-    wb::EraserTool eraserTool_;
-    wb::PaintTool paintTool_;
-    wb::PushPullTool pushPullTool_;
-    wb::OffsetTool offsetTool_;
-    wb::FilletTool filletTool_;
-    wb::RouterTool routerTool_;
-    wb::JointTool jointTool_;
-    wb::BoardTool boardTool_;
+    wb::DocumentController& controller_;
+    wb::Document& document_;
+    wb::SelectTool& selectTool_;
+    wb::MoveTool& moveTool_;
+    wb::MateTool& mateTool_;
+    wb::RotateTool& rotateTool_;
+    wb::ScaleTool& scaleTool_;
+    wb::TapeMeasureTool& tapeTool_;
+    wb::DimensionEditTool& dimensionEdit_;
+    wb::ProtractorTool& protractorTool_;
+    wb::TextTool& textTool_;
+    wb::LineTool& lineTool_;
+    wb::RectangleTool& rectangleTool_;
+    wb::CircleTool& circleTool_;
+    wb::CircleTool& polygonTool_;
+    wb::ArcTool& arcTool_;
+    wb::EraserTool& eraserTool_;
+    wb::PaintTool& paintTool_;
+    wb::PushPullTool& pushPullTool_;
+    wb::OffsetTool& offsetTool_;
+    wb::FilletTool& filletTool_;
+    wb::RouterTool& routerTool_;
+    wb::JointTool& jointTool_;
+    wb::BoardTool& boardTool_;
     wb::Unit unit_ = wb::Unit::Millimeter;
     ToolKind tool_ = ToolKind::None;
     wb::SnapHit hoverSnap_;

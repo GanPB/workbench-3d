@@ -6,19 +6,95 @@ the plan; `docs/PROJECT_ANALYSIS.md` has the current review findings.
 
 ## Current state
 
-- **Branch:** `dev`. Session 570 work is committed on top of `d7f462b` and pushed.
+- **Branch:** `dev`. Sessions 571–574 (tools split H2, controller ownership and dispatch steps
+  for H3) are in the working tree on top of `dabbda6`, uncommitted.
 - **Version:** 0.2.0. Published releases: `v0.1.0`, `v0.2.0`.
 - **Build and tests:** Debug build is up to date; `ctest` passes 14/14 (last full run:
-  session 570).
+  session 574).
 - **Broken:** the Windows CI job fails at its `Test` step and blocks the `release` job
   (analysis H1). The `linux`, `linux-release` and `sanitizers` jobs pass. No known
   kernel test failures; the bent second fillet corner is now refused instead of producing
   a non-planar cap.
-- **Next:** the remaining analysis items: H1 Windows CI test failure, H2 split `tools.cpp`,
-  H3 move the document out of `Viewport`. Roadmap item 34 (mixed linear stock inventory)
-  is the next planned feature. The analysis Low items (L1–L14) are all closed.
-- **History:** sessions 537–570 are below. Sessions 2–536 are in `docs/STATUS_ARCHIVE.md`,
+- **Next:** the remaining analysis items are H1 (Windows CI test failure) and the rest of H3:
+  `Viewport` still calls tools directly for typed measurement preview/submit, selection box,
+  eraser and scale drag previews, and some overlay reads. Roadmap item 34 (mixed linear stock
+  inventory) is the next planned feature. H2 (split `tools.cpp`) and the Low items (L1–L14)
+  are done.
+- **History:** sessions 537–574 are below. Sessions 2–536 are in `docs/STATUS_ARCHIVE.md`,
   an internal file like this one.
+
+## Session 574 — Move drag, release, key and text dispatch into the controller (H3, further step)
+
+- **`DocumentController` now handles** live drag modifiers (`dragModifiers`), press-drag-release
+  shape commits (`finishDragDrawnTool`), scale handle and eraser stroke commits, dimension
+  edit commit, and the text label helpers (`textLabelPosition`, `setTextLabel`,
+  `clearTextPending`).
+- **Tool key actions moved.** `ToolKey` in `src/tools/tool_kind.h` maps the viewport's keys to
+  semantic actions; `keyPressTool` / `keyReleaseTool` handle Alt copy mode, Tab router face,
+  M/Left/Right joint actions, bracket preset cycling and Line Shift direction lock, and return
+  what signals and hover refresh the viewport needs.
+- **`Viewport`** maps Qt keys to `ToolKey`, calls the controller, emits the result signals and
+  refreshes the view.
+- **Verified:** `cmake --build build` with no warnings; `cd build && ctest --output-on-failure`
+  14/14 passed.
+- **Still open:** H3 remains partial — typed measurement preview/submit, mouse-move previews
+  (scale handle, eraser stroke, selection box) and tool-driven overlay reads still call tools
+  directly from `Viewport`. H1 is still open.
+
+## Session 573 — Move tool state and hover/click dispatch into the controller (H3, further step)
+
+- **`ToolKind` moved** to `src/tools/tool_kind.h` so the UI-free controller can use it;
+  `Viewport` keeps `Viewport::ToolKind` as an alias.
+- **Tool option state moved** from `Viewport` to `DocumentController`: length rounding, stock
+  length snap, board snapping, paint material, and the joint/router/board preset and
+  dimension getters and setters. `Viewport` methods keep their signatures, delegate, and do
+  the view refresh and signal emit.
+- **Gesture dispatch moved for hover and click.** `DocumentController::hoverTool` runs the
+  active tool's hover switch (Scale still gets the grid step). `DocumentController::clickTool`
+  applies the modifier flags (Ctrl/Alt/Shift for Push/Pull, Tape Measure, Move, Rotate, Line)
+  and returns a `ToolClickOutcome` with `changed` and `textNeedsEditor`. `Viewport` keeps the
+  Move label drag, selection box, eraser stroke and scale handle around the call.
+- **Verified:** `cmake --build build` with no warnings; `cd build && ctest --output-on-failure`
+  14/14 passed.
+- **Still open:** H3 remains partial — mouse drag and release, typed measurement/submit,
+  text tool and key handling still call tools directly from `Viewport`. H1 is still open.
+
+## Session 572 — Controller owns the document and tools (analysis H3, first step)
+
+- **New `wb::DocumentController`** in `src/tools/document_controller.{h,cpp}` (UI-free,
+  GPU-free): owns the `Document` and all 23 tool objects, and runs `resetTools`, `undo`,
+  `redo`, `deleteSelection`, `copySelection`, `pasteClipboard`, selection replacement, text
+  edits, smoothing, hide/unhide, drill/fill and unique-component edits.
+- **`MainWindow` owns the controller** (`controller_`) and passes it to `Viewport`; all
+  `viewport_->document()` calls in `MainWindow.cpp` now use `controller_->document()`.
+- **`Viewport` references the controller's document and tools** instead of owning them. Its
+  undo/redo/delete/copy/paste/selection and context-menu actions delegate to the controller,
+  then rebuild the view. Remaining direct model edits in `Viewport.cpp` are only in the tool
+  gesture handlers. Also fixed one sign-compare warning in the Drill context-menu check.
+- **Verified:** `cmake --build build` with no warnings; `cd build && ctest --output-on-failure`
+  14/14 passed.
+- **Still open:** H3 is partial — `Viewport` still dispatches mouse and keyboard gestures into
+  the tool state machines; that interaction layer is the next increment. H1 is still open.
+
+## Session 571 — Split the tools into one file per tool (analysis H2)
+
+- **`src/tools/tools.cpp` (10,479 lines) is gone.** Its 21 tool sections became one `.cpp` file
+  each: `line_tool.cpp`, `rectangle_tool.cpp`, `select_tool.cpp`, `move_tool.cpp`,
+  `mate_tool.cpp`, `eraser_tool.cpp`, `paint_tool.cpp`, `circle_tool.cpp`, `arc_tool.cpp`,
+  `push_pull_tool.cpp`, `offset_tool.cpp`, `fillet_tool.cpp`, `router_tool.cpp`,
+  `rotate_tool.cpp`, `scale_tool.cpp`, `tape_measure_tool.cpp`, `dimension_edit_tool.cpp`,
+  `protractor_tool.cpp`, `text_tool.cpp`, `joint_tool.cpp` and `board_tool.cpp`.
+- **Shared helpers.** The file-level helpers moved to `src/tools/tools_internal.h` in
+  `wb::detail` as `inline` functions and constants; each tool file pulls them in with
+  `using namespace detail;`. `tools_common.cpp` holds `pickLinkedInstanceAt`. Two helpers that
+  other tools used were moved to the shared header: `kTwoPi` (from the circle section) and
+  `pushPullRefusalText` (from the fillet section), with its two forward declarations removed.
+- **Build and docs.** `CMakeLists.txt` lists the new source files. `docs/PROJECT_GUIDE.md`
+  §7.8 now describes the per-file layout and the convention-based tool shape (still no base
+  class). `docs/ROUTER_CORNERS.md` names `router_tool.cpp`.
+- **Verified:** `cmake --build build` with no warnings; `cd build && ctest --output-on-failure`
+  14/14 passed.
+- **Broken:** nothing new. H1 and H3 are still open.
 
 ## Session 570 — Close the analysis low items, refuse bent fillet corners, trim per-add cost
 

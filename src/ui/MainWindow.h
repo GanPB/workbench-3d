@@ -11,6 +11,7 @@
 
 #include "io/document_io.h"
 #include "model/document.h"
+#include "tools/document_controller.h"
 #include "units/units.h"
 #include "ui/AppStyle.h"
 #include "ui/PreferencesDialog.h"
@@ -237,6 +238,8 @@ private:
     /// Brings the Joints card's fields and mate box in line with the tool.
     void syncJointsPanel();
 
+    /// Owns the document and the tool state machines for the window.
+    std::unique_ptr<wb::DocumentController> controller_;
     Viewport* viewport_ = nullptr;
     PropertiesPanel* propertiesPanel_ = nullptr;
     CollectionsPanel* collectionsPanel_ = nullptr;

@@ -1,4 +1,5 @@
 #include "Viewport.h"
+#include "tools/document_controller.h"
 #include "profile/Profile.h"
 
 #include <QContextMenuEvent>
@@ -319,30 +320,32 @@ void Viewport::setCanvasTheme(const CanvasTheme& theme)
     update();
 }
 
-Viewport::Viewport(QWidget* parent)
+Viewport::Viewport(wb::DocumentController& controller, QWidget* parent)
     : QOpenGLWidget(parent),
-      selectTool_(document_),
-      moveTool_(document_),
-      mateTool_(document_),
-      rotateTool_(document_),
-      scaleTool_(document_),
-      tapeTool_(document_),
-      dimensionEdit_(document_),
-      protractorTool_(document_),
-      textTool_(document_),
-      lineTool_(document_),
-      rectangleTool_(document_),
-      circleTool_(document_, 24, "Circle"),
-      polygonTool_(document_, 6, "Polygon"),
-      arcTool_(document_),
-      eraserTool_(document_),
-      paintTool_(document_),
-      pushPullTool_(document_),
-      offsetTool_(document_),
-      filletTool_(document_),
-      routerTool_(document_),
-      jointTool_(document_),
-      boardTool_(document_)
+      controller_(controller),
+      document_(controller.document()),
+      selectTool_(controller.selectTool()),
+      moveTool_(controller.moveTool()),
+      mateTool_(controller.mateTool()),
+      rotateTool_(controller.rotateTool()),
+      scaleTool_(controller.scaleTool()),
+      tapeTool_(controller.tapeTool()),
+      dimensionEdit_(controller.dimensionEditTool()),
+      protractorTool_(controller.protractorTool()),
+      textTool_(controller.textTool()),
+      lineTool_(controller.lineTool()),
+      rectangleTool_(controller.rectangleTool()),
+      circleTool_(controller.circleTool()),
+      polygonTool_(controller.polygonTool()),
+      arcTool_(controller.arcTool()),
+      eraserTool_(controller.eraserTool()),
+      paintTool_(controller.paintTool()),
+      pushPullTool_(controller.pushPullTool()),
+      offsetTool_(controller.offsetTool()),
+      filletTool_(controller.filletTool()),
+      routerTool_(controller.routerTool()),
+      jointTool_(controller.jointTool()),
+      boardTool_(controller.boardTool())
 {
     // Repaint the whole widget every frame: no partial-update bookkeeping
     // while the renderer is still simple.
@@ -1294,7 +1297,7 @@ void Viewport::reloadDocument()
     jointTool_.detectPrimaryCut();
     emit jointSettingsChanged();
     editComponent_ = -1;
-    document_.setActiveComponent(-1);
+    controller_.setActiveComponent(-1);
     selectTool_.setFaceScope({});
     highlightedFaces_.clear();
     hoveredFaces_.clear();
@@ -1374,15 +1377,7 @@ void Viewport::resetToolActions()
     hoverSnap_ = wb::SnapHit{};
     snapLabelTimer_.stop();
     snapLabelVisible_ = false;
-    selectTool_.activate();
-    moveTool_.activate();
-    mateTool_.activate();
-    rotateTool_.activate();
-    scaleTool_.activate();
-    tapeTool_.activate();
-    dimensionEdit_.cancel();
-    protractorTool_.activate();
-    textTool_.activate();
+    controller_.resetTools();
     positioningCamera_ = false;
     lookingAround_ = false;
     turningCamera_ = false;
@@ -1391,19 +1386,6 @@ void Viewport::resetToolActions()
     walking_ = false;
     walkingDrag_ = false;
     cameraPlacementRefused_ = false;
-    lineTool_.activate();
-    rectangleTool_.activate();
-    circleTool_.activate();
-    polygonTool_.activate();
-    arcTool_.activate();
-    eraserTool_.activate();
-    paintTool_.activate();
-    pushPullTool_.activate();
-    offsetTool_.activate();
-    filletTool_.activate();
-    routerTool_.activate();
-    jointTool_.activate();
-    boardTool_.activate();
     // Cancelling a camera mode (undo, reload, a tool change) must also take its
     // hand or crosshair cursor away, or the drawing tool looks stuck in it.
     applyToolCursor();
@@ -1560,15 +1542,15 @@ void Viewport::setTool(ToolKind tool)
     update();
 }
 
-wb::JointPreset Viewport::jointPreset() const { return jointTool_.preset(); }
+wb::JointPreset Viewport::jointPreset() const { return controller_.jointPreset(); }
 
-double Viewport::jointWidth() const { return jointTool_.width(); }
+double Viewport::jointWidth() const { return controller_.jointWidth(); }
 
-double Viewport::jointDepth() const { return jointTool_.depth(); }
+double Viewport::jointDepth() const { return controller_.jointDepth(); }
 
 void Viewport::setJointPreset(wb::JointPreset preset)
 {
-    jointTool_.setPreset(preset);
+    controller_.setJointPreset(preset);
     if (tool_ == ToolKind::Joint)
         refreshHoverAtCursor();
     else {
@@ -1581,10 +1563,7 @@ void Viewport::setJointPreset(wb::JointPreset preset)
 
 void Viewport::setJointDimensions(double width, double depth)
 {
-    if (std::abs(jointTool_.width() - width) <= 1e-9 &&
-        std::abs(jointTool_.depth() - depth) <= 1e-9)
-        return;
-    if (!jointTool_.previewDimensions(width, depth)) return;
+    if (!controller_.setJointDimensions(width, depth)) return;
     if (tool_ == ToolKind::Joint)
         refreshHoverAtCursor();
     else {
@@ -1595,40 +1574,20 @@ void Viewport::setJointDimensions(double width, double depth)
     emit jointSettingsChanged();
 }
 
-wb::JointFamily Viewport::jointFamily() const { return jointTool_.family(); }
+wb::JointFamily Viewport::jointFamily() const { return controller_.jointFamily(); }
 
-int Viewport::jointPatternCount() const
-{
-    return jointTool_.mateMode() ? jointTool_.primaryPatternCount()
-                                 : jointTool_.patternCount();
-}
-double Viewport::jointTailWidth() const
-{
-    return jointTool_.mateMode() ? jointTool_.primaryPatternTailWidth()
-                                 : jointTool_.tailWidth();
-}
-double Viewport::jointPinWidth() const
-{
-    return jointTool_.mateMode() ? jointTool_.primaryPatternPinWidth()
-                                 : jointTool_.pinWidth();
-}
-double Viewport::jointAngleDegrees() const
-{
-    return jointTool_.mateMode() ? jointTool_.primaryPatternAngleDegrees()
-                                 : jointTool_.angleDegrees();
-}
-bool Viewport::jointFitEvenly() const
-{
-    return jointTool_.mateMode() ? jointTool_.primaryPatternFitEvenly()
-                                 : jointTool_.fitEvenly();
-}
-bool Viewport::jointMateMode() const { return jointTool_.mateMode(); }
-bool Viewport::jointMateAvailable() const { return jointTool_.mateAvailable(); }
+int Viewport::jointPatternCount() const { return controller_.jointPatternCount(); }
+double Viewport::jointTailWidth() const { return controller_.jointTailWidth(); }
+double Viewport::jointPinWidth() const { return controller_.jointPinWidth(); }
+double Viewport::jointAngleDegrees() const { return controller_.jointAngleDegrees(); }
+bool Viewport::jointFitEvenly() const { return controller_.jointFitEvenly(); }
+bool Viewport::jointMateMode() const { return controller_.jointMateMode(); }
+bool Viewport::jointMateAvailable() const { return controller_.jointMateAvailable(); }
 
 void Viewport::setJointFamily(wb::JointFamily family)
 {
-    if (jointTool_.family() == family) return;
-    jointTool_.setFamily(family);
+    if (controller_.jointFamily() == family) return;
+    controller_.setJointFamily(family);
     if (tool_ == ToolKind::Joint)
         refreshHoverAtCursor();
     else {
@@ -1642,7 +1601,8 @@ void Viewport::setJointFamily(wb::JointFamily family)
 void Viewport::setJointPatternSettings(int count, double tailWidth, double pinWidth,
                                        double angleDegrees, double depth, bool fitEvenly)
 {
-    if (!jointTool_.previewPattern(count, tailWidth, pinWidth, angleDegrees, depth, fitEvenly))
+    if (!controller_.setJointPatternSettings(count, tailWidth, pinWidth, angleDegrees, depth,
+                                             fitEvenly))
         return;
     if (tool_ == ToolKind::Joint)
         refreshHoverAtCursor();
@@ -1656,7 +1616,7 @@ void Viewport::setJointPatternSettings(int count, double tailWidth, double pinWi
 
 void Viewport::setJointMateMode(bool on)
 {
-    jointTool_.setMateMode(on);
+    controller_.setJointMateMode(on);
     if (tool_ == ToolKind::Joint)
         refreshHoverAtCursor();
     else {
@@ -1667,11 +1627,11 @@ void Viewport::setJointMateMode(bool on)
     emit jointSettingsChanged();
 }
 
-wb::RouterBit Viewport::routerBit() const { return routerTool_.bit(); }
+wb::RouterBit Viewport::routerBit() const { return controller_.routerBit(); }
 
 void Viewport::setRouterBitKind(wb::RouterBitKind kind)
 {
-    routerTool_.setBitKind(kind);
+    controller_.setRouterBitKind(kind);
     if (tool_ == ToolKind::Router)
         refreshHoverAtCursor();
     else {
@@ -1684,7 +1644,7 @@ void Viewport::setRouterBitKind(wb::RouterBitKind kind)
 
 void Viewport::setRouterBitBearing(bool bearing)
 {
-    routerTool_.setBearing(bearing);
+    controller_.setRouterBitBearing(bearing);
     if (tool_ == ToolKind::Router)
         refreshHoverAtCursor();
     else {
@@ -1697,7 +1657,7 @@ void Viewport::setRouterBitBearing(bool bearing)
 
 void Viewport::setRouterBitDimensions(double size, double depth, double angleDegrees)
 {
-    if (!routerTool_.previewDimensions(size, depth, angleDegrees)) return;
+    if (!controller_.setRouterBitDimensions(size, depth, angleDegrees)) return;
     if (tool_ == ToolKind::Router)
         refreshHoverAtCursor();
     else {
@@ -1710,7 +1670,7 @@ void Viewport::setRouterBitDimensions(double size, double depth, double angleDeg
 
 void Viewport::setRouterBitInset(double inset)
 {
-    routerTool_.setInset(inset);
+    controller_.setRouterBitInset(inset);
     if (tool_ == ToolKind::Router)
         refreshHoverAtCursor();
     else {
@@ -1723,7 +1683,7 @@ void Viewport::setRouterBitInset(double inset)
 
 void Viewport::setBoardPreset(wb::BoardPreset preset)
 {
-    boardTool_.setPreset(preset);
+    controller_.setBoardPreset(preset);
     if (tool_ == ToolKind::Board)
         refreshHoverAtCursor();
     else {
@@ -1736,8 +1696,7 @@ void Viewport::setBoardPreset(wb::BoardPreset preset)
 
 void Viewport::setBoardLength(double length)
 {
-    if (std::abs(boardTool_.length() - length) <= 1e-9) return;
-    if (!boardTool_.previewLength(length)) return;
+    if (!controller_.setBoardLength(length)) return;
     if (tool_ == ToolKind::Board)
         refreshHoverAtCursor();
     else {
@@ -1810,7 +1769,7 @@ void Viewport::beginComponentEdit(int componentId)
     editComponent_ = componentId;
     // Geometry drawn from here on joins the component: leaving the edit must
     // leave it whole.
-    document_.setActiveComponent(componentId);
+    controller_.setActiveComponent(componentId);
     selectTool_.setFaceScope(faces);
     if (hideRest_) rebuildModel();
 
@@ -1848,7 +1807,7 @@ void Viewport::endComponentEdit()
     if (editComponent_ < 0) return;
 
     editComponent_ = -1;
-    document_.setActiveComponent(-1);
+    controller_.setActiveComponent(-1);
     resetToolActions();
     selectTool_.setFaceScope({});
     if (hideRest_) rebuildModel();
@@ -2269,12 +2228,7 @@ void Viewport::cancelTool()
 
 void Viewport::selectFaces(const std::vector<int>& faces)
 {
-    const wb::Selection before = document_.selection();
-    selectTool_.setSelection(faces);
-    if (before.faces != document_.selection().faces || !before.edges.empty() ||
-        !before.vertices.empty() || !before.points.empty() || !before.segments.empty() ||
-        !before.instances.empty())
-        emit selectionChanged();
+    if (controller_.selectFaces(faces)) emit selectionChanged();
     updateHighlight();
     updateOverlay();
     emitToolStatus();
@@ -2283,20 +2237,7 @@ void Viewport::selectFaces(const std::vector<int>& faces)
 
 void Viewport::selectInstances(const std::vector<int>& instances)
 {
-    const wb::Selection before = document_.selection();
-    document_.selection().clear();
-    for (int id : instances) {
-        const wb::ComponentInstance* instance = document_.componentInstance(id);
-        if (instance && !instance->baseOccurrence)
-            document_.selection().instances.push_back(id);
-    }
-    const wb::Selection& after = document_.selection();
-    if (before.faces != after.faces || before.edges != after.edges ||
-        before.vertices != after.vertices || before.points != after.points ||
-        before.segments != after.segments || before.texts != after.texts ||
-        before.guides != after.guides || before.dimensions != after.dimensions ||
-        before.instances != after.instances)
-        emit selectionChanged();
+    if (controller_.selectInstances(instances)) emit selectionChanged();
     updateHighlight();
     updateOverlay();
     emitToolStatus();
@@ -2306,20 +2247,7 @@ void Viewport::selectInstances(const std::vector<int>& instances)
 void Viewport::selectFacesAndInstances(const std::vector<int>& faces,
                                        const std::vector<int>& instances)
 {
-    const wb::Selection before = document_.selection();
-    selectTool_.setSelection(faces);
-    for (int id : instances) {
-        const wb::ComponentInstance* instance = document_.componentInstance(id);
-        if (instance && !instance->baseOccurrence)
-            document_.selection().instances.push_back(id);
-    }
-    const wb::Selection& after = document_.selection();
-    if (before.faces != after.faces || before.edges != after.edges ||
-        before.vertices != after.vertices || before.points != after.points ||
-        before.segments != after.segments || before.texts != after.texts ||
-        before.guides != after.guides || before.dimensions != after.dimensions ||
-        before.instances != after.instances)
-        emit selectionChanged();
+    if (controller_.selectFacesAndInstances(faces, instances)) emit selectionChanged();
     updateHighlight();
     updateOverlay();
     emitToolStatus();
@@ -2333,7 +2261,7 @@ bool Viewport::undo()
     // are never applied to the mesh at the same time.
     const bool hadMoveDrag = moveTool_.hasBase() || document_.moveInProgress();
     if (hadMoveDrag) resetToolActions();
-    if (!document_.undo()) {
+    if (!controller_.undo()) {
         if (hadMoveDrag) {
             highlightedFaces_.clear();
             hoveredFaces_.clear();
@@ -2348,9 +2276,6 @@ bool Viewport::undo()
     }
 
     resetToolActions();
-    // A remembered primary pattern cannot be trusted after history moves: the
-    // cut it described may be gone, so mate mode waits for a fresh cut.
-    jointTool_.forgetPrimaryCut();
     emit jointSettingsChanged();
     // The undo snapshot restored the selection along with the mesh it referred
     // to, so the indices are valid again; keep it instead of clearing.
@@ -2368,7 +2293,7 @@ bool Viewport::undo()
 bool Viewport::deleteSelection()
 {
     resetToolActions();
-    if (!document_.deleteSelection()) return false;
+    if (!controller_.deleteSelection()) return false;
 
     highlightedFaces_.clear();
     hoveredFaces_.clear();
@@ -2383,7 +2308,7 @@ bool Viewport::deleteSelection()
 
 bool Viewport::copySelection()
 {
-    return document_.copySelectionToClipboard() > 0;
+    return controller_.copySelection() > 0;
 }
 
 bool Viewport::pasteClipboard()
@@ -2392,9 +2317,9 @@ bool Viewport::pasteClipboard()
     if (!document_.clipboardBounds(low, high)) return false;
 
     // A paste goes under the cursor when the cursor is over the ground; the
-    // copy keeps its height and its orientation, and only slides in plan. When
-    // there is no cursor to use, or the cursor is exactly where the copy came
-    // from, it goes one width beside the original so it is seen at all.
+    // copy keeps its height and its orientation, and only slides in plan. The
+    // controller falls back to one width beside the original when there is no
+    // ground point or the preferred spot is refused.
     glm::dvec3 delta(0.0);
     if (hasCursor_) {
         const glm::dvec2 viewport = camera_.viewportSize();
@@ -2412,10 +2337,7 @@ bool Viewport::pasteClipboard()
         }
     }
 
-    const double width = std::max(high.x - low.x, 0.05);
-    if (glm::length(delta) <= 1e-9 || !document_.pasteClipboard(delta)) {
-        if (!document_.pasteClipboard(glm::dvec3(width * 1.1, 0.0, 0.0))) return false;
-    }
+    if (!controller_.pasteClipboard(delta, hasCursor_)) return false;
 
     resetToolActions();
     highlightedFaces_.clear();
@@ -2433,7 +2355,7 @@ bool Viewport::redo()
 {
     const bool hadMoveDrag = moveTool_.hasBase() || document_.moveInProgress();
     if (hadMoveDrag) resetToolActions();
-    if (!document_.redo()) {
+    if (!controller_.redo()) {
         if (hadMoveDrag) {
             highlightedFaces_.clear();
             hoveredFaces_.clear();
@@ -2447,7 +2369,6 @@ bool Viewport::redo()
     }
 
     resetToolActions();
-    jointTool_.forgetPrimaryCut();
     emit jointSettingsChanged();
     highlightedFaces_.clear();
     hoveredFaces_.clear();
@@ -2503,33 +2424,7 @@ void Viewport::hoverTool(const QPointF& position, bool cameraGesture)
     } else {
         hoveredDimension_ = -1;
     }
-    switch (tool_) {
-        case ToolKind::Select: selectTool_.hover(query); break;
-        case ToolKind::Move: moveTool_.hover(query); break;
-        case ToolKind::Mate: mateTool_.hover(query); break;
-        case ToolKind::Rotate: rotateTool_.hover(query); break;
-        case ToolKind::Scale:
-            scaleTool_.setGridStep(Grid::spacingFor(camera_.viewHeight()));
-            scaleTool_.hover(query);
-            break;
-        case ToolKind::Line: lineTool_.hover(query); break;
-        case ToolKind::Rectangle: rectangleTool_.hover(query); break;
-        case ToolKind::Circle: circleTool_.hover(query); break;
-        case ToolKind::Arc: arcTool_.hover(query); break;
-        case ToolKind::Polygon: polygonTool_.hover(query); break;
-        case ToolKind::Eraser: eraserTool_.hover(query); break;
-        case ToolKind::Paint: paintTool_.hover(query); break;
-        case ToolKind::PushPull: pushPullTool_.hover(query); break;
-        case ToolKind::Offset: offsetTool_.hover(query); break;
-        case ToolKind::Fillet: filletTool_.hover(query); break;
-        case ToolKind::Router: routerTool_.hover(query); break;
-        case ToolKind::TapeMeasure: tapeTool_.hover(query); break;
-        case ToolKind::Protractor: protractorTool_.hover(query); break;
-        case ToolKind::Joint: jointTool_.hover(query); break;
-        case ToolKind::Board: boardTool_.hover(query); break;
-        case ToolKind::Text: textTool_.hover(query); break;
-        case ToolKind::None: break;
-    }
+    controller_.hoverTool(tool_, query, Grid::spacingFor(camera_.viewHeight()));
 
     // A tool can move the model while hovering, so the buffers may be stale.
     if (renderedRevision_ != document_.revision()) rebuildModel();
@@ -3719,7 +3614,7 @@ void Viewport::beginTextEditor(int index)
 
     const bool editing = index >= 0 && index < static_cast<int>(document_.texts().size());
     editingText_ = editing ? index : -1;
-    wb::Vec3 placePoint = textTool_.labelPosition();
+    wb::Vec3 placePoint = controller_.textLabelPosition();
     if (editing) {
         // Rewriting a label: the field opens over the text itself and carries it,
         // so the label is changed where it stands instead of in a dialog.
@@ -3776,11 +3671,11 @@ void Viewport::commitTextEditor()
         // deleting is a separate action, not a slip in the field.
         const int index = editingText_;
         editingText_ = -1;
-        if (!text.isEmpty() && document_.setText(index, text.toStdString())) rebuildModel();
-    } else if (!text.isEmpty() && textTool_.setText(text.toStdString())) {
+        if (!text.isEmpty() && controller_.setText(index, text.toStdString())) rebuildModel();
+    } else if (!text.isEmpty() && controller_.setTextLabel(text.toStdString())) {
         rebuildModel();
     }
-    textTool_.clearPending();
+    controller_.clearTextPending();
     updateHighlight();
     updateOverlay();
     emitToolStatus();
@@ -3980,14 +3875,6 @@ void Viewport::mousePressEvent(QMouseEvent* event)
     if (event->button() == Qt::LeftButton && tool_ != ToolKind::None) {
         toolPressPosition_ = event->position();
         const wb::InferQuery query = inferQueryAt(event->position());
-        if (tool_ == ToolKind::PushPull)
-            pushPullTool_.setCreateNew(event->modifiers().testFlag(Qt::ControlModifier));
-        // Ctrl on a tape click keeps the measurement as a dimension; without it
-        // the tape measures and resets, exactly as it always did.
-        if (tool_ == ToolKind::TapeMeasure)
-            tapeTool_.setKeepDimension(event->modifiers().testFlag(Qt::ControlModifier));
-        // Ctrl lets a move go under the grid, Alt leaves a copy behind, and
-        // Shift suspends the board to board snaps for that drag.
         if (tool_ == ToolKind::Move) {
             const int labelHit = textLabelAt(event->position());
             if (labelHit >= 0) {
@@ -4007,47 +3894,14 @@ void Viewport::mousePressEvent(QMouseEvent* event)
                     }
                 }
             }
-            moveTool_.setAllowBelowGround(event->modifiers().testFlag(Qt::ControlModifier));
-            moveTool_.setCopyModifier(event->modifiers().testFlag(Qt::AltModifier));
-            moveTool_.setSuspendBoardSnap(event->modifiers().testFlag(Qt::ShiftModifier));
         }
-        if (tool_ == ToolKind::Rotate)
-            rotateTool_.setCopyModifier(event->modifiers().testFlag(Qt::AltModifier));
-        if (tool_ == ToolKind::Line)
-            lineTool_.setDirectionLock(event->modifiers().testFlag(Qt::ShiftModifier));
         const wb::Selection selectionBefore = document_.selection();
-        bool changed = false;
-        switch (tool_) {
-            case ToolKind::Select: break;  // handled on release, to allow a box drag
-            case ToolKind::Move: changed = moveTool_.click(query); break;
-            case ToolKind::Mate: changed = mateTool_.click(query); break;
-            case ToolKind::Rotate: changed = rotateTool_.click(query); break;
-            case ToolKind::Scale: changed = scaleTool_.click(query); break;
-            case ToolKind::TapeMeasure: changed = tapeTool_.click(query); break;
-            case ToolKind::Protractor: changed = protractorTool_.click(query); break;
-            case ToolKind::Joint: changed = jointTool_.click(query); break;
-            case ToolKind::Board: changed = boardTool_.click(query); break;
-            case ToolKind::Text: {
-                // Two clicks: the first is the point, the second the far end of
-                // the line the text sits at, and the box opens on release.
-                const bool hadPoint = textTool_.hasAnchor();
-                changed = textTool_.click(query);
-                textAwaitingEditor_ = hadPoint && textTool_.hasAnchor();
-                break;
-            }
-            case ToolKind::Line: changed = lineTool_.click(query); break;
-            case ToolKind::Rectangle: changed = rectangleTool_.click(query); break;
-            case ToolKind::Circle: changed = circleTool_.click(query); break;
-            case ToolKind::Arc: changed = arcTool_.click(query); break;
-            case ToolKind::Polygon: changed = polygonTool_.click(query); break;
-            case ToolKind::Eraser: changed = eraserTool_.click(query); break;
-            case ToolKind::Paint: changed = paintTool_.click(query); break;
-            case ToolKind::PushPull: changed = pushPullTool_.click(query); break;
-            case ToolKind::Offset: changed = offsetTool_.click(query); break;
-            case ToolKind::Fillet: changed = filletTool_.click(query); break;
-            case ToolKind::Router: changed = routerTool_.click(query); break;
-            case ToolKind::None: break;
-        }
+        const wb::ToolClickOutcome outcome = controller_.clickTool(
+            tool_, query, event->modifiers().testFlag(Qt::ControlModifier),
+            event->modifiers().testFlag(Qt::AltModifier),
+            event->modifiers().testFlag(Qt::ShiftModifier));
+        const bool changed = outcome.changed;
+        if (tool_ == ToolKind::Text) textAwaitingEditor_ = outcome.textNeedsEditor;
         if (changed) rebuildModel();
         if (changed && tool_ == ToolKind::Joint) emit jointSettingsChanged();
         if (changed && tool_ == ToolKind::Board) emit boardSettingsChanged();
@@ -4254,7 +4108,7 @@ void Viewport::mouseMoveEvent(QMouseEvent* event)
             const double t = glm::dot(movingTextBase_ - ray.origin, towardsEye) / denominator;
             if (t > 0.0) {
                 const wb::Vec3 delta = (ray.origin + ray.dir * t) - movingTextStart_;
-                if (document_.moveText(movingText_, movingTextBase_ + delta)) {
+                if (controller_.moveText(movingText_, movingTextBase_ + delta)) {
                     rebuildModel();
                     updateHighlight();
                     updateOverlay();
@@ -4297,26 +4151,11 @@ void Viewport::mouseMoveEvent(QMouseEvent* event)
     // Ctrl turns push/pull into "stand a new volume on this face", and lets a
     // move go under the grid; the tools have no Qt, so the modifier state is
     // handed over here.
-    if (tool_ == ToolKind::PushPull)
-        pushPullTool_.setCreateNew(event->modifiers().testFlag(Qt::ControlModifier));
-    if (tool_ == ToolKind::Move) {
-        moveTool_.setAllowBelowGround(event->modifiers().testFlag(Qt::ControlModifier));
-        // Shift suspends the board to board snaps, so a board can be placed
-        // over a snap target without being grabbed.
-        moveTool_.setSuspendBoardSnap(event->modifiers().testFlag(Qt::ShiftModifier));
-        // Alt turns the drag into copy-and-place. The prompt names the verb the
-        // next click would use, so it is refreshed when the modifier changes.
-        const bool copying = event->modifiers().testFlag(Qt::AltModifier);
-        if (copying != moveTool_.copying()) {
-            moveTool_.setCopyModifier(copying);
-            emitToolStatus();
-        }
-    }
-    if (tool_ == ToolKind::Rotate)
-        rotateTool_.setCopyModifier(event->modifiers().testFlag(Qt::AltModifier));
-    // Shift holds the line on the direction it was already following.
-    if (tool_ == ToolKind::Line)
-        lineTool_.setDirectionLock(event->modifiers().testFlag(Qt::ShiftModifier));
+    if (controller_.dragModifiers(
+            tool_, event->modifiers().testFlag(Qt::ControlModifier),
+            event->modifiers().testFlag(Qt::AltModifier),
+            event->modifiers().testFlag(Qt::ShiftModifier)))
+        emitToolStatus();
 
     hoverTool(event->position());
 
@@ -4367,7 +4206,7 @@ void Viewport::mouseReleaseEvent(QMouseEvent* event)
     }
 
     if (event->button() == Qt::LeftButton && dimensionEdit_.active()) {
-        const bool changed = dimensionEdit_.commit();
+        const bool changed = controller_.commitDimensionEdit();
         if (changed) rebuildModel();
         applyToolCursor();
         updateHighlight();
@@ -4391,16 +4230,7 @@ void Viewport::mouseReleaseEvent(QMouseEvent* event)
                                tool_ == ToolKind::Arc || tool_ == ToolKind::Rectangle;
     if (event->button() == Qt::LeftButton && pointerDragged && dragDrawnTool) {
         const wb::InferQuery query = inferQueryAt(event->position());
-        bool changed = false;
-        if (tool_ == ToolKind::Circle && circleTool_.hasCentre())
-            changed = circleTool_.click(query);
-        else if (tool_ == ToolKind::Polygon && polygonTool_.hasCentre())
-            changed = polygonTool_.click(query);
-        else if (tool_ == ToolKind::Arc && arcTool_.hasStart() && !arcTool_.hasEnd())
-            changed = arcTool_.click(query);
-        else if (tool_ == ToolKind::Rectangle && rectangleTool_.hasCorner())
-            changed = rectangleTool_.click(query);
-        if (changed) rebuildModel();
+        if (controller_.finishDragDrawnTool(tool_, query)) rebuildModel();
         updateHighlight();
         updateOverlay();
         emitToolStatus();
@@ -4426,7 +4256,7 @@ void Viewport::mouseReleaseEvent(QMouseEvent* event)
         hoverSnap_ = wb::SnapHit{};
         snapLabelTimer_.stop();
         snapLabelVisible_ = false;
-        if (scaleTool_.commitHandle()) rebuildModel();
+        if (controller_.commitScaleHandle()) rebuildModel();
         updateHighlight();
         updateOverlay();
         emitToolStatus();
@@ -4438,7 +4268,7 @@ void Viewport::mouseReleaseEvent(QMouseEvent* event)
     if (event->button() == Qt::LeftButton && erasing_ && tool_ == ToolKind::Eraser) {
         erasing_ = false;
         eraserStrokePath_.clear();
-        if (eraserTool_.endStroke()) rebuildModel();
+        if (controller_.endEraserStroke()) rebuildModel();
         updateHighlight();
         updateOverlay();
         emitToolStatus();
@@ -4900,7 +4730,7 @@ void Viewport::contextMenuEvent(QContextMenuEvent* event)
                 [this, labelHit] { beginTextEditor(labelHit); });
         QAction* deleteLabel = menu.addAction(tr("Delete Label"));
         connect(deleteLabel, &QAction::triggered, this, [this, labelHit] {
-            if (document_.eraseText(labelHit)) rebuildModel();
+            if (controller_.eraseText(labelHit)) rebuildModel();
         });
         menu.addSeparator();
     }
@@ -4922,7 +4752,7 @@ void Viewport::contextMenuEvent(QContextMenuEvent* event)
         const wb::Vec3 normal = mesh.faceNormal(face);
         const wb::Vec3 origin = mesh.vertices()[loop.front()].position;
         int halfEdge = start;
-        for (std::size_t guard = 0; guard <= mesh.halfEdgeCount(); ++guard) {
+        for (std::size_t guard = 0; guard <= static_cast<std::size_t>(mesh.halfEdgeCount()); ++guard) {
             const int twin = mesh.halfEdges()[halfEdge].twin;
             if (twin < 0) return false;
             const int neighbour = mesh.halfEdges()[twin].face;
@@ -4995,7 +4825,7 @@ void Viewport::contextMenuEvent(QContextMenuEvent* event)
         if (kind == wb::SelectionKind::Face && faceIsFullCircle(index)) {
             QAction* drillAction = menu.addAction(tr("Drill"));
             connect(drillAction, &QAction::triggered, this, [this, index] {
-                if (document_.drillFace(index) >= 0) {
+                if (controller_.drillFace(index) >= 0) {
                     rebuildModel();
                     updateOverlay();
                     emitToolStatus();
@@ -5038,12 +4868,12 @@ void Viewport::contextMenuEvent(QContextMenuEvent* event)
             // edge selection as one undo step.
             QAction* softenAction = menu.addAction(tr("Soften Edges"));
             connect(softenAction, &QAction::triggered, this, [this] {
-                if (document_.setEdgeSmoothing(document_.selection().edges, true))
+                if (controller_.setSelectedEdgesSmoothing(true))
                     rebuildModel();
             });
             QAction* hardenAction = menu.addAction(tr("Harden Edges"));
             connect(hardenAction, &QAction::triggered, this, [this] {
-                if (document_.setEdgeSmoothing(document_.selection().edges, false))
+                if (controller_.setSelectedEdgesSmoothing(false))
                     rebuildModel();
             });
         }
@@ -5052,7 +4882,7 @@ void Viewport::contextMenuEvent(QContextMenuEvent* event)
             if (document_.faceHasFreeOpening(index)) {
                 QAction* fillAction = menu.addAction(tr("Fill Opening"));
                 connect(fillAction, &QAction::triggered, this, [this, index] {
-                    if (document_.fillOpenings(index) >= 0) {
+                    if (controller_.fillOpenings(index) >= 0) {
                         rebuildModel();
                         updateOverlay();
                         emitToolStatus();
@@ -5068,7 +4898,7 @@ void Viewport::contextMenuEvent(QContextMenuEvent* event)
             if (fillFace >= 0) {
                 QAction* fillAction = menu.addAction(tr("Fill Opening"));
                 connect(fillAction, &QAction::triggered, this, [this, fillFace] {
-                    if (document_.fillOpenings(fillFace) >= 0) {
+                    if (controller_.fillOpenings(fillFace) >= 0) {
                         rebuildModel();
                         updateOverlay();
                         emitToolStatus();
@@ -5081,8 +4911,7 @@ void Viewport::contextMenuEvent(QContextMenuEvent* event)
         if (!document_.selection().instances.empty()) {
             QAction* hideAction = menu.addAction(tr("Hide"));
             connect(hideAction, &QAction::triggered, this, [this] {
-                if (!document_.hideComponentInstances(document_.selection().instances)) return;
-                document_.selection().clear();
+                if (!controller_.hideSelectedInstances()) return;
                 rebuildModel();
                 updateOverlay();
                 emitToolStatus();
@@ -5093,7 +4922,7 @@ void Viewport::contextMenuEvent(QContextMenuEvent* event)
         if (kind == wb::SelectionKind::Instance && index >= 0) {
             QAction* uniqueAction = menu.addAction(tr("Make Unique"));
             connect(uniqueAction, &QAction::triggered, this, [this, index] {
-                if (document_.makeComponentInstanceUnique(index)) {
+                if (controller_.makeComponentInstanceUnique(index)) {
                     rebuildModel();
                     updateOverlay();
                     emitToolStatus();
@@ -5143,7 +4972,7 @@ void Viewport::appendCanvasCommands(QMenu* menu)
     });
     QAction* unhideAction = menu->addAction(tr("Unhide All"));
     connect(unhideAction, &QAction::triggered, this, [this] {
-        if (!document_.unhideAll()) return;
+        if (!controller_.unhideAll()) return;
         rebuildModel();
         updateOverlay();
         emitToolStatus();
@@ -5459,78 +5288,35 @@ void Viewport::wheelEvent(QWheelEvent* event)
 
 void Viewport::keyPressEvent(QKeyEvent* event)
 {
-    // Alt is read on the move itself, but pressing it without moving the mouse
-    // still has to change the prompt's verb from Move to Copy (and for Rotate).
-    if ((tool_ == ToolKind::Move || tool_ == ToolKind::Rotate) &&
-        event->key() == Qt::Key_Alt) {
-        if (tool_ == ToolKind::Move)
-            moveTool_.setCopyModifier(true);
-        else
-            rotateTool_.setCopyModifier(true);
-        emitToolStatus();
-        event->accept();
-        return;
+    ToolKey key = ToolKey::None;
+    switch (event->key()) {
+        case Qt::Key_Alt: key = ToolKey::Alt; break;
+        case Qt::Key_Shift: key = ToolKey::Shift; break;
+        case Qt::Key_Tab: key = ToolKey::Tab; break;
+        case Qt::Key_M: key = ToolKey::M; break;
+        case Qt::Key_Left: key = ToolKey::Left; break;
+        case Qt::Key_Right: key = ToolKey::Right; break;
+        case Qt::Key_BracketLeft: key = ToolKey::BracketLeft; break;
+        case Qt::Key_BracketRight: key = ToolKey::BracketRight; break;
+        default: break;
     }
-
-    // Tab swaps which face of a routed edge the router base rides on.
-    if (tool_ == ToolKind::Router && event->key() == Qt::Key_Tab) {
-        routerTool_.toggleReferenceFace();
-        updateOverlay();
-        emitToolStatus();
-        update();
-        event->accept();
-        return;
-    }
-
-    // M toggles cutting the mating half of the last repeated joint pattern.
-    if (tool_ == ToolKind::Joint && event->key() == Qt::Key_M &&
-        jointTool_.mateAvailable()) {
-        jointTool_.toggleMateMode();
-        refreshHoverAtCursor();
-        emit jointSettingsChanged();
-        updateOverlay();
-        emitToolStatus();
-        update();
-        event->accept();
-        return;
-    }
-
-    // Left and right turn the joint's reference edge, so a groove on a square
-    // face can run along either axis instead of following whichever edge is
-    // nearest the cursor. The choice holds while the cursor stays on that face.
-    if (tool_ == ToolKind::Joint &&
-        (event->key() == Qt::Key_Left || event->key() == Qt::Key_Right)) {
-        jointTool_.turnReference(event->key() == Qt::Key_Right ? 1 : -1);
-        refreshHoverAtCursor();
-        updateOverlay();
-        emitToolStatus();
-        update();
-        event->accept();
-        return;
-    }
-
-    // The joint and board presets cycle with the bracket keys, which the
-    // measurements box never needs; digits stay reserved for dimensions.
-    if ((tool_ == ToolKind::Joint || tool_ == ToolKind::Board ||
-         tool_ == ToolKind::Router) &&
-        (event->key() == Qt::Key_BracketLeft || event->key() == Qt::Key_BracketRight)) {
-        const int step = event->key() == Qt::Key_BracketRight ? 1 : -1;
-        if (tool_ == ToolKind::Joint) {
-            jointTool_.cyclePreset(step);
-            emit jointSettingsChanged();
-        } else if (tool_ == ToolKind::Board) {
-            boardTool_.cyclePreset(step);
-            emit boardSettingsChanged();
-        } else {
-            routerTool_.cycleBitKind(step);
-            emit routerSettingsChanged();
+    if (key != ToolKey::None) {
+        const wb::ToolKeyOutcome outcome = controller_.keyPressTool(tool_, key);
+        if (outcome.jointSettings) emit jointSettingsChanged();
+        if (outcome.boardSettings) emit boardSettingsChanged();
+        if (outcome.routerSettings) emit routerSettingsChanged();
+        if (outcome.handled) {
+            if (outcome.refreshHover) {
+                refreshHoverAtCursor();
+                updateOverlay();
+                emitToolStatus();
+                update();
+            } else {
+                emitToolStatus();
+            }
+            event->accept();
+            return;
         }
-        refreshHoverAtCursor();
-        updateOverlay();
-        emitToolStatus();
-        update();
-        event->accept();
-        return;
     }
 
     // Arrow keys constrain the next point to a world axis: right = red (X),
@@ -5553,15 +5339,6 @@ void Viewport::keyPressEvent(QKeyEvent* event)
             event->accept();
             return;
         }
-    }
-
-    // Shift locks the line's current direction. Modifier keys arrive here too,
-    // so the preview can change without any mouse movement.
-    if (tool_ == ToolKind::Line && event->key() == Qt::Key_Shift) {
-        lineTool_.setDirectionLock(true);
-        refreshHoverAtCursor();
-        event->accept();
-        return;
     }
 
     if (event->key() == Qt::Key_Escape) {
@@ -5627,22 +5404,19 @@ void Viewport::keyPressEvent(QKeyEvent* event)
 
 void Viewport::keyReleaseEvent(QKeyEvent* event)
 {
-    if ((tool_ == ToolKind::Move || tool_ == ToolKind::Rotate) &&
-        event->key() == Qt::Key_Alt) {
-        if (tool_ == ToolKind::Move)
-            moveTool_.setCopyModifier(false);
-        else
-            rotateTool_.setCopyModifier(false);
-        emitToolStatus();
-        event->accept();
-        return;
-    }
-
-    if (tool_ == ToolKind::Line && event->key() == Qt::Key_Shift) {
-        lineTool_.setDirectionLock(false);
-        refreshHoverAtCursor();
-        event->accept();
-        return;
+    ToolKey key = ToolKey::None;
+    if (event->key() == Qt::Key_Alt) key = ToolKey::Alt;
+    else if (event->key() == Qt::Key_Shift) key = ToolKey::Shift;
+    if (key != ToolKey::None) {
+        const wb::ToolKeyOutcome outcome = controller_.keyReleaseTool(tool_, key);
+        if (outcome.handled) {
+            if (outcome.refreshHover)
+                refreshHoverAtCursor();
+            else
+                emitToolStatus();
+            event->accept();
+            return;
+        }
     }
 
     QOpenGLWidget::keyReleaseEvent(event);

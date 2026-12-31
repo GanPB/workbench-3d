@@ -110,7 +110,32 @@ set(WORKBENCH_MODEL_SOURCES
     src/infer/board.h
     src/infer/board.cpp
     src/tools/tools.h
-    src/tools/tools.cpp
+    src/tools/tools_internal.h
+    src/tools/tool_kind.h
+    src/tools/document_controller.h
+    src/tools/document_controller.cpp
+    src/tools/tools_common.cpp
+    src/tools/line_tool.cpp
+    src/tools/rectangle_tool.cpp
+    src/tools/select_tool.cpp
+    src/tools/move_tool.cpp
+    src/tools/mate_tool.cpp
+    src/tools/eraser_tool.cpp
+    src/tools/paint_tool.cpp
+    src/tools/circle_tool.cpp
+    src/tools/arc_tool.cpp
+    src/tools/push_pull_tool.cpp
+    src/tools/offset_tool.cpp
+    src/tools/fillet_tool.cpp
+    src/tools/router_tool.cpp
+    src/tools/rotate_tool.cpp
+    src/tools/scale_tool.cpp
+    src/tools/tape_measure_tool.cpp
+    src/tools/dimension_edit_tool.cpp
+    src/tools/protractor_tool.cpp
+    src/tools/text_tool.cpp
+    src/tools/joint_tool.cpp
+    src/tools/board_tool.cpp
     src/io/document_io.h
     src/io/document_io.cpp
     src/io/export_mesh.h
