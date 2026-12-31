@@ -666,6 +666,7 @@ public:
     explicit MateTool(Document& document) : document_(document) {}
 
     void activate();
+    void cancel() { activate(); }
 
     bool hasSource() const { return sourceFace_ >= 0; }
     const Vec3& sourcePoint() const { return sourcePoint_; }

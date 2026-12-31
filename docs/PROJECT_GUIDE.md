@@ -127,7 +127,9 @@ tests/
   render_smoke.cpp      headless GL verification
   camera_test.cpp       camera maths
   kernel_test.cpp       mesh topology and operations
-  tools_test.cpp        inference, tools, face splitting, typed dimensions
+  tools_test.cpp        inference, tools, face splitting, typed dimensions (main); the
+                        tests are split by tool family into tools_test_*.cpp files
+                        with tools_test_support.h (check macro and shared helpers)
   io_test.cpp           document save/load and exports
   parts_test.cpp        parts, sheet nesting
   cutting_test.cpp      linear stock cutting plan

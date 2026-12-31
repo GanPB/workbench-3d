@@ -529,7 +529,20 @@ if (BUILD_TESTING)
     add_test(NAME kernel_test COMMAND kernel_test)
 
     # Drawing tools and inference: state machines and snapping, still no window.
-    add_executable(tools_test tests/tools_test.cpp)
+    # The tests are split by tool family; tools_test.cpp holds main().
+    add_executable(tools_test
+        tests/tools_test.cpp
+        tests/tools_test_draw.cpp
+        tests/tools_test_pushpull.cpp
+        tests/tools_test_eraser.cpp
+        tests/tools_test_select.cpp
+        tests/tools_test_move.cpp
+        tests/tools_test_measure.cpp
+        tests/tools_test_components.cpp
+        tests/tools_test_joint.cpp
+        tests/tools_test_board.cpp
+        tests/tools_test_cancel.cpp
+        tests/tools_test_misc.cpp)
     target_link_libraries(tools_test PRIVATE wb_model)
     target_compile_definitions(tools_test PRIVATE
         WORKBENCH_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")

@@ -6,21 +6,45 @@ the plan; `docs/PROJECT_ANALYSIS.md` has the current review findings.
 
 ## Current state
 
-- **Branch:** `dev`. Uncommitted work from sessions 566–568 on top of `135afb2`.
+- **Branch:** `dev`. Session 569 work is committed on top of `e481246` and pushed.
 - **Version:** 0.2.0. Published releases: `v0.1.0`, `v0.2.0`.
 - **Build and tests:** Debug build is up to date; `ctest` passes 14/14 (last full run:
-  session 568).
+  session 569).
 - **Broken:** the Windows CI job fails at its `Test` step and blocks the `release` job
   (analysis H1). The `linux`, `linux-release` and `sanitizers` jobs pass. The second fillet
   corner cap is a non-planar 8-gon face (deviation 0.024548 m); `Mesh::validate` no longer
   checks planarity and the code has a comment about it.
-- **Next:** the remaining analysis items: H2 split `tools.cpp`, H3 move the document out of
-  `Viewport`, M7 remainder (split `tools_test`, per-tool cancel tests, fuzz coverage), L1
-  tolerances, L7/L8 stray files (ask the user), L12 duplicate layout-window helpers, L13
-  push/pull guard sampling and L14 Tracy download default. Roadmap item 34 (mixed linear
-  stock inventory) is the next planned feature.
-- **History:** sessions 537–568 are below. Sessions 2–536 are in `docs/STATUS_ARCHIVE.md`,
+- **Next:** the remaining analysis items: H1 Windows CI test failure, H2 split `tools.cpp`,
+  H3 move the document out of `Viewport`, L1 tolerances, L7/L8 stray files (ask the user),
+  L12 duplicate layout-window helpers, L13 push/pull guard sampling and L14 Tracy download
+  default. Roadmap item 34 (mixed linear stock inventory) is the next planned feature.
+- **History:** sessions 537–569 are below. Sessions 2–536 are in `docs/STATUS_ARCHIVE.md`,
   an internal file like this one.
+
+## Session 569 — Finish M7: split the tool tests, cancel tests, fuzz coverage
+
+- **`tools_test` split by tool family.** `tests/tools_test.cpp` (17,721 lines, 227 tests,
+  one file) now holds only `main()`. The tests moved without changes into
+  `tests/tools_test_draw.cpp`, `_pushpull.cpp`, `_eraser.cpp`, `_select.cpp`, `_move.cpp`,
+  `_measure.cpp`, `_components.cpp`, `_joint.cpp`, `_board.cpp` and `_misc.cpp`, each with a
+  `run...Tests()` entry point. `tests/tools_test_support.h` has the includes, the `check`
+  macro (printing `file:line`) and the shared helpers; `g_failures` is one inline variable so
+  all files count into the same total. `CMakeLists.txt` adds the new sources to the same
+  `tools_test` executable, so the number of ctest checks stays at 14.
+- **One cancel test per tool.** New `tests/tools_test_cancel.cpp` with 21 tests, one for
+  every tool class: each starts a half-finished action, calls `cancel()`, and checks that the
+  pending state is gone, the document revision did not move and nothing was added or changed.
+  `MateTool` gained `void cancel() { activate(); }`; it was the only tool without one.
+- **Fuzz coverage.** `tests/fuzz_test.cpp` has a second seeded loop
+  (`runFractionalSeed`, 12 seeds x 80 steps) on fractional coordinates with tiny tolerance
+  nudges, so corners land near edges and each other. It adds `offsetFace`, `filletEdge` and
+  `routerEdge`, which had no randomized coverage. Mesh validity, render output and the full
+  undo/redo topology round trip are checked at every step, as in the integer-grid loop.
+- **Docs.** `docs/PROJECT_GUIDE.md` §5 lists the split tool-test files and the support
+  header.
+- **Verified.** `cmake --build build` clean; `tools_test` passes, `fuzz_test` passes in
+  4.3 s with the new seeds, and full `ctest` passes 14/14. No UI was viewed.
+- **State.** Committed on `dev` in the session 569 commit.
 
 ## Session 568 — Remaining small analysis items and M8 face-build scaling
 
