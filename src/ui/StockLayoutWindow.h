@@ -90,6 +90,9 @@ private:
     void updateRowColors(const std::vector<int>& rows);
     void addPieceRow(const QString& name, double length, double width, double thickness,
                      int quantity);
+    void applyStockPreset(int index);
+    void updateRowsSection(double oldWidth, double oldThickness, double newWidth,
+                           double newThickness);
     void removeSelectedPieces();
     void recompute();
     void note(const QString& text);
@@ -104,7 +107,7 @@ private:
     bool updating_ = false;
     int boardIndex_ = 0;
 
-    QLineEdit* stockName_ = nullptr;
+    QComboBox* stockName_ = nullptr;
     QDoubleSpinBox* stockLength_ = nullptr;
     QDoubleSpinBox* stockWidth_ = nullptr;
     QDoubleSpinBox* stockThickness_ = nullptr;

@@ -580,10 +580,14 @@ were. The next Esc clears the selection, and inside a component it leaves the co
     boxes (thickness from the **Thickness** field). In 3D, drag to orbit, use the wheel to
     zoom, and double-click to go back to the default three-quarter view.
   - **Linear stock** plans cuts along long stock, such as a 2×2 board of 3.2 m. Set the
-    **Material** name (starts as `2×2`), **Stock length**, **Have** (how many lengths you
-    already own), **Kerf**, and the **Section width** and **Section thickness** (defaults to
-    38 × 38 mm for a dressed 2×2). Type pieces into the table (**Name**, **Length**, **Width**,
-    **Thickness**, **Qty**) with **Add piece** and **Remove**, or press **From project** to add
+    **Stock** (pick a lumber size such as `2×2` or `2×4` from the list, pick **Custom…** or
+    type your own name for a board that is not a preset), **Stock length**, **On hand** (how
+    many lengths you already own), **Kerf**, and the **Nominal width** and **Nominal
+    thickness** (picking a stock size fills its dressed section, for example 38 × 38 mm for 2×2
+    or 89 × 38 mm for 2×4; for a custom stock, type the section yourself). Type pieces into the table
+    (**Name**, **Length**, **Width**, **Thickness**, **Qty**) with **Add piece** and **Remove**;
+    **Add piece** starts a piece with the stock's nominal width and thickness, and changing the
+    stock size updates the rows that carried the old stock section. Press **From project** to add
     the project's board parts with their quantities and cross-sections (existing pieces stay
     and a matching row takes the project's current quantity and section). A piece with a
     section wider or thicker than the stock (after allowing a 90-degree turn) does not fit and
@@ -591,10 +595,12 @@ were. The next Esc clears the selection, and inside a component it leaves the co
     2×2 stock therefore rejects a 100 mm-wide board part that a 2×6 stock accepts. The drawing
     shows the chosen board as a strip to scale, with each piece in its row's colour and
     labelled with its name and length, the kerf gaps between pieces, and the remaining offcut.
+    Size indicators show the total length of each piece under its segment, the overall stock
+    length under the board, and the nominal section on the right edge.
     Pieces sit flush with the factory end and the kerf is kept only between pieces. Pieces are
     packed to use as few boards as possible, filling the earlier boards tightly so spare
     boards keep the longest usable offcut. The line below gives the boards needed, how many
-    are in stock, how many must be bought and the waste percent. Boards beyond the **Have**
+    are in stock, how many must be bought and the waste percent. Boards beyond the **On hand**
     count are marked **Need to buy**, and a warning names each extra board with the pieces
     assigned to it (for example `Need another 2×2 · 3200 mm — board 2: 1 × 280 mm
     (Stretcher)`). When more than one board is needed a **Board** picker chooses which one is

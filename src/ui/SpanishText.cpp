@@ -296,24 +296,30 @@ const Entry kSpanish[] = {
      "Indica la madera que tienes y las piezas que necesitas. Ver el plan no cambia el "
      "modelo.",
      nullptr},
-    {"Material:", "Material:", nullptr},
+    {"Stock:", "Madera:", nullptr},
     {"Stock length:", "Largo de la madera:", nullptr},
-    {"Section width:", "Ancho de sección:", nullptr},
-    {"Section thickness:", "Grosor de sección:", nullptr},
-    {"Have:", "Tienes:", nullptr},
+    {"Nominal width:", "Ancho nominal:", nullptr},
+    {"Nominal thickness:", "Grosor nominal:", nullptr},
+    {"On hand:", "Disponibles:", nullptr},
     {"Board:", "Tabla:", nullptr},
-    {"Material or section name, shown on the plan and reports.",
-     "Nombre del material o sección, mostrado en el plan y los informes.", nullptr},
-    {"Stock cross-section width. Pieces wider than this do not fit.",
-     "Ancho de la sección de la madera. Las piezas más anchas no caben.", nullptr},
-    {"Stock cross-section thickness. Pieces thicker than this do not fit.",
-     "Grosor de la sección de la madera. Las piezas más gruesas no caben.", nullptr},
-    {"Pieces with a cross-section wider or thicker than the stock do not fit.",
-     "Las piezas con una sección más ancha o gruesa que la madera no caben.", nullptr},
+    {"Stock size: pick a lumber preset, pick Custom… and type your own name, or type a "
+     "name directly. Picking a preset also sets the nominal width and thickness.",
+     "Medida de la madera: elige un tamaño de la lista, elige Personalizado… y escribe tu "
+     "propio nombre, o escribe un nombre directamente. Elegir un tamaño también fija el ancho "
+     "y el grosor nominales.",
+     nullptr},
+    {"Custom…", "Personalizado…", nullptr},
+    {"Nominal stock width. Pieces wider than this do not fit.",
+     "Ancho nominal de la madera. Las piezas más anchas no caben.", nullptr},
+    {"Nominal stock thickness. Pieces thicker than this do not fit.",
+     "Grosor nominal de la madera. Las piezas más gruesas no caben.", nullptr},
+    {"Pieces wider or thicker than the nominal section do not fit.",
+     "Las piezas más anchas o gruesas que la sección nominal no caben.", nullptr},
     {"Section %1", "Sección %1", nullptr},
-    {"How many lengths you already have. Boards beyond this are listed as need to buy.",
-     "Cuántas piezas de madera ya tienes. Las tablas que superen esta cantidad se marcan "
-     "como por comprar.",
+    {"How many lengths you already have on hand. Boards beyond this are listed as "
+     "need to buy.",
+     "Cuántas piezas de madera ya tienes disponibles. Las tablas que superen esta cantidad "
+     "se marcan como por comprar.",
      nullptr},
     {"Add the board parts from the project, with their quantities, as pieces to cut. "
      "Existing pieces stay.",

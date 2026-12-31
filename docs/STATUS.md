@@ -1,5 +1,31 @@
 # Workbench — Status
 
+## Session 549 — Linear stock: stock presets, clearer labels, piece section and size indicators
+
+- **Stock selector (`src/ui/StockLayoutWindow.{h,cpp}`).** The **Material** text field became an
+  editable **Stock** combo box that lists the software's lumber presets (`1×2` to `4×4`). Picking
+  a preset fills **Nominal width** and **Nominal thickness** from the preset's dressed section
+  (2×2 → 38 × 38 mm, 2×4 → 89 × 38 mm) and updates the piece rows that carried the old stock
+  section. A last **Custom…** entry clears the stock name for typing a board that is not a
+  preset, and the nominal section stays editable; a custom name can also be typed directly.
+  Labels now read **Stock**, **On hand**, **Nominal width** and **Nominal thickness**.
+- **Piece section.** **Add piece** and the three-argument `addPiece()` start a piece with the
+  stock's nominal width and thickness instead of an empty section.
+- **Size indicators (`drawStockPlan`).** The 2D drawing and the PDF pages now show a dimension
+  line with the piece length under each piece segment, the overall stock length under the
+  board, and the nominal section on the right edge. Space is reserved so the labels stay clear
+  of the board.
+- **Spanish and docs.** Updated entries for the new labels and tooltips in `SpanishText.cpp`; the
+  linear stock section of `docs/USER_GUIDE.md` describes the stock list, piece section and size
+  indicators.
+- **Tests.** `ui_test` checks the editable preset combo (9 lumber presets, 2×2 default), the 2×4
+  preset setting 89 × 38 mm, rows following the new preset section, Add piece filling the
+  nominal section, the return to 2×2, and **Custom…** clearing the name while keeping the
+  section. `language_test` and `cutting_test` pass. Build clean
+  apart from existing warnings. The combo, labels and dimension drawing were not inspected by
+  hand on a display (covered by the offscreen render check only).
+- **State.** Uncommitted on `dev`.
+
 ## Session 548 — Linear stock cross-section fit and unified Layouts window
 
 - **Feedback.** Opening `projects/box_dovetail.wb` showed a blank **Material** field and let

@@ -4321,14 +4321,21 @@ int main(int argc, char** argv)
         StockLayoutWindow stockWindow(&cutModel);
         stockWindow.resize(1000, 660);
         stockWindow.setUnit(wb::Unit::Millimeter);
-        QLineEdit* stockMaterialEdit =
-            stockWindow.findChild<QLineEdit*>(QStringLiteral("stockName"));
+        QComboBox* stockMaterialCombo =
+            stockWindow.findChild<QComboBox*>(QStringLiteral("stockName"));
         QDoubleSpinBox* stockWidthSpin =
             stockWindow.findChild<QDoubleSpinBox*>(QStringLiteral("stockWidth"));
         QDoubleSpinBox* stockThicknessSpin =
             stockWindow.findChild<QDoubleSpinBox*>(QStringLiteral("stockThickness"));
-        check(stockMaterialEdit && stockMaterialEdit->text() == QStringLiteral("2×2"),
-              "the linear stock window starts with the 2×2 material set");
+        check(stockMaterialCombo && stockMaterialCombo->isEditable() &&
+                  stockMaterialCombo->currentText() == QStringLiteral("2×2"),
+              "the linear stock window starts with the 2×2 stock set");
+        check(stockMaterialCombo && stockMaterialCombo->count() == 10 &&
+                  stockMaterialCombo->itemText(0) == QStringLiteral("1×2") &&
+                  stockMaterialCombo->findText(QStringLiteral("2×6")) >= 0 &&
+                  stockMaterialCombo->itemText(stockMaterialCombo->count() - 1) ==
+                      QStringLiteral("Custom…"),
+              "the stock list offers the lumber presets and a Custom entry");
         check(stockWidthSpin && stockThicknessSpin &&
                   stockWidthSpin->value() == 38.0 && stockThicknessSpin->value() == 38.0,
               "the linear stock window starts with a 38 x 38 mm 2×2 section");
@@ -4366,6 +4373,71 @@ int main(int argc, char** argv)
                   cutRows->item(0, 3) &&
                   cutRows->item(0, 3)->text() == QStringLiteral("38"),
               "project parts carry their cross-section into the cutting list");
+        check(cutRows && cutRows->item(1, 2) &&
+                  cutRows->item(1, 2)->text() == QStringLiteral("38") &&
+                  cutRows->item(1, 3) &&
+                  cutRows->item(1, 3)->text() == QStringLiteral("38"),
+              "a typed piece takes the stock's nominal section");
+
+        // Picking a preset sets the nominal section and updates rows that
+        // carried the old stock section.
+        if (stockMaterialCombo) {
+            const int twoByFour = stockMaterialCombo->findText(QStringLiteral("2×4"));
+            stockMaterialCombo->setCurrentIndex(twoByFour);
+            QMetaObject::invokeMethod(stockMaterialCombo, "activated", Qt::DirectConnection,
+                                      Q_ARG(int, twoByFour));
+            check(stockWidthSpin && stockThicknessSpin &&
+                      stockWidthSpin->value() == 89.0 && stockThicknessSpin->value() == 38.0,
+                  "picking the 2×4 preset sets an 89 x 38 mm nominal section");
+            check(cutRows && cutRows->item(0, 2) &&
+                      cutRows->item(0, 2)->text() == QStringLiteral("89") &&
+                      cutRows->item(0, 3) &&
+                      cutRows->item(0, 3)->text() == QStringLiteral("38") &&
+                      cutRows->item(1, 2) &&
+                      cutRows->item(1, 2)->text() == QStringLiteral("89"),
+                  "pieces from the old stock section follow the new preset");
+            QPushButton* addPieceButton = stockWindow.findChild<QPushButton*>(
+                QStringLiteral("addCutPieceButton"));
+            if (addPieceButton && cutRows) {
+                const int before = cutRows->rowCount();
+                addPieceButton->click();
+                const int last = cutRows->rowCount() - 1;
+                check(cutRows->rowCount() == before + 1 && cutRows->item(last, 2) &&
+                          cutRows->item(last, 2)->text() == QStringLiteral("89") &&
+                          cutRows->item(last, 3) &&
+                          cutRows->item(last, 3)->text() == QStringLiteral("38"),
+                      "Add piece fills the stock's nominal section right away");
+                cutRows->selectRow(last);
+                QPushButton* removePiece = stockWindow.findChild<QPushButton*>(
+                    QStringLiteral("removeCutPieceButton"));
+                if (removePiece) removePiece->click();
+            }
+            const int twoByTwo = stockMaterialCombo->findText(QStringLiteral("2×2"));
+            stockMaterialCombo->setCurrentIndex(twoByTwo);
+            QMetaObject::invokeMethod(stockMaterialCombo, "activated", Qt::DirectConnection,
+                                      Q_ARG(int, twoByTwo));
+            check(stockWidthSpin && stockWidthSpin->value() == 38.0 &&
+                      cutRows && cutRows->item(0, 2) &&
+                      cutRows->item(0, 2)->text() == QStringLiteral("38"),
+                  "picking 2×2 again brings the section and pieces back to 38 mm");
+
+            // Custom clears the name for a board that is not a preset, keeping
+            // the nominal section editable.
+            const int custom = stockMaterialCombo->count() - 1;
+            stockMaterialCombo->setCurrentIndex(custom);
+            QMetaObject::invokeMethod(stockMaterialCombo, "activated", Qt::DirectConnection,
+                                      Q_ARG(int, custom));
+            check(stockMaterialCombo->currentText().isEmpty() &&
+                      stockWidthSpin && stockWidthSpin->value() == 38.0 &&
+                      stockThicknessSpin && stockThicknessSpin->value() == 38.0,
+                  "Custom clears the stock name and keeps the nominal section");
+            stockMaterialCombo->setEditText(QStringLiteral("Old oak 45×90"));
+            check(stockWindow.packedPlan().stockWidth == 0.038,
+                  "a typed custom stock name keeps its own nominal section");
+            stockMaterialCombo->setCurrentIndex(twoByTwo);
+            QMetaObject::invokeMethod(stockMaterialCombo, "activated", Qt::DirectConnection,
+                                      Q_ARG(int, twoByTwo));
+        }
 
         const wb::CutPlan twoBoards = stockWindow.packedPlan();
         check(twoBoards.boardCount == 2 && twoBoards.placements.size() == 10 &&
