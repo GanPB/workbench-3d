@@ -150,6 +150,41 @@ public:
     ToolKeyOutcome keyPressTool(ToolKind tool, ToolKey key);
     ToolKeyOutcome keyReleaseTool(ToolKind tool, ToolKey key);
 
+    /// Further input actions the viewport forwards without touching tools
+    /// directly.
+    bool boxSelect(const InferQuery& start, const glm::dvec2& endScreen, bool additive);
+    bool beginScaleHandle(const Vec3& pivot, int axis, double length);
+    bool previewScaleHandleFactor(int axis, double factor);
+    bool previewScaleHandleLength(double value);
+    void beginEraserStroke(const InferQuery& query);
+    void eraserStrokeTo(const InferQuery& query);
+    bool dimensionEditActive() const { return dimensionEdit_.active(); }
+    bool beginDimensionEdit(int index, DimensionEditTool::Part part);
+    bool selectText(int label, bool additive);
+    bool selectDimension(int dimension, bool additive);
+    bool selectGuide(int guide, bool additive);
+    bool selectClick(const InferQuery& query, bool additive);
+    /// The selection hover for a right-click menu: returns the hovered kind and
+    /// stores its index in `index`.
+    SelectionKind selectHover(const InferQuery& query, int* index);
+    void activateSelect() { selectTool_.activate(); }
+    void clearSelection() { selectTool_.clearSelection(); }
+    bool moveToolHasBase() const { return moveTool_.hasBase(); }
+    void setSelectFaceScope(const std::vector<int>& faces) { selectTool_.setFaceScope(faces); }
+    bool previewPushPullPoint(Vec3* point) const { return pushPullTool_.previewPoint(point); }
+
+    /// Tool state preparation and queries.
+    bool commitPendingLinePoint(ToolKind tool);
+    void prepareTool(ToolKind tool);
+    bool toolHasPendingAction(ToolKind tool) const;
+    bool toolTakesAxisLock(ToolKind tool) const;
+    void forgetPrimaryJointCut() { jointTool_.forgetPrimaryCut(); }
+    void detectPrimaryJointCut() { jointTool_.detectPrimaryCut(); }
+    const std::vector<int>& scaleMovingVertices() const { return scaleTool_.movingVertices(); }
+    const std::vector<int>& scaleSegments() const { return scaleTool_.segments(); }
+    const std::vector<int>& scaleInstances() const { return scaleTool_.instances(); }
+    const std::vector<Vec3>& scaleBoundary() const { return scaleTool_.boundary(); }
+
     /// Replaces the selection with these faces, as the group inspector does.
     /// Returns true when the selection changed.
     bool selectFaces(const std::vector<int>& faces);

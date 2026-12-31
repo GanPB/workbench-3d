@@ -294,6 +294,144 @@ ToolKeyOutcome DocumentController::keyReleaseTool(ToolKind tool, ToolKey key)
     return outcome;
 }
 
+bool DocumentController::boxSelect(const InferQuery& start, const glm::dvec2& endScreen,
+                                   bool additive)
+{
+    return selectTool_.boxSelect(start, endScreen, additive);
+}
+
+bool DocumentController::beginScaleHandle(const Vec3& pivot, int axis, double length)
+{
+    return scaleTool_.beginHandle(pivot, axis, length);
+}
+
+bool DocumentController::previewScaleHandleFactor(int axis, double factor)
+{
+    return scaleTool_.previewHandleFactor(axis, factor);
+}
+
+bool DocumentController::previewScaleHandleLength(double value)
+{
+    return scaleTool_.previewHandleLength(value);
+}
+
+void DocumentController::beginEraserStroke(const InferQuery& query)
+{
+    eraserTool_.beginStroke(query);
+}
+
+void DocumentController::eraserStrokeTo(const InferQuery& query)
+{
+    eraserTool_.strokeTo(query);
+}
+
+bool DocumentController::beginDimensionEdit(int index, DimensionEditTool::Part part)
+{
+    return dimensionEdit_.begin(index, part);
+}
+
+bool DocumentController::selectText(int label, bool additive)
+{
+    return selectTool_.selectText(label, additive);
+}
+
+bool DocumentController::selectDimension(int dimension, bool additive)
+{
+    return selectTool_.selectDimension(dimension, additive);
+}
+
+bool DocumentController::selectGuide(int guide, bool additive)
+{
+    return selectTool_.selectGuide(guide, additive);
+}
+
+bool DocumentController::selectClick(const InferQuery& query, bool additive)
+{
+    return selectTool_.click(query, additive);
+}
+
+SelectionKind DocumentController::selectHover(const InferQuery& query, int* index)
+{
+    // The pointer's own pick, so the menu agrees with what a click would take.
+    selectTool_.hover(query);
+    const SelectionKind kind = selectTool_.hoveredKind();
+    const int hoveredIndex = kind == SelectionKind::Face
+                                 ? selectTool_.hoveredFace()
+                             : kind == SelectionKind::Edge
+                                 ? selectTool_.hoveredEdge()
+                             : kind == SelectionKind::Point
+                                 ? selectTool_.hoveredPoint()
+                             : kind == SelectionKind::Segment
+                                 ? selectTool_.hoveredSegment()
+                             : kind == SelectionKind::Instance
+                                 ? selectTool_.hoveredInstance()
+                                 : selectTool_.hoveredVertex();
+    if (index) *index = hoveredIndex;
+    return kind;
+}
+
+bool DocumentController::commitPendingLinePoint(ToolKind tool)
+{
+    return tool == ToolKind::Line && lineTool_.commitPendingPoint();
+}
+
+void DocumentController::prepareTool(ToolKind tool)
+{
+    // Move, Rotate and Scale work on the current selection; picking it up front
+    // means the user can select, hit the tool key, and click a base point
+    // without re-picking anything.
+    if (tool == ToolKind::Move) {
+        moveTool_.setSelection(selectTool_.selection(), selectTool_.edgeSelection(),
+                               selectTool_.vertexSelection(), selectTool_.pointSelection(),
+                               selectTool_.segmentSelection(),
+                               selectTool_.instanceSelection());
+    } else if (tool == ToolKind::Rotate) {
+        rotateTool_.setSelection(selectTool_.selection(), selectTool_.edgeSelection(),
+                                 selectTool_.vertexSelection(), selectTool_.segmentSelection(),
+                                 selectTool_.instanceSelection());
+    } else if (tool == ToolKind::Scale) {
+        scaleTool_.setSelection(selectTool_.selection(), selectTool_.edgeSelection(),
+                                selectTool_.vertexSelection(), selectTool_.segmentSelection(),
+                                selectTool_.instanceSelection());
+    }
+}
+
+bool DocumentController::toolHasPendingAction(ToolKind tool) const
+{
+    switch (tool) {
+        case ToolKind::Line: return lineTool_.hasAnchor();
+        case ToolKind::Rectangle: return rectangleTool_.hasCorner();
+        case ToolKind::Circle: return circleTool_.hasCentre();
+        case ToolKind::Polygon: return polygonTool_.hasCentre();
+        case ToolKind::Arc: return arcTool_.hasStart();
+        case ToolKind::Move: return moveTool_.hasBase();
+        case ToolKind::Mate: return mateTool_.hasSource();
+        case ToolKind::Rotate: return rotateTool_.hasPivot();
+        case ToolKind::Scale: return scaleTool_.hasPivot();
+        case ToolKind::TapeMeasure: return tapeTool_.hasStart() || tapeTool_.hasSpan();
+        case ToolKind::Select: return dimensionEdit_.active();
+        case ToolKind::Protractor: return protractorTool_.hasPivot();
+        case ToolKind::Text: return textTool_.hasAnchor();
+        case ToolKind::Eraser: return eraserTool_.stroking();
+        default: return false;
+    }
+}
+
+bool DocumentController::toolTakesAxisLock(ToolKind tool) const
+{
+    switch (tool) {
+        case ToolKind::Line:
+        case ToolKind::Rectangle:
+        case ToolKind::Circle:
+        case ToolKind::Polygon:
+        case ToolKind::Arc:
+        case ToolKind::Move:
+        case ToolKind::TapeMeasure:
+        case ToolKind::Text: return true;
+        default: return false;
+    }
+}
+
 bool DocumentController::selectFaces(const std::vector<int>& faces)
 {
     const Selection before = document_.selection();

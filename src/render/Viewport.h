@@ -92,8 +92,8 @@ public:
     SwipeAction swipeAction() const { return swipeAction_; }
     const Camera& camera() const { return camera_; }
 
-    wb::Document& document() { return document_; }
-    const wb::Document& document() const { return document_; }
+    wb::Document& document() { return controller_.document(); }
+    const wb::Document& document() const { return controller_.document(); }
 
     /// True once the GL context and shaders are up.
     bool ready() const { return ready_; }
@@ -496,29 +496,6 @@ private:
     /// when the model sits far from the world origin.
     wb::Vec3 renderReference_{0.0};
     wb::DocumentController& controller_;
-    wb::Document& document_;
-    wb::SelectTool& selectTool_;
-    wb::MoveTool& moveTool_;
-    wb::MateTool& mateTool_;
-    wb::RotateTool& rotateTool_;
-    wb::ScaleTool& scaleTool_;
-    wb::TapeMeasureTool& tapeTool_;
-    wb::DimensionEditTool& dimensionEdit_;
-    wb::ProtractorTool& protractorTool_;
-    wb::TextTool& textTool_;
-    wb::LineTool& lineTool_;
-    wb::RectangleTool& rectangleTool_;
-    wb::CircleTool& circleTool_;
-    wb::CircleTool& polygonTool_;
-    wb::ArcTool& arcTool_;
-    wb::EraserTool& eraserTool_;
-    wb::PaintTool& paintTool_;
-    wb::PushPullTool& pushPullTool_;
-    wb::OffsetTool& offsetTool_;
-    wb::FilletTool& filletTool_;
-    wb::RouterTool& routerTool_;
-    wb::JointTool& jointTool_;
-    wb::BoardTool& boardTool_;
     wb::Unit unit_ = wb::Unit::Millimeter;
     ToolKind tool_ = ToolKind::None;
     wb::SnapHit hoverSnap_;

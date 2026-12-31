@@ -160,9 +160,9 @@ ui/  ──────────►  tools/  ──────────�
   document and the tool state machines for one window and runs undo, redo, delete and clipboard
   edits.
 - `render` consumes the model's triangle/line buffers. It does not own the document; the shell
-  hands the controller to `Viewport`; tool option state and hover/click dispatch live in the
-  controller, as are drag modifiers, release commits and tool key actions; typed measurement
-  preview/submit and mouse-move previews are still being moved out of `Viewport`.
+  hands the controller to `Viewport`. Tool option state, hover/click/drag/release dispatch, key
+  actions, selection and clipboard work all live in the controller. `Viewport` holds only the
+  controller reference and reads tool preview state through it to draw the overlay and status.
 - `ui` wires Qt widgets to tools and cameras; `MainWindow` owns the controller.
 
 ### Invariants

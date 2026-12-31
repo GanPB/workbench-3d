@@ -6,22 +6,36 @@ the plan; `docs/PROJECT_ANALYSIS.md` has the current review findings.
 
 ## Current state
 
-- **Branch:** `dev`. Sessions 571–574 (tools split H2, controller ownership and dispatch steps
-  for H3) are in the working tree on top of `dabbda6`, uncommitted.
+- **Branch:** `dev`. Session 575 (H3 completion) is in the working tree on top of `469cb6f`,
+  uncommitted. Sessions 571–574 are committed there.
 - **Version:** 0.2.0. Published releases: `v0.1.0`, `v0.2.0`.
 - **Build and tests:** Debug build is up to date; `ctest` passes 14/14 (last full run:
-  session 574).
+  session 575).
 - **Broken:** the Windows CI job fails at its `Test` step and blocks the `release` job
   (analysis H1). The `linux`, `linux-release` and `sanitizers` jobs pass. No known
   kernel test failures; the bent second fillet corner is now refused instead of producing
   a non-planar cap.
-- **Next:** the remaining analysis items are H1 (Windows CI test failure) and the rest of H3:
-  `Viewport` still calls tools directly for typed measurement preview/submit, selection box,
-  eraser and scale drag previews, and some overlay reads. Roadmap item 34 (mixed linear stock
-  inventory) is the next planned feature. H2 (split `tools.cpp`) and the Low items (L1–L14)
-  are done.
-- **History:** sessions 537–574 are below. Sessions 2–536 are in `docs/STATUS_ARCHIVE.md`,
+- **Next:** the only open analysis item is H1 (Windows CI test failure). Roadmap item 34
+  (mixed linear stock inventory) is the next planned feature. H2 (split `tools.cpp`), H3
+  (viewport controller) and the Low items (L1–L14) are done.
+- **History:** sessions 537–575 are below. Sessions 2–536 are in `docs/STATUS_ARCHIVE.md`,
   an internal file like this one.
+
+## Session 575 — Finish H3: Viewport has no model or tool objects of its own
+
+- **Removed the remaining tool and document reference members** from `Viewport`
+  (`document_` and all 23 tool references). `Viewport` now holds only
+  `wb::DocumentController& controller_`; every document and tool read or call goes through the
+  controller (`controller_.document()`, `controller_.lineTool()`, and the action methods).
+- **Moved the remaining input actions** to `DocumentController`: selection box, scale handle
+  begin/preview, eraser stroke begin/extend, dimension edit begin, selection clicks and text,
+  dimension and guide picks, select hover for the context menu, tool preparation and pending
+  action / axis-lock queries, and the joint and scale query helpers.
+- **Verified:** `cmake --build build` with no warnings; `cd build && ctest --output-on-failure`
+  14/14 passed.
+- **Remaining note:** `Viewport` still reads tool preview/prompt state through controller
+  accessors to draw the overlay and status line, and typed measurement/wheel handling uses
+  those accessors; no model edits bypass the controller. H1 is still open.
 
 ## Session 574 — Move drag, release, key and text dispatch into the controller (H3, further step)
 

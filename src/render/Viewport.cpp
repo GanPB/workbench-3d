@@ -322,30 +322,7 @@ void Viewport::setCanvasTheme(const CanvasTheme& theme)
 
 Viewport::Viewport(wb::DocumentController& controller, QWidget* parent)
     : QOpenGLWidget(parent),
-      controller_(controller),
-      document_(controller.document()),
-      selectTool_(controller.selectTool()),
-      moveTool_(controller.moveTool()),
-      mateTool_(controller.mateTool()),
-      rotateTool_(controller.rotateTool()),
-      scaleTool_(controller.scaleTool()),
-      tapeTool_(controller.tapeTool()),
-      dimensionEdit_(controller.dimensionEditTool()),
-      protractorTool_(controller.protractorTool()),
-      textTool_(controller.textTool()),
-      lineTool_(controller.lineTool()),
-      rectangleTool_(controller.rectangleTool()),
-      circleTool_(controller.circleTool()),
-      polygonTool_(controller.polygonTool()),
-      arcTool_(controller.arcTool()),
-      eraserTool_(controller.eraserTool()),
-      paintTool_(controller.paintTool()),
-      pushPullTool_(controller.pushPullTool()),
-      offsetTool_(controller.offsetTool()),
-      filletTool_(controller.filletTool()),
-      routerTool_(controller.routerTool()),
-      jointTool_(controller.jointTool()),
-      boardTool_(controller.boardTool())
+      controller_(controller)
 {
     // Repaint the whole widget every frame: no partial-update bookkeeping
     // while the renderer is still simple.
@@ -489,7 +466,7 @@ void Viewport::paintGL()
     meshRenderer_.drawOverlay(this, viewProjection);
 
     const wb::SnapHit& snap = activeSnap();
-    const bool showLineMeasurement = tool_ == ToolKind::Line && lineTool_.hasAnchor();
+    const bool showLineMeasurement = tool_ == ToolKind::Line && controller_.lineTool().hasAnchor();
     const bool showSnapName = snapLabelVisible_ && snap.valid &&
                               (snap.kind == wb::SnapKind::Endpoint ||
                                snap.kind == wb::SnapKind::Point ||
@@ -550,7 +527,7 @@ void Viewport::paintGL()
 
             const QString label = showLineMeasurement
                                       ? QString::fromStdString(
-                                            wb::formatLength(lineTool_.distance(), unit_))
+                                            wb::formatLength(controller_.lineTool().distance(), unit_))
                                       : snapName(snap.kind);
             drawCursorLabel(point, label, snapQColor(snap.kind, snap.axis));
 
@@ -561,9 +538,9 @@ void Viewport::paintGL()
             // second line.
             if (!showLineMeasurement && snapLabelVisible_ && tool_ == ToolKind::Select &&
                 snap.kind == wb::SnapKind::OnEdge &&
-                selectTool_.hoveredKind() == wb::SelectionKind::Edge) {
-                const wb::Mesh& mesh = document_.mesh();
-                const int edge = selectTool_.hoveredEdge();
+                controller_.selectTool().hoveredKind() == wb::SelectionKind::Edge) {
+                const wb::Mesh& mesh = document().mesh();
+                const int edge = controller_.selectTool().hoveredEdge();
                 if (edge >= 0 && edge < mesh.halfEdgeCount()) {
                     const wb::HalfEdge& halfEdge = mesh.halfEdges()[edge];
                     if (halfEdge.origin >= 0 && halfEdge.next >= 0) {
@@ -588,18 +565,18 @@ void Viewport::paintGL()
     // push, and the readout keeps the sign so the direction is visible. It
     // cannot ride on the snap label above: push/pull has no inference snap, so
     // that block never runs for it.
-    if (tool_ == ToolKind::PushPull && pushPullTool_.hasFace()) {
+    if (tool_ == ToolKind::PushPull && controller_.pushPullTool().hasFace()) {
         drawCursorLabel(cursorPosition_,
-                        QString::fromStdString(wb::formatLength(pushPullTool_.offset(), unit_)),
+                        QString::fromStdString(wb::formatLength(controller_.pushPullTool().offset(), unit_)),
                         QColor::fromRgbF(kInk[0], kInk[1], kInk[2]));
     }
 
     // Rotate reads out its angle the same way, at the cursor, while the pivot is
     // held. The angle has already been snapped by the tool, so this is the same
     // number the status line and the preview carry.
-    if (tool_ == ToolKind::Rotate && rotateTool_.hasPivot()) {
+    if (tool_ == ToolKind::Rotate && controller_.rotateTool().hasPivot()) {
         constexpr double kRadiansToDegrees = 57.2957795130823208768;
-        QString degrees = QString::number(rotateTool_.angle() * kRadiansToDegrees, 'f', 1);
+        QString degrees = QString::number(controller_.rotateTool().angle() * kRadiansToDegrees, 'f', 1);
         if (degrees.endsWith(QLatin1String(".0"))) degrees.chop(2);
         drawCursorLabel(cursorPosition_, degrees + QStringLiteral("\u00b0"),
                         QColor::fromRgbF(kInk[0], kInk[1], kInk[2]));
@@ -607,8 +584,8 @@ void Viewport::paintGL()
 
     // Board snapping names the alignment and its offset at the cursor, so the
     // placement is readable while the board is still travelling.
-    if (tool_ == ToolKind::Move && moveTool_.boardSnap().valid) {
-        const wb::BoardSnapCandidate& boardSnap = moveTool_.boardSnap();
+    if (tool_ == ToolKind::Move && controller_.moveTool().boardSnap().valid) {
+        const wb::BoardSnapCandidate& boardSnap = controller_.moveTool().boardSnap();
         const QString label =
             QStringLiteral("%1 · %2")
                 .arg(boardSnapName(boardSnap.kind),
@@ -618,13 +595,13 @@ void Viewport::paintGL()
 
     // Scale reads out the live resulting size at the cursor while a handle or
     // reference is being dragged, naming the axis for a single-axis handle.
-    if (tool_ == ToolKind::Scale && scaleTool_.currentSize() > 0.0) {
+    if (tool_ == ToolKind::Scale && controller_.scaleTool().currentSize() > 0.0) {
         const QString size = QString::fromStdString(
-            wb::formatLength(scaleTool_.currentSize(), unit_));
+            wb::formatLength(controller_.scaleTool().currentSize(), unit_));
         const QString label =
-            scaleTool_.handleMode() && scaleTool_.handleAxis() >= 0
+            controller_.scaleTool().handleMode() && controller_.scaleTool().handleAxis() >= 0
                 ? QStringLiteral("%1: %2")
-                      .arg(QLatin1Char("XYZ"[scaleTool_.handleAxis()]))
+                      .arg(QLatin1Char("XYZ"[controller_.scaleTool().handleAxis()]))
                       .arg(size)
                 : size;
         drawCursorLabel(cursorPosition_, label,
@@ -633,9 +610,9 @@ void Viewport::paintGL()
 
     // The protractor's live angle sits at the cursor, like Rotate's. The
     // status line carries the same number and keeps the finished reading.
-    if (tool_ == ToolKind::Protractor && protractorTool_.hasBase()) {
+    if (tool_ == ToolKind::Protractor && controller_.protractorTool().hasBase()) {
         constexpr double kRadiansToDegrees = 57.2957795130823208768;
-        QString degrees = QString::number(protractorTool_.angle() * kRadiansToDegrees, 'f', 1);
+        QString degrees = QString::number(controller_.protractorTool().angle() * kRadiansToDegrees, 'f', 1);
         if (degrees.endsWith(QLatin1String(".0"))) degrees.chop(2);
         drawCursorLabel(cursorPosition_, degrees + QStringLiteral("\u00b0"),
                         QColor::fromRgbF(kInk[0], kInk[1], kInk[2]));
@@ -680,22 +657,22 @@ void Viewport::paintGL()
     // Dimensions: the measured span lifted clear of the model. The value is
     // formatted here, when it is drawn, so changing the project unit changes how
     // the length reads without touching the geometry or the saved anchors.
-    if (!document_.dimensions().empty()) {
+    if (!document().dimensions().empty()) {
         WB_PROFILE_SCOPE("paint::dimensions");
         QPainter painter(this);
         painter.setRenderHint(QPainter::Antialiasing, true);
         const glm::dvec2 viewport = camera_.viewportSize();
         const double scaleX = viewport.x > 0.0 ? width() / viewport.x : 1.0;
         const double scaleY = viewport.y > 0.0 ? height() / viewport.y : 1.0;
-        const std::vector<int>& selectedDimensions = document_.selection().dimensions;
-        const std::vector<int>& markedDimensions = eraserTool_.markedDimensions();
+        const std::vector<int>& selectedDimensions = document().selection().dimensions;
+        const std::vector<int>& markedDimensions = controller_.eraserTool().markedDimensions();
 
-        for (int index = 0; index < static_cast<int>(document_.dimensions().size()); ++index) {
+        for (int index = 0; index < static_cast<int>(document().dimensions().size()); ++index) {
             // While a dimension is being dragged the candidate is drawn in its
             // place, so the edit is visible before the document is written.
-            const bool editing = dimensionEdit_.active() && dimensionEdit_.index() == index;
+            const bool editing = controller_.dimensionEditActive() && controller_.dimensionEditTool().index() == index;
             const wb::Dimension& dimension =
-                editing ? dimensionEdit_.candidate() : document_.dimensions()[index];
+                editing ? controller_.dimensionEditTool().candidate() : document().dimensions()[index];
             glm::dvec2 anchorA;
             glm::dvec2 anchorB;
             glm::dvec2 lineA;
@@ -713,7 +690,7 @@ void Viewport::paintGL()
 
             const bool eraseMarked =
                 tool_ == ToolKind::Eraser &&
-                (index == eraserTool_.hoveredDimension() ||
+                (index == controller_.eraserTool().hoveredDimension() ||
                  std::find(markedDimensions.begin(), markedDimensions.end(), index) !=
                      markedDimensions.end());
             const bool selected =
@@ -787,27 +764,27 @@ void Viewport::paintGL()
     // cut will land: this is how the placement is aimed before the click. The
     // drawing lives in render/JointLabels, so it can be painted into an image
     // and checked without a window.
-    if (tool_ == ToolKind::Joint && jointTool_.hasFace() && !jointTool_.gaps().empty()) {
+    if (tool_ == ToolKind::Joint && controller_.jointTool().hasFace() && !controller_.jointTool().gaps().empty()) {
         WB_PROFILE_SCOPE("paint::jointLabels");
         std::vector<wb::PlacementGap> gaps;
-        gaps.reserve(jointTool_.gaps().size());
-        for (const wb::JointGap& gap : jointTool_.gaps())
+        gaps.reserve(controller_.jointTool().gaps().size());
+        for (const wb::JointGap& gap : controller_.jointTool().gaps())
             gaps.push_back({gap.from, gap.to, gap.distance});
         QPainter painter(this);
         painter.setRenderHint(QPainter::Antialiasing, true);
-        wb::drawJointPlacementLabels(painter, camera_, jointTool_.previewLines(), gaps, unit_,
+        wb::drawJointPlacementLabels(painter, camera_, controller_.jointTool().previewLines(), gaps, unit_,
                                      width(), height());
     }
 
     // Router face cues: the reference face the base rides on and, when the bit
     // has a bearing, the bearing face it follows. Distinct tints make the swap
     // from Tab readable before the cut, and the labels name each face.
-    if (tool_ == ToolKind::Router && routerTool_.hasEdge()) {
+    if (tool_ == ToolKind::Router && controller_.routerTool().hasEdge()) {
         WB_PROFILE_SCOPE("paint::routerCues");
         QPainter painter(this);
         painter.setRenderHint(QPainter::Antialiasing, true);
-        wb::drawRouterFaceCues(painter, document_.mesh(), camera_, width(), height(),
-                               routerTool_.referenceFace(), routerTool_.bearingFace(),
+        wb::drawRouterFaceCues(painter, document().mesh(), camera_, width(), height(),
+                               controller_.routerTool().referenceFace(), controller_.routerTool().bearingFace(),
                                tr("Reference face"), tr("Bearing face"));
     }
 
@@ -816,8 +793,8 @@ void Viewport::paintGL()
     // the only place a highlight can reach it. It takes the same extension the
     // guide gets in the buffer, so the whole line reads as picked rather than a
     // highlighted stub in the middle of it.
-    const std::vector<int>& pickedGuides = document_.selection().guides;
-    const int hoveredGuide = selectTool_.hoveredGuide();
+    const std::vector<int>& pickedGuides = document().selection().guides;
+    const int hoveredGuide = controller_.selectTool().hoveredGuide();
     if (!pickedGuides.empty() || hoveredGuide >= 0) {
         WB_PROFILE_SCOPE("paint::guideHighlight");
         QPainter painter(this);
@@ -828,8 +805,8 @@ void Viewport::paintGL()
         const double reach = std::max(camera_.viewHeight() * 50.0, 1.0);
 
         const auto paintGuide = [&](int index, const QColor& colour, double penWidth) {
-            if (index < 0 || index >= static_cast<int>(document_.guides().size())) return;
-            const wb::Segment& guide = document_.guides()[index];
+            if (index < 0 || index >= static_cast<int>(document().guides().size())) return;
+            const wb::Segment& guide = document().guides()[index];
             const wb::Vec3 span = guide.b - guide.a;
             const double length = glm::length(span);
             if (length <= wb::kGeometryEpsilon) return;
@@ -897,25 +874,25 @@ void Viewport::paintGL()
     // Guide measurement labels are drawn after the guide highlight: the picked
     // guide is painted here, over the line buffer, so a label drawn earlier
     // would sit behind the blue line that covers it.
-    if (!document_.guides().empty() || (tool_ == ToolKind::TapeMeasure && tapeTool_.hasStart())) {
+    if (!document().guides().empty() || (tool_ == ToolKind::TapeMeasure && controller_.tapeTool().hasStart())) {
         WB_PROFILE_SCOPE("paint::guides");
         QPainter painter(this);
         painter.setRenderHint(QPainter::Antialiasing, true);
         // A protractor's angle guide has a direction, not a length worth
         // reading, so it carries no measurement label.
-        for (const wb::Segment& guide : document_.guides()) {
+        for (const wb::Segment& guide : document().guides()) {
             if (guide.dotted) continue;
             drawMeasurementLabel(painter, guide.a, guide.b, glm::distance(guide.a, guide.b),
                                  QColor(67, 91, 126, 210), QColor(39, 52, 73));
         }
-        if (tool_ == ToolKind::TapeMeasure && tapeTool_.hasStart() && snap.valid)
-            drawMeasurementLabel(painter, tapeTool_.start(), snap.point, tapeTool_.distance(),
+        if (tool_ == ToolKind::TapeMeasure && controller_.tapeTool().hasStart() && snap.valid)
+            drawMeasurementLabel(painter, controller_.tapeTool().start(), snap.point, controller_.tapeTool().distance(),
                                  QColor(67, 91, 126, 210), QColor(39, 52, 73));
     }
 
     // Model text labels: screen-facing, anchored at their model point, so they
     // stay readable at any zoom or orbit.
-    if (!document_.texts().empty()) {
+    if (!document().texts().empty()) {
         WB_PROFILE_SCOPE("paint::textLabels");
         QPainter painter(this);
         painter.setRenderHint(QPainter::Antialiasing, true);
@@ -923,9 +900,9 @@ void Viewport::paintGL()
         const double scaleX = viewport.x > 0.0 ? width() / viewport.x : 1.0;
         const double scaleY = viewport.y > 0.0 ? height() / viewport.y : 1.0;
 
-        const std::vector<int>& selectedTexts = document_.selection().texts;
-        for (int index = 0; index < static_cast<int>(document_.texts().size()); ++index) {
-            const wb::TextLabel& textLabel = document_.texts()[index];
+        const std::vector<int>& selectedTexts = document().selection().texts;
+        for (int index = 0; index < static_cast<int>(document().texts().size()); ++index) {
+            const wb::TextLabel& textLabel = document().texts()[index];
             glm::dvec2 projected;
             if (!camera_.project(textLabel.position, projected)) continue;
             const QPointF point(projected.x * scaleX, projected.y * scaleY);
@@ -933,10 +910,10 @@ void Viewport::paintGL()
             const QFontMetrics metrics(painter.font());
             const bool selected =
                 std::find(selectedTexts.begin(), selectedTexts.end(), index) != selectedTexts.end();
-            const std::vector<int>& markedTexts = eraserTool_.markedTexts();
+            const std::vector<int>& markedTexts = controller_.eraserTool().markedTexts();
             const bool eraseMarked =
                 tool_ == ToolKind::Eraser &&
-                (index == eraserTool_.hoveredText() ||
+                (index == controller_.eraserTool().hoveredText() ||
                  std::find(markedTexts.begin(), markedTexts.end(), index) != markedTexts.end());
             const QRectF box = metrics.boundingRect(label)
                                    .translated(point.x() + 12.0, point.y() - 10.0)
@@ -1017,8 +994,8 @@ void Viewport::paintGL()
         const double editScaleY = editViewport.y > 0.0 ? height() / editViewport.y : 1.0;
         QRectF frame;
         bool firstPoint = true;
-        const wb::Mesh& editMesh = document_.mesh();
-        for (int face : document_.componentFaces(editComponent_)) {
+        const wb::Mesh& editMesh = document().mesh();
+        for (int face : document().componentFaces(editComponent_)) {
             if (face < 0 || face >= editMesh.faceCount()) continue;
             for (int vertex : editMesh.faceLoop(face)) {
                 if (vertex < 0 || vertex >= editMesh.vertexCount()) continue;
@@ -1066,7 +1043,7 @@ void Viewport::paintGL()
 
     // While a mate cut is armed, the canvas names the mode and the piece being
     // drawn, so the state is clear even when the Joints card is closed.
-    if (tool_ == ToolKind::Joint && jointTool_.mateMode()) {
+    if (tool_ == ToolKind::Joint && controller_.jointTool().mateMode()) {
         WB_PROFILE_SCOPE("paint::mateBanner");
         QPainter painter(this);
         painter.setRenderHint(QPainter::Antialiasing, true);
@@ -1074,7 +1051,7 @@ void Viewport::paintGL()
         font.setBold(true);
         font.setPixelSize(12);
         painter.setFont(font);
-        const bool boxJoint = jointTool_.family() == wb::JointFamily::BoxJoint;
+        const bool boxJoint = controller_.jointTool().family() == wb::JointFamily::BoxJoint;
         const QString text = tr("Mate cut is on: click the mating board to cut %1")
                                  .arg(boxJoint ? tr("fingers") : tr("pins"));
         const QFontMetrics metrics(painter.font());
@@ -1092,9 +1069,9 @@ void Viewport::paintGL()
     // Keep the circle's live radius at the cursor while it is being drawn, the
     // same way the rectangle reads out its sides and the line its length. A
     // typed radius already updates the tool's radius, so the label follows it.
-    if ((tool_ == ToolKind::Circle && circleTool_.hasCentre()) ||
-        (tool_ == ToolKind::Polygon && polygonTool_.hasCentre())) {
-        const wb::CircleTool& shape = tool_ == ToolKind::Circle ? circleTool_ : polygonTool_;
+    if ((tool_ == ToolKind::Circle && controller_.circleTool().hasCentre()) ||
+        (tool_ == ToolKind::Polygon && controller_.polygonTool().hasCentre())) {
+        const wb::CircleTool& shape = tool_ == ToolKind::Circle ? controller_.circleTool() : controller_.polygonTool();
         drawCursorLabel(cursorPosition_,
                         QString::fromStdString(wb::formatLength(shape.radius(), unit_)),
                         QColor::fromRgbF(kInk[0], kInk[1], kInk[2]));
@@ -1102,11 +1079,11 @@ void Viewport::paintGL()
 
     // Keep the active rectangle dimensions above the model and annotations so
     // they read as cursor feedback rather than as another piece of geometry.
-    if (tool_ == ToolKind::Rectangle && rectangleTool_.hasCorner()) {
+    if (tool_ == ToolKind::Rectangle && controller_.rectangleTool().hasCorner()) {
         const double width = rectangleMeasurementPreview_ ? rectanglePreviewWidth_
-                                                          : rectangleTool_.width();
+                                                          : controller_.rectangleTool().width();
         const double depth = rectangleMeasurementPreview_ ? rectanglePreviewDepth_
-                                                          : rectangleTool_.depth();
+                                                          : controller_.rectangleTool().depth();
         const QString size = QStringLiteral("%1 × %2")
                                  .arg(QString::fromStdString(
                                           wb::formatLength(width, unit_)),
@@ -1121,7 +1098,7 @@ void Viewport::paintGL()
     // badge beside the cursor so it is obvious what will be deleted on release.
     if (tool_ == ToolKind::Eraser) {
         WB_PROFILE_SCOPE("paint::eraserFeedback");
-        const std::vector<wb::Vec3>& markedLines = eraserTool_.previewLines();
+        const std::vector<wb::Vec3>& markedLines = controller_.eraserTool().previewLines();
         if ((erasing_ && eraserStrokePath_.size() >= 2) || !markedLines.empty()) {
             QPainter painter(this);
             painter.setRenderHint(QPainter::Antialiasing, true);
@@ -1152,9 +1129,9 @@ void Viewport::paintGL()
                                      static_cast<int>(eraserStrokePath_.size()));
             }
         }
-        if (erasing_ && eraserTool_.markedCount() > 0) {
+        if (erasing_ && controller_.eraserTool().markedCount() > 0) {
             drawCursorLabel(cursorPosition_,
-                            QStringLiteral("× %1").arg(eraserTool_.markedCount()),
+                            QStringLiteral("× %1").arg(controller_.eraserTool().markedCount()),
                             QColor(200, 30, 30));
         }
     }
@@ -1173,7 +1150,7 @@ void Viewport::rebuildModel()
     // Geometry changed: drop the cached vertex projection so the next hover
     // reprojects the mesh.
     pickCache_.clear();
-    renderedRevision_ = document_.revision();
+    renderedRevision_ = document().revision();
 
     // initializeGL already holds the context; drawing input does not.
     const bool borrowed = QOpenGLContext::currentContext() != context();
@@ -1183,11 +1160,11 @@ void Viewport::rebuildModel()
     // component's stable face ids on every rebuild. A component with no faces
     // left has nothing to edit, so the mode closes itself.
     if (editComponent_ >= 0) {
-        const std::vector<int> scope = document_.componentFaces(editComponent_);
+        const std::vector<int> scope = document().componentFaces(editComponent_);
         if (scope.empty())
             endComponentEdit();
         else
-            selectTool_.setFaceScope(scope);
+            controller_.selectTool().setFaceScope(scope);
     }
 
     // The grain direction a group or component carries goes with the mesh: the
@@ -1195,13 +1172,13 @@ void Viewport::rebuildModel()
     // Hide Rest of Model is on and a component is open, only that definition's
     // own geometry is drawn; loose edges and guides go with the rest.
     const int onlyComponent = hiddenRestComponent();
-    wb::RenderMesh render = wb::renderDocument(document_, onlyComponent);
+    wb::RenderMesh render = wb::renderDocument(document(), onlyComponent);
     // Drawn lines, arcs and solid guides sit on the canvas rather than on a
     // face, so they go in their own line buffer and keep their own colour.
     std::vector<double> looseLines;
     if (onlyComponent < 0) {
         WB_PROFILE_SCOPE("rebuild::looseAndGuides");
-        for (const wb::Segment& segment : document_.looseEdges()) {
+        for (const wb::Segment& segment : document().looseEdges()) {
             const wb::Vec3 points[2] = {segment.a, segment.b};
             for (const wb::Vec3& point : points) {
                 looseLines.push_back(point.x);
@@ -1215,7 +1192,7 @@ void Viewport::rebuildModel()
         // dotted guide is drawn in the overlay instead, so its dashes keep a
         // constant screen size; it is skipped here to avoid a solid line under them.
         const double guideReach = std::max(camera_.viewHeight() * 50.0, 1.0);
-        for (const wb::Segment& guide : document_.guides()) {
+        for (const wb::Segment& guide : document().guides()) {
             if (guide.dotted) continue;
             const wb::Vec3 direction = guide.b - guide.a;
             const double length = glm::length(direction);
@@ -1236,11 +1213,11 @@ void Viewport::rebuildModel()
     // Pack the GPU buffers around the model's own centre. A model kilometres
     // from the world origin would otherwise lose its millimetre detail to the
     // float mantissa on the way in, however precise the camera is.
-    if (!document_.empty()) {
+    if (!document().empty()) {
         WB_PROFILE_SCOPE("rebuild::bounds");
         wb::Vec3 minimum;
         wb::Vec3 maximum;
-        document_.bounds(minimum, maximum);
+        document().bounds(minimum, maximum);
         renderReference_ = 0.5 * (minimum + maximum);
     } else {
         renderReference_ = camera_.target();
@@ -1254,7 +1231,7 @@ void Viewport::rebuildModel()
         meshRenderer_.setLooseLines(this, looseLines);
     }
     meshRenderer_.setFaceMarks(this, highlightedFaces_, hoveredFaces_, dangerFaces_,
-                               document_.selection().instances, hoveredInstances_,
+                               document().selection().instances, hoveredInstances_,
                                dangerInstances_);
     if (borrowed) doneCurrent();
 
@@ -1264,12 +1241,12 @@ void Viewport::rebuildModel()
 
 void Viewport::zoomExtents()
 {
-    if (document_.empty()) {
+    if (document().empty()) {
         camera_.reset();
     } else {
         wb::Vec3 min;
         wb::Vec3 max;
-        document_.bounds(min, max);
+        document().bounds(min, max);
         // focus(), not frame(): frame() has a half-metre minimum radius, which
         // leaves a millimetre-scale sketch as a speck in a metre-wide view.
         // Focus keeps the same framing and margins without that floor, so Zoom
@@ -1291,14 +1268,14 @@ void Viewport::refreshView()
 void Viewport::reloadDocument()
 {
     resetToolActions();
-    jointTool_.forgetPrimaryCut();
+    controller_.forgetPrimaryJointCut();
     // A saved project may already carry a repeated pattern cut from an earlier
     // session; recover it so its mating half can still be cut after reopening.
-    jointTool_.detectPrimaryCut();
+    controller_.detectPrimaryJointCut();
     emit jointSettingsChanged();
     editComponent_ = -1;
     controller_.setActiveComponent(-1);
-    selectTool_.setFaceScope({});
+    controller_.setSelectFaceScope({});
     highlightedFaces_.clear();
     hoveredFaces_.clear();
     dangerFaces_.clear();
@@ -1321,44 +1298,44 @@ const wb::SnapHit& Viewport::activeSnap() const
         return kNone;
     if (positioningCamera_) return hoverSnap_;
     if (tool_ == ToolKind::Select) return hoverSnap_;
-    if (tool_ == ToolKind::Move) return moveTool_.snap();
-    if (tool_ == ToolKind::Mate) return mateTool_.snap();
-    if (tool_ == ToolKind::Line) return lineTool_.snap();
-    if (tool_ == ToolKind::Rectangle) return rectangleTool_.snap();
-    if (tool_ == ToolKind::Circle) return circleTool_.snap();
-    if (tool_ == ToolKind::Arc) return arcTool_.snap();
-    if (tool_ == ToolKind::Polygon) return polygonTool_.snap();
-    if (tool_ == ToolKind::TapeMeasure) return tapeTool_.snap();
-    if (tool_ == ToolKind::Protractor) return protractorTool_.snap();
-    if (tool_ == ToolKind::Joint) return jointTool_.snap();
-    if (tool_ == ToolKind::Board) return boardTool_.snap();
-    if (tool_ == ToolKind::Text) return textTool_.snap();
+    if (tool_ == ToolKind::Move) return controller_.moveTool().snap();
+    if (tool_ == ToolKind::Mate) return controller_.mateTool().snap();
+    if (tool_ == ToolKind::Line) return controller_.lineTool().snap();
+    if (tool_ == ToolKind::Rectangle) return controller_.rectangleTool().snap();
+    if (tool_ == ToolKind::Circle) return controller_.circleTool().snap();
+    if (tool_ == ToolKind::Arc) return controller_.arcTool().snap();
+    if (tool_ == ToolKind::Polygon) return controller_.polygonTool().snap();
+    if (tool_ == ToolKind::TapeMeasure) return controller_.tapeTool().snap();
+    if (tool_ == ToolKind::Protractor) return controller_.protractorTool().snap();
+    if (tool_ == ToolKind::Joint) return controller_.jointTool().snap();
+    if (tool_ == ToolKind::Board) return controller_.boardTool().snap();
+    if (tool_ == ToolKind::Text) return controller_.textTool().snap();
     if (tool_ == ToolKind::Scale)
-        return draggingScaleHandle_ ? hoverSnap_ : scaleTool_.snap();
+        return draggingScaleHandle_ ? hoverSnap_ : controller_.scaleTool().snap();
     return kNone;  // push/pull and rotate have no snap marker
 }
 
 const std::vector<wb::Vec3>& Viewport::activePreview() const
 {
     static const std::vector<wb::Vec3> kNone;
-    if (tool_ == ToolKind::Line) return lineTool_.previewLines();
-    if (tool_ == ToolKind::Rectangle) return rectangleTool_.previewLines();
-    if (tool_ == ToolKind::Circle) return circleTool_.previewLines();
-    if (tool_ == ToolKind::Arc) return arcTool_.previewLines();
-    if (tool_ == ToolKind::Polygon) return polygonTool_.previewLines();
-    if (tool_ == ToolKind::PushPull) return pushPullTool_.previewLines();
-    if (tool_ == ToolKind::Move) return moveTool_.previewLines();
-    if (tool_ == ToolKind::Mate) return mateTool_.previewLines();
-    if (tool_ == ToolKind::Offset) return offsetTool_.previewLines();
-    if (tool_ == ToolKind::Fillet) return filletTool_.previewLines();
-    if (tool_ == ToolKind::Router) return routerTool_.previewLines();
-    if (tool_ == ToolKind::Rotate) return rotateTool_.previewLines();
-    if (tool_ == ToolKind::Scale) return scaleTool_.previewLines();
-    if (tool_ == ToolKind::TapeMeasure) return tapeTool_.previewLines();
-    if (tool_ == ToolKind::Protractor) return protractorTool_.previewLines();
-    if (tool_ == ToolKind::Joint) return jointTool_.previewLines();
-    if (tool_ == ToolKind::Board) return boardTool_.previewLines();
-    if (tool_ == ToolKind::Eraser) return eraserTool_.previewLines();
+    if (tool_ == ToolKind::Line) return controller_.lineTool().previewLines();
+    if (tool_ == ToolKind::Rectangle) return controller_.rectangleTool().previewLines();
+    if (tool_ == ToolKind::Circle) return controller_.circleTool().previewLines();
+    if (tool_ == ToolKind::Arc) return controller_.arcTool().previewLines();
+    if (tool_ == ToolKind::Polygon) return controller_.polygonTool().previewLines();
+    if (tool_ == ToolKind::PushPull) return controller_.pushPullTool().previewLines();
+    if (tool_ == ToolKind::Move) return controller_.moveTool().previewLines();
+    if (tool_ == ToolKind::Mate) return controller_.mateTool().previewLines();
+    if (tool_ == ToolKind::Offset) return controller_.offsetTool().previewLines();
+    if (tool_ == ToolKind::Fillet) return controller_.filletTool().previewLines();
+    if (tool_ == ToolKind::Router) return controller_.routerTool().previewLines();
+    if (tool_ == ToolKind::Rotate) return controller_.rotateTool().previewLines();
+    if (tool_ == ToolKind::Scale) return controller_.scaleTool().previewLines();
+    if (tool_ == ToolKind::TapeMeasure) return controller_.tapeTool().previewLines();
+    if (tool_ == ToolKind::Protractor) return controller_.protractorTool().previewLines();
+    if (tool_ == ToolKind::Joint) return controller_.jointTool().previewLines();
+    if (tool_ == ToolKind::Board) return controller_.boardTool().previewLines();
+    if (tool_ == ToolKind::Eraser) return controller_.eraserTool().previewLines();
     return kNone;
 }
 
@@ -1403,32 +1380,32 @@ std::vector<int> Viewport::hoverFaces() const
     };
 
     if (tool_ == ToolKind::Select) {
-        for (int face : document_.mesh().smoothSurfaceFaces(selectTool_.hoveredFace())) add(face);
+        for (int face : document().mesh().smoothSurfaceFaces(controller_.selectTool().hoveredFace())) add(face);
     }
     else if (tool_ == ToolKind::Move)
-        add(moveTool_.hoveredFace());
+        add(controller_.moveTool().hoveredFace());
     else if (tool_ == ToolKind::Mate) {
-        for (int face : mateTool_.highlightFaces()) add(face);
+        for (int face : controller_.mateTool().highlightFaces()) add(face);
     }
     else if (tool_ == ToolKind::Rotate)
-        add(rotateTool_.hoveredFace());
+        add(controller_.rotateTool().hoveredFace());
     else if (tool_ == ToolKind::Scale)
-        add(scaleTool_.hoveredFace());
+        add(controller_.scaleTool().hoveredFace());
     else if (tool_ == ToolKind::PushPull) {
         // A smooth wall is one surface here too: hovering any facet lights the
         // whole wall instead of a single facet of the curve.
-        for (int face : document_.mesh().smoothSurfaceFaces(pushPullTool_.highlightFace()))
+        for (int face : document().mesh().smoothSurfaceFaces(controller_.pushPullTool().highlightFace()))
             add(face);
-        add(pushPullTool_.targetFace());
+        add(controller_.pushPullTool().targetFace());
     }
     else if (tool_ == ToolKind::Offset)
-        add(offsetTool_.highlightFace());
+        add(controller_.offsetTool().highlightFace());
     else if (tool_ == ToolKind::Eraser)
-        add(eraserTool_.highlightFace());
+        add(controller_.eraserTool().highlightFace());
     else if (tool_ == ToolKind::Paint)
-        add(paintTool_.highlightFace());
+        add(controller_.paintTool().highlightFace());
     else if (tool_ == ToolKind::Joint)
-        add(jointTool_.face());
+        add(controller_.jointTool().face());
 
     return faces;
 }
@@ -1436,13 +1413,13 @@ std::vector<int> Viewport::hoverFaces() const
 std::vector<int> Viewport::dangerFaces() const
 {
     if (tool_ != ToolKind::Eraser) return {};
-    return eraserTool_.markedFaces();
+    return controller_.eraserTool().markedFaces();
 }
 
 std::vector<int> Viewport::dangerInstances() const
 {
     if (tool_ != ToolKind::Eraser) return {};
-    return eraserTool_.markedInstances();
+    return controller_.eraserTool().markedInstances();
 }
 
 std::vector<int> Viewport::hoveredInstances() const
@@ -1450,22 +1427,22 @@ std::vector<int> Viewport::hoveredInstances() const
     int id = -1;
     switch (tool_) {
         case ToolKind::Select:
-            if (selectTool_.hoveredKind() == wb::SelectionKind::Instance)
-                id = selectTool_.hoveredInstance();
+            if (controller_.selectTool().hoveredKind() == wb::SelectionKind::Instance)
+                id = controller_.selectTool().hoveredInstance();
             break;
         case ToolKind::Move:
-            if (moveTool_.hoveredKind() == wb::SelectionKind::Instance)
-                id = moveTool_.hoveredInstance();
+            if (controller_.moveTool().hoveredKind() == wb::SelectionKind::Instance)
+                id = controller_.moveTool().hoveredInstance();
             break;
         case ToolKind::Rotate:
-            if (rotateTool_.hoveredKind() == wb::SelectionKind::Instance)
-                id = rotateTool_.hoveredInstance();
+            if (controller_.rotateTool().hoveredKind() == wb::SelectionKind::Instance)
+                id = controller_.rotateTool().hoveredInstance();
             break;
         case ToolKind::Scale:
-            if (scaleTool_.hoveredKind() == wb::SelectionKind::Instance)
-                id = scaleTool_.hoveredInstance();
+            if (controller_.scaleTool().hoveredKind() == wb::SelectionKind::Instance)
+                id = controller_.scaleTool().hoveredInstance();
             break;
-        case ToolKind::Eraser: id = eraserTool_.hoveredInstance(); break;
+        case ToolKind::Eraser: id = controller_.eraserTool().hoveredInstance(); break;
         default: break;
     }
     return id > 0 ? std::vector<int>{id} : std::vector<int>{};
@@ -1478,7 +1455,7 @@ void Viewport::updateHighlight()
     // stippled over it. Both are just per-vertex marks, so a cue change rewrites
     // the mark buffer and nothing else: no retriangulation and no geometry
     // upload, which is what made hovering a large model expensive.
-    const std::vector<int> selected = selectTool_.selection();
+    const std::vector<int> selected = controller_.selectTool().selection();
     const std::vector<int> hovered = hoverFaces();
     const std::vector<int> danger = dangerFaces();
     const std::vector<int> hoveredPlacements = hoveredInstances();
@@ -1496,7 +1473,7 @@ void Viewport::updateHighlight()
     const bool borrowed = QOpenGLContext::currentContext() != context();
     if (borrowed) makeCurrent();
     meshRenderer_.setFaceMarks(this, highlightedFaces_, hoveredFaces_, dangerFaces_,
-                               document_.selection().instances, hoveredInstances_,
+                               document().selection().instances, hoveredInstances_,
                                dangerInstances_);
     if (borrowed) doneCurrent();
     update();
@@ -1506,30 +1483,14 @@ void Viewport::setTool(ToolKind tool)
 {
     // Leaving the line tool after only its first click: that click marked a spot,
     // so it stays as a point instead of vanishing with the action.
-    if (tool_ == ToolKind::Line) lineTool_.commitPendingPoint();
+    controller_.commitPendingLinePoint(tool_);
     // Switching tools closes a label box that is still open, keeping what was
     // typed: changing tools is not a cancel, and the box would otherwise sit
     // over the next tool's canvas.
     if (tool != ToolKind::Text && textEditor_ && !textEditor_->isHidden()) commitTextEditor();
     resetToolActions();
     tool_ = tool;
-    // Move, Rotate and Scale work on the current selection; picking it up front
-    // means the user can select, hit the tool key, and click a base point
-    // without re-picking anything.
-    if (tool_ == ToolKind::Move) {
-        moveTool_.setSelection(selectTool_.selection(), selectTool_.edgeSelection(),
-                               selectTool_.vertexSelection(), selectTool_.pointSelection(),
-                               selectTool_.segmentSelection(),
-                               selectTool_.instanceSelection());
-    }
-    else if (tool_ == ToolKind::Rotate)
-        rotateTool_.setSelection(selectTool_.selection(), selectTool_.edgeSelection(),
-                                 selectTool_.vertexSelection(), selectTool_.segmentSelection(),
-                                 selectTool_.instanceSelection());
-    else if (tool_ == ToolKind::Scale)
-        scaleTool_.setSelection(selectTool_.selection(), selectTool_.edgeSelection(),
-                                selectTool_.vertexSelection(), selectTool_.segmentSelection(),
-                                selectTool_.instanceSelection());
+    controller_.prepareTool(tool_);
     highlightedFaces_.clear();
     hoveredFaces_.clear();
     dangerFaces_.clear();
@@ -1753,12 +1714,12 @@ void Viewport::setAxisLock(int axis)
 QString Viewport::editingComponentName() const
 {
     if (editComponent_ < 0) return QString();
-    return QString::fromStdString(document_.componentName(editComponent_));
+    return QString::fromStdString(document().componentName(editComponent_));
 }
 
 void Viewport::beginComponentEdit(int componentId)
 {
-    const std::vector<int> faces = document_.componentFaces(componentId);
+    const std::vector<int> faces = document().componentFaces(componentId);
     if (faces.empty()) return;
 
     // Opening a component is a view of its own: the selection drops back to the
@@ -1770,13 +1731,13 @@ void Viewport::beginComponentEdit(int componentId)
     // Geometry drawn from here on joins the component: leaving the edit must
     // leave it whole.
     controller_.setActiveComponent(componentId);
-    selectTool_.setFaceScope(faces);
+    controller_.setSelectFaceScope(faces);
     if (hideRest_) rebuildModel();
 
     wb::Vec3 min(0.0);
     wb::Vec3 max(0.0);
     bool first = true;
-    const wb::Mesh& mesh = document_.mesh();
+    const wb::Mesh& mesh = document().mesh();
     for (int face : faces) {
         for (int vertex : mesh.faceLoop(face)) {
             if (vertex < 0 || vertex >= mesh.vertexCount()) continue;
@@ -1809,7 +1770,7 @@ void Viewport::endComponentEdit()
     editComponent_ = -1;
     controller_.setActiveComponent(-1);
     resetToolActions();
-    selectTool_.setFaceScope({});
+    controller_.selectTool().setFaceScope({});
     if (hideRest_) rebuildModel();
     refreshHoverAtCursor();
     updateHighlight();
@@ -1826,17 +1787,17 @@ bool Viewport::selectTargetOutsideComponent(const QPointF& position) const
     // user cannot see: the edit stays open and Escape (or Finish) leaves it.
     if (hideRest_) return false;
 
-    const std::vector<int> scope = document_.componentFaces(editComponent_);
+    const std::vector<int> scope = document().componentFaces(editComponent_);
     const auto inScope = [&scope](int face) {
         return std::find(scope.begin(), scope.end(), face) != scope.end();
     };
 
     const wb::InferQuery query = inferQueryAt(position);
-    const wb::Mesh& mesh = document_.mesh();
+    const wb::Mesh& mesh = document().mesh();
     const int face = wb::pickFace(mesh, camera_, query.screen);
     // A linked placement is an object outside the component being edited, so
     // clicking it leaves the edit instead of passing through it.
-    if (wb::pickLinkedInstanceAt(document_, mesh, camera_, query.screen, face) >= 0)
+    if (wb::pickLinkedInstanceAt(document(), mesh, camera_, query.screen, face) >= 0)
         return true;
     if (face >= 0) return !inScope(face);
 
@@ -1850,13 +1811,13 @@ bool Viewport::selectTargetOutsideComponent(const QPointF& position) const
     // A line or a dot drawn on its own belongs to the model, never to a
     // component, so one under the pointer is something to select outside the
     // edit — the same order the select tool picks in.
-    const std::vector<wb::Segment>& loose = document_.looseEdges();
+    const std::vector<wb::Segment>& loose = document().looseEdges();
     const int segment = wb::pickSegment(loose, camera_, query.screen, query.tolerancePixels);
     if (segment >= 0 && segment < static_cast<int>(loose.size()) &&
         !hidden(wb::closestPointOnSegment(loose[segment], camera_, query.screen)))
         return true;
 
-    for (const auto& point : document_.points()) {
+    for (const auto& point : document().points()) {
         glm::dvec2 projected(0.0, 0.0);
         if (!camera_.project(point.position, projected)) continue;
         if (glm::distance(projected, query.screen) > query.tolerancePixels) continue;
@@ -1892,38 +1853,12 @@ bool Viewport::toolHasPendingAction() const
     if (positioningCamera_ || lookingAround_ || turningCamera_ || orbitTool_ || orbitDrag_ ||
         walking_ || walkingDrag_)
         return true;
-    switch (tool_) {
-        case ToolKind::Line: return lineTool_.hasAnchor();
-        case ToolKind::Rectangle: return rectangleTool_.hasCorner();
-        case ToolKind::Circle: return circleTool_.hasCentre();
-        case ToolKind::Polygon: return polygonTool_.hasCentre();
-        case ToolKind::Arc: return arcTool_.hasStart();
-        case ToolKind::Move: return moveTool_.hasBase();
-        case ToolKind::Mate: return mateTool_.hasSource();
-        case ToolKind::Rotate: return rotateTool_.hasPivot();
-        case ToolKind::Scale: return scaleTool_.hasPivot();
-        case ToolKind::TapeMeasure: return tapeTool_.hasStart() || tapeTool_.hasSpan();
-        case ToolKind::Select: return dimensionEdit_.active();
-        case ToolKind::Protractor: return protractorTool_.hasPivot();
-        case ToolKind::Text: return textTool_.hasAnchor();
-        case ToolKind::Eraser: return eraserTool_.stroking();
-        default: return false;
-    }
+    return controller_.toolHasPendingAction(tool_);
 }
 
 bool Viewport::toolTakesAxisLock() const
 {
-    switch (tool_) {
-        case ToolKind::Line:
-        case ToolKind::Rectangle:
-        case ToolKind::Circle:
-        case ToolKind::Polygon:
-        case ToolKind::Arc:
-        case ToolKind::Move:
-        case ToolKind::TapeMeasure:
-        case ToolKind::Text: return true;
-        default: return false;
-    }
+    return controller_.toolTakesAxisLock(tool_);
 }
 
 void Viewport::setReferenceLines(bool on)
@@ -2061,7 +1996,7 @@ void Viewport::beginWalk()
     // below, the ground plane is the support.
     const glm::dvec3 eye = camera_.eye();
     wb::Vec3 support(0.0);
-    const double supportZ = document_.mesh().supportBelow(eye, &support) ? support.z : 0.0;
+    const double supportZ = document().mesh().supportBelow(eye, &support) ? support.z : 0.0;
     walkEyeHeight_ = std::max(kWalkMinimumEyeHeight, eye.z - supportZ);
 
     setFocus();
@@ -2089,7 +2024,7 @@ bool Viewport::walkBy(double dxPixels, double dyPixels, bool run, bool vertical,
         const double newHeight = std::max(kWalkMinimumEyeHeight, walkEyeHeight_ - dyPixels * speed);
         wb::Vec3 support(0.0);
         const double supportZ =
-            document_.mesh().supportBelow(camera_.eye(), &support) ? support.z : 0.0;
+            document().mesh().supportBelow(camera_.eye(), &support) ? support.z : 0.0;
         const glm::dvec3 eye = camera_.eye();
         camera_.moveEyeTo(glm::dvec3(eye.x, eye.y, supportZ + newHeight));
         walkEyeHeight_ = newHeight;
@@ -2098,7 +2033,7 @@ bool Viewport::walkBy(double dxPixels, double dyPixels, bool run, bool vertical,
         // from where the eye is now rather than from the start of the mode, so
         // the next step does not snap back to an old viewpoint.
         wb::Vec3 startSupport(0.0);
-        const double startSupportZ = document_.mesh().supportBelow(camera_.eye(), &startSupport)
+        const double startSupportZ = document().mesh().supportBelow(camera_.eye(), &startSupport)
                                          ? startSupport.z
                                          : 0.0;
         walkEyeHeight_ =
@@ -2123,7 +2058,7 @@ bool Viewport::walkBy(double dxPixels, double dyPixels, bool run, bool vertical,
                 for (int i = 0; i < steps; ++i) {
                     const glm::dvec3 candidate = eye + forward * step;
                     wb::Vec3 support(0.0);
-                    const bool hasSupport = document_.mesh().supportBelow(candidate, &support);
+                    const bool hasSupport = document().mesh().supportBelow(candidate, &support);
                     const double supportZ = hasSupport ? support.z : 0.0;
                     const double currentSupport = eye.z - walkEyeHeight_;
                     const double destinationEyeZ = supportZ + walkEyeHeight_;
@@ -2136,7 +2071,7 @@ bool Viewport::walkBy(double dxPixels, double dyPixels, bool run, bool vertical,
                         // The eye's own ray catches walls above the support;
                         // the low probe catches waist-high walls that the eye
                         // looks over.
-                        if (document_.mesh().firstFaceAlongSegment(eye, candidate)) break;
+                        if (document().mesh().firstFaceAlongSegment(eye, candidate)) break;
                         // Measure from the higher of the two supports, so a step
                         // down does not start the low probe inside the floor
                         // being left.
@@ -2144,7 +2079,7 @@ bool Viewport::walkBy(double dxPixels, double dyPixels, bool run, bool vertical,
                         if (bodyZ > supportZ + 0.02 && bodyZ < eye.z - 0.02) {
                             const wb::Vec3 lowFrom(eye.x, eye.y, bodyZ);
                             const wb::Vec3 lowTo(candidate.x, candidate.y, bodyZ);
-                            if (document_.mesh().firstFaceAlongSegment(lowFrom, lowTo)) break;
+                            if (document().mesh().firstFaceAlongSegment(lowFrom, lowTo)) break;
                         }
 
                         // Sweep the body's width at both heights. This is what
@@ -2159,7 +2094,7 @@ bool Viewport::walkBy(double dxPixels, double dyPixels, bool run, bool vertical,
                             const wb::Vec3 acrossTo = wb::Vec3(
                                 candidate.x + right.x * kWalkBodyRadius,
                                 candidate.y + right.y * kWalkBodyRadius, z);
-                            if (document_.mesh().firstFaceAlongSegment(acrossFrom, acrossTo)) {
+                            if (document().mesh().firstFaceAlongSegment(acrossFrom, acrossTo)) {
                                 bodyBlocked = true;
                                 break;
                             }
@@ -2173,7 +2108,7 @@ bool Viewport::walkBy(double dxPixels, double dyPixels, bool run, bool vertical,
                                                 destinationEyeZ + 0.02);
                         const wb::Vec3 headTo(candidate.x, candidate.y,
                                               destinationEyeZ + kWalkHeadClearance);
-                        if (document_.mesh().firstFaceAlongSegment(headFrom, headTo)) break;
+                        if (document().mesh().firstFaceAlongSegment(headFrom, headTo)) break;
                     }
 
                     eye = candidate;
@@ -2214,11 +2149,11 @@ void Viewport::cancelTool()
 {
     // A right click finishes the action the same way a tool change does, so a
     // lone line click still leaves its point.
-    const bool pointLeft = tool_ == ToolKind::Line && lineTool_.commitPendingPoint();
+    const bool pointLeft = controller_.commitPendingLinePoint(tool_);
     resetToolActions();
     if (pointLeft) rebuildModel();
-    const bool hadSelection = !document_.selection().empty();
-    selectTool_.clearSelection();
+    const bool hadSelection = !document().selection().empty();
+    controller_.clearSelection();
     if (hadSelection) emit selectionChanged();
     updateHighlight();
     updateOverlay();
@@ -2259,7 +2194,7 @@ bool Viewport::undo()
     // A Move click that holds a piece is an uncommitted drag, not a history
     // step. Abandon it before undo so the drag snapshot and the history step
     // are never applied to the mesh at the same time.
-    const bool hadMoveDrag = moveTool_.hasBase() || document_.moveInProgress();
+    const bool hadMoveDrag = controller_.moveToolHasBase() || document().moveInProgress();
     if (hadMoveDrag) resetToolActions();
     if (!controller_.undo()) {
         if (hadMoveDrag) {
@@ -2314,7 +2249,7 @@ bool Viewport::copySelection()
 bool Viewport::pasteClipboard()
 {
     wb::Vec3 low(0.0), high(0.0);
-    if (!document_.clipboardBounds(low, high)) return false;
+    if (!document().clipboardBounds(low, high)) return false;
 
     // A paste goes under the cursor when the cursor is over the ground; the
     // copy keeps its height and its orientation, and only slides in plan. The
@@ -2353,7 +2288,7 @@ bool Viewport::pasteClipboard()
 
 bool Viewport::redo()
 {
-    const bool hadMoveDrag = moveTool_.hasBase() || document_.moveInProgress();
+    const bool hadMoveDrag = controller_.moveToolHasBase() || document().moveInProgress();
     if (hadMoveDrag) resetToolActions();
     if (!controller_.redo()) {
         if (hadMoveDrag) {
@@ -2383,10 +2318,10 @@ bool Viewport::redo()
 wb::InferQuery Viewport::inferQueryAt(const QPointF& position) const
 {
     wb::InferQuery query;
-    query.mesh = &document_.mesh();
-    query.segments = &document_.looseEdges();
-    query.guides = &document_.guides();
-    query.points = &document_.points();
+    query.mesh = &document().mesh();
+    query.segments = &document().looseEdges();
+    query.guides = &document().guides();
+    query.points = &document().points();
     query.camera = &camera_;
 
     // Mouse events are in logical pixels; the camera works in its own pixel
@@ -2427,7 +2362,7 @@ void Viewport::hoverTool(const QPointF& position, bool cameraGesture)
     controller_.hoverTool(tool_, query, Grid::spacingFor(camera_.viewHeight()));
 
     // A tool can move the model while hovering, so the buffers may be stale.
-    if (renderedRevision_ != document_.revision()) rebuildModel();
+    if (renderedRevision_ != document().revision()) rebuildModel();
 
     scheduleSnapLabel();
 
@@ -2466,7 +2401,7 @@ void Viewport::applyBoxSelect(const QPointF& to)
     const wb::InferQuery query = inferQueryAt(boxStart_);
     const wb::InferQuery end = inferQueryAt(to);
 
-    if (selectTool_.boxSelect(query, end.screen, boxAdditive_)) emit selectionChanged();
+    if (controller_.boxSelect(query, end.screen, boxAdditive_)) emit selectionChanged();
     updateHighlight();
     emitToolStatus();
 }
@@ -2490,12 +2425,12 @@ bool Viewport::zoomAnchorAt(const QPointF& position, glm::dvec3& anchor) const
 
     // Zoom pivots on the visible face under the cursor, so the face grows in
     // place and the camera cannot dolly past it into the object.
-    const int face = wb::pickFace(document_.mesh(), camera_, query.screen);
+    const int face = wb::pickFace(document().mesh(), camera_, query.screen);
     if (face >= 0) {
-        const std::vector<int> loop = document_.mesh().faceLoop(face);
+        const std::vector<int> loop = document().mesh().faceLoop(face);
         if (!loop.empty()) {
-            const wb::Vec3 normal = document_.mesh().faceNormal(face);
-            const wb::Vec3 origin = document_.mesh().vertices()[loop.front()].position;
+            const wb::Vec3 normal = document().mesh().faceNormal(face);
+            const wb::Vec3 origin = document().mesh().vertices()[loop.front()].position;
             const double denominator = glm::dot(ray.dir, normal);
             if (std::abs(denominator) > 1e-12) {
                 const double t = glm::dot(origin - ray.origin, normal) / denominator;
@@ -2518,9 +2453,9 @@ bool Viewport::zoomAnchorAt(const QPointF& position, glm::dvec3& anchor) const
         return true;
     }
 
-    const int vertex = wb::pickVertex(document_.mesh(), camera_, query.screen, 14.0);
+    const int vertex = wb::pickVertex(document().mesh(), camera_, query.screen, 14.0);
     if (vertex >= 0) {
-        anchor = document_.mesh().vertices()[vertex].position;
+        anchor = document().mesh().vertices()[vertex].position;
         return true;
     }
 
@@ -2575,8 +2510,8 @@ void Viewport::updateOverlay()
         for (int edge : wb::curveEdgeRun(mesh, halfEdge)) appendEdge(mesh, edge, color);
     };
     const auto appendSegment = [this, &overlay](int index, const glm::vec3& color) {
-        if (index < 0 || index >= static_cast<int>(document_.looseEdges().size())) return;
-        const wb::Segment& segment = document_.looseEdges()[index];
+        if (index < 0 || index >= static_cast<int>(document().looseEdges().size())) return;
+        const wb::Segment& segment = document().looseEdges()[index];
         appendLine(overlay, renderReference_, segment.a, segment.b, color);
     };
     const auto appendPointMarker = [this, &overlay, &overlayFill](const wb::Vec3& point,
@@ -2604,7 +2539,7 @@ void Viewport::updateOverlay()
     // usual infinite reach, and snapping along it (On Guide) is unchanged, so
     // the next line or rectangle can be drawn against it.
     const glm::vec3 angleGuideColor = canvasTheme_.angleGuide;
-    for (const wb::Segment& guide : document_.guides()) {
+    for (const wb::Segment& guide : document().guides()) {
         if (!guide.dotted) continue;
         const wb::Vec3 span = guide.b - guide.a;
         const double length = glm::length(span);
@@ -2614,12 +2549,12 @@ void Viewport::updateOverlay()
         appendDashedLine(guide.a - unit * reach, guide.b + unit * reach, angleGuideColor);
     }
 
-    const wb::SelectTool& selection = selectTool_;
-    for (int edge : selection.edgeSelection()) appendEdge(document_.mesh(), edge, selectedColor);
+    const wb::SelectTool& selection = controller_.selectTool();
+    for (int edge : selection.edgeSelection()) appendEdge(document().mesh(), edge, selectedColor);
     for (int segment : selection.segmentSelection()) appendSegment(segment, selectedColor);
     for (int vertex : selection.vertexSelection()) {
-        if (vertex >= 0 && vertex < document_.mesh().vertexCount())
-            appendVertex(document_.mesh().vertices()[vertex].position, selectedColor);
+        if (vertex >= 0 && vertex < document().mesh().vertexCount())
+            appendVertex(document().mesh().vertices()[vertex].position, selectedColor);
     }
 
     // A point is not drawn at rest: a model can carry many of them and they would
@@ -2628,68 +2563,68 @@ void Viewport::updateOverlay()
     const glm::vec3 pointColor(0.76f, 0.43f, 0.06f);
     const wb::Vec3 pointNormal = glm::normalize(camera_.eye() - camera_.target());
     const auto appendModelPoint = [&](int index, const glm::vec3& color) {
-        if (index < 0 || index >= static_cast<int>(document_.points().size())) return;
-        const wb::Vec3& position = document_.points()[index].position;
+        if (index < 0 || index >= static_cast<int>(document().points().size())) return;
+        const wb::Vec3& position = document().points()[index].position;
         appendPointMarker(position, kPointMarkerPixels * camera_.worldPerPixelAt(position),
                           pointNormal, color);
     };
     for (int point : selection.pointSelection()) appendModelPoint(point, selectedColor);
     if (tool_ == ToolKind::Select)
-        appendModelPoint(selectTool_.hoveredPoint(), pointColor);
+        appendModelPoint(controller_.selectTool().hoveredPoint(), pointColor);
     else if (tool_ == ToolKind::Move)
-        appendModelPoint(moveTool_.hoveredPoint(), pointColor);
+        appendModelPoint(controller_.moveTool().hoveredPoint(), pointColor);
     else if (tool_ == ToolKind::Eraser) {
         const glm::vec3 eraseColor(0.90f, 0.16f, 0.16f);
-        for (int point : eraserTool_.markedPoints()) appendModelPoint(point, eraseColor);
-        appendModelPoint(eraserTool_.hoveredPoint(),
-                         eraserTool_.stroking() ? eraseColor : pointColor);
+        for (int point : controller_.eraserTool().markedPoints()) appendModelPoint(point, eraseColor);
+        appendModelPoint(controller_.eraserTool().hoveredPoint(),
+                         controller_.eraserTool().stroking() ? eraseColor : pointColor);
     }
 
     if (tool_ == ToolKind::Move) {
-        for (int edge : moveTool_.edges()) appendEdge(document_.mesh(), edge, selectedColor);
-        for (int vertex : moveTool_.vertices()) {
-            if (vertex >= 0 && vertex < document_.mesh().vertexCount())
-                appendVertex(document_.mesh().vertices()[vertex].position, selectedColor);
+        for (int edge : controller_.moveTool().edges()) appendEdge(document().mesh(), edge, selectedColor);
+        for (int vertex : controller_.moveTool().vertices()) {
+            if (vertex >= 0 && vertex < document().mesh().vertexCount())
+                appendVertex(document().mesh().vertices()[vertex].position, selectedColor);
         }
-        if (!moveTool_.hasBase()) {
-            appendEdgeRun(document_.mesh(), moveTool_.hoveredEdge(), hoveredColor);
-            if (moveTool_.hoveredVertex() >= 0 &&
-                moveTool_.hoveredVertex() < document_.mesh().vertexCount())
-                appendVertex(document_.mesh().vertices()[moveTool_.hoveredVertex()].position,
+        if (!controller_.moveTool().hasBase()) {
+            appendEdgeRun(document().mesh(), controller_.moveTool().hoveredEdge(), hoveredColor);
+            if (controller_.moveTool().hoveredVertex() >= 0 &&
+                controller_.moveTool().hoveredVertex() < document().mesh().vertexCount())
+                appendVertex(document().mesh().vertices()[controller_.moveTool().hoveredVertex()].position,
                              hoveredColor);
         }
     } else if (tool_ == ToolKind::Rotate) {
-        for (int edge : rotateTool_.edges()) appendEdge(document_.mesh(), edge, selectedColor);
-        for (int vertex : rotateTool_.vertices()) {
-            if (vertex >= 0 && vertex < document_.mesh().vertexCount())
-                appendVertex(document_.mesh().vertices()[vertex].position, selectedColor);
+        for (int edge : controller_.rotateTool().edges()) appendEdge(document().mesh(), edge, selectedColor);
+        for (int vertex : controller_.rotateTool().vertices()) {
+            if (vertex >= 0 && vertex < document().mesh().vertexCount())
+                appendVertex(document().mesh().vertices()[vertex].position, selectedColor);
         }
-        if (!rotateTool_.hasPivot()) {
-            appendEdgeRun(document_.mesh(), rotateTool_.hoveredEdge(), hoveredColor);
-            if (rotateTool_.hoveredVertex() >= 0 &&
-                rotateTool_.hoveredVertex() < document_.mesh().vertexCount())
-                appendVertex(document_.mesh().vertices()[rotateTool_.hoveredVertex()].position,
+        if (!controller_.rotateTool().hasPivot()) {
+            appendEdgeRun(document().mesh(), controller_.rotateTool().hoveredEdge(), hoveredColor);
+            if (controller_.rotateTool().hoveredVertex() >= 0 &&
+                controller_.rotateTool().hoveredVertex() < document().mesh().vertexCount())
+                appendVertex(document().mesh().vertices()[controller_.rotateTool().hoveredVertex()].position,
                              hoveredColor);
         }
     } else if (tool_ == ToolKind::Scale) {
-        for (int edge : scaleTool_.edges()) appendEdge(document_.mesh(), edge, selectedColor);
-        for (int vertex : scaleTool_.vertices()) {
-            if (vertex >= 0 && vertex < document_.mesh().vertexCount())
-                appendVertex(document_.mesh().vertices()[vertex].position, selectedColor);
+        for (int edge : controller_.scaleTool().edges()) appendEdge(document().mesh(), edge, selectedColor);
+        for (int vertex : controller_.scaleTool().vertices()) {
+            if (vertex >= 0 && vertex < document().mesh().vertexCount())
+                appendVertex(document().mesh().vertices()[vertex].position, selectedColor);
         }
-        if (!scaleTool_.hasPivot()) {
-            appendEdgeRun(document_.mesh(), scaleTool_.hoveredEdge(), hoveredColor);
-            if (scaleTool_.hoveredVertex() >= 0 &&
-                scaleTool_.hoveredVertex() < document_.mesh().vertexCount())
-                appendVertex(document_.mesh().vertices()[scaleTool_.hoveredVertex()].position,
+        if (!controller_.scaleTool().hasPivot()) {
+            appendEdgeRun(document().mesh(), controller_.scaleTool().hoveredEdge(), hoveredColor);
+            if (controller_.scaleTool().hoveredVertex() >= 0 &&
+                controller_.scaleTool().hoveredVertex() < document().mesh().vertexCount())
+                appendVertex(document().mesh().vertices()[controller_.scaleTool().hoveredVertex()].position,
                              hoveredColor);
         }
     } else if (tool_ == ToolKind::Select) {
-        appendEdgeRun(document_.mesh(), selection.hoveredEdge(), hoveredColor);
+        appendEdgeRun(document().mesh(), selection.hoveredEdge(), hoveredColor);
         appendSegment(selection.hoveredSegment(), hoveredColor);
         if (selection.hoveredVertex() >= 0 &&
-            selection.hoveredVertex() < document_.mesh().vertexCount())
-            appendVertex(document_.mesh().vertices()[selection.hoveredVertex()].position,
+            selection.hoveredVertex() < document().mesh().vertexCount())
+            appendVertex(document().mesh().vertices()[selection.hoveredVertex()].position,
                          hoveredColor);
     }
 
@@ -2700,28 +2635,28 @@ void Viewport::updateOverlay()
             appendPointMarker(point, kAnchorMarkerPixels * camera_.worldPerPixelAt(point),
                               viewNormal, anchorPointColor);
         };
-        if (tool_ == ToolKind::Line && lineTool_.hasAnchor()) appendAnchor(lineTool_.anchor());
-        if (tool_ == ToolKind::Mate && mateTool_.hasSource())
-            appendAnchor(mateTool_.sourcePoint());
-        if (tool_ == ToolKind::Rectangle && rectangleTool_.hasCorner())
-            appendAnchor(rectangleTool_.corner());
-        if ((tool_ == ToolKind::Circle && circleTool_.hasCentre()) ||
-            (tool_ == ToolKind::Polygon && polygonTool_.hasCentre())) {
-            const wb::Vec3 centre = tool_ == ToolKind::Circle ? circleTool_.centre()
-                                                               : polygonTool_.centre();
+        if (tool_ == ToolKind::Line && controller_.lineTool().hasAnchor()) appendAnchor(controller_.lineTool().anchor());
+        if (tool_ == ToolKind::Mate && controller_.mateTool().hasSource())
+            appendAnchor(controller_.mateTool().sourcePoint());
+        if (tool_ == ToolKind::Rectangle && controller_.rectangleTool().hasCorner())
+            appendAnchor(controller_.rectangleTool().corner());
+        if ((tool_ == ToolKind::Circle && controller_.circleTool().hasCentre()) ||
+            (tool_ == ToolKind::Polygon && controller_.polygonTool().hasCentre())) {
+            const wb::Vec3 centre = tool_ == ToolKind::Circle ? controller_.circleTool().centre()
+                                                               : controller_.polygonTool().centre();
             appendAnchor(centre);
         }
-        if (tool_ == ToolKind::Arc && arcTool_.hasStart()) appendAnchor(arcTool_.start());
-        if (tool_ == ToolKind::Arc && arcTool_.hasEnd()) appendAnchor(arcTool_.end());
-        if (tool_ == ToolKind::Arc && arcTool_.hasBulgeCursor()) {
+        if (tool_ == ToolKind::Arc && controller_.arcTool().hasStart()) appendAnchor(controller_.arcTool().start());
+        if (tool_ == ToolKind::Arc && controller_.arcTool().hasEnd()) appendAnchor(controller_.arcTool().end());
+        if (tool_ == ToolKind::Arc && controller_.arcTool().hasBulgeCursor()) {
             // The curve is drawn through three points and the third one is the
             // whole gesture, so it gets a handle of its own, with the chord it is
             // measured from drawn as a guide. Without them the preview is just a
             // line and there is nothing to aim at.
-            const wb::Vec3 bulge = arcTool_.bulgeCursor();
+            const wb::Vec3 bulge = controller_.arcTool().bulgeCursor();
             appendPointMarker(bulge, kAnchorMarkerPixels * camera_.worldPerPixelAt(bulge),
                               viewNormal, glm::vec3(0.86f, 0.47f, 0.10f));
-            appendDashedLine(arcTool_.start(), arcTool_.end(), canvasTheme_.guide);
+            appendDashedLine(controller_.arcTool().start(), controller_.arcTool().end(), canvasTheme_.guide);
         }
 
         if (tool_ == ToolKind::Scale) {
@@ -2749,8 +2684,8 @@ void Viewport::updateOverlay()
                 const double scale = active ? 2.0 : (index == hoverIndex ? 1.8 : 1.4);
                 if (active) {
                     const wb::Vec3 live =
-                        scaleTool_.pivot() +
-                        (handle.position - scaleTool_.pivot()) * scaleTool_.factors();
+                        controller_.scaleTool().pivot() +
+                        (handle.position - controller_.scaleTool().pivot()) * controller_.scaleTool().factors();
                     appendPointMarker(live,
                                       kAnchorMarkerPixels * 1.8 *
                                           camera_.worldPerPixelAt(live),
@@ -2762,32 +2697,32 @@ void Viewport::updateOverlay()
                                   viewNormal, color);
             }
         }
-        if ((tool_ == ToolKind::Rotate && rotateTool_.hasPivot()) ||
-            (tool_ == ToolKind::Scale && scaleTool_.hasPivot())) {
-            const wb::Vec3 pivot = tool_ == ToolKind::Rotate ? rotateTool_.pivot()
-                                                              : scaleTool_.pivot();
+        if ((tool_ == ToolKind::Rotate && controller_.rotateTool().hasPivot()) ||
+            (tool_ == ToolKind::Scale && controller_.scaleTool().hasPivot())) {
+            const wb::Vec3 pivot = tool_ == ToolKind::Rotate ? controller_.rotateTool().pivot()
+                                                              : controller_.scaleTool().pivot();
             appendAnchor(pivot);
             // A short vertical staff makes a pivot off the ground readable.
             const double pointSize = kAnchorMarkerPixels * camera_.worldPerPixelAt(pivot);
             appendLine(overlay, renderReference_, pivot, pivot + viewNormal * (pointSize * 6.0), pointColor);
         }
-        if (tool_ == ToolKind::TapeMeasure && tapeTool_.hasStart())
-            appendAnchor(tapeTool_.start());
+        if (tool_ == ToolKind::TapeMeasure && controller_.tapeTool().hasStart())
+            appendAnchor(controller_.tapeTool().start());
         if (tool_ == ToolKind::Protractor) {
-            if (protractorTool_.hasPivot()) appendAnchor(protractorTool_.pivot());
-            if (protractorTool_.hasBase()) appendAnchor(protractorTool_.basePoint());
+            if (controller_.protractorTool().hasPivot()) appendAnchor(controller_.protractorTool().pivot());
+            if (controller_.protractorTool().hasBase()) appendAnchor(controller_.protractorTool().basePoint());
         }
-        if (tool_ == ToolKind::Text && textTool_.hasAnchor()) {
-            appendAnchor(textTool_.anchor());
+        if (tool_ == ToolKind::Text && controller_.textTool().hasAnchor()) {
+            appendAnchor(controller_.textTool().anchor());
             // Between the two clicks the line follows the cursor as a dotted
             // guide, so the second click lands on a line already drawn; once it
             // has landed the line is fixed and the box opens over its end.
-            const bool previewing = !textTool_.hasLine() && textTool_.snap().valid;
+            const bool previewing = !controller_.textTool().hasLine() && controller_.textTool().snap().valid;
             const wb::Vec3 end =
-                textTool_.hasLine() ? textTool_.lineEnd() : textTool_.snap().point;
-            if ((textTool_.hasLine() || previewing) &&
-                glm::distance(end, textTool_.anchor()) > wb::kWeldTolerance) {
-                appendDashedLine(textTool_.anchor(), end, canvasTheme_.guide);
+                controller_.textTool().hasLine() ? controller_.textTool().lineEnd() : controller_.textTool().snap().point;
+            if ((controller_.textTool().hasLine() || previewing) &&
+                glm::distance(end, controller_.textTool().anchor()) > wb::kWeldTolerance) {
+                appendDashedLine(controller_.textTool().anchor(), end, canvasTheme_.guide);
                 appendPointMarker(end, kAnchorMarkerPixels * camera_.worldPerPixelAt(end),
                                   viewNormal, glm::vec3(0.86f, 0.47f, 0.10f));
             }
@@ -2810,7 +2745,7 @@ void Viewport::updateOverlay()
         // A mate cut draws the complementary pins on the mating board, so its
         // preview switches from amber to an emerald accent that matches the
         // card's button and banner.
-        if (tool_ == ToolKind::Joint && jointTool_.mateMode())
+        if (tool_ == ToolKind::Joint && controller_.jointTool().mateMode())
             color = wb::overlay::kJointMateColor;
         // Mate's ghost outline uses the board snap teal, the same colour a
         // moving board's landing box takes.
@@ -2830,8 +2765,8 @@ void Viewport::updateOverlay()
         for (std::size_t i = 0; i + 1 < preview.size(); i += 2)
             appendLine(overlay, renderReference_, preview[i], preview[i + 1], color);
 
-        if (tool_ == ToolKind::Move && !moveTool_.boardSnapPreview().empty()) {
-            const std::vector<wb::Vec3>& boardPreview = moveTool_.boardSnapPreview();
+        if (tool_ == ToolKind::Move && !controller_.moveTool().boardSnapPreview().empty()) {
+            const std::vector<wb::Vec3>& boardPreview = controller_.moveTool().boardSnapPreview();
             const glm::vec3 boardColor(0.06f, 0.55f, 0.58f);
             for (std::size_t i = 0; i + 1 < boardPreview.size(); i += 2)
                 appendDashedLine(boardPreview[i], boardPreview[i + 1], boardColor);
@@ -2842,7 +2777,7 @@ void Viewport::updateOverlay()
             // typed. Twelve lines alone read as three overlapping rectangles,
             // and a solid fill would hide the face the box is standing on, so
             // it goes over the model at a little under a third of an alpha.
-            const std::vector<wb::Vec3>& facets = rectangleTool_.previewFaces();
+            const std::vector<wb::Vec3>& facets = controller_.rectangleTool().previewFaces();
             for (std::size_t i = 0; i + 2 < facets.size(); i += 3)
                 wb::overlay::appendTriangle(overlayFill, renderReference_, facets[i],
                                             facets[i + 1], facets[i + 2], color, 0.30f);
@@ -2854,17 +2789,17 @@ void Viewport::updateOverlay()
             // and bright, closely dashed edges show its depth without reading
             // as geometry already cut. A mate cut uses the same emerald as its
             // mouth.
-            const bool mate = jointTool_.mateMode();
+            const bool mate = controller_.jointTool().mateMode();
             const glm::vec3 depthColor =
                 mate ? wb::overlay::kJointMateDepthColor : wb::overlay::kJointDepthColor;
             const glm::vec3 fillColor =
                 mate ? wb::overlay::kJointMateDepthFillColor : wb::overlay::kJointDepthFillColor;
-            const std::vector<wb::Vec3>& depthFaces = jointTool_.depthPreviewFaces();
+            const std::vector<wb::Vec3>& depthFaces = controller_.jointTool().depthPreviewFaces();
             for (std::size_t i = 0; i + 2 < depthFaces.size(); i += 3)
                 wb::overlay::appendTriangle(overlayFill, renderReference_, depthFaces[i],
                                             depthFaces[i + 1], depthFaces[i + 2], fillColor,
                                             wb::overlay::kJointDepthFillAlpha);
-            const std::vector<wb::Vec3>& depthPreview = jointTool_.depthPreviewLines();
+            const std::vector<wb::Vec3>& depthPreview = controller_.jointTool().depthPreviewLines();
             for (std::size_t i = 0; i + 1 < depthPreview.size(); i += 2)
                 appendDashedLine(depthPreview[i], depthPreview[i + 1], depthColor,
                                  wb::overlay::kJointDashedStride);
@@ -2875,7 +2810,7 @@ void Viewport::updateOverlay()
         // and two of them cross at the middle of the face. Optional, and always
         // a muted violet so they cannot be mistaken for axis inference.
         if (referenceLines_ && tool_ == ToolKind::Line) {
-            const std::vector<wb::Vec3>& references = lineTool_.referenceLines();
+            const std::vector<wb::Vec3>& references = controller_.lineTool().referenceLines();
             const glm::vec3 referenceColor(0.58f, 0.32f, 0.74f);
             for (std::size_t i = 0; i + 1 < references.size(); i += 2)
                 appendDashedLine(references[i], references[i + 1], referenceColor);
@@ -3001,34 +2936,34 @@ void Viewport::emitToolStatus()
         lastMeasurementHint_ = hint;
         emit measurementHintChanged(hint);
     };
-    if (tool_ == ToolKind::Rectangle && rectangleTool_.hasCorner()) {
+    if (tool_ == ToolKind::Rectangle && controller_.rectangleTool().hasCorner()) {
         emitHint(QStringLiteral("%1 × %2")
-                     .arg(QString::fromStdString(wb::formatLength(rectangleTool_.width(), unit_)),
-                          QString::fromStdString(wb::formatLength(rectangleTool_.depth(), unit_))));
+                     .arg(QString::fromStdString(wb::formatLength(controller_.rectangleTool().width(), unit_)),
+                          QString::fromStdString(wb::formatLength(controller_.rectangleTool().depth(), unit_))));
     } else if (tool_ == ToolKind::Joint) {
-        if (jointTool_.patternMode()) {
+        if (controller_.jointTool().patternMode()) {
             // A repeated pattern is read by its socket count and depth; its
             // single-cut width is not part of it.
             emitHint(QStringLiteral("%1 × %2")
-                         .arg(jointTool_.patternCount())
+                         .arg(controller_.jointTool().patternCount())
                          .arg(QString::fromStdString(
-                             wb::formatLength(jointTool_.depth(), unit_))));
+                             wb::formatLength(controller_.jointTool().depth(), unit_))));
         } else {
-            const double width = jointTool_.width();
+            const double width = controller_.jointTool().width();
             if (width > 0.0)
                 emitHint(QStringLiteral("%1 × %2")
                              .arg(QString::fromStdString(wb::formatLength(width, unit_)),
                                   QString::fromStdString(
-                                      wb::formatLength(jointTool_.depth(), unit_))));
+                                      wb::formatLength(controller_.jointTool().depth(), unit_))));
             else
-                emitHint(QString::fromStdString(wb::formatLength(jointTool_.depth(), unit_)));
+                emitHint(QString::fromStdString(wb::formatLength(controller_.jointTool().depth(), unit_)));
         }
     } else if (tool_ == ToolKind::Board) {
-        emitHint(QString::fromStdString(wb::formatLength(boardTool_.length(), unit_)));
+        emitHint(QString::fromStdString(wb::formatLength(controller_.boardTool().length(), unit_)));
     } else if (tool_ == ToolKind::Router) {
-        emitHint(QString::fromStdString(wb::formatLength(routerTool_.bit().depth, unit_)));
-    } else if (tool_ == ToolKind::Scale && scaleTool_.currentSize() > 0.0) {
-        emitHint(QString::fromStdString(wb::formatLength(scaleTool_.currentSize(), unit_)));
+        emitHint(QString::fromStdString(wb::formatLength(controller_.routerTool().bit().depth, unit_)));
+    } else if (tool_ == ToolKind::Scale && controller_.scaleTool().currentSize() > 0.0) {
+        emitHint(QString::fromStdString(wb::formatLength(controller_.scaleTool().currentSize(), unit_)));
     } else {
         emitHint(tr("type 20,20"));
     }
@@ -3042,27 +2977,27 @@ void Viewport::emitToolStatus()
 
     wb::Prompt prompt;
     switch (tool_) {
-        case ToolKind::Select: prompt = selectTool_.prompt(); break;
-        case ToolKind::Move: prompt = moveTool_.prompt(unit_); break;
-        case ToolKind::Mate: prompt = mateTool_.prompt(); break;
-        case ToolKind::Rotate: prompt = rotateTool_.prompt(unit_); break;
-        case ToolKind::Scale: prompt = scaleTool_.prompt(unit_); break;
-        case ToolKind::Line: prompt = lineTool_.prompt(unit_); break;
-        case ToolKind::Rectangle: prompt = rectangleTool_.prompt(unit_); break;
-        case ToolKind::Circle: prompt = circleTool_.prompt(unit_); break;
-        case ToolKind::Polygon: prompt = polygonTool_.prompt(unit_); break;
-        case ToolKind::Eraser: prompt = eraserTool_.prompt(unit_); break;
-        case ToolKind::Paint: prompt = paintTool_.prompt(); break;
-        case ToolKind::PushPull: prompt = pushPullTool_.prompt(unit_); break;
-        case ToolKind::Offset: prompt = offsetTool_.prompt(unit_); break;
-        case ToolKind::Fillet: prompt = filletTool_.prompt(unit_); break;
-        case ToolKind::Router: prompt = routerTool_.prompt(unit_); break;
-        case ToolKind::TapeMeasure: prompt = tapeTool_.prompt(unit_); break;
-        case ToolKind::Protractor: prompt = protractorTool_.prompt(unit_); break;
-        case ToolKind::Joint: prompt = jointTool_.prompt(unit_); break;
-        case ToolKind::Board: prompt = boardTool_.prompt(unit_); break;
-        case ToolKind::Text: prompt = textTool_.prompt(); break;
-        case ToolKind::Arc: prompt = arcTool_.prompt(unit_); break;
+        case ToolKind::Select: prompt = controller_.selectTool().prompt(); break;
+        case ToolKind::Move: prompt = controller_.moveTool().prompt(unit_); break;
+        case ToolKind::Mate: prompt = controller_.mateTool().prompt(); break;
+        case ToolKind::Rotate: prompt = controller_.rotateTool().prompt(unit_); break;
+        case ToolKind::Scale: prompt = controller_.scaleTool().prompt(unit_); break;
+        case ToolKind::Line: prompt = controller_.lineTool().prompt(unit_); break;
+        case ToolKind::Rectangle: prompt = controller_.rectangleTool().prompt(unit_); break;
+        case ToolKind::Circle: prompt = controller_.circleTool().prompt(unit_); break;
+        case ToolKind::Polygon: prompt = controller_.polygonTool().prompt(unit_); break;
+        case ToolKind::Eraser: prompt = controller_.eraserTool().prompt(unit_); break;
+        case ToolKind::Paint: prompt = controller_.paintTool().prompt(); break;
+        case ToolKind::PushPull: prompt = controller_.pushPullTool().prompt(unit_); break;
+        case ToolKind::Offset: prompt = controller_.offsetTool().prompt(unit_); break;
+        case ToolKind::Fillet: prompt = controller_.filletTool().prompt(unit_); break;
+        case ToolKind::Router: prompt = controller_.routerTool().prompt(unit_); break;
+        case ToolKind::TapeMeasure: prompt = controller_.tapeTool().prompt(unit_); break;
+        case ToolKind::Protractor: prompt = controller_.protractorTool().prompt(unit_); break;
+        case ToolKind::Joint: prompt = controller_.jointTool().prompt(unit_); break;
+        case ToolKind::Board: prompt = controller_.boardTool().prompt(unit_); break;
+        case ToolKind::Text: prompt = controller_.textTool().prompt(); break;
+        case ToolKind::Arc: prompt = controller_.arcTool().prompt(unit_); break;
         case ToolKind::None: break;
     }
     QString status = promptText(prompt);
@@ -3082,15 +3017,15 @@ void Viewport::emitToolStatus()
     }
 
     const wb::SnapHit& snap = activeSnap();
-    const bool lineHasDistance = tool_ == ToolKind::Line && lineTool_.hasAnchor();
+    const bool lineHasDistance = tool_ == ToolKind::Line && controller_.lineTool().hasAnchor();
     if (snap.valid && !lineHasDistance) {
         status += tr("  ·  %1").arg(snapName(snap.kind));
         status += tr(" (inferred)");
     }
-    if (tool_ == ToolKind::Move && moveTool_.boardSnap().valid)
-        status += tr("  ·  %1").arg(boardSnapName(moveTool_.boardSnap().kind));
+    if (tool_ == ToolKind::Move && controller_.moveTool().boardSnap().valid)
+        status += tr("  ·  %1").arg(boardSnapName(controller_.moveTool().boardSnap().kind));
     if (tool_ == ToolKind::Joint && pointerDevice_ == PointerDevice::Touchpad &&
-        jointTool_.hasFace())
+        controller_.jointTool().hasFace())
         status += tr("  ·  on a touchpad, Alt + swipe sizes it and Alt + Ctrl + swipe "
                      "deepens it");
     if (axisLock_ >= 0) {
@@ -3103,11 +3038,11 @@ void Viewport::emitToolStatus()
     // it: both look like an object. Say how far its lowest point is from the
     // ground — and while a move is running, that is where it is about to land,
     // which is the number worth reading before the click.
-    const bool moving = tool_ == ToolKind::Move && moveTool_.hasBase();
+    const bool moving = tool_ == ToolKind::Move && controller_.moveTool().hasBase();
     double lowest = 0.0;
     if (moving) {
-        lowest = moveTool_.landingLowestZ();
-    } else if (!document_.selectionLowestZ(&lowest)) {
+        lowest = controller_.moveTool().landingLowestZ();
+    } else if (!document().selectionLowestZ(&lowest)) {
         lowest = 0.0;
     }
     if (lowest < -1e-9) {
@@ -3127,8 +3062,8 @@ bool Viewport::previewMeasurement(const QString& text)
     if (tool_ == ToolKind::None) return false;
     if (text.trimmed().isEmpty()) {
         rectangleMeasurementPreview_ = false;
-        if (tool_ == ToolKind::Move) moveTool_.clearArrayPreview();
-        if (tool_ == ToolKind::Rotate) rotateTool_.clearArrayPreview();
+        if (tool_ == ToolKind::Move) controller_.moveTool().clearArrayPreview();
+        if (tool_ == ToolKind::Rotate) controller_.rotateTool().clearArrayPreview();
         refreshHoverAtCursor();
         return false;
     }
@@ -3144,13 +3079,13 @@ bool Viewport::previewMeasurement(const QString& text)
                                                           : wb::RotateTool::kMaxArrayCount;
             const bool previewed =
                 ok && count >= 2 && count <= maxCopies &&
-                (tool_ == ToolKind::Move ? moveTool_.previewArray(count)
-                                         : rotateTool_.previewArray(count));
+                (tool_ == ToolKind::Move ? controller_.moveTool().previewArray(count)
+                                         : controller_.rotateTool().previewArray(count));
             if (!previewed) {
                 if (tool_ == ToolKind::Move)
-                    moveTool_.clearArrayPreview();
+                    controller_.moveTool().clearArrayPreview();
                 else
-                    rotateTool_.clearArrayPreview();
+                    controller_.rotateTool().clearArrayPreview();
                 updateOverlay();
                 update();
                 return false;
@@ -3161,9 +3096,9 @@ bool Viewport::previewMeasurement(const QString& text)
             return true;
         }
         if (tool_ == ToolKind::Move)
-            moveTool_.clearArrayPreview();
+            controller_.moveTool().clearArrayPreview();
         else
-            rotateTool_.clearArrayPreview();
+            controller_.rotateTool().clearArrayPreview();
     }
 
     // Angles and scale factors are plain numbers, not project lengths, so they
@@ -3175,7 +3110,7 @@ bool Viewport::previewMeasurement(const QString& text)
         double bulge = 0.0;
         if (parts.size() != 1 || !wb::parseLength(parts.front(), unit_, false, &bulge))
             return false;
-        if (!arcTool_.previewBulge(bulge)) return false;
+        if (!controller_.arcTool().previewBulge(bulge)) return false;
 
         updateOverlay();
         emitToolStatus();
@@ -3184,15 +3119,15 @@ bool Viewport::previewMeasurement(const QString& text)
     }
 
     if (tool_ == ToolKind::Rotate || tool_ == ToolKind::Scale) {
-        if (tool_ == ToolKind::Scale && draggingScaleHandle_ && scaleTool_.handleMode()) {
+        if (tool_ == ToolKind::Scale && draggingScaleHandle_ && controller_.scaleTool().handleMode()) {
             bool isLength = false;
             double value = 0.0;
             if (!wb::ScaleTool::parseHandleTyped(text.trimmed().toStdString(), unit_, &isLength,
                                                  &value))
                 return false;
             const bool previewed = isLength
-                                       ? scaleTool_.previewHandleLength(value)
-                                       : scaleTool_.previewHandleFactor(scaleHandleAxis_, value);
+                                       ? controller_.scaleTool().previewHandleLength(value)
+                                       : controller_.scaleTool().previewHandleFactor(scaleHandleAxis_, value);
             if (!previewed) {
                 emitToolStatus();
                 return false;
@@ -3212,10 +3147,10 @@ bool Viewport::previewMeasurement(const QString& text)
 
         const bool previewed =
             tool_ == ToolKind::Rotate
-                ? parts.size() == 1 && rotateTool_.previewAngle(numbers[0] * kDegreesToRadians)
+                ? parts.size() == 1 && controller_.rotateTool().previewAngle(numbers[0] * kDegreesToRadians)
                 : parts.size() == 1
-                      ? scaleTool_.previewFactor(numbers[0])
-                      : scaleTool_.previewFactors(
+                      ? controller_.scaleTool().previewFactor(numbers[0])
+                      : controller_.scaleTool().previewFactors(
                             wb::Vec3(numbers[0], numbers[1], numbers[2]));
         if (!previewed) return false;
 
@@ -3245,7 +3180,7 @@ bool Viewport::previewMeasurement(const QString& text)
     bool previewed = false;
     switch (tool_) {
         case ToolKind::Line:
-            previewed = values.size() == 1 && lineTool_.previewLength(values.front());
+            previewed = values.size() == 1 && controller_.lineTool().previewLength(values.front());
             break;
         case ToolKind::Rectangle: {
             if (values.size() > 3) return false;
@@ -3253,8 +3188,8 @@ bool Viewport::previewMeasurement(const QString& text)
             // height and show the box before Enter commits it.
             const double depth = values.size() >= 2 ? values[1] : values.front();
             previewed = values.size() == 3
-                            ? rectangleTool_.previewSize(values.front(), depth, values[2])
-                            : rectangleTool_.previewSize(values.front(), depth);
+                            ? controller_.rectangleTool().previewSize(values.front(), depth, values[2])
+                            : controller_.rectangleTool().previewSize(values.front(), depth);
             if (previewed) {
                 rectangleMeasurementPreview_ = true;
                 rectanglePreviewWidth_ = values.front();
@@ -3263,31 +3198,31 @@ bool Viewport::previewMeasurement(const QString& text)
             break;
         }
         case ToolKind::Circle:
-            previewed = values.size() == 1 && circleTool_.previewRadius(values.front());
+            previewed = values.size() == 1 && controller_.circleTool().previewRadius(values.front());
             break;
         case ToolKind::Polygon:
-            previewed = values.size() == 1 && polygonTool_.previewRadius(values.front());
+            previewed = values.size() == 1 && controller_.polygonTool().previewRadius(values.front());
             break;
         case ToolKind::PushPull:
-            previewed = values.size() == 1 && pushPullTool_.previewDistance(values.front());
+            previewed = values.size() == 1 && controller_.pushPullTool().previewDistance(values.front());
             break;
         case ToolKind::Offset:
-            previewed = values.size() == 1 && offsetTool_.previewDistance(values.front());
+            previewed = values.size() == 1 && controller_.offsetTool().previewDistance(values.front());
             break;
         case ToolKind::Fillet:
-            previewed = values.size() == 1 && filletTool_.previewRadius(values.front());
+            previewed = values.size() == 1 && controller_.filletTool().previewRadius(values.front());
             break;
         case ToolKind::Joint:
             if (values.empty() || values.size() > 2) return false;
-            previewed = jointTool_.previewDimensions(
-                values.front(), values.size() == 2 ? values[1] : jointTool_.depth());
+            previewed = controller_.jointTool().previewDimensions(
+                values.front(), values.size() == 2 ? values[1] : controller_.jointTool().depth());
             break;
         case ToolKind::Board:
-            previewed = values.size() == 1 && boardTool_.previewLength(values.front());
+            previewed = values.size() == 1 && controller_.boardTool().previewLength(values.front());
             break;
         case ToolKind::Router: {
             if (values.empty() || values.size() > 3) return false;
-            const wb::RouterBit current = routerTool_.bit();
+            const wb::RouterBit current = controller_.routerTool().bit();
             double size = current.size;
             double depth = current.depth;
             double angle = current.angleDegrees;
@@ -3298,24 +3233,24 @@ bool Viewport::previewMeasurement(const QString& text)
                 depth = values[1];
                 if (values.size() == 3) angle = values[2];
             }
-            previewed = routerTool_.previewDimensions(size, depth, angle);
+            previewed = controller_.routerTool().previewDimensions(size, depth, angle);
             break;
         }
         case ToolKind::Move:
-            previewed = values.size() == 1 && moveTool_.previewDistance(values.front());
+            previewed = values.size() == 1 && controller_.moveTool().previewDistance(values.front());
             break;
         case ToolKind::Mate:
             return false;
         case ToolKind::Rotate: {
             double degrees = 0.0;
             if (values.size() != 1 || !parsePlainNumber(text, &degrees)) return false;
-            previewed = rotateTool_.previewAngle(degrees * kDegreesToRadians);
+            previewed = controller_.rotateTool().previewAngle(degrees * kDegreesToRadians);
             break;
         }
         case ToolKind::Scale: {
             double factor = 0.0;
             if (values.size() != 1 || !parsePlainNumber(text, &factor)) return false;
-            previewed = scaleTool_.previewFactor(factor);
+            previewed = controller_.scaleTool().previewFactor(factor);
             break;
         }
         case ToolKind::TapeMeasure:
@@ -3361,8 +3296,8 @@ bool Viewport::submitMeasurement(const QString& text, QString* error)
             if (tool_ == ToolKind::Rotate && count > wb::RotateTool::kMaxArrayCount)
                 return fail(tr("An array can have at most %1 copies.")
                                 .arg(wb::RotateTool::kMaxArrayCount));
-            const bool applied = tool_ == ToolKind::Move ? moveTool_.applyArray(count)
-                                                          : rotateTool_.applyArray(count);
+            const bool applied = tool_ == ToolKind::Move ? controller_.moveTool().applyArray(count)
+                                                          : controller_.rotateTool().applyArray(count);
             if (!applied)
                 return fail(tr("Place a copy with Alt first, then type *N to array it."));
             rebuildModel();
@@ -3377,7 +3312,7 @@ bool Viewport::submitMeasurement(const QString& text, QString* error)
     if (tool_ == ToolKind::Circle || tool_ == ToolKind::Polygon) {
         int sides = 0;
         if (parseSideCount(text, &sides)) {
-            wb::CircleTool& shape = tool_ == ToolKind::Circle ? circleTool_ : polygonTool_;
+            wb::CircleTool& shape = tool_ == ToolKind::Circle ? controller_.circleTool() : controller_.polygonTool();
             shape.setSegments(sides);
             emitToolStatus();
             update();
@@ -3387,8 +3322,8 @@ bool Viewport::submitMeasurement(const QString& text, QString* error)
 
     if (tool_ == ToolKind::Text) {
         const QString label = text.trimmed();
-        if (!textTool_.hasAnchor()) return fail(tr("Click the point to label first."));
-        if (!textTool_.setText(label.toStdString())) return fail(tr("Type a label first."));
+        if (!controller_.textTool().hasAnchor()) return fail(tr("Click the point to label first."));
+        if (!controller_.textTool().setText(label.toStdString())) return fail(tr("Type a label first."));
         rebuildModel();
         updateOverlay();
         emitToolStatus();
@@ -3406,9 +3341,9 @@ bool Viewport::submitMeasurement(const QString& text, QString* error)
         double bulge = 0.0;
         if (parts.size() != 1 || !wb::parseLength(parts.front(), unit_, false, &bulge))
             return fail(tr("Type the bulge distance."));
-        if (!arcTool_.hasStart() || !arcTool_.hasEnd())
+        if (!controller_.arcTool().hasStart() || !controller_.arcTool().hasEnd())
             return fail(tr("Click the arc's start and end first."));
-        if (!arcTool_.applyBulge(bulge)) return fail(tr("That bulge was not usable."));
+        if (!controller_.arcTool().applyBulge(bulge)) return fail(tr("That bulge was not usable."));
         rebuildModel();
         updateOverlay();
         emitToolStatus();
@@ -3421,8 +3356,8 @@ bool Viewport::submitMeasurement(const QString& text, QString* error)
         if (parts.size() != 1 ||
             !parsePlainNumber(QString::fromStdString(parts.front()), &degrees))
             return fail(tr("Type an angle in degrees."));
-        if (!rotateTool_.hasPivot()) return fail(tr("Click the pivot point first."));
-        if (!rotateTool_.applyAngle(degrees * kDegreesToRadians))
+        if (!controller_.rotateTool().hasPivot()) return fail(tr("Click the pivot point first."));
+        if (!controller_.rotateTool().applyAngle(degrees * kDegreesToRadians))
             return fail(tr("That angle was not usable."));
         rebuildModel();
         updateHighlight();
@@ -3432,7 +3367,7 @@ bool Viewport::submitMeasurement(const QString& text, QString* error)
     }
 
     if (tool_ == ToolKind::Scale) {
-        if (draggingScaleHandle_ && scaleTool_.handleMode()) {
+        if (draggingScaleHandle_ && controller_.scaleTool().handleMode()) {
             bool isLength = false;
             double value = 0.0;
             if (!wb::ScaleTool::parseHandleTyped(text.trimmed().toStdString(), unit_, &isLength,
@@ -3440,11 +3375,11 @@ bool Viewport::submitMeasurement(const QString& text, QString* error)
                 return fail(tr("Type a target size like 900 mm, or a factor like 1.5x."));
             const bool changed =
                 isLength
-                    ? scaleTool_.applyHandleLength(value)
-                    : (scaleTool_.previewHandleFactor(scaleHandleAxis_, value) &&
-                       scaleTool_.commitHandle());
+                    ? controller_.scaleTool().applyHandleLength(value)
+                    : (controller_.scaleTool().previewHandleFactor(scaleHandleAxis_, value) &&
+                       controller_.scaleTool().commitHandle());
             if (!changed) {
-                const QString message = promptText(scaleTool_.prompt(unit_));
+                const QString message = promptText(controller_.scaleTool().prompt(unit_));
                 return fail(message.isEmpty() ? tr("That size was not usable.") : message);
             }
             draggingScaleHandle_ = false;
@@ -3464,14 +3399,14 @@ bool Viewport::submitMeasurement(const QString& text, QString* error)
             if (!parsePlainNumber(QString::fromStdString(parts[i]), &numbers[i]))
                 return fail(tr("Type a factor, or x,y,z for per-axis scaling."));
         }
-        if (!scaleTool_.hasPivot()) return fail(tr("Click the pivot point first."));
+        if (!controller_.scaleTool().hasPivot()) return fail(tr("Click the pivot point first."));
 
         const bool changed =
             parts.size() == 1
-                ? scaleTool_.applyFactor(numbers[0])
-                : scaleTool_.applyFactors(wb::Vec3(numbers[0], numbers[1], numbers[2]));
+                ? controller_.scaleTool().applyFactor(numbers[0])
+                : controller_.scaleTool().applyFactors(wb::Vec3(numbers[0], numbers[1], numbers[2]));
         if (!changed) {
-            const QString message = promptText(scaleTool_.prompt(unit_));
+            const QString message = promptText(controller_.scaleTool().prompt(unit_));
             return fail(message.isEmpty() ? tr("That factor was not usable.") : message);
         }
         rebuildModel();
@@ -3503,65 +3438,65 @@ bool Viewport::submitMeasurement(const QString& text, QString* error)
     bool changed = false;
     if (tool_ == ToolKind::Line) {
         if (values.size() != 1) return fail(tr("The line tool takes a single length."));
-        if (!lineTool_.hasAnchor()) return fail(tr("Click a start point first."));
-        changed = lineTool_.applyLength(values.front());
+        if (!controller_.lineTool().hasAnchor()) return fail(tr("Click a start point first."));
+        changed = controller_.lineTool().applyLength(values.front());
     } else if (tool_ == ToolKind::Rectangle) {
         if (values.empty() || values.size() > 3)
             return fail(tr("Type width,depth — for example 20,30 in %1 — or one length for a "
                            "square, or width,depth,height to make a box")
                             .arg(QString::fromLatin1(wb::unitSuffix(unit_))));
-        if (!rectangleTool_.hasCorner() && !rectangleTool_.hasLastSize())
+        if (!controller_.rectangleTool().hasCorner() && !controller_.rectangleTool().hasLastSize())
             return fail(tr("Click the first corner first."));
         const double depth = values.size() >= 2 ? values[1] : values.front();
         if (values.size() == 3) {
-            changed = rectangleTool_.applySize(values[0], depth, values[2]);
-            if (!changed) return fail(promptText(rectangleTool_.prompt(unit_)));
+            changed = controller_.rectangleTool().applySize(values[0], depth, values[2]);
+            if (!changed) return fail(promptText(controller_.rectangleTool().prompt(unit_)));
         } else {
-            changed = rectangleTool_.applySize(values[0], depth);
+            changed = controller_.rectangleTool().applySize(values[0], depth);
         }
     } else if (tool_ == ToolKind::Circle || tool_ == ToolKind::Polygon) {
         if (values.size() != 1) return fail(tr("Type a single radius."));
-        wb::CircleTool& shape = tool_ == ToolKind::Circle ? circleTool_ : polygonTool_;
+        wb::CircleTool& shape = tool_ == ToolKind::Circle ? controller_.circleTool() : controller_.polygonTool();
         if (!shape.hasCentre() && !shape.hasLastRadius())
             return fail(tr("Click the centre first."));
         changed = shape.applyRadius(values.front());
     } else if (tool_ == ToolKind::Move) {
         if (values.size() != 1) return fail(tr("Move takes a single distance."));
-        if (!moveTool_.hasBase()) return fail(tr("Click a base point first."));
-        changed = moveTool_.applyDistance(values.front());
+        if (!controller_.moveTool().hasBase()) return fail(tr("Click a base point first."));
+        changed = controller_.moveTool().applyDistance(values.front());
     } else if (tool_ == ToolKind::Offset) {
         if (values.size() != 1)
             return fail(tr("Offset takes a single distance - negative goes inward."));
-        if (!offsetTool_.hasFace() && !offsetTool_.hasLastDistance())
+        if (!controller_.offsetTool().hasFace() && !controller_.offsetTool().hasLastDistance())
             return fail(tr("Click a face first."));
-        changed = offsetTool_.applyDistance(values.front());
+        changed = controller_.offsetTool().applyDistance(values.front());
     } else if (tool_ == ToolKind::Fillet) {
         if (values.size() != 1) return fail(tr("Fillet takes a single radius."));
-        if (!filletTool_.hasEdge()) return fail(tr("Click an edge first."));
-        changed = filletTool_.applyRadius(values.front());
+        if (!controller_.filletTool().hasEdge()) return fail(tr("Click an edge first."));
+        changed = controller_.filletTool().applyRadius(values.front());
         // A refused fillet carries its own sentence; the generic message below
         // would throw it away.
-        if (!changed) return fail(promptText(filletTool_.prompt(unit_)));
+        if (!changed) return fail(promptText(controller_.filletTool().prompt(unit_)));
     } else if (tool_ == ToolKind::Joint) {
         if (values.empty() || values.size() > 2)
             return fail(tr("Joint takes a width, or width,depth."));
-        if (!jointTool_.hasFace()) return fail(tr("Move over a board face first."));
-        const double depth = values.size() == 2 ? values[1] : jointTool_.depth();
-        if (!jointTool_.previewDimensions(values.front(), depth))
+        if (!controller_.jointTool().hasFace()) return fail(tr("Move over a board face first."));
+        const double depth = values.size() == 2 ? values[1] : controller_.jointTool().depth();
+        if (!controller_.jointTool().previewDimensions(values.front(), depth))
             return fail(tr("Those dimensions were not usable."));
-        changed = jointTool_.applyDimensions();
-        if (!changed) return fail(promptText(jointTool_.prompt(unit_)));
+        changed = controller_.jointTool().applyDimensions();
+        if (!changed) return fail(promptText(controller_.jointTool().prompt(unit_)));
     } else if (tool_ == ToolKind::Board) {
         if (values.size() != 1) return fail(tr("Board takes a single length."));
-        if (!boardTool_.hasPoint())
+        if (!controller_.boardTool().hasPoint())
             return fail(tr("Move over the ground or a face to place a board."));
-        changed = boardTool_.applyLength(values.front());
+        changed = controller_.boardTool().applyLength(values.front());
         if (!changed) return fail(tr("That length was not usable."));
         emit boardSettingsChanged();
     } else if (tool_ == ToolKind::Router) {
         if (values.empty() || values.size() > 3)
             return fail(tr("Router takes a depth, or size,depth,angle."));
-        const wb::RouterBit current = routerTool_.bit();
+        const wb::RouterBit current = controller_.routerTool().bit();
         double size = current.size;
         double depth = current.depth;
         double angle = current.angleDegrees;
@@ -3572,7 +3507,7 @@ bool Viewport::submitMeasurement(const QString& text, QString* error)
             depth = values[1];
             if (values.size() == 3) angle = values[2];
         }
-        if (!routerTool_.previewDimensions(size, depth, angle))
+        if (!controller_.routerTool().previewDimensions(size, depth, angle))
             return fail(tr("Those router dimensions were not usable."));
         updateOverlay();
         emitToolStatus();
@@ -3584,11 +3519,11 @@ bool Viewport::submitMeasurement(const QString& text, QString* error)
     } else {
         if (values.size() != 1)
             return fail(tr("Push/Pull takes a single distance — negative pushes in."));
-        if (!pushPullTool_.hasFace() && !pushPullTool_.hasLastDistance())
+        if (!controller_.pushPullTool().hasFace() && !controller_.pushPullTool().hasLastDistance())
             return fail(tr("Click a face first."));
-        changed = pushPullTool_.applyDistance(values.front());
+        changed = controller_.pushPullTool().applyDistance(values.front());
         // A refused pull carries its own sentence, like a refused fillet.
-        if (!changed) return fail(promptText(pushPullTool_.prompt(unit_)));
+        if (!changed) return fail(promptText(controller_.pushPullTool().prompt(unit_)));
     }
 
     if (!changed) return fail(tr("Those dimensions were not usable."));
@@ -3612,14 +3547,14 @@ void Viewport::beginTextEditor(int index)
         connect(textEditor_, &QLineEdit::returnPressed, this, [this] { commitTextEditor(); });
     }
 
-    const bool editing = index >= 0 && index < static_cast<int>(document_.texts().size());
+    const bool editing = index >= 0 && index < static_cast<int>(document().texts().size());
     editingText_ = editing ? index : -1;
     wb::Vec3 placePoint = controller_.textLabelPosition();
     if (editing) {
         // Rewriting a label: the field opens over the text itself and carries it,
         // so the label is changed where it stands instead of in a dialog.
-        placePoint = document_.texts()[index].position;
-        textEditor_->setText(QString::fromStdString(document_.texts()[index].text));
+        placePoint = document().texts()[index].position;
+        textEditor_->setText(QString::fromStdString(document().texts()[index].text));
         textEditor_->selectAll();
     } else {
         textEditor_->clear();
@@ -3640,7 +3575,7 @@ void Viewport::beginTextEditor(int index)
     if (editing) {
         // Sit over the label's own box instead of opening a second field beside it.
         const QFontMetrics metrics{font()};
-        const QRect textRect = metrics.boundingRect(QString::fromStdString(document_.texts()[index].text));
+        const QRect textRect = metrics.boundingRect(QString::fromStdString(document().texts()[index].text));
         boxWidth = std::max(60, textRect.width() + 24);
         boxHeight = std::max(boxHeight, textRect.height() + 8);
         topLeft = QPointF(qRound(place.x()) + 12 - 4, qRound(place.y()) - 10 - 2);
@@ -3817,7 +3752,7 @@ void Viewport::mousePressEvent(QMouseEvent* event)
             scaleHandleAxis_ = handle.axis;
             scaleHandlePivot_ = handle.pivot;
             scaleHandlePosition_ = handle.position;
-            draggingScaleHandle_ = scaleTool_.beginHandle(
+            draggingScaleHandle_ = controller_.beginScaleHandle(
                 handle.pivot, handle.axis,
                 std::abs(handle.position[handle.axis] - handle.pivot[handle.axis]));
             if (draggingScaleHandle_) {
@@ -3838,7 +3773,7 @@ void Viewport::mousePressEvent(QMouseEvent* event)
         erasing_ = true;
         eraserStrokePath_.clear();
         eraserStrokePath_.push_back(event->position());
-        eraserTool_.beginStroke(inferQueryAt(event->position()));
+        controller_.beginEraserStroke(inferQueryAt(event->position()));
         updateHighlight();
         updateOverlay();
         emitToolStatus();
@@ -3854,7 +3789,7 @@ void Viewport::mousePressEvent(QMouseEvent* event)
         // line changes its lift and an end is re-anchored. The document is
         // written once, when the button comes back up.
         const DimensionGrip grip = dimensionGripAt(event->position());
-        if (grip.index >= 0 && dimensionEdit_.begin(grip.index, grip.part)) {
+        if (grip.index >= 0 && controller_.beginDimensionEdit(grip.index, grip.part)) {
             if (editComponent_ >= 0) endComponentEdit();
             setCursor(Qt::SizeAllCursor);
             updateOverlay();
@@ -3880,7 +3815,7 @@ void Viewport::mousePressEvent(QMouseEvent* event)
             if (labelHit >= 0) {
                 const Ray ray = camera_.rayThrough(query.screen);
                 const wb::Vec3 towardsEye = glm::normalize(camera_.target() - camera_.eye());
-                const wb::Vec3 base = document_.texts()[labelHit].position;
+                const wb::Vec3 base = document().texts()[labelHit].position;
                 const double denominator = glm::dot(ray.dir, towardsEye);
                 if (std::abs(denominator) > 1e-12) {
                     const double t = glm::dot(base - ray.origin, towardsEye) / denominator;
@@ -3895,7 +3830,7 @@ void Viewport::mousePressEvent(QMouseEvent* event)
                 }
             }
         }
-        const wb::Selection selectionBefore = document_.selection();
+        const wb::Selection selectionBefore = document().selection();
         const wb::ToolClickOutcome outcome = controller_.clickTool(
             tool_, query, event->modifiers().testFlag(Qt::ControlModifier),
             event->modifiers().testFlag(Qt::AltModifier),
@@ -3909,7 +3844,7 @@ void Viewport::mousePressEvent(QMouseEvent* event)
         // or a different component is pressed, writing it to the document
         // selection; the panels must hear about that even though no Select
         // click produced it.
-        if (!sameSelection(selectionBefore, document_.selection())) emit selectionChanged();
+        if (!sameSelection(selectionBefore, document().selection())) emit selectionChanged();
         emit measurementReset();
         updateHighlight();
         updateOverlay();
@@ -3959,7 +3894,7 @@ void Viewport::mouseMoveEvent(QMouseEvent* event)
             // with the perspective parallax between it and the orbit target.
             wb::Vec3 preview;
             const bool anchorPan =
-                tool_ == ToolKind::PushPull && pushPullTool_.previewPoint(&preview);
+                tool_ == ToolKind::PushPull && controller_.previewPushPullPoint(&preview);
             camera_.pan(dx * sx, dy * sy, anchorPan ? &preview : nullptr);
         } else {
             camera_.orbit(dx * sx, dy * sy);
@@ -3973,7 +3908,7 @@ void Viewport::mouseMoveEvent(QMouseEvent* event)
         if (tool_ == ToolKind::Select) {
             hoverSnap_ = wb::SnapHit{};
             hoveredDimension_ = -1;
-            selectTool_.activate();
+            controller_.activateSelect();
             updateHighlight();
             emitToolStatus();
             updateOverlay();
@@ -4040,8 +3975,8 @@ void Viewport::mouseMoveEvent(QMouseEvent* event)
         return;
     }
 
-    if (dimensionEdit_.active()) {
-        dimensionEdit_.hover(inferQueryAt(event->position()));
+    if (controller_.dimensionEditActive()) {
+        controller_.dimensionEditTool().hover(inferQueryAt(event->position()));
         updateOverlay();
         update();
         event->accept();
@@ -4088,7 +4023,7 @@ void Viewport::mouseMoveEvent(QMouseEvent* event)
             // it from landing on zero, where the geometry would collapse.
             double factor = parameter / axisLength;
             if (std::abs(factor) < 0.01) factor = factor < 0.0 ? -0.01 : 0.01;
-            scaleTool_.previewHandleFactor(scaleHandleAxis_, factor);
+            controller_.previewScaleHandleFactor(scaleHandleAxis_, factor);
         }
         scheduleSnapLabel();
         updateOverlay();
@@ -4126,7 +4061,7 @@ void Viewport::mouseMoveEvent(QMouseEvent* event)
             (event->position() - eraserStrokePath_.back()).manhattanLength() >= 2.0) {
             eraserStrokePath_.push_back(event->position());
         }
-        eraserTool_.strokeTo(inferQueryAt(event->position()));
+        controller_.eraserStrokeTo(inferQueryAt(event->position()));
         updateHighlight();
         updateOverlay();
         emitToolStatus();
@@ -4205,7 +4140,7 @@ void Viewport::mouseReleaseEvent(QMouseEvent* event)
         return;
     }
 
-    if (event->button() == Qt::LeftButton && dimensionEdit_.active()) {
+    if (event->button() == Qt::LeftButton && controller_.dimensionEditActive()) {
         const bool changed = controller_.commitDimensionEdit();
         if (changed) rebuildModel();
         applyToolCursor();
@@ -4303,20 +4238,20 @@ void Viewport::mouseReleaseEvent(QMouseEvent* event)
                 // is a click outside the edit like any other. Without this the
                 // label was selected and the component stayed open.
                 if (editComponent_ >= 0) endComponentEdit();
-                if (selectTool_.selectText(label, boxAdditive_)) emit selectionChanged();
+                if (controller_.selectText(label, boxAdditive_)) emit selectionChanged();
                 updateHighlight();
                 emitToolStatus();
             } else if (dimension >= 0) {
                 // A dimension is drawn over the model the same way, and it also
                 // belongs to no component.
                 if (editComponent_ >= 0) endComponentEdit();
-                if (selectTool_.selectDimension(dimension, boxAdditive_))
+                if (controller_.selectDimension(dimension, boxAdditive_))
                     emit selectionChanged();
                 updateHighlight();
                 emitToolStatus();
             } else if (guideLabel >= 0) {
                 if (editComponent_ >= 0) endComponentEdit();
-                if (selectTool_.selectGuide(guideLabel, boxAdditive_))
+                if (controller_.selectGuide(guideLabel, boxAdditive_))
                     emit selectionChanged();
                 updateHighlight();
                 emitToolStatus();
@@ -4325,7 +4260,7 @@ void Viewport::mouseReleaseEvent(QMouseEvent* event)
                 // the click selects what it points at instead of passing through
                 // geometry that only looked selectable.
                 if (selectTargetOutsideComponent(event->position())) endComponentEdit();
-                if (selectTool_.click(inferQueryAt(event->position()), boxAdditive_))
+                if (controller_.selectClick(inferQueryAt(event->position()), boxAdditive_))
                     emit selectionChanged();
                 updateHighlight();
                 emitToolStatus();
@@ -4353,14 +4288,14 @@ void Viewport::mouseReleaseEvent(QMouseEvent* event)
 
 int Viewport::guideLabelAt(const QPointF& position) const
 {
-    if (document_.guides().empty()) return -1;
+    if (document().guides().empty()) return -1;
     const glm::dvec2 viewport = camera_.viewportSize();
     if (viewport.x <= 0.0 || viewport.y <= 0.0) return -1;
     const double scaleX = width() / viewport.x;
     const double scaleY = height() / viewport.y;
     const QFontMetrics metrics{font()};
-    for (int index = 0; index < static_cast<int>(document_.guides().size()); ++index) {
-        const wb::Segment& guide = document_.guides()[index];
+    for (int index = 0; index < static_cast<int>(document().guides().size()); ++index) {
+        const wb::Segment& guide = document().guides()[index];
         if (guide.dotted) continue;
         glm::dvec2 first;
         glm::dvec2 second;
@@ -4381,7 +4316,7 @@ int Viewport::guideLabelAt(const QPointF& position) const
 
 int Viewport::dimensionAt(const QPointF& position) const
 {
-    if (document_.dimensions().empty()) return -1;
+    if (document().dimensions().empty()) return -1;
     const glm::dvec2 viewport = camera_.viewportSize();
     if (viewport.x <= 0.0 || viewport.y <= 0.0) return -1;
     const double scaleX = width() / viewport.x;
@@ -4391,8 +4326,8 @@ int Viewport::dimensionAt(const QPointF& position) const
     // dimension even where its box stands off the line, so the text the user
     // reads is the target they would aim at.
     const QFontMetrics metrics{font()};
-    for (int index = 0; index < static_cast<int>(document_.dimensions().size()); ++index) {
-        const wb::Dimension& dimension = document_.dimensions()[index];
+    for (int index = 0; index < static_cast<int>(document().dimensions().size()); ++index) {
+        const wb::Dimension& dimension = document().dimensions()[index];
         glm::dvec2 first;
         glm::dvec2 second;
         if (!camera_.project(dimension.a + dimension.offset, first) ||
@@ -4409,7 +4344,7 @@ int Viewport::dimensionAt(const QPointF& position) const
         if (value.containsPoint(position, Qt::OddEvenFill)) return index;
     }
 
-    return wb::pickDimension(document_.dimensions(), camera_,
+    return wb::pickDimension(document().dimensions(), camera_,
                              glm::dvec2(position.x() / scaleX, position.y() / scaleY), 12.0);
 }
 
@@ -4417,7 +4352,7 @@ Viewport::DimensionGrip Viewport::dimensionGripAt(const QPointF& position) const
 {
     DimensionGrip grip;
     if (tool_ != ToolKind::Select) return grip;
-    const std::vector<int>& selected = document_.selection().dimensions;
+    const std::vector<int>& selected = document().selection().dimensions;
     if (selected.empty()) return grip;
 
     const glm::dvec2 viewport = camera_.viewportSize();
@@ -4427,8 +4362,8 @@ Viewport::DimensionGrip Viewport::dimensionGripAt(const QPointF& position) const
 
     double best = 8.0;
     for (int index : selected) {
-        if (index < 0 || index >= static_cast<int>(document_.dimensions().size())) continue;
-        const wb::Dimension& dimension = document_.dimensions()[index];
+        if (index < 0 || index >= static_cast<int>(document().dimensions().size())) continue;
+        const wb::Dimension& dimension = document().dimensions()[index];
         glm::dvec2 anchorA;
         glm::dvec2 anchorB;
         glm::dvec2 lineA;
@@ -4479,15 +4414,15 @@ Viewport::DimensionGrip Viewport::dimensionGripAt(const QPointF& position) const
 
 int Viewport::textLabelAt(const QPointF& position) const
 {
-    if (document_.texts().empty()) return -1;
+    if (document().texts().empty()) return -1;
     const glm::dvec2 viewport = camera_.viewportSize();
     if (viewport.x <= 0.0 || viewport.y <= 0.0) return -1;
     const double scaleX = width() / viewport.x;
     const double scaleY = height() / viewport.y;
     const QFontMetrics metrics{QFont()};
 
-    for (int index = 0; index < static_cast<int>(document_.texts().size()); ++index) {
-        const wb::TextLabel& label = document_.texts()[index];
+    for (int index = 0; index < static_cast<int>(document().texts().size()); ++index) {
+        const wb::TextLabel& label = document().texts()[index];
         glm::dvec2 projected;
         if (!camera_.project(label.position, projected)) continue;
         const QPointF point(projected.x * scaleX, projected.y * scaleY);
@@ -4523,9 +4458,9 @@ std::vector<Viewport::ScaleHandle> Viewport::buildScaleHandles() const
     std::vector<ScaleHandle> handles;
     if (tool_ != ToolKind::Scale) return handles;
 
-    const std::vector<int>& moving = scaleTool_.movingVertices();
-    const std::vector<int>& lines = scaleTool_.segments();
-    const std::vector<int>& instances = scaleTool_.instances();
+    const std::vector<int>& moving = controller_.scaleMovingVertices();
+    const std::vector<int>& lines = controller_.scaleSegments();
+    const std::vector<int>& instances = controller_.scaleInstances();
     if (moving.empty() && lines.empty() && instances.empty()) return handles;
 
     wb::Vec3 minimum(std::numeric_limits<double>::max());
@@ -4537,18 +4472,18 @@ std::vector<Viewport::ScaleHandle> Viewport::buildScaleHandles() const
         }
     };
     for (int vertex : moving) {
-        if (vertex < 0 || vertex >= document_.mesh().vertexCount()) continue;
-        include(document_.mesh().vertices()[vertex].position);
+        if (vertex < 0 || vertex >= document().mesh().vertexCount()) continue;
+        include(document().mesh().vertices()[vertex].position);
     }
     for (int index : lines) {
-        if (index < 0 || index >= static_cast<int>(document_.looseEdges().size())) continue;
-        include(document_.looseEdges()[index].a);
-        include(document_.looseEdges()[index].b);
+        if (index < 0 || index >= static_cast<int>(document().looseEdges().size())) continue;
+        include(document().looseEdges()[index].a);
+        include(document().looseEdges()[index].b);
     }
     // Linked placements have no moving mesh vertices: their box is the world
     // extent of the transformed definition outline.
     if (!instances.empty()) {
-        const std::vector<wb::Vec3>& boundary = scaleTool_.boundary();
+        const std::vector<wb::Vec3>& boundary = controller_.scaleBoundary();
         for (const wb::Vec3& point : boundary) include(point);
     }
 
@@ -4605,7 +4540,7 @@ void Viewport::contextMenuEvent(QContextMenuEvent* event)
     hasCursor_ = true;
 
     const wb::InferQuery query = inferQueryAt(event->pos());
-    const wb::Selection& current = document_.selection();
+    const wb::Selection& current = document().selection();
     const auto contains = [](const std::vector<int>& values, int value) {
         return std::find(values.begin(), values.end(), value) != values.end();
     };
@@ -4618,15 +4553,15 @@ void Viewport::contextMenuEvent(QContextMenuEvent* event)
     // The picks below bypass the selection tool, so the same "a face hides what
     // is behind it" rule is applied here.
     const auto hidden = [this](const wb::Vec3& point) {
-        return !xray_ && wb::hiddenBehindFaces(document_.mesh(), camera_, point);
+        return !xray_ && wb::hiddenBehindFaces(document().mesh(), camera_, point);
     };
-    int vertexHit = wb::pickVertex(document_.mesh(), camera_, query.screen,
+    int vertexHit = wb::pickVertex(document().mesh(), camera_, query.screen,
                                    query.tolerancePixels);
-    if (vertexHit >= 0 && hidden(document_.mesh().vertices()[vertexHit].position))
+    if (vertexHit >= 0 && hidden(document().mesh().vertices()[vertexHit].position))
         vertexHit = -1;
-    int edgeHit = wb::pickEdge(document_.mesh(), camera_, query.screen,
+    int edgeHit = wb::pickEdge(document().mesh(), camera_, query.screen,
                                query.tolerancePixels);
-    if (edgeHit >= 0 && hidden(wb::closestPointOnHalfEdge(document_.mesh(), camera_, edgeHit,
+    if (edgeHit >= 0 && hidden(wb::closestPointOnHalfEdge(document().mesh(), camera_, edgeHit,
                                                          query.screen)))
         edgeHit = -1;
     int segmentHit = -1;
@@ -4638,21 +4573,10 @@ void Viewport::contextMenuEvent(QContextMenuEvent* event)
                                              query.screen)))
             segmentHit = -1;
     }
-    const int faceHit = wb::pickFace(document_.mesh(), camera_, query.screen);
+    const int faceHit = wb::pickFace(document().mesh(), camera_, query.screen);
     // The pointer's own pick, so the menu agrees with what a click would take.
-    selectTool_.hover(query);
-    const wb::SelectionKind hoveredKind = selectTool_.hoveredKind();
-    const int hoveredIndex = hoveredKind == wb::SelectionKind::Face
-                                 ? selectTool_.hoveredFace()
-                             : hoveredKind == wb::SelectionKind::Edge
-                                 ? selectTool_.hoveredEdge()
-                             : hoveredKind == wb::SelectionKind::Point
-                                 ? selectTool_.hoveredPoint()
-                             : hoveredKind == wb::SelectionKind::Segment
-                                 ? selectTool_.hoveredSegment()
-                             : hoveredKind == wb::SelectionKind::Instance
-                                 ? selectTool_.hoveredInstance()
-                                 : selectTool_.hoveredVertex();
+    int hoveredIndex = -1;
+    const wb::SelectionKind hoveredKind = controller_.selectHover(query, &hoveredIndex);
     // A point is a dot drawn on top of everything, so a point already in the
     // selection wins over the edge or vertex underneath it. Without this, Delete
     // on a selected point lying on an edge removed the edge instead.
@@ -4680,9 +4604,9 @@ void Viewport::contextMenuEvent(QContextMenuEvent* event)
     // offers the same edit through its copy, which edits the shared definition.
     int componentHere = -1;
     if (kind == wb::SelectionKind::Face && index >= 0)
-        componentHere = document_.componentIdForFace(index);
+        componentHere = document().componentIdForFace(index);
     else if (kind == wb::SelectionKind::Instance && index >= 0) {
-        const wb::ComponentInstance* instance = document_.componentInstance(index);
+        const wb::ComponentInstance* instance = document().componentInstance(index);
         if (instance && !instance->baseOccurrence) componentHere = instance->componentId;
     }
     const bool hasTarget = kind != wb::SelectionKind::None && index >= 0;
@@ -4701,7 +4625,7 @@ void Viewport::contextMenuEvent(QContextMenuEvent* event)
                                   contains(current.instances, index)));
     if (hasTarget) {
         if (!targetSelected) {
-            if (selectTool_.click(query, false)) emit selectionChanged();
+            if (controller_.selectClick(query, false)) emit selectionChanged();
             updateHighlight();
             updateOverlay();
             emitToolStatus();
@@ -4712,7 +4636,7 @@ void Viewport::contextMenuEvent(QContextMenuEvent* event)
     // An empty patch of canvas has no actions of its own, so it offers the tools
     // a user reaches for next, as a row of icons. The shell builds that row from
     // its own actions, so it and the palette cannot disagree about a tool.
-    if (!hasTarget && labelHit < 0 && editComponent_ < 0 && document_.selection().empty()) {
+    if (!hasTarget && labelHit < 0 && editComponent_ < 0 && document().selection().empty()) {
         emit emptyContextMenuRequested(event->globalPos());
         event->accept();
         return;
@@ -4738,7 +4662,7 @@ void Viewport::contextMenuEvent(QContextMenuEvent* event)
     // behind it. A face or rim with a free opening offers Fill Opening to put
     // the missing face back, such as after deleting an extruded cylinder.
     const auto faceIsFullCircle = [this](int face) {
-        const wb::Mesh& mesh = document_.mesh();
+        const wb::Mesh& mesh = document().mesh();
         if (face < 0 || face >= mesh.faceCount() || mesh.faceHasHoles(face)) return false;
         const int start = mesh.faces()[face].halfEdge;
         if (start < 0) return false;
@@ -4768,13 +4692,13 @@ void Viewport::contextMenuEvent(QContextMenuEvent* event)
         return false;
     };
     const auto openHoleFaceOnEdge = [this](int edge) {
-        const wb::Mesh& mesh = document_.mesh();
+        const wb::Mesh& mesh = document().mesh();
         if (edge < 0 || edge >= mesh.halfEdgeCount()) return -1;
         const int twin = mesh.halfEdges()[edge].twin;
         const int sides[2] = {mesh.halfEdges()[edge].face,
                               twin >= 0 ? mesh.halfEdges()[twin].face : -1};
         for (int face : sides) {
-            if (face < 0 || face >= mesh.faceCount() || !document_.faceHasFreeOpening(face))
+            if (face < 0 || face >= mesh.faceCount() || !document().faceHasFreeOpening(face))
                 continue;
             for (int start : mesh.faces()[face].holes) {
                 if (start < 0 || start >= mesh.halfEdgeCount()) continue;
@@ -4819,7 +4743,7 @@ void Viewport::contextMenuEvent(QContextMenuEvent* event)
         menu.addSeparator();
     }
 
-    if (hasTarget || !document_.selection().empty()) {
+    if (hasTarget || !document().selection().empty()) {
         // A full circular face leads with Drill: it is the action the user
         // most often wants on a circle, before the editing commands.
         if (kind == wb::SelectionKind::Face && faceIsFullCircle(index)) {
@@ -4835,7 +4759,7 @@ void Viewport::contextMenuEvent(QContextMenuEvent* event)
             menu.addSeparator();
         }
 
-        if (!document_.selection().faces.empty()) {
+        if (!document().selection().faces.empty()) {
             QAction* copyAction = menu.addAction(tr("Copy"));
             connect(copyAction, &QAction::triggered, this, [this] {
                 copySelection();
@@ -4848,7 +4772,7 @@ void Viewport::contextMenuEvent(QContextMenuEvent* event)
         // Paste is offered even with nothing selected: the copy to paste may be
         // the one the user made a moment ago.
         QAction* pasteAction = menu.addAction(tr("Paste"));
-        pasteAction->setEnabled(!document_.clipboardEmpty());
+        pasteAction->setEnabled(!document().clipboardEmpty());
         connect(pasteAction, &QAction::triggered, this, [this] { pasteClipboard(); });
 
         QAction* deleteAction = menu.addAction(tr("Delete"));
@@ -4861,7 +4785,7 @@ void Viewport::contextMenuEvent(QContextMenuEvent* event)
         // entry has to stay available while a face is the thing under the
         // pointer. An edge already in the wanted state is skipped, so softening
         // a whole figure that has one edge softened softens only the rest.
-        if (!document_.selection().edges.empty()) {
+        if (!document().selection().edges.empty()) {
             // Soften: the edge stops being drawn and the shading is averaged
             // across it, so the facets of a curve read as one surface. Harden
             // puts the line and the flat shading back. Both act on the whole
@@ -4879,7 +4803,7 @@ void Viewport::contextMenuEvent(QContextMenuEvent* event)
         }
 
         if (kind == wb::SelectionKind::Face) {
-            if (document_.faceHasFreeOpening(index)) {
+            if (document().faceHasFreeOpening(index)) {
                 QAction* fillAction = menu.addAction(tr("Fill Opening"));
                 connect(fillAction, &QAction::triggered, this, [this, index] {
                     if (controller_.fillOpenings(index) >= 0) {
@@ -4908,7 +4832,7 @@ void Viewport::contextMenuEvent(QContextMenuEvent* event)
             }
         }
 
-        if (!document_.selection().instances.empty()) {
+        if (!document().selection().instances.empty()) {
             QAction* hideAction = menu.addAction(tr("Hide"));
             connect(hideAction, &QAction::triggered, this, [this] {
                 if (!controller_.hideSelectedInstances()) return;
@@ -4935,12 +4859,12 @@ void Viewport::contextMenuEvent(QContextMenuEvent* event)
         connect(clearAction, &QAction::triggered, this, [this] { cancelTool(); });
 
         if (componentHere >= 0) {
-            const QString name = QString::fromStdString(document_.componentName(componentHere));
+            const QString name = QString::fromStdString(document().componentName(componentHere));
             QAction* editComponent =
                 menu.addAction(tr("Edit Component “%1”").arg(name));
             connect(editComponent, &QAction::triggered, this,
                     [this, componentHere] { beginComponentEdit(componentHere); });
-        } else if (!document_.selection().faces.empty()) {
+        } else if (!document().selection().faces.empty()) {
             QAction* groupAction = menu.addAction(tr("Make Group"));
             connect(groupAction, &QAction::triggered, this,
                     &Viewport::makeGroupRequested);
@@ -4950,7 +4874,7 @@ void Viewport::contextMenuEvent(QContextMenuEvent* event)
         }
     } else {
         QAction* clearAction = menu.addAction(tr("Clear Selection"));
-        clearAction->setEnabled(!document_.selection().empty());
+        clearAction->setEnabled(!document().selection().empty());
         connect(clearAction, &QAction::triggered, this, [this] { cancelTool(); });
     }
 
@@ -4999,19 +4923,19 @@ void Viewport::mouseDoubleClickEvent(QMouseEvent* event)
         }
 
         const wb::InferQuery query = inferQueryAt(event->position());
-        const int face = wb::pickFace(document_.mesh(), camera_, query.screen);
+        const int face = wb::pickFace(document().mesh(), camera_, query.screen);
         if (face >= 0) {
-            const std::vector<int> loop = document_.mesh().faceLoop(face);
+            const std::vector<int> loop = document().mesh().faceLoop(face);
             if (!loop.empty()) {
                 glm::dvec3 centre(0.0);
                 for (int vertex : loop)
-                    centre += document_.mesh().vertices()[vertex].position;
+                    centre += document().mesh().vertices()[vertex].position;
                 centre /= static_cast<double>(loop.size());
 
                 double radius = 0.0;
                 for (int vertex : loop) {
                     radius = std::max(radius, glm::length(
-                                                  document_.mesh().vertices()[vertex].position -
+                                                  document().mesh().vertices()[vertex].position -
                                                   centre));
                 }
 
@@ -5056,7 +4980,7 @@ void Viewport::wheelEvent(QWheelEvent* event)
     const bool ctrlDown = modifiers.testFlag(Qt::ControlModifier) ||
                           modifiers.testFlag(Qt::MetaModifier);
     const bool jointSizing =
-        tool_ == ToolKind::Joint && jointTool_.hasFace() &&
+        tool_ == ToolKind::Joint && controller_.jointTool().hasFace() &&
         (touchpadSwipe ? modifiers.testFlag(Qt::AltModifier)
                        : modifiers.testFlag(Qt::ShiftModifier) || ctrlDown);
     if (!jointSizing) {
@@ -5068,7 +4992,7 @@ void Viewport::wheelEvent(QWheelEvent* event)
             touchpadSwipe ? !ctrlDown : modifiers.testFlag(Qt::ShiftModifier);
         const int sizingMode =
             !sizingWidth ? 1
-            : jointTool_.patternMode() ? (jointTool_.fitEvenly() ? 2 : 3)
+            : controller_.jointTool().patternMode() ? (controller_.jointTool().fitEvenly() ? 2 : 3)
                                        : 4;
         if (sizingMode != jointSizeMode_) {
             jointSizeRemainder_ = 0.0;
@@ -5121,30 +5045,30 @@ void Viewport::wheelEvent(QWheelEvent* event)
         constexpr double kMillimetre = 0.001;
         const double change = notches * kMillimetre;
         if (sizingWidth) {
-            if (jointTool_.patternMode()) {
+            if (controller_.jointTool().patternMode()) {
                 // A repeated pattern's size is its socket count while it fits
                 // evenly, or its finger and gap widths when they are set by
                 // hand; the single-cut width is not used there.
-                if (jointTool_.fitEvenly()) {
+                if (controller_.jointTool().fitEvenly()) {
                     const int direction = notches > 0.0 ? 1 : -1;
                     const int amount =
                         std::max(1, static_cast<int>(std::lround(std::abs(notches))));
                     const int count =
-                        std::clamp(jointTool_.patternCount() + direction * amount, 1, 40);
-                    setJointPatternSettings(count, jointTool_.tailWidth(),
-                                            jointTool_.pinWidth(),
-                                            jointTool_.angleDegrees(), jointTool_.depth(),
-                                            jointTool_.fitEvenly());
+                        std::clamp(controller_.jointTool().patternCount() + direction * amount, 1, 40);
+                    setJointPatternSettings(count, controller_.jointTool().tailWidth(),
+                                            controller_.jointTool().pinWidth(),
+                                            controller_.jointTool().angleDegrees(), controller_.jointTool().depth(),
+                                            controller_.jointTool().fitEvenly());
                 } else {
                     const double tail =
-                        std::max(kMillimetre, jointTool_.tailWidth() + change);
-                    const double pin = std::max(kMillimetre, jointTool_.pinWidth() + change);
-                    setJointPatternSettings(jointTool_.patternCount(), tail, pin,
-                                            jointTool_.angleDegrees(), jointTool_.depth(),
-                                            jointTool_.fitEvenly());
+                        std::max(kMillimetre, controller_.jointTool().tailWidth() + change);
+                    const double pin = std::max(kMillimetre, controller_.jointTool().pinWidth() + change);
+                    setJointPatternSettings(controller_.jointTool().patternCount(), tail, pin,
+                                            controller_.jointTool().angleDegrees(), controller_.jointTool().depth(),
+                                            controller_.jointTool().fitEvenly());
                 }
             } else {
-                double width = jointTool_.width() + change;
+                double width = controller_.jointTool().width() + change;
                 if (width < kMillimetre) {
                     // A half lap's zero width means "half the face": scrolling
                     // below the smallest real width returns to it, while the
@@ -5153,16 +5077,16 @@ void Viewport::wheelEvent(QWheelEvent* event)
                     // 1 mm width instead.
                     width = jointPreset() == wb::JointPreset::HalfLap ? 0.0 : kMillimetre;
                 }
-                setJointDimensions(width, jointTool_.depth());
+                setJointDimensions(width, controller_.jointTool().depth());
             }
         } else {
-            const double depth = std::max(kMillimetre, jointTool_.depth() + change);
-            if (jointTool_.patternMode()) {
-                setJointPatternSettings(jointTool_.patternCount(), jointTool_.tailWidth(),
-                                        jointTool_.pinWidth(), jointTool_.angleDegrees(), depth,
-                                        jointTool_.fitEvenly());
+            const double depth = std::max(kMillimetre, controller_.jointTool().depth() + change);
+            if (controller_.jointTool().patternMode()) {
+                setJointPatternSettings(controller_.jointTool().patternCount(), controller_.jointTool().tailWidth(),
+                                        controller_.jointTool().pinWidth(), controller_.jointTool().angleDegrees(), depth,
+                                        controller_.jointTool().fitEvenly());
             } else {
-                setJointDimensions(jointTool_.width(), depth);
+                setJointDimensions(controller_.jointTool().width(), depth);
             }
         }
         event->accept();
@@ -5226,7 +5150,7 @@ void Viewport::wheelEvent(QWheelEvent* event)
         case SwipeAction::Pan: {
             wb::Vec3 preview;
             const bool anchorPan =
-                tool_ == ToolKind::PushPull && pushPullTool_.previewPoint(&preview);
+                tool_ == ToolKind::PushPull && controller_.pushPullTool().previewPoint(&preview);
             camera_.pan(dx, dy, anchorPan ? &preview : nullptr);
             break;
         }
