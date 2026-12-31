@@ -63,14 +63,19 @@ double parseKerfMetres(const QString& text, Unit unit, bool* ok)
     return 0.0;
 }
 
-void fillKerfCombo(QComboBox* combo, double current, Unit unit)
+void fillKerfCombo(QComboBox* combo, double current, Unit unit, bool withUnit)
 {
     if (!combo) return;
+    const auto text = [unit, withUnit](double metres) {
+        if (withUnit) return formatKerf(metres, unit);
+        const int decimals = unit == Unit::Millimeter ? 1 : 4;
+        return QString::fromStdString(formatNumber(metres, unit, decimals));
+    };
     const QSignalBlocker block(combo);
     combo->clear();
     int matching = -1;
     for (double metres : commonKerfPresets()) {
-        combo->addItem(formatKerf(metres, unit), metres);
+        combo->addItem(text(metres), metres);
         if (matching < 0 && std::fabs(metres - current) < 1e-6)
             matching = combo->count() - 1;
     }
@@ -78,7 +83,7 @@ void fillKerfCombo(QComboBox* combo, double current, Unit unit)
         combo->setCurrentIndex(matching);
     } else if (combo->isEditable()) {
         combo->setCurrentIndex(-1);
-        combo->setEditText(formatKerf(current, unit));
+        combo->setEditText(text(current));
     } else {
         combo->setCurrentIndex(0);
     }

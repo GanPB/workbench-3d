@@ -41,12 +41,13 @@ bool contains(const FreeRect& outer, const FreeRect& inner, double eps)
 }  // namespace
 
 SheetLayout packSheets(const std::vector<SheetItem>& items, double sheetWidth,
-                       double sheetLength, double kerf)
+                       double sheetLength, double kerf, double sheetThickness)
 {
     SheetLayout layout;
     if (!(sheetWidth > 0.0) || !(sheetLength > 0.0)) return layout;
     const double gap = std::max(0.0, kerf);
     const double eps = 1e-9;
+    const bool checkThickness = std::isfinite(sheetThickness) && sheetThickness > 0.0;
     // A piece may sit flush with a sheet edge, using the factory edge as its
     // own edge. The kerf is kept only between pieces and between rows.
 
@@ -54,9 +55,12 @@ SheetLayout packSheets(const std::vector<SheetItem>& items, double sheetWidth,
     for (int index = 0; index < static_cast<int>(items.size()); ++index) {
         const SheetItem& item = items[index];
         const int copies = std::max(1, item.quantity);
-        if (!(item.length > 0.0) || !(item.width > 0.0)) {
+        const bool tooThick = checkThickness && item.thickness > 0.0 &&
+                              item.thickness > sheetThickness + eps;
+        if (!(item.length > 0.0) || !(item.width > 0.0) || tooThick) {
             for (int copy = 0; copy < copies; ++copy)
-                layout.unplaced.push_back(SheetItem{item.name, item.length, item.width, 1});
+                layout.unplaced.push_back(
+                    SheetItem{item.name, item.length, item.width, 1, item.thickness});
             continue;
         }
         for (int copy = 0; copy < copies; ++copy) {
@@ -191,7 +195,8 @@ SheetLayout packSheets(const std::vector<SheetItem>& items, double sheetWidth,
 
         if (!placed)
             layout.unplaced.push_back(SheetItem{items[static_cast<std::size_t>(part.item)].name,
-                                                part.length, part.width, 1});
+                                                part.length, part.width, 1,
+                                                items[static_cast<std::size_t>(part.item)].thickness});
     }
 
     layout.sheetArea = static_cast<double>(layout.sheetCount) * sheetWidth * sheetLength;
@@ -204,7 +209,7 @@ std::vector<SheetItem> sheetItemsFromParts(const PartsCollection& collection)
     for (const PartGroup& part : collection.parts) {
         if (!part.isBoard) continue;
         items.push_back(SheetItem{part.role, part.length, part.width,
-                                  partQuantity(collection, part)});
+                                  partQuantity(collection, part), part.thickness});
     }
     return items;
 }

@@ -43,6 +43,8 @@ struct SheetReportSettings {
     double sheetWidth = 1.22;
     double sheetLength = 2.44;
     double kerf = 0.0032;
+    /// Sheet thickness in metres. Zero skips the thickness check.
+    double sheetThickness = 0.0;
 };
 
 /// Writes a sheet nesting report as CSV for `items`: the sheet size and kerf,

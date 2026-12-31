@@ -23,6 +23,7 @@
 #include <QPainter>
 #include <QPdfWriter>
 #include <QPushButton>
+#include <QScrollArea>
 #include <QSettings>
 #include <QSignalBlocker>
 #include <QSpinBox>
@@ -241,8 +242,10 @@ void drawStockPlan(QPainter& painter, const QRectF& area, const wb::CutPlan& pla
     painter.save();
     painter.setClipRect(bar);
     const double scale = width / stockLength;
+    double boardUsedLength = 0.0;
     for (const wb::CutPlacement& placement : plan.placements) {
         if (placement.board != board) continue;
+        boardUsedLength += placement.length;
         const QRectF pieceRect(left + placement.start * scale, top,
                                placement.length * scale, barHeight);
         const QColor fill = pieceColor(placement.item, print);
@@ -261,18 +264,7 @@ void drawStockPlan(QPainter& painter, const QRectF& area, const wb::CutPlan& pla
                     : QString();
             const QFontMetricsF metrics(labelFont);
             const QString fitted = metrics.elidedText(name, Qt::ElideRight, pieceRect.width() - 6.0);
-            if (barHeight >= 52.0 && pieceRect.width() > 46.0) {
-                const QString length =
-                    QString::fromStdString(wb::formatLength(placement.length, unit));
-                const QRectF upper(pieceRect.left(), pieceRect.top(),
-                                   pieceRect.width(), pieceRect.height() * 0.5);
-                const QRectF lower(pieceRect.left(), pieceRect.center().y(),
-                                   pieceRect.width(), pieceRect.height() * 0.5);
-                painter.drawText(upper, Qt::AlignCenter, fitted);
-                painter.drawText(lower, Qt::AlignCenter, length);
-            } else {
-                painter.drawText(pieceRect, Qt::AlignCenter, fitted);
-            }
+            painter.drawText(pieceRect, Qt::AlignCenter, fitted);
             painter.setFont(baseFont);
         }
     }
@@ -281,14 +273,22 @@ void drawStockPlan(QPainter& painter, const QRectF& area, const wb::CutPlan& pla
         const double end = stockLength - offcut;
         const double offLeft = left + end * scale;
         const double offWidth = width - end * scale;
+        const double boardWaste =
+            stockLength > 0.0 ? std::max(0.0, 1.0 - boardUsedLength / stockLength) : 0.0;
+        QColor wasteFill = warning;
+        wasteFill.setAlpha(print ? 45 : 38);
+        painter.setPen(QPen(warning, 1.0, Qt::DashLine));
+        painter.setBrush(QBrush(wasteFill, Qt::BDiagPattern));
+        painter.drawRect(QRectF(offLeft, top, offWidth, barHeight).adjusted(0.5, 0.5, -0.5, -0.5));
         if (offWidth > 48.0) {
             QFont labelFont = baseFont;
             labelFont.setPixelSize(print ? 9 : 10);
             painter.setFont(labelFont);
             painter.setPen(muted);
             const QString label =
-                QCoreApplication::translate("StockLayoutWindow", "Offcut: %1")
-                    .arg(QString::fromStdString(wb::formatLength(offcut, unit)));
+                QCoreApplication::translate("StockLayoutWindow", "Offcut: %1 · Waste %2 %")
+                    .arg(QString::fromStdString(wb::formatLength(offcut, unit)),
+                         QString::number(boardWaste * 100.0, 'f', 1));
             painter.drawText(QRectF(offLeft + 2.0, top, offWidth - 4.0, barHeight),
                              Qt::AlignCenter, label);
         }
@@ -362,16 +362,16 @@ public:
         setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Expanding);
     }
 
-    void setPlanData(const wb::CutPlan& plan, int board, double stockLength,
-                     const QString& stockName, const std::vector<wb::CutItem>& items,
-                     wb::Unit unit)
+    void setPlanData(const wb::CutPlan& plan, double stockLength, const QString& stockName,
+                     const std::vector<wb::CutItem>& items, wb::Unit unit)
     {
         plan_ = plan;
-        board_ = board;
         stockLength_ = stockLength;
         stockName_ = stockName;
         items_ = items;
         unit_ = unit;
+        const int boards = std::max(1, plan_.boardCount);
+        setMinimumHeight(std::max(180, boards * 160));
         update();
     }
 
@@ -380,17 +380,81 @@ protected:
     {
         QPainter painter(this);
         painter.fillRect(rect(), uiColors().surface);
-        drawStockPlan(painter, QRectF(rect()), plan_, board_, items_, stockName_, stockLength_,
-                      unit_, false);
+        if (plan_.boardCount <= 0) {
+            drawStockPlan(painter, QRectF(rect()), plan_, 0, items_, stockName_, stockLength_,
+                          unit_, false);
+            return;
+        }
+        const double rowHeight = static_cast<double>(height()) / plan_.boardCount;
+        for (int board = 0; board < plan_.boardCount; ++board) {
+            const QRectF band(0.0, board * rowHeight, width(), rowHeight);
+            drawStockPlan(painter, band, plan_, board, items_, stockName_, stockLength_, unit_,
+                          false);
+        }
     }
 
 private:
     wb::CutPlan plan_;
-    int board_ = 0;
     double stockLength_ = 0.0;
     QString stockName_;
     std::vector<wb::CutItem> items_;
     wb::Unit unit_ = wb::Unit::Millimeter;
+};
+
+/// A thin bar that shows the used share of the stock against the waste share.
+class WasteBar : public QWidget {
+public:
+    explicit WasteBar(QWidget* parent = nullptr) : QWidget(parent)
+    {
+        setObjectName(QStringLiteral("stockWasteBar"));
+        setFixedHeight(10);
+        setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
+        setToolTip(QCoreApplication::translate(
+            "StockLayoutWindow",
+            "Share of the stock used by pieces. The rest is waste: kerf and offcuts."));
+    }
+
+    void setUsedFraction(double fraction)
+    {
+        used_ = std::clamp(fraction, 0.0, 1.0);
+        active_ = true;
+        update();
+    }
+
+    void clear()
+    {
+        used_ = 0.0;
+        active_ = false;
+        update();
+    }
+
+protected:
+    void paintEvent(QPaintEvent*) override
+    {
+        QPainter painter(this);
+        painter.setRenderHint(QPainter::Antialiasing, true);
+        const UiColors& colors = uiColors();
+        const QRectF track = QRectF(rect()).adjusted(0.5, 0.5, -0.5, -0.5);
+        const double radius = track.height() * 0.5;
+        painter.setPen(Qt::NoPen);
+        if (!active_) {
+            painter.setBrush(mixColor(colors.surface, colors.ink, 0.10));
+            painter.drawRoundedRect(track, radius, radius);
+            return;
+        }
+        painter.setBrush(mixColor(colors.surface, colors.warning, 0.55));
+        painter.drawRoundedRect(track, radius, radius);
+        const double usedWidth = track.width() * used_;
+        if (usedWidth > 1.0) {
+            painter.setBrush(mixColor(colors.surface, colors.ink, 0.55));
+            painter.drawRoundedRect(QRectF(track.left(), track.top(), usedWidth, track.height()),
+                                    radius, radius);
+        }
+    }
+
+private:
+    double used_ = 0.0;
+    bool active_ = false;
 };
 
 namespace {
@@ -563,6 +627,7 @@ void StockLayoutWindow::applyStyle()
         "font-size: 12px; font-weight: 600; }"
         "QLabel#stockSection { color: @ink; font-size: 12px; font-weight: 600; }"
         "QLabel#stockField { color: @ink; font-size: 12px; }"
+        "QLabel#layoutUnit { color: @muted; font-size: 11px; }"
         "QTableWidget { background: @surface; border: 1px solid @border; border-radius: 5px; "
         "color: @ink; font-size: 12px; gridline-color: @softBorder; }"
         "QHeaderView::section { background: @surface; color: @muted; border: none; "
@@ -572,7 +637,9 @@ void StockLayoutWindow::applyStyle()
         "QPushButton:hover { background: @hover; }"
         "QPushButton:disabled { color: @faint; }"
         "QLineEdit, QDoubleSpinBox, QSpinBox, QComboBox { background: @control; "
-        "border: 1px solid @border; border-radius: 5px; color: @controlText; padding: 3px 5px; }")));
+        "border: 1px solid @border; border-radius: 5px; color: @controlText; padding: 3px 5px; }"
+        "QScrollArea#stockCanvasScroll { background: @window; border: none; }"
+        "QScrollArea#stockCanvasScroll > QWidget > QWidget { background: @window; }")));
 }
 
 StockLayoutWindow::StockLayoutWindow(wb::Document* document, QWidget* parent)
@@ -611,7 +678,6 @@ StockLayoutWindow::StockLayoutWindow(wb::Document* document, QWidget* parent)
         spin->setDecimals(unit_ == wb::Unit::Millimeter ? 0 : 3);
         spin->setSingleStep(unit_ == wb::Unit::Millimeter ? 10.0 : 0.25);
         spin->setRange(0.0, 100000.0 / scale);
-        spin->setSuffix(QStringLiteral(" ") + QString::fromLatin1(wb::unitSuffix(unit_)));
         spin->setValue(metres / scale);
         return spin;
     };
@@ -664,7 +730,8 @@ StockLayoutWindow::StockLayoutWindow(wb::Document* document, QWidget* parent)
     stockAvailable_->setFocusPolicy(Qt::ClickFocus);
     stockAvailable_->setRange(0, 999);
     stockAvailable_->setValue(1);
-    stockAvailable_->setMinimumWidth(58);
+    stockAvailable_->setMinimumWidth(48);
+    stockAvailable_->setMaximumWidth(60);
     stockAvailable_->setToolTip(
         tr("How many lengths you already have on hand. Boards beyond this are listed as "
            "need to buy."));
@@ -674,7 +741,7 @@ StockLayoutWindow::StockLayoutWindow(wb::Document* document, QWidget* parent)
     stockKerf_->setEditable(true);
     stockKerf_->setInsertPolicy(QComboBox::NoInsert);
     stockKerf_->setFocusPolicy(Qt::ClickFocus);
-    stockKerf_->setMinimumWidth(96);
+    stockKerf_->setMinimumWidth(64);
     if (stockKerf_->lineEdit()) {
         stockKerf_->lineEdit()->setAlignment(Qt::AlignRight);
         connect(stockKerf_->lineEdit(), &QLineEdit::editingFinished, this, [this] {
@@ -685,7 +752,7 @@ StockLayoutWindow::StockLayoutWindow(wb::Document* document, QWidget* parent)
         if (!updating_) recompute();
     });
     styleComboBoxPopup(stockKerf_);
-    wb::fillKerfCombo(stockKerf_, wb::kDefaultKerf, unit_);
+    wb::fillKerfCombo(stockKerf_, wb::kDefaultKerf, unit_, false);
     stockKerf_->setToolTip(tr("Common saw kerfs. Type another value if you need it."));
 
     connect(stockLength_, QOverload<double>::of(&QDoubleSpinBox::valueChanged), this,
@@ -706,23 +773,36 @@ StockLayoutWindow::StockLayoutWindow(wb::Document* document, QWidget* parent)
             });
 
     auto* stockRow = new QHBoxLayout();
-    stockRow->setSpacing(8);
-    const auto addField = [&](QHBoxLayout* row, const QString& labelText, QWidget* field) {
-        auto* label = new QLabel(labelText, this);
+    stockRow->setSpacing(14);
+    const auto addField = [&](QHBoxLayout* row, const QString& labelText, QWidget* field,
+                              bool showUnit = false) {
+        auto* group = new QWidget(this);
+        auto* groupRow = new QHBoxLayout(group);
+        groupRow->setContentsMargins(0, 0, 0, 0);
+        groupRow->setSpacing(4);
+        auto* label = new QLabel(labelText, group);
         label->setObjectName(QStringLiteral("stockField"));
-        row->addWidget(label);
-        row->addWidget(field);
+        groupRow->addWidget(label);
+        groupRow->addWidget(field);
+        if (showUnit) {
+            auto* unitLabel =
+                new QLabel(QString::fromLatin1(wb::unitSuffix(unit_)), group);
+            unitLabel->setObjectName(QStringLiteral("layoutUnit"));
+            unitLabel->setAlignment(Qt::AlignLeft | Qt::AlignVCenter);
+            groupRow->addWidget(unitLabel);
+        }
+        row->addWidget(group);
     };
     addField(stockRow, tr("Stock:"), stockName_);
-    addField(stockRow, tr("Stock length:"), stockLength_);
+    addField(stockRow, tr("Stock length:"), stockLength_, true);
     addField(stockRow, tr("On hand:"), stockAvailable_);
-    addField(stockRow, tr("Kerf:"), stockKerf_);
+    addField(stockRow, tr("Kerf:"), stockKerf_, true);
     stockRow->addStretch(1);
 
     auto* sectionRow = new QHBoxLayout();
-    sectionRow->setSpacing(8);
-    addField(sectionRow, tr("Nominal width:"), stockWidth_);
-    addField(sectionRow, tr("Nominal thickness:"), stockThickness_);
+    sectionRow->setSpacing(14);
+    addField(sectionRow, tr("Nominal width:"), stockWidth_, true);
+    addField(sectionRow, tr("Nominal thickness:"), stockThickness_, true);
     auto* sectionHint = new QLabel(
         tr("Pieces wider or thicker than the nominal section do not fit."), this);
     sectionHint->setObjectName(QStringLiteral("stockHint"));
@@ -826,11 +906,19 @@ StockLayoutWindow::StockLayoutWindow(wb::Document* document, QWidget* parent)
 
     auto* right = new QVBoxLayout();
     right->setSpacing(6);
-    canvas_ = new StockCanvas(this);
-    right->addWidget(canvas_, 1);
+    auto* canvasScroll = new QScrollArea(this);
+    canvasScroll->setObjectName(QStringLiteral("stockCanvasScroll"));
+    canvasScroll->setWidgetResizable(true);
+    canvasScroll->setFrameShape(QFrame::NoFrame);
+    canvasScroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    canvas_ = new StockCanvas(canvasScroll);
+    canvasScroll->setWidget(canvas_);
+    right->addWidget(canvasScroll, 1);
     summary_ = new QLabel(this);
     summary_->setObjectName(QStringLiteral("stockSummary"));
     right->addWidget(summary_);
+    wasteBar_ = new WasteBar(this);
+    right->addWidget(wasteBar_);
     needBuy_ = new QLabel(this);
     needBuy_->setObjectName(QStringLiteral("stockNeedBuy"));
     needBuy_->setWordWrap(true);
@@ -893,14 +981,14 @@ void StockLayoutWindow::setUnit(wb::Unit unit)
             spin->setDecimals(unit_ == wb::Unit::Millimeter ? 0 : 3);
             spin->setSingleStep(unit_ == wb::Unit::Millimeter ? 10.0 : 0.25);
             spin->setRange(spin == stockLength_ ? 0.001 / newScale : 0.0, 100000.0 / newScale);
-            spin->setSuffix(QStringLiteral(" ") +
-                            QString::fromLatin1(wb::unitSuffix(unit_)));
         }
         stockLength_->setValue(length / newScale);
         if (stockWidth_) stockWidth_->setValue(width / newScale);
         if (stockThickness_) stockThickness_->setValue(thickness / newScale);
     }
-    wb::fillKerfCombo(stockKerf_, kerf, unit_);
+    wb::fillKerfCombo(stockKerf_, kerf, unit_, false);
+    for (QLabel* label : findChildren<QLabel*>(QStringLiteral("layoutUnit")))
+        label->setText(QString::fromLatin1(wb::unitSuffix(unit_)));
     {
         const QSignalBlocker block(table_);
         for (int row = 0; row < table_->rowCount(); ++row) {
@@ -930,7 +1018,7 @@ void StockLayoutWindow::setStock(double length, int available, double kerf)
     const QSignalBlocker availableBlock(stockAvailable_);
     stockLength_->setValue(length / scale);
     stockAvailable_->setValue(std::max(0, available));
-    wb::fillKerfCombo(stockKerf_, kerf, unit_);
+    wb::fillKerfCombo(stockKerf_, kerf, unit_, false);
     recompute();
 }
 
@@ -1251,10 +1339,10 @@ void StockLayoutWindow::recompute()
         for (int board = 0; board < plan.boardCount; ++board)
             boardPicker_->addItem(boardTitle(board, plan));
         if (plan.boardCount > 0) boardPicker_->setCurrentIndex(boardIndex_);
-        if (boardPickerBox_) boardPickerBox_->setVisible(plan.boardCount > 1);
+        if (boardPickerBox_) boardPickerBox_->setVisible(false);
     }
 
-    canvas_->setPlanData(plan, boardIndex_, stockLength, stockMaterial(), items, unit_);
+    canvas_->setPlanData(plan, stockLength, stockMaterial(), items, unit_);
 
     if (summary_) {
         if (items.empty()) {
@@ -1269,10 +1357,19 @@ void StockLayoutWindow::recompute()
         }
     }
 
+    if (wasteBar_) {
+        if (items.empty() || plan.boardCount <= 0)
+            wasteBar_->clear();
+        else
+            wasteBar_->setUsedFraction(1.0 - plan.waste());
+    }
+
     if (needBuy_) {
         if (plan.extraCount() > 0) {
             QStringList lines;
             const QString material = materialLabel(stockMaterial(), stockLength, unit_);
+            lines.append(tr("Need %n more board(s): %1", nullptr, plan.extraCount())
+                             .arg(material));
             for (int board = plan.inStockCount(); board < plan.boardCount; ++board) {
                 const QString piecesText = boardPiecesText(plan, board, items, unit_);
                 lines.append(tr("Need another %1 — board %2: %3")

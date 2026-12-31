@@ -126,10 +126,11 @@ std::vector<double> thicknessPresets()
     return presetSizes({3.0, 6.0, 9.0, 12.0, 15.0, 18.0, 21.0, 25.0, 30.0});
 }
 
-/// A size printed in the thickness combobox.
+/// A size printed in the thickness combobox, without the unit: the unit sits
+/// in a label beside the field so typing is not blocked by a suffix.
 QString presetText(double metres, wb::Unit unit)
 {
-    return QString::fromStdString(wb::formatLength(metres, unit));
+    return QString::fromStdString(wb::formatNumber(metres, unit));
 }
 
 /// Reads the chosen or typed thickness in a preset combobox, in metres.
@@ -887,6 +888,7 @@ void SheetLayoutWindow::applyStyle()
         "font-size: 13px; font-weight: 600; }"
         "QLabel#sheetSection { color: @ink; font-size: 12px; font-weight: 600; }"
         "QLabel#sheetField { color: @ink; font-size: 12px; }"
+        "QLabel#layoutUnit { color: @muted; font-size: 11px; }"
         "QTableWidget { background: @surface; border: 1px solid @border; border-radius: 5px; "
         "color: @ink; font-size: 12px; gridline-color: @softBorder; }"
         "QHeaderView::section { background: @surface; color: @muted; border: none; "
@@ -959,7 +961,6 @@ SheetLayoutWindow::SheetLayoutWindow(wb::Document* document, QWidget* parent)
         spin->setDecimals(unit_ == wb::Unit::Millimeter ? 0 : 3);
         spin->setSingleStep(unit_ == wb::Unit::Millimeter ? 10.0 : 0.25);
         spin->setRange(minimum / scale, 100000.0 / scale);
-        spin->setSuffix(QStringLiteral(" ") + QString::fromLatin1(wb::unitSuffix(unit_)));
         spin->setValue(metres / scale);
         connect(spin, QOverload<double>::of(&QDoubleSpinBox::valueChanged), this,
                 [this](double) {
@@ -979,7 +980,7 @@ SheetLayoutWindow::SheetLayoutWindow(wb::Document* document, QWidget* parent)
         combo->setEditable(true);
         combo->setInsertPolicy(QComboBox::NoInsert);
         combo->setFocusPolicy(Qt::ClickFocus);
-        combo->setMinimumWidth(96);
+        combo->setMinimumWidth(64);
         if (combo->lineEdit()) {
             combo->lineEdit()->setAlignment(Qt::AlignRight);
             connect(combo->lineEdit(), &QLineEdit::editingFinished, this, [this] {
@@ -991,7 +992,7 @@ SheetLayoutWindow::SheetLayoutWindow(wb::Document* document, QWidget* parent)
         });
         styleComboBoxPopup(combo);
         if (kerf)
-            wb::fillKerfCombo(combo, initial, unit_);
+            wb::fillKerfCombo(combo, initial, unit_, false);
         else
             fillPresetCombo(combo, presets, initial, unit_);
         return combo;
@@ -1004,12 +1005,22 @@ SheetLayoutWindow::SheetLayoutWindow(wb::Document* document, QWidget* parent)
     sheetKerf_->setToolTip(tr("Common saw kerfs. Type another value if you need it."));
 
     auto* sheetRow = new QHBoxLayout();
-    sheetRow->setSpacing(8);
+    sheetRow->setSpacing(14);
     const auto addField = [&](const QString& labelText, QWidget* field) {
-        auto* label = new QLabel(labelText, this);
+        auto* group = new QWidget(this);
+        auto* groupRow = new QHBoxLayout(group);
+        groupRow->setContentsMargins(0, 0, 0, 0);
+        groupRow->setSpacing(4);
+        auto* label = new QLabel(labelText, group);
         label->setObjectName(QStringLiteral("sheetField"));
-        sheetRow->addWidget(label);
-        sheetRow->addWidget(field);
+        groupRow->addWidget(label);
+        groupRow->addWidget(field);
+        auto* unitLabel =
+            new QLabel(QString::fromLatin1(wb::unitSuffix(unit_)), group);
+        unitLabel->setObjectName(QStringLiteral("layoutUnit"));
+        unitLabel->setAlignment(Qt::AlignLeft | Qt::AlignVCenter);
+        groupRow->addWidget(unitLabel);
+        sheetRow->addWidget(group);
     };
     addField(tr("Width:"), sheetWidth_);
     addField(tr("Length:"), sheetLength_);
@@ -1212,13 +1223,14 @@ void SheetLayoutWindow::setUnit(wb::Unit unit)
         spin->setDecimals(unit_ == wb::Unit::Millimeter ? 0 : 3);
         spin->setSingleStep(unit_ == wb::Unit::Millimeter ? 10.0 : 0.25);
         spin->setRange(minimum / newScale, 100000.0 / newScale);
-        spin->setSuffix(QStringLiteral(" ") + QString::fromLatin1(wb::unitSuffix(unit_)));
         spin->setValue(metres / newScale);
     };
     setup(sheetWidth_, width, 0.001);
     setup(sheetLength_, length, 0.001);
     fillPresetCombo(sheetThickness_, thicknessPresets(), thickness, unit_);
-    wb::fillKerfCombo(sheetKerf_, kerf, unit_);
+    wb::fillKerfCombo(sheetKerf_, kerf, unit_, false);
+    for (QLabel* label : findChildren<QLabel*>(QStringLiteral("layoutUnit")))
+        label->setText(QString::fromLatin1(wb::unitSuffix(unit_)));
     {
         const QSignalBlocker block(table_);
         for (int row = 0; row < table_->rowCount(); ++row) {
@@ -1252,7 +1264,7 @@ void SheetLayoutWindow::setSheet(double width, double length, double thickness, 
     set(sheetWidth_, width);
     set(sheetLength_, length);
     fillPresetCombo(sheetThickness_, thicknessPresets(), thickness, unit_);
-    wb::fillKerfCombo(sheetKerf_, kerf, unit_);
+    wb::fillKerfCombo(sheetKerf_, kerf, unit_, false);
     recompute();
 }
 
@@ -1365,8 +1377,11 @@ wb::SheetLayout SheetLayoutWindow::packedLayout() const
 {
     if (!sheetWidth_) return wb::SheetLayout{};
     const double scale = wb::unitInMeters(unit_);
+    double thickness = comboMetres(sheetThickness_, unit_);
+    if (!(thickness > 0.0)) thickness = 0.018;
     return wb::packSheets(pieces(), sheetWidth_->value() * scale,
-                          sheetLength_->value() * scale, wb::kerfFromCombo(sheetKerf_, unit_));
+                          sheetLength_->value() * scale, wb::kerfFromCombo(sheetKerf_, unit_),
+                          thickness);
 }
 
 void SheetLayoutWindow::useProjectParts()
@@ -1376,9 +1391,22 @@ void SheetLayoutWindow::useProjectParts()
         return;
     }
     const wb::PartsCollection collection = wb::collectParts(*document_);
-    const std::vector<wb::SheetItem> items = wb::sheetItemsFromParts(collection);
-    if (items.empty()) {
+    const std::vector<wb::SheetItem> fromProject = wb::sheetItemsFromParts(collection);
+    if (fromProject.empty()) {
         note(tr("No board parts in the project."));
+        return;
+    }
+    // Parts thicker than the sheet cannot be cut from it, so leave them out of
+    // the sheet list; they still appear on the linear stock tab.
+    double sheetThickness = comboMetres(sheetThickness_, unit_);
+    if (!(sheetThickness > 0.0)) sheetThickness = 0.018;
+    std::vector<wb::SheetItem> items;
+    for (const wb::SheetItem& item : fromProject) {
+        if (item.thickness > 0.0 && item.thickness > sheetThickness + 1e-9) continue;
+        items.push_back(item);
+    }
+    if (items.empty()) {
+        note(tr("No board parts fit the sheet thickness."));
         return;
     }
     // Keep the pieces already in the list and add only the project parts that
@@ -1430,7 +1458,10 @@ void SheetLayoutWindow::recompute()
     const double kerf = wb::kerfFromCombo(sheetKerf_, unit_);
     std::vector<int> rows;
     const std::vector<wb::SheetItem> items = pieces(&rows);
-    const wb::SheetLayout current = wb::packSheets(items, sheetWidth, sheetLength, kerf);
+    double thickness = comboMetres(sheetThickness_, unit_);
+    if (!(thickness > 0.0)) thickness = 0.018;
+    const wb::SheetLayout current =
+        wb::packSheets(items, sheetWidth, sheetLength, kerf, thickness);
     updateRowColors(rows);
 
     if (sheetIndex_ >= current.sheetCount)
@@ -1445,8 +1476,6 @@ void SheetLayoutWindow::recompute()
         if (current.sheetCount > 0) sheetPicker_->setCurrentIndex(sheetIndex_);
         if (sheetPickerBox_) sheetPickerBox_->setVisible(current.sheetCount > 1);
     }
-    double thickness = comboMetres(sheetThickness_, unit_);
-    if (!(thickness > 0.0)) thickness = 0.018;
     canvas_->setLayoutData(current, sheetIndex_, sheetWidth, sheetLength, items, unit_);
     view3D_->setScene(current, sheetIndex_, sheetWidth, sheetLength, thickness, items);
 
@@ -1560,6 +1589,9 @@ bool SheetLayoutWindow::exportReportCsv(const QString& path, std::string* error)
     settings.sheetWidth = sheetWidth_->value() * scale;
     settings.sheetLength = sheetLength_->value() * scale;
     settings.kerf = wb::kerfFromCombo(sheetKerf_, unit_);
+    double thickness = comboMetres(sheetThickness_, unit_);
+    if (!(thickness > 0.0)) thickness = 0.018;
+    settings.sheetThickness = thickness;
     return exportSheetReportCsv(pieces(), unit_, settings, path, error);
 }
 
@@ -1602,7 +1634,10 @@ bool SheetLayoutWindow::exportLayoutPdf(const QString& path, std::string* error)
     const double sheetWidth = sheetWidth_->value() * scale;
     const double sheetLength = sheetLength_->value() * scale;
     const double kerf = wb::kerfFromCombo(sheetKerf_, unit_);
-    const wb::SheetLayout layout = wb::packSheets(listed, sheetWidth, sheetLength, kerf);
+    double thickness = comboMetres(sheetThickness_, unit_);
+    if (!(thickness > 0.0)) thickness = 0.018;
+    const wb::SheetLayout layout =
+        wb::packSheets(listed, sheetWidth, sheetLength, kerf, thickness);
     return writeSheetLayoutPdf(layout, listed, sheetWidth, sheetLength, kerf, unit_, projectName_,
                                path, error);
 }

@@ -27,8 +27,10 @@ QString formatKerf(double metres, Unit unit);
 double parseKerfMetres(const QString& text, Unit unit, bool* ok = nullptr);
 
 /// Fills an editable combo with the common kerfs in `unit` and selects
-/// `current` (or shows it as typed text when it is not a preset).
-void fillKerfCombo(QComboBox* combo, double current, Unit unit);
+/// `current` (or shows it as typed text when it is not a preset). When
+/// `withUnit` is false the entries carry only the number; the unit is shown
+/// outside the field instead.
+void fillKerfCombo(QComboBox* combo, double current, Unit unit, bool withUnit = true);
 
 /// Reads the chosen or typed kerf from a combo made by `fillKerfCombo`, in
 /// metres. An invalid typed value falls back to the selected preset's data.

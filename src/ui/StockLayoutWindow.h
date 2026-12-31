@@ -16,6 +16,7 @@ class QPushButton;
 class QSpinBox;
 class QTableWidget;
 class StockCanvas;
+class WasteBar;
 
 namespace wb {
 class Document;
@@ -118,6 +119,7 @@ private:
     QTableWidget* table_ = nullptr;
     StockCanvas* canvas_ = nullptr;
     QLabel* summary_ = nullptr;
+    WasteBar* wasteBar_ = nullptr;
     QLabel* needBuy_ = nullptr;
     QLabel* notFitting_ = nullptr;
     QLabel* status_ = nullptr;

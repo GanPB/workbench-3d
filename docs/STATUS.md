@@ -1,5 +1,66 @@
 # Workbench — Status
 
+## Session 554 — Layout fields: unit label outside the field
+
+- **Sheet layout (`src/ui/SheetLayoutWindow.cpp`).** Removed the ` mm` suffix from the Width and
+  Length spin boxes and from the Thickness and Kerf combo boxes. The unit now sits in a small
+  label beside each field and follows the project unit.
+- **Linear stock (`src/ui/StockLayoutWindow.cpp`).** Removed the suffix from Stock length,
+  Nominal width and Nominal thickness spin boxes and from the Kerf combo; unit labels sit beside
+  them and update with the unit.
+- **Kerf combo (`src/ui/Kerf.{h,cpp}`).** `fillKerfCombo()` gained a `withUnit` flag (default
+  true); both layout tabs pass false so the values are numbers only while reports and the
+  sheet-report dialog keep the unit text.
+- **Field spacing.** Each label, field and unit now sits in its own small group (4 px between
+  field and unit) and groups are 14 px apart, so a unit label no longer crowds the next field's
+  label (for example `mm` before `On hand:`). The thickness and kerf combos in both tabs are
+  narrower (64 px minimum instead of 96), and **On hand** is 48 to 60 px wide.
+- **Tests.** `ui_test` expectations for the layout thickness and kerf texts now read `18`, `3.2`
+  and `4.4`. Build clean; `language_test`, `parts_test`, `cutting_test` and `ui_test` pass. The
+  fields were not viewed on a display.
+- **State.** Uncommitted on `dev`.
+
+## Session 553 — Sheet layout: parts thicker than the sheet do not fit
+
+- **Model (`src/model/nesting.{h,cpp}`).** `SheetItem` gained a `thickness` field (metres,
+  zero means unconstrained) and `sheetItemsFromParts()` fills it from the part. `packSheets()`
+  took an optional `sheetThickness` (default 0, so old callers keep their behavior); when it is
+  positive, a piece with a known thickness thicker than the sheet goes to `unplaced`.
+- **Sheet layout (`src/ui/SheetLayoutWindow.cpp`).** `packedLayout()`, `recompute()`, the CSV
+  report and the PDF layout now pass the window's **Thickness** field (default 18 mm), so a
+  40 mm part on an 18 mm sheet appears under **Not fitting** instead of being packed. Changing
+  the sheet thickness makes it fit again.
+- **Reports (`src/ui/PartsDocument.{h,cpp}`).** `SheetReportSettings` gained `sheetThickness`
+  (default 0) and the report passes it to `packSheets()`.
+- **From project (`SheetLayoutWindow::useProjectParts`).** Parts thicker than the current
+  sheet thickness are now skipped, so they do not enter the sheet piece list at all. When no
+  project part fits, the status says `No board parts fit the sheet thickness.` The linear
+  stock tab still receives them.
+- **Verified.** Build clean; `parts_test`, `language_test`, `cutting_test` and `ui_test` pass.
+  `ui_test` covers a 40 mm part kept out of an 18 mm sheet list.
+- **State.** Uncommitted on `dev`; the earlier linear stock changes and the pre-existing local
+  files are left as they were.
+
+## Session 552 — Linear stock: stacked boards, clearer extras and waste indicator
+
+- **Piece labels (`drawStockPlan`, `src/ui/StockLayoutWindow.cpp`).** Each piece on the strip now
+  shows only its name inside; the length is shown once, on the dimension line below. Applies to
+  the 2D canvas and the PDF layout.
+- **All boards visible (`StockCanvas`).** Boards no longer need the hidden picker: the canvas
+  draws every board stacked top to bottom, one band per board, inside a scroll area with 160 px
+  minimum height per board. The picker widget stays in code (hidden) so existing wiring holds.
+- **More stock needed (`recompute`).** The warning now starts with a count line,
+  `Need N more board(s): <material>`, followed by the existing per-board piece lines.
+- **Waste indicator.** Offcuts are drawn with a hatched warning fill and labelled
+  `Offcut: <length> · Waste <percent> %`. A thin `WasteBar` under the summary shows the used
+  share of the stock against the waste share overall.
+- **Spanish.** Added entries for the new offcut/waste label, need-more-board count and waste-bar
+  tooltip in `SpanishText.cpp`.
+- **Verified.** Build clean; `language_test`, `cutting_test` and `ui_test` pass. The new stacked
+  layout and waste bar were not inspected by hand on a display (covered by offscreen render).
+- **State.** Uncommitted on `dev`; the pre-existing `.gitignore` edit and local sample projects
+  were left alone.
+
 ## Session 551 — Subtler positive confirmation button
 
 - **Recent-project confirmation (`src/ui/StartWindow.cpp`).** The **Yes** button is now a quiet

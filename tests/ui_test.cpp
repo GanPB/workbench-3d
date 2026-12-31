@@ -4055,6 +4055,17 @@ int main(int argc, char** argv)
         check(notFitting && notFitting->text().contains(QStringLiteral("Door")),
               "the window lists the piece that does not fit");
 
+        // A part thicker than the sheet is not added to the sheet list, but it
+        // still fits the linear stock tab.
+        wb::Document thickSheetModel;
+        thickSheetModel.addBoard(wb::Vec3(0.0, 0.0, 0.0), 0.4, 0.04, 0.04, "Post 1");
+        SheetLayoutWindow thickSheetWindow(&thickSheetModel);
+        thickSheetWindow.setUnit(wb::Unit::Millimeter);
+        thickSheetWindow.setSheet(1.22, 2.44, 0.018, 0.0032);
+        thickSheetWindow.useProjectParts();
+        check(thickSheetWindow.pieceCount() == 0,
+              "a part thicker than the sheet is not added to the sheet list");
+
         sheetWindow.setSheet(0.4, 2.44, 0.018, 0.0032);
         const wb::SheetLayout narrow = sheetWindow.packedLayout();
         check(narrow.sheetCount == 1 && narrow.placements.size() == 2,
@@ -4067,18 +4078,18 @@ int main(int argc, char** argv)
         check(thicknessCombo && kerfCombo,
               "thickness and kerf are lists of the common sizes");
         check(thicknessCombo && thicknessCombo->isEditable() &&
-                  thicknessCombo->currentText() == QStringLiteral("18 mm"),
-              "the thickness list shows the sheet's 18 mm");
+                  thicknessCombo->currentText() == QStringLiteral("18"),
+              "the thickness list shows the sheet's 18 without the unit inside the field");
         check(kerfCombo && kerfCombo->isEditable() &&
-                  kerfCombo->currentText() == QStringLiteral("3.2 mm"),
-              "the kerf list shows the sheet's 3.2 mm with its decimal");
+                  kerfCombo->currentText() == QStringLiteral("3.2"),
+              "the kerf list shows the sheet's 3.2 with its decimal and no unit inside");
         if (kerfCombo) {
             int widest = -1;
             for (int i = 0; i < kerfCombo->count(); ++i) {
                 if (std::abs(kerfCombo->itemData(i).toDouble() - 0.0044) < 1e-9) widest = i;
             }
-            check(widest >= 0 && kerfCombo->itemText(widest) == QStringLiteral("4.4 mm"),
-                  "the kerf list offers realistic values such as 4.4 mm");
+            check(widest >= 0 && kerfCombo->itemText(widest) == QStringLiteral("4.4"),
+                  "the kerf list offers realistic values such as 4.4");
             if (widest >= 0) kerfCombo->setCurrentIndex(widest);
             const wb::SheetLayout wideKerf = sheetWindow.packedLayout();
             const double gap = wideKerf.placements.size() >= 2
@@ -4505,8 +4516,8 @@ int main(int argc, char** argv)
 
         QComboBox* stockKerf = stockWindow.findChild<QComboBox*>(QStringLiteral("stockKerf"));
         check(stockKerf && stockKerf->isEditable() &&
-                  stockKerf->currentText() == QStringLiteral("3.2 mm"),
-              "the kerf list shows the stock's 3.2 mm with its decimal");
+                  stockKerf->currentText() == QStringLiteral("3.2"),
+              "the kerf list shows the stock's 3.2 with its decimal and no unit inside");
         QDoubleSpinBox* stockLengthSpin =
             stockWindow.findChild<QDoubleSpinBox*>(QStringLiteral("stockLength"));
         QSpinBox* stockAvailableSpin =

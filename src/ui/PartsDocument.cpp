@@ -1048,8 +1048,9 @@ bool exportSheetReportCsv(const std::vector<wb::SheetItem>& items, wb::Unit unit
     if (!(settings.sheetWidth > 0.0) || !(settings.sheetLength > 0.0))
         return fail("The sheet size must be positive.");
 
-    const wb::SheetLayout layout =
-        wb::packSheets(items, settings.sheetWidth, settings.sheetLength, settings.kerf);
+    const wb::SheetLayout layout = wb::packSheets(
+        items, settings.sheetWidth, settings.sheetLength, settings.kerf,
+        settings.sheetThickness);
 
     QStringList lines;
     lines.append(QStringLiteral("Sheet nesting report"));

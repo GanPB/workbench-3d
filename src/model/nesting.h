@@ -14,6 +14,9 @@ struct SheetItem {
     double length = 0.0;
     double width = 0.0;
     int quantity = 1;
+    /// Part thickness in metres. Zero means the thickness is not constrained.
+    /// Project board parts carry their thickness; typed pieces leave it zero.
+    double thickness = 0.0;
 };
 
 /// One piece placed on a sheet. `x` runs across the sheet width from the left
@@ -60,10 +63,12 @@ struct SheetLayout {
 /// pieces can fill the space beside taller ones. Pieces may sit flush with the
 /// sheet edges; a `kerf` gap separates pieces and stays in the free list. A piece
 /// is turned a quarter turn when that lets it fit; a piece that fits no sheet in
-/// either direction is listed in `unplaced`. Pure: it reads nothing and changes
-/// nothing.
+/// either direction is listed in `unplaced`. When `sheetThickness` is positive,
+/// a piece with a known thickness thicker than the sheet is listed in
+/// `unplaced` (a zero item thickness skips the check). Pure: it reads nothing
+/// and changes nothing.
 SheetLayout packSheets(const std::vector<SheetItem>& items, double sheetWidth,
-                       double sheetLength, double kerf);
+                       double sheetLength, double kerf, double sheetThickness = 0.0);
 
 /// The document's board parts as sheet items; a part that is not a box board
 /// is skipped, because its size is only a bounding box.
