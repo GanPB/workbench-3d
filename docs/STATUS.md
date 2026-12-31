@@ -1,5 +1,21 @@
 # Workbench — Status
 
+## Session 555 — Cut list table in layout PDFs
+
+- **Linear stock PDF (`writeStockPlanPdf`, `src/ui/StockLayoutWindow.cpp`).** Added a cut list
+  page (more pages if the list runs long) before the board pages. Columns: colour swatch and ID,
+  Piece, Length, Width, Thickness, Qty, Boards. A piece with no placed copy shows **Not fitting**
+  in warning colour. The page header repeats stock, section, kerf, boards needed, in stock, to
+  buy and waste. Piece labels on the board drawing now carry the same `#ID` prefix.
+- **Sheet layout PDF (`writeSheetLayoutPdf`, `src/ui/SheetLayoutWindow.cpp`).** Added the same cut
+  list page with ID, Piece, Length, Width, Qty and Sheets, plus sheet size, kerf, sheets needed
+  and waste in the header. Piece labels on the sheet drawing also carry `#ID`.
+- **Spanish (`src/ui/SpanishText.cpp`).** Added entries for the cut list heading, `Stock: %1`,
+  `Boards needed: %1`, `Sheets`, `Sheet: %1 × %2  ·  Kerf %3` and `Not fitting`.
+- **Verified.** Build clean; `language_test`, `parts_test`, `cutting_test` and `ui_test` pass. The
+  generated PDF pages were not inspected by hand.
+- **State.** Committed on `dev` together with the layout field/unit changes from Sessions 552–554.
+
 ## Session 554 — Layout fields: unit label outside the field
 
 - **Sheet layout (`src/ui/SheetLayoutWindow.cpp`).** Removed the ` mm` suffix from the Width and
