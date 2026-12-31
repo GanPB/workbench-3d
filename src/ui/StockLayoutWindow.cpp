@@ -165,10 +165,10 @@ QString boardPiecesText(const wb::CutPlan& plan, int board,
 }
 
 /// Draws one stock board as a strip to scale: each cut piece is a coloured
-/// segment labelled with its name and length, the kerf stays as a gap between
-/// pieces, and the remaining offcut is labelled at the right end. The same
-/// drawing serves the window's canvas and the PDF layout. `print` uses fixed
-/// light colours and no theme backdrop.
+/// segment whose depth reflects its width within the stock section, the kerf
+/// stays as a gap between pieces, and the remaining offcut is labelled at the
+/// right end. The same drawing serves the window's canvas and the PDF layout.
+/// `print` uses fixed light colours and no theme backdrop.
 void drawStockPlan(QPainter& painter, const QRectF& area, const wb::CutPlan& plan, int board,
                    const std::vector<wb::CutItem>& items, const QString& stockName,
                    double stockLength, wb::Unit unit, bool print)
@@ -225,7 +225,7 @@ void drawStockPlan(QPainter& painter, const QRectF& area, const wb::CutPlan& pla
 
     // Room for the nominal width dimension on the right and the length
     // dimensions below the board.
-    const double rightSpace = 42.0;
+    const double rightSpace = plan.stockWidth > 0.0 && plan.stockThickness > 0.0 ? 92.0 : 42.0;
     const double bottomSpace = 36.0;
     const double usableWidth = std::max(10.0, fitArea.width() - rightSpace);
     const double usableHeight = std::max(20.0, fitArea.height() - 18.0 - bottomSpace);
@@ -244,16 +244,32 @@ void drawStockPlan(QPainter& painter, const QRectF& area, const wb::CutPlan& pla
     painter.setClipRect(bar);
     const double scale = width / stockLength;
     double boardUsedLength = 0.0;
+    double boardUsedVolume = 0.0;
     for (const wb::CutPlacement& placement : plan.placements) {
         if (placement.board != board) continue;
         boardUsedLength += placement.length;
-        const QRectF pieceRect(left + placement.start * scale, top,
-                               placement.length * scale, barHeight);
+        const double pieceWidth = placement.width > 0.0 ? placement.width : plan.stockWidth;
+        const double pieceThickness =
+            placement.thickness > 0.0 ? placement.thickness : plan.stockThickness;
+        boardUsedVolume += placement.length * pieceWidth * pieceThickness;
+        const double pieceHeight = plan.stockWidth > 0.0
+                                       ? barHeight * std::clamp(pieceWidth / plan.stockWidth, 0.0,
+                                                                1.0)
+                                       : barHeight;
+        const double pieceTop = plan.stockWidth > 0.0
+                                    ? top + barHeight *
+                                                std::clamp(placement.widthOffset /
+                                                               plan.stockWidth,
+                                                           0.0, 1.0)
+                                    : top;
+        const QRectF pieceRect(left + placement.start * scale,
+                               pieceTop,
+                               placement.length * scale, pieceHeight);
         const QColor fill = pieceColor(placement.item, print);
         painter.setPen(QPen(fill.darker(150), 1.2));
         painter.setBrush(fill);
         painter.drawRoundedRect(pieceRect.adjusted(0.5, 0.5, -0.5, -0.5), 2.0, 2.0);
-        if (pieceRect.width() > 30.0) {
+        if (pieceRect.width() > 30.0 && pieceRect.height() > 20.0) {
             QFont labelFont = baseFont;
             labelFont.setPixelSize(print ? 9 : 10);
             painter.setFont(labelFont);
@@ -277,7 +293,14 @@ void drawStockPlan(QPainter& painter, const QRectF& area, const wb::CutPlan& pla
         const double offLeft = left + end * scale;
         const double offWidth = width - end * scale;
         const double boardWaste =
-            stockLength > 0.0 ? std::max(0.0, 1.0 - boardUsedLength / stockLength) : 0.0;
+            stockLength > 0.0
+                ? std::max(0.0, 1.0 -
+                                    (plan.stockWidth > 0.0 && plan.stockThickness > 0.0
+                                         ? boardUsedVolume /
+                                               (stockLength * plan.stockWidth *
+                                                plan.stockThickness)
+                                         : boardUsedLength / stockLength))
+                : 0.0;
         QColor wasteFill = warning;
         wasteFill.setAlpha(print ? 45 : 38);
         painter.setPen(QPen(warning, 1.0, Qt::DashLine));
@@ -350,6 +373,36 @@ void drawStockPlan(QPainter& painter, const QRectF& area, const wb::CutPlan& pla
         painter.translate(xDim + 10.0, bar.center().y());
         painter.rotate(-90.0);
         painter.drawText(QRectF(-120.0, -7.0, 240.0, 14.0), Qt::AlignCenter, section);
+        painter.restore();
+
+        // A small end-on cross-section view shows how the planner uses both
+        // stock dimensions. Repeated cuts through one lane overlay naturally.
+        const double profileScale = 38.0 / std::max(plan.stockWidth, plan.stockThickness);
+        const double profileWidth = plan.stockWidth * profileScale;
+        const double profileHeight = plan.stockThickness * profileScale;
+        const QRectF profile(bar.right() + 42.0,
+                             bar.center().y() - profileHeight * 0.5,
+                             profileWidth, profileHeight);
+        painter.setPen(QPen(stockOutline, 0.9));
+        painter.setBrush(stockFill);
+        painter.drawRect(profile);
+        painter.save();
+        painter.setClipRect(profile);
+        for (const wb::CutPlacement& placement : plan.placements) {
+            if (placement.board != board) continue;
+            const double pieceWidth =
+                placement.width > 0.0 ? placement.width : plan.stockWidth;
+            const double pieceThickness =
+                placement.thickness > 0.0 ? placement.thickness : plan.stockThickness;
+            const QRectF pieceSection(
+                profile.left() + placement.widthOffset * profileScale,
+                profile.top() + placement.thicknessOffset * profileScale,
+                pieceWidth * profileScale, pieceThickness * profileScale);
+            const QColor fill = pieceColor(placement.item, print);
+            painter.setPen(QPen(fill.darker(150), 0.7));
+            painter.setBrush(fill);
+            painter.drawRect(pieceSection);
+        }
         painter.restore();
     }
 }
@@ -1119,8 +1172,6 @@ void StockLayoutWindow::setUnit(wb::Unit unit)
         if (stockWidth_) stockWidth_->setValue(width / newScale);
         if (stockThickness_) stockThickness_->setValue(thickness / newScale);
     }
-    stockSectionWidth_ = stockWidth_ ? stockWidth_->value() * newScale : 0.0;
-    stockSectionThickness_ = stockThickness_ ? stockThickness_->value() * newScale : 0.0;
     wb::fillKerfCombo(stockKerf_, kerf, unit_, false);
     for (QLabel* label : findChildren<QLabel*>(QStringLiteral("layoutUnit")))
         label->setText(QString::fromLatin1(wb::unitSuffix(unit_)));
@@ -1166,9 +1217,6 @@ void StockLayoutWindow::setStockSection(double width, double thickness)
     stockWidth_->setValue(std::max(0.0, width) / scale);
     stockThickness_->setValue(std::max(0.0, thickness) / scale);
     markStockCustom();
-    updateRowsSection(stockSectionWidth_, stockSectionThickness_, width, thickness);
-    stockSectionWidth_ = std::max(0.0, width);
-    stockSectionThickness_ = std::max(0.0, thickness);
     recompute();
 }
 
@@ -1211,22 +1259,13 @@ void StockLayoutWindow::applyStockPreset(int index)
         if (stockWidth_) stockWidth_->setValue(width / scale);
         if (stockThickness_) stockThickness_->setValue(thickness / scale);
     }
-    updateRowsSection(stockSectionWidth_, stockSectionThickness_, width, thickness);
-    stockSectionWidth_ = width;
-    stockSectionThickness_ = thickness;
     recompute();
 }
 
 void StockLayoutWindow::applyStockSectionChange()
 {
     if (!stockWidth_ || !stockThickness_) return;
-    const double scale = wb::unitInMeters(unit_);
-    const double width = stockWidth_->value() * scale;
-    const double thickness = stockThickness_->value() * scale;
     markStockCustom();
-    updateRowsSection(stockSectionWidth_, stockSectionThickness_, width, thickness);
-    stockSectionWidth_ = width;
-    stockSectionThickness_ = thickness;
     recompute();
 }
 
@@ -1283,8 +1322,6 @@ void StockLayoutWindow::loadSettings()
         }
         stockName_->setCurrentIndex(index >= 0 ? index : custom);
     }
-    if (stockWidth_) stockSectionWidth_ = stockWidth_->value() * scale;
-    if (stockThickness_) stockSectionThickness_ = stockThickness_->value() * scale;
     settingsReady_ = true;
 }
 
@@ -1302,28 +1339,6 @@ void StockLayoutWindow::saveSettings()
     settings.setValue(QStringLiteral("layout/stock/thickness"),
                       stockThickness_ ? stockThickness_->value() * scale : 0.0);
     settings.setValue(QStringLiteral("layout/stock/kerf"), wb::kerfFromCombo(stockKerf_, unit_));
-}
-
-void StockLayoutWindow::updateRowsSection(double oldWidth, double oldThickness,
-                                          double newWidth, double newThickness)
-{
-    if (!table_) return;
-    const double eps = 1e-6;
-    const QSignalBlocker block(table_);
-    for (int row = 0; row < table_->rowCount(); ++row) {
-        QTableWidgetItem* widthItem = table_->item(row, 2);
-        QTableWidgetItem* thicknessItem = table_->item(row, 3);
-        if (!widthItem || !thicknessItem) continue;
-        const double width = parseMetres(widthItem->text(), unit_);
-        const double thickness = parseMetres(thicknessItem->text(), unit_);
-        const bool matchesOld = oldWidth > 0.0 && oldThickness > 0.0 &&
-                                std::fabs(width - oldWidth) < eps &&
-                                std::fabs(thickness - oldThickness) < eps;
-        const bool empty = !(width > 0.0) || !(thickness > 0.0);
-        if (!matchesOld && !empty) continue;
-        widthItem->setText(QString::fromStdString(wb::formatNumber(newWidth, unit_)));
-        thicknessItem->setText(QString::fromStdString(wb::formatNumber(newThickness, unit_)));
-    }
 }
 
 void StockLayoutWindow::addPieceRow(const QString& name, double length, double width,
@@ -1697,7 +1712,8 @@ bool StockLayoutWindow::exportReportCsv(const QString& path, std::string* error)
     lines.append(QStringLiteral("Pieces placed,%1").arg(plan.placements.size()));
     lines.append(QStringLiteral("Pieces not fitting,%1").arg(plan.unplaced.size()));
     lines.append(QString());
-    lines.append(QStringLiteral("Board,Status,Part,Start,Length"));
+    lines.append(QStringLiteral(
+        "Board,Status,Part,Start,Length,Width offset,Thickness offset,Piece width,Piece thickness"));
     for (const wb::CutPlacement& placement : plan.placements) {
         if (placement.item < 0 || placement.item >= static_cast<int>(items.size())) continue;
         const wb::CutItem& item = items[static_cast<std::size_t>(placement.item)];
@@ -1707,7 +1723,13 @@ bool StockLayoutWindow::exportReportCsv(const QString& path, std::string* error)
                                                            : QStringLiteral("To buy"),
                         csvField(QString::fromStdString(item.name)),
                         csvField(qLength(placement.start)),
-                        csvField(qLength(placement.length))}
+                        csvField(qLength(placement.length)),
+                        csvField(qLength(placement.widthOffset)),
+                        csvField(qLength(placement.thicknessOffset)),
+                        csvField(placement.width > 0.0 ? qLength(placement.width)
+                                                       : QStringLiteral("—")),
+                        csvField(placement.thickness > 0.0 ? qLength(placement.thickness)
+                                                           : QStringLiteral("—"))}
                 .join(QLatin1Char(',')));
     }
     if (!plan.unplaced.empty()) {

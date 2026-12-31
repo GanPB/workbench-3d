@@ -42,6 +42,36 @@ int piecesOn(const wb::CutPlan& plan, int board)
     return count;
 }
 
+bool placementsFitWithoutOverlap(const wb::CutPlan& plan, double eps = 1e-9)
+{
+    for (std::size_t i = 0; i < plan.placements.size(); ++i) {
+        const wb::CutPlacement& a = plan.placements[i];
+        if (a.board < 0 || a.board >= plan.boardCount || a.start < -eps ||
+            a.start + a.length > plan.stockLength + eps)
+            return false;
+        if (plan.stockWidth > 0.0 &&
+            (a.widthOffset < -eps || a.widthOffset + a.width > plan.stockWidth + eps))
+            return false;
+        if (plan.stockThickness > 0.0 &&
+            (a.thicknessOffset < -eps ||
+             a.thicknessOffset + a.thickness > plan.stockThickness + eps))
+            return false;
+        for (std::size_t j = i + 1; j < plan.placements.size(); ++j) {
+            const wb::CutPlacement& b = plan.placements[j];
+            if (a.board != b.board) continue;
+            const bool lengthOverlap = a.start < b.start + b.length - eps &&
+                                       b.start < a.start + a.length - eps;
+            const bool widthOverlap = a.widthOffset < b.widthOffset + b.width - eps &&
+                                      b.widthOffset < a.widthOffset + a.width - eps;
+            const bool thicknessOverlap =
+                a.thicknessOffset < b.thicknessOffset + b.thickness - eps &&
+                b.thicknessOffset < a.thicknessOffset + a.thickness - eps;
+            if (lengthOverlap && widthOverlap && thicknessOverlap) return false;
+        }
+    }
+    return true;
+}
+
 }  // namespace
 
 int main()
@@ -259,6 +289,33 @@ int main()
             wb::packStock({wb::CutItem{"Plain", 0.5, 1}}, stock, kerf, 1, 0.038, 0.038);
         check(noItemSection.boardCount == 1 && noItemSection.placements.size() == 1,
               "a piece with no section fits any stock section");
+    }
+
+    {
+        // Known optimum: an 89 x 89 mm stock section holds four 40 x 40 mm
+        // full-length pieces with 3.2 mm kerf, but not five.
+        const std::vector<wb::CutItem> four = {
+            wb::CutItem{"Forty square", 2.0, 4, 0.040, 0.040},
+        };
+        const wb::CutPlan oneBoard = wb::packStock(four, 2.0, 0.0032, 1, 0.089, 0.089);
+        check(oneBoard.boardCount == 1 && oneBoard.placements.size() == 4 &&
+                  oneBoard.unplaced.empty(),
+              "four full-length 40 mm squares use the optimal single stock board");
+        check(placementsFitWithoutOverlap(oneBoard),
+              "the four cross-section cuts fit inside stock without overlapping");
+        check(near(oneBoard.waste(),
+                   1.0 - (4.0 * 2.0 * 0.040 * 0.040) / (2.0 * 0.089 * 0.089)),
+              "waste is measured from the occupied stock volume");
+
+        const std::vector<wb::CutItem> five = {
+            wb::CutItem{"Forty square", 2.0, 5, 0.040, 0.040},
+        };
+        const wb::CutPlan twoBoards = wb::packStock(five, 2.0, 0.0032, 1, 0.089, 0.089);
+        check(twoBoards.boardCount == 2 && twoBoards.placements.size() == 5 &&
+                  twoBoards.unplaced.empty(),
+              "a fifth full-length square needs exactly one extra stock board");
+        check(placementsFitWithoutOverlap(twoBoards),
+              "the multi-board cross-section cuts fit without overlapping");
     }
 
     if (failures) {

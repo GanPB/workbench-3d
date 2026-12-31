@@ -566,10 +566,12 @@ were. The next Esc clears the selection, and inside a component it leaves the co
     is not added twice, and its row takes the project's current quantity. Each piece row has
     its own colour, used as a soft tint on the row and for the pieces in both views. The
     drawing shows the sheet, the placed pieces with their names, the waste, the width above
-    the top edge and the length along the right side; the line below gives the sheets needed
-    and the waste percent, and lists pieces that fit no sheet in a highlighted **Not fitting**
-    warning box. Pieces may sit flush with the sheet edges; the kerf is kept between pieces,
-    and short pieces fill gaps beside taller ones. When more than one sheet is needed a
+    the top edge and the length along the right side; the line below gives the sheets needed,
+    waste percent and reusable offcut area, and lists pieces that fit no sheet in a highlighted
+    **Not fitting** warning box. The planner compares several piece orders and placement rules,
+    choosing the plan with the fewest sheets and the greatest total area in each sheet's largest
+    rectangular offcut. Pieces may sit flush with sheet edges; kerf is kept between pieces, and
+    short pieces fill gaps beside taller ones. When more than one sheet is needed a
     **Sheet** picker shows one sheet at a time. **Add to editor** adds the selected piece rows
     (quantity of copies each) to the model as named boards, placed clear of the existing
     geometry, in one undo step, and the view zooms to show them at once. **Export report…**
@@ -587,15 +589,19 @@ were. The next Esc clears the selection, and inside a component it leaves the co
     or 89 × 38 mm for 2×4; for a custom stock, type the section yourself, and changing the
     width or thickness of a preset switches the stock to **Custom…**). Type pieces into the table
     (**Name**, **Length**, **Width**, **Thickness**, **Qty**) with **Add piece** and **Remove**;
-    **Add piece** starts a piece with the stock's nominal width and thickness, and changing the
-    stock size updates the rows that carried the old stock section. Press **From project** to add
+    **Add piece** starts a piece with the stock's nominal width and thickness. Changing the stock
+    size changes only the stock section and fit calculation; it never changes existing piece rows.
+    Press **From project** to add
     the project's board parts with their quantities and cross-sections (existing pieces stay
     and a matching row takes the project's current quantity and section). A piece with a
     section wider or thicker than the stock (after allowing a 90-degree turn) does not fit and
     is listed in the same highlighted **Not fitting** box as pieces longer than the stock; a
     2×2 stock therefore rejects a 100 mm-wide board part that a 2×6 stock accepts. The drawing
-    shows the chosen board as a strip to scale, with each piece in its row's colour and
-    labelled with its name and length, the kerf gaps between pieces, and the remaining offcut.
+    shows the chosen board as a strip to scale, with each piece in its row's colour and its width
+    shown proportionally within the stock section, leaving unused stock width visible. Pieces can
+    share a cross-section lane one after another or use parallel lanes when their lengths overlap.
+    The cross-section view shows how the width and thickness are divided between pieces. Pieces
+    are labelled with their name and length, with kerf gaps between them and the remaining offcut.
     Size indicators show the total length of each piece under its segment, the overall stock
     length under the board, and the nominal section on the right edge.
     Pieces sit flush with the factory end and the kerf is kept only between pieces. Pieces are

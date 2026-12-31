@@ -259,6 +259,34 @@ int main()
         }
         check(inside, "every stronger-packed piece stays inside the sheet");
         check(separated, "stronger-packed pieces keep the kerf gap");
+        check(stronger.reusableRemnantArea > 0.0,
+              "the selected layout records usable rectangular remnant area");
+
+        // A one-metre sheet can hold four 498 mm squares with 3 mm kerf in a
+        // 2-by-2 arrangement. This is an exact one-sheet optimum by area.
+        const wb::SheetLayout exactOptimum =
+            wb::packSheets({{std::string("Square"), 0.498, 0.498, 4}}, 1.0, 1.0, 0.003);
+        check(exactOptimum.sheetCount == 1 && exactOptimum.placements.size() == 4 &&
+                  exactOptimum.unplaced.empty(),
+              "the multi-layout search finds the one-sheet 2-by-2 optimum");
+        bool exactInside = true;
+        bool exactSeparated = true;
+        for (std::size_t i = 0; i < exactOptimum.placements.size(); ++i) {
+            const wb::SheetPlacement& a = exactOptimum.placements[i];
+            if (a.x < -1e-9 || a.y < -1e-9 || a.x + a.width > 1.0 + 1e-9 ||
+                a.y + a.length > 1.0 + 1e-9)
+                exactInside = false;
+            for (std::size_t j = i + 1; j < exactOptimum.placements.size(); ++j) {
+                const wb::SheetPlacement& b = exactOptimum.placements[j];
+                const bool apartX = a.x + a.width + 0.003 <= b.x + 1e-9 ||
+                                    b.x + b.width + 0.003 <= a.x + 1e-9;
+                const bool apartY = a.y + a.length + 0.003 <= b.y + 1e-9 ||
+                                    b.y + b.length + 0.003 <= a.y + 1e-9;
+                if (!apartX && !apartY) exactSeparated = false;
+            }
+        }
+        check(exactInside && exactSeparated,
+              "the exact-optimum layout is in bounds and preserves kerf between pieces");
     }
 
     {

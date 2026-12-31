@@ -4138,6 +4138,8 @@ int main(int argc, char** argv)
                       "the window report uses the window's kerf");
                 check(report.contains(QStringLiteral("Sheet,1220 mm")),
                       "the window report uses the window's sheet size");
+                check(report.contains(QStringLiteral("Reusable offcut area,")),
+                      "the sheet report includes reusable offcut area");
                 check(report.contains(QStringLiteral("Side")) &&
                           report.contains(QStringLiteral("Parts not fitting,1")) &&
                           report.contains(QStringLiteral("Door,3000 mm,1500 mm,1")),
@@ -4403,8 +4405,7 @@ int main(int argc, char** argv)
                   cutRows->item(1, 3)->text() == QStringLiteral("38"),
               "a typed piece takes the stock's nominal section");
 
-        // Picking a preset sets the nominal section and updates rows that
-        // carried the old stock section.
+        // Picking a preset changes the stock section without rewriting piece rows.
         if (stockMaterialCombo) {
             const int twoByFour = stockMaterialCombo->findText(QStringLiteral("2×4"));
             stockMaterialCombo->setCurrentIndex(twoByFour);
@@ -4414,12 +4415,12 @@ int main(int argc, char** argv)
                       stockWidthSpin->value() == 89.0 && stockThicknessSpin->value() == 38.0,
                   "picking the 2×4 preset sets an 89 x 38 mm nominal section");
             check(cutRows && cutRows->item(0, 2) &&
-                      cutRows->item(0, 2)->text() == QStringLiteral("89") &&
+                      cutRows->item(0, 2)->text() == QStringLiteral("38") &&
                       cutRows->item(0, 3) &&
                       cutRows->item(0, 3)->text() == QStringLiteral("38") &&
                       cutRows->item(1, 2) &&
-                      cutRows->item(1, 2)->text() == QStringLiteral("89"),
-                  "pieces from the old stock section follow the new preset");
+                      cutRows->item(1, 2)->text() == QStringLiteral("38"),
+                  "picking a preset preserves existing piece dimensions");
             QPushButton* addPieceButton = stockWindow.findChild<QPushButton*>(
                 QStringLiteral("addCutPieceButton"));
             if (addPieceButton && cutRows) {
@@ -4466,16 +4467,16 @@ int main(int argc, char** argv)
                       stockWindow.packedPlan().unplaced.empty(),
                   "a Custom stock packs pieces with the typed section and stays Custom");
             check(cutRows && cutRows->item(0, 2) &&
-                      cutRows->item(0, 2)->text() == QStringLiteral("100") &&
+                      cutRows->item(0, 2)->text() == QStringLiteral("38") &&
                       cutRows->item(0, 3) &&
                       cutRows->item(0, 3)->text() == QStringLiteral("38"),
-                  "piece rows that carried the old stock section follow a Custom width");
+                  "changing the Custom stock width preserves piece dimensions");
             if (stockThicknessSpin) stockThicknessSpin->setValue(30.0);
             check(stockWindow.packedPlan().stockThickness == 0.03 &&
-                      stockWindow.packedPlan().unplaced.empty() &&
+                      !stockWindow.packedPlan().unplaced.empty() &&
                       cutRows && cutRows->item(0, 3) &&
-                      cutRows->item(0, 3)->text() == QStringLiteral("30"),
-                  "piece rows follow a Custom thickness and the pieces still fit");
+                      cutRows->item(0, 3)->text() == QStringLiteral("38"),
+                  "changing Custom stock thickness preserves piece dimensions and updates fit");
             stockThicknessSpin->setValue(38.0);
             stockWidthSpin->setValue(38.0);
             stockMaterialCombo->setCurrentIndex(twoByTwo);

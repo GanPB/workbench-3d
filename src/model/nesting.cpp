@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <utility>
 
 namespace wb {
 namespace {
@@ -40,8 +41,11 @@ bool contains(const FreeRect& outer, const FreeRect& inner, double eps)
 
 }  // namespace
 
-SheetLayout packSheets(const std::vector<SheetItem>& items, double sheetWidth,
-                       double sheetLength, double kerf, double sheetThickness)
+namespace {
+
+SheetLayout packSheetsCandidate(const std::vector<SheetItem>& items, double sheetWidth,
+                                double sheetLength, double kerf, double sheetThickness,
+                                int sortMode, int placementMode)
 {
     SheetLayout layout;
     if (!(sheetWidth > 0.0) || !(sheetLength > 0.0)) return layout;
@@ -69,15 +73,41 @@ SheetLayout packSheets(const std::vector<SheetItem>& items, double sheetWidth,
                                          static_cast<int>(instances.size())});
         }
     }
-    std::sort(instances.begin(), instances.end(), [](const Instance& a, const Instance& b) {
+    std::sort(instances.begin(), instances.end(), [sortMode](const Instance& a,
+                                                             const Instance& b) {
         const double aLong = std::max(a.length, a.width);
         const double bLong = std::max(b.length, b.width);
-        if (aLong != bLong) return aLong > bLong;
-        if (a.area != b.area) return a.area > b.area;
+        const double aShort = std::min(a.length, a.width);
+        const double bShort = std::min(b.length, b.width);
+        const double aAspect = aShort > 0.0 ? aLong / aShort : aLong;
+        const double bAspect = bShort > 0.0 ? bLong / bShort : bLong;
+        switch (sortMode) {
+            case 1:
+                if (a.area != b.area) return a.area > b.area;
+                if (aLong != bLong) return aLong > bLong;
+                break;
+            case 2:
+                if (a.length != b.length) return a.length > b.length;
+                if (a.width != b.width) return a.width > b.width;
+                break;
+            case 3:
+                if (a.width != b.width) return a.width > b.width;
+                if (a.length != b.length) return a.length > b.length;
+                break;
+            case 4:
+                if (aAspect != bAspect) return aAspect > bAspect;
+                if (a.area != b.area) return a.area > b.area;
+                break;
+            default:
+                if (aLong != bLong) return aLong > bLong;
+                if (a.area != b.area) return a.area > b.area;
+                break;
+        }
         return a.serial < b.serial;
     });
 
     std::vector<FreeRect> freeRects;
+    std::vector<double> sheetBestRemnants;
     const FreeRect wholeSheet{0.0, 0.0, sheetWidth, sheetLength};
     const auto place = [&](const Instance& part, const Orientation& orientation, double x,
                            double y) {
@@ -138,6 +168,16 @@ SheetLayout packSheets(const std::vector<SheetItem>& items, double sheetWidth,
         for (std::size_t i = 0; i < next.size(); ++i)
             if (!drop[i] && next[i].width > eps && next[i].height > eps)
                 freeRects.push_back(next[i]);
+
+        double bestRemnant = 0.0;
+        for (const FreeRect& rect : freeRects)
+            bestRemnant = std::max(bestRemnant, rect.width * rect.height);
+        const std::size_t sheet = static_cast<std::size_t>(layout.sheetCount - 1);
+        if (sheetBestRemnants.size() <= sheet) sheetBestRemnants.resize(sheet + 1, 0.0);
+        if (std::fabs(bestRemnant - sheetBestRemnants[sheet]) > eps) {
+            layout.reusableRemnantArea += bestRemnant - sheetBestRemnants[sheet];
+            sheetBestRemnants[sheet] = bestRemnant;
+        }
     };
 
     for (const Instance& part : instances) {
@@ -151,6 +191,36 @@ SheetLayout packSheets(const std::vector<SheetItem>& items, double sheetWidth,
             if (bestRect < 0) return true;
             const FreeRect& candidate = freeRects[static_cast<std::size_t>(rectIndex)];
             const FreeRect& best = freeRects[static_cast<std::size_t>(bestRect)];
+            const double candidateAcross = candidate.width - orientation.across;
+            const double candidateDepth = candidate.height - orientation.depth;
+            const double bestAcross = best.width - bestOrientation.across;
+            const double bestDepth = best.height - bestOrientation.depth;
+            const double candidateShort = std::min(candidateAcross, candidateDepth);
+            const double bestShort = std::min(bestAcross, bestDepth);
+            const double candidateLong = std::max(candidateAcross, candidateDepth);
+            const double bestLong = std::max(bestAcross, bestDepth);
+            const double candidateArea = candidate.width * candidate.height -
+                                         orientation.across * orientation.depth;
+            const double bestArea = best.width * best.height -
+                                    bestOrientation.across * bestOrientation.depth;
+            if (placementMode != 0) {
+                const double candidateScores[3] = {
+                    placementMode == 1 ? candidateShort
+                                       : placementMode == 2 ? candidateArea : candidateLong,
+                    placementMode == 1 ? candidateLong : candidateShort,
+                    placementMode == 2 ? candidateLong : candidateArea,
+                };
+                const double bestScores[3] = {
+                    placementMode == 1 ? bestShort
+                                       : placementMode == 2 ? bestArea : bestLong,
+                    placementMode == 1 ? bestLong : bestShort,
+                    placementMode == 2 ? bestLong : bestArea,
+                };
+                for (int score = 0; score < 3; ++score) {
+                    if (candidateScores[score] < bestScores[score] - eps) return true;
+                    if (candidateScores[score] > bestScores[score] + eps) return false;
+                }
+            }
             if (candidate.y != best.y) return candidate.y < best.y - eps;
             if (candidate.x != best.x) return candidate.x < best.x - eps;
             if (orientation.rotated != bestOrientation.rotated)
@@ -187,6 +257,7 @@ SheetLayout packSheets(const std::vector<SheetItem>& items, double sheetWidth,
                 ++layout.sheetCount;
                 freeRects.clear();
                 freeRects.push_back(wholeSheet);
+                sheetBestRemnants.push_back(0.0);
                 place(part, orientation, 0.0, 0.0);
                 placed = true;
                 break;
@@ -201,6 +272,37 @@ SheetLayout packSheets(const std::vector<SheetItem>& items, double sheetWidth,
 
     layout.sheetArea = static_cast<double>(layout.sheetCount) * sheetWidth * sheetLength;
     return layout;
+}
+
+}  // namespace
+
+SheetLayout packSheets(const std::vector<SheetItem>& items, double sheetWidth,
+                       double sheetLength, double kerf, double sheetThickness)
+{
+    SheetLayout best;
+    bool haveBest = false;
+    const double eps = 1e-9;
+    std::size_t copyCount = 0;
+    for (const SheetItem& item : items)
+        copyCount += static_cast<std::size_t>(std::max(1, item.quantity));
+    const int sortModes = copyCount > 200 ? 2 : copyCount > 50 ? 3 : 5;
+    const int placementModes = copyCount > 200 ? 2 : 4;
+    for (int sortMode = 0; sortMode < sortModes; ++sortMode) {
+        for (int placementMode = 0; placementMode < placementModes; ++placementMode) {
+            SheetLayout candidate = packSheetsCandidate(items, sheetWidth, sheetLength, kerf,
+                                                        sheetThickness, sortMode, placementMode);
+            const bool better =
+                !haveBest || candidate.sheetCount < best.sheetCount ||
+                (candidate.sheetCount == best.sheetCount &&
+                 (candidate.placements.size() > best.placements.size() ||
+                  (candidate.placements.size() == best.placements.size() &&
+                   candidate.reusableRemnantArea > best.reusableRemnantArea + eps)));
+            if (!better) continue;
+            best = std::move(candidate);
+            haveBest = true;
+        }
+    }
+    return best;
 }
 
 std::vector<SheetItem> sheetItemsFromParts(const PartsCollection& collection)

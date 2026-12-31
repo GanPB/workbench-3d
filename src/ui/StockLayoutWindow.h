@@ -92,8 +92,6 @@ private:
     void addPieceRow(const QString& name, double length, double width, double thickness,
                      int quantity);
     void applyStockPreset(int index);
-    void updateRowsSection(double oldWidth, double oldThickness, double newWidth,
-                           double newThickness);
     void removeSelectedPieces();
     void recompute();
     void note(const QString& text);
@@ -109,8 +107,7 @@ private:
     /// longer matches the selected preset.
     void markStockCustom();
     /// Applies a changed nominal width or thickness: switches the stock to
-    /// Custom, moves the piece rows that carried the old stock section to the
-    /// new one, and recomputes the plan.
+    /// Custom and recomputes the plan without changing piece dimensions.
     void applyStockSectionChange();
 
     wb::Document* document_ = nullptr;
@@ -119,10 +116,6 @@ private:
     bool updating_ = false;
     bool settingsReady_ = false;
     int boardIndex_ = 0;
-    /// Last nominal stock section in metres, used to update the piece rows that
-    /// followed the old stock section.
-    double stockSectionWidth_ = 0.038;
-    double stockSectionThickness_ = 0.038;
 
     QComboBox* stockName_ = nullptr;
     QDoubleSpinBox* stockLength_ = nullptr;

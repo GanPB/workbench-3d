@@ -1062,6 +1062,8 @@ bool exportSheetReportCsv(const std::vector<wb::SheetItem>& items, wb::Unit unit
     lines.append(QStringLiteral("Sheets needed,%1").arg(layout.sheetCount));
     lines.append(QStringLiteral("Waste,%1 %").arg(
         QString::number(layout.waste() * 100.0, 'f', 1)));
+    lines.append(QStringLiteral("Reusable offcut area,%1")
+                     .arg(q(wb::formatArea(layout.reusableRemnantArea, unit))));
     lines.append(QStringLiteral("Parts placed,%1").arg(layout.placements.size()));
     lines.append(QStringLiteral("Parts not fitting,%1").arg(layout.unplaced.size()));
     lines.append(QString());

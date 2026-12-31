@@ -1665,6 +1665,10 @@ void SheetLayoutWindow::recompute()
             QString text = tr("%n sheet(s) needed", nullptr, current.sheetCount);
             text += QStringLiteral(" · ") +
                     tr("Waste: %1 %").arg(QString::number(current.waste() * 100.0, 'f', 1));
+            text += QStringLiteral(" · ") +
+                    tr("Reusable offcut area: %1")
+                        .arg(QString::fromStdString(
+                            wb::formatArea(current.reusableRemnantArea, unit_)));
             summary_->setText(text);
         }
     }

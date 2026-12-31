@@ -47,6 +47,8 @@ struct SheetLayout {
     double usedArea = 0.0;
     /// Area of the sheets used, in square metres.
     double sheetArea = 0.0;
+    /// Sum of the largest reusable rectangular remnant on each used sheet.
+    double reusableRemnantArea = 0.0;
 
     /// Fraction of the used sheets that is waste: 0 for a perfect pack, 1 for
     /// no placed piece, 0 when no sheet is used.
@@ -58,15 +60,15 @@ struct SheetLayout {
     }
 };
 
-/// Packs rectangles on sheets with a maximal-rectangles layout: each piece goes
-/// into the first free rectangle that fits (lowest, then leftmost), so short
-/// pieces can fill the space beside taller ones. Pieces may sit flush with the
-/// sheet edges; a `kerf` gap separates pieces and stays in the free list. A piece
-/// is turned a quarter turn when that lets it fit; a piece that fits no sheet in
-/// either direction is listed in `unplaced`. When `sheetThickness` is positive,
-/// a piece with a known thickness thicker than the sheet is listed in
-/// `unplaced` (a zero item thickness skips the check). Pure: it reads nothing
-/// and changes nothing.
+/// Tries several maximal-rectangle packings with different piece orders and
+/// placement scores, then returns the plan with the fewest sheets and the most
+/// useful remaining rectangles. Pieces may sit flush with the sheet edges; a
+/// `kerf` gap separates pieces and stays in the free list. A piece is turned a
+/// quarter turn when that lets it fit; a piece that fits no sheet in either
+/// direction is listed in `unplaced`. When `sheetThickness` is positive, a
+/// piece with a known thickness thicker than the sheet is listed in `unplaced`
+/// (a zero item thickness skips the check). This is a multi-heuristic search,
+/// not a proof of global optimality. Pure: it reads nothing and changes nothing.
 SheetLayout packSheets(const std::vector<SheetItem>& items, double sheetWidth,
                        double sheetLength, double kerf, double sheetThickness = 0.0);
 

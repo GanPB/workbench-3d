@@ -199,6 +199,7 @@ const Entry kSpanish[] = {
     {"Kerf:", "Ancho de corte:", nullptr},
     {"%n sheet(s) needed", "%n tablero necesario", "%n tableros necesarios"},
     {"Waste: %1 %", "Desperdicio: %1 %", nullptr},
+    {"Reusable offcut area: %1", "Área de retales reutilizables: %1", nullptr},
     {"%n part(s) do not fit", "%n pieza no cabe", "%n piezas no caben"},
     {"Export…", "Exportar…", nullptr},
     {"Export Sheet Report", "Exportar informe de tableros", nullptr},

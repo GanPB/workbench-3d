@@ -3,8 +3,8 @@
 ## Session 565 — Plan multi-option linear stock
 
 - **Roadmap (`docs/ROADMAP.md`).** Added item 34 and set it as the next implementation session:
-  multiple named stock options with finite on-hand quantities, mixed-board planning, purchase
-  recommendations, and board-level stock source/status in CSV and PDF exports.
+  multiple named linear stock options with finite on-hand quantities, mixed-board planning,
+  purchase recommendations, and board-level stock source/status in CSV and PDF exports.
 - **Planner direction.** Prefer full placement, consume available inventory before recommending
   purchases, then reduce purchased material and unusable waste. Preserve per-board dimensions,
   material identity, kerf, rotations, and useful offcuts. Cost-based planning is deferred; the
@@ -12,6 +12,83 @@
 - **Verification plan.** Roadmap item 34 lists planner, UI, export, inventory, and compatibility
   acceptance cases. No application code changed in this session.
 - **State.** Documentation changes are uncommitted on `dev`.
+
+## Session 564 — Redesign layout PDFs
+
+- **Sheet Layout and Linear Stock PDFs** (`src/ui/SheetLayoutWindow.cpp`,
+  `src/ui/StockLayoutWindow.cpp`). Added a shared report style with a Workbench header, consistent
+  metadata, page numbering, summary metric cards, clearer table headers and alternating rows.
+  Sheet and board diagrams now have more room below the report header. Long project titles are
+  elided to stay within the page.
+- **Scope.** Parts document PDF export was left out.
+- **Verified.** `cmake --build build` passed. `git diff --check` passed. The `ui_test` PDF checks
+  for sheet and linear stock completed without PDF failures, but the test exits nonzero on existing
+  OpenGL 3.3 dependent 3D and Parts document export checks, which cannot run in this environment.
+- **State.** PDF code committed as `9edc928`; this status entry is part of the current uncommitted
+  documentation changes.
+
+## Session 563 — Compare sheet nesting layouts
+
+- **Sheet nesting (`src/model/nesting.{h,cpp}`).** The planner now compares five piece orderings
+  and four placement scores for typical lists, with a smaller search for larger lists. It chooses
+  the candidate using the fewest sheets, then the most placements, then the greatest sum of each
+  used sheet's largest free rectangle. This improves reusable offcuts; gross area waste is still
+  determined by sheet count and fixed piece area. Search effort scales down above 50 and 200
+  copies.
+- **Sheet summary and reports (`src/ui/SheetLayoutWindow.cpp`, `src/ui/PartsDocument.cpp`,
+  `src/ui/SpanishText.cpp`).** The window, PDF and CSV report the total reusable offcut area,
+  formatted in the project area unit.
+- **Tests (`tests/parts_test.cpp`).** Added a four-square known optimum with kerf, plus in-bounds,
+  non-overlap, and reusable-remnant checks.
+- **Verified.** `cmake --build build`, `parts_test` and `language_test` passed. `ui_test` was
+  attempted; its GL-dependent checks fail here because OpenGL 3.3 is unavailable. Its sheet
+  report checks pass before the unrelated GL failures.
+- **State.** Uncommitted on `dev`; pre-existing local files were left untouched.
+
+## Session 562 — Pack linear cuts across the stock section
+
+- **Linear stock planner (`src/model/cutting.{h,cpp}`).** The planner now packs rectangles into the
+  stock cross-section as well as along stock length. Pieces with overlapping lengths can occupy
+  separate section lanes; pieces that fit an existing lane can reuse it sequentially. A best-fit
+  heuristic uses both stock width and thickness, allows a 90-degree cross-section rotation, and
+  accounts for kerf along all cut directions. It can reduce the number of stock boards and reports
+  waste by occupied stock volume when section dimensions are known.
+- **Linear stock view and CSV (`src/ui/StockLayoutWindow.cpp`).** The drawing uses the planner's
+  lane offsets. Beside the length view, an end-on cross-section shows the planned section cuts.
+  CSV rows include each piece's width and thickness offsets and dimensions.
+- **Docs.** Explained sequential and parallel cross-section lanes in the Linear stock guide.
+- **Verified.** `cmake --build build` and `ctest --test-dir build -R '^cutting_test$'` passed.
+  The overlap and known-optimum cases pass. `ui_test` was attempted but its GL-dependent checks
+  fail here because OpenGL 3.3 is unavailable; `git diff --check` is clean.
+- **State.** Uncommitted on `dev`; pre-existing local files were left untouched.
+
+## Session 561 — Show unused stock width in the cut layout
+
+- **Linear stock drawing (`src/ui/StockLayoutWindow.cpp`).** Placed pieces now occupy a
+  proportional height in the stock strip based on their oriented width and the stock width.
+  The unused cross-section remains visible around narrower pieces. Existing length placement,
+  kerf and offcut display remain unchanged; the same drawing is used in the PDF.
+- **Why.** The previous strip filled the full stock width for every piece, so a 40 × 40 mm part
+  on 89 × 89 mm stock looked as wide as the stock even though it left material unused.
+- **Docs.** Updated the Linear stock guide to describe the proportional width view.
+- **Verified.** `git diff --check` is clean. Build and UI tests were not run.
+- **State.** Uncommitted on `dev`; pre-existing local files were left untouched.
+
+## Session 560 — Keep piece dimensions independent of linear stock
+
+- **Linear stock (`src/ui/StockLayoutWindow.{h,cpp}`).** Selecting a lumber preset, choosing
+  **Custom…**, editing the nominal width or thickness, or calling `setStockSection()` now changes
+  only the stock section and fit calculation. Existing piece widths and thicknesses stay exactly
+  as entered or imported from project parts. **Add piece** still starts with the current nominal
+  stock section.
+- **Why.** A stock preset describes material available for cutting; it must not rewrite the
+  dimensions of parts in the cut list. For example, selecting 2×3 must preserve a 40 × 40 mm
+  piece and report it as not fitting if the stock is too small.
+- **Tests (`tests/ui_test.cpp`).** Updated the preset and Custom section checks to require piece
+  dimensions to stay unchanged while stock fit results respond to the section.
+- **Docs.** The linear stock guide now says that stock changes do not edit existing piece rows.
+- **Verified.** `git diff --check` is clean. Build and UI tests were not run.
+- **State.** Uncommitted on `dev`; pre-existing local files were left untouched.
 
 ## Session 559 — Piece rows follow a Custom stock section
 

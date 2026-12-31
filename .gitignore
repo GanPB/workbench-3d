@@ -2,6 +2,7 @@ build/
 build-*/
 cmake-build-*/
 compile_commands.json
+.env
 Testing/
 *.user
 *.o
