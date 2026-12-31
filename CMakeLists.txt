@@ -106,6 +106,8 @@ set(WORKBENCH_MODEL_SOURCES
     src/model/parts.cpp
     src/model/nesting.h
     src/model/nesting.cpp
+    src/model/cutting.h
+    src/model/cutting.cpp
     src/infer/infer.h
     src/infer/infer.cpp
     src/infer/board.h
@@ -227,6 +229,10 @@ set(WORKBENCH_SOURCES
     src/ui/Kerf.cpp
     src/ui/SheetLayoutWindow.h
     src/ui/SheetLayoutWindow.cpp
+    src/ui/StockLayoutWindow.h
+    src/ui/StockLayoutWindow.cpp
+    src/ui/LayoutWindow.h
+    src/ui/LayoutWindow.cpp
     src/ui/PropertiesPanel.h
     src/ui/PropertiesPanel.cpp
     src/ui/ToolGuideDialog.h
@@ -546,6 +552,14 @@ if (BUILD_TESTING)
 
     add_test(NAME parts_test COMMAND parts_test)
 
+    # Long-stock cutting plan: best-fit decreasing with kerf and on-hand
+    # classification. No window and no GL.
+    add_executable(cutting_test tests/cutting_test.cpp)
+    target_link_libraries(cutting_test PRIVATE wb_model)
+    workbench_warnings(cutting_test)
+
+    add_test(NAME cutting_test COMMAND cutting_test)
+
     # The interface language: a table lookup, Qt's core only, no window.
     add_executable(language_test
         tests/language_test.cpp
@@ -692,8 +706,9 @@ if (BUILD_TESTING)
     # is a few seconds even under the sanitizers) and short enough that three hung
     # checks cost nine minutes instead of thirty.
     foreach(_test
-            render_smoke camera_test kernel_test tools_test io_test parts_test language_test
-            units_test perf_test fuzz_test ui_test screenshot_check screenshot_check_2x)
+            render_smoke camera_test kernel_test tools_test io_test parts_test cutting_test
+            language_test units_test perf_test fuzz_test ui_test screenshot_check
+            screenshot_check_2x)
         if(TEST ${_test})
             set_tests_properties(${_test} PROPERTIES TIMEOUT 180)
         endif()

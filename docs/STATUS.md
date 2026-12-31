@@ -1,6 +1,96 @@
 # Workbench — Status
 
-## Session 544 — Review of the fractional-inch and sheet-layout changes (uncommitted)
+## Session 548 — Linear stock cross-section fit and unified Layouts window
+
+- **Feedback.** Opening `projects/box_dovetail.wb` showed a blank **Material** field and let
+  its 100 mm- and 148 mm-wide parts fit a 2×2 stock by length alone. Sheet Layout and Linear
+  Stock were also two separate File-menu windows instead of one window with tabs.
+- **Model (`src/model/cutting.{h,cpp}`).** `CutItem` now carries `width` and `thickness`;
+  `packStock()` takes optional stock width/thickness and lists a piece as unplaced when its
+  cross-section does not fit, allowing a 90-degree turn. A zero stock or item section skips the
+  check, preserving the length-only API. `cutItemsFromParts()` carries each board part's
+  section. `CutPlan` records `stockWidth` and `stockThickness`.
+- **Linear stock tab (`src/ui/StockLayoutWindow.{h,cpp}`).** Defaults to material `2×2`, stock
+  length 3.2 m and a dressed 38 × 38 mm section, so the Material field is never blank. Added
+  **Section width**, **Section thickness** and piece **Width**/**Thickness** table columns
+  (5 columns total); project parts fill their dimensions, and the unit conversion, row
+  matching, not-fitting list, CSV report (new `Section` row and Width/Thickness columns) and
+  PDF details carry the section.
+- **Unified window (`src/ui/LayoutWindow.{h,cpp}`).** One non-modal **Layouts** window holds
+  **Sheet layout** and **Linear stock** as tabs sharing the document, unit, theme, project
+  base name and project-part loading. Replaced File -> Sheet Layout… and File -> Linear Stock…
+  with one **File -> Layouts…** action and updated `MainWindow` ownership/refresh paths, CMake,
+  Spanish entries and `docs/USER_GUIDE.md`. The old Sheet Layout/Linear Stock headings were removed
+  from the pages; each tab has its own hint, controls and export buttons.
+- **Tests.** `cutting_test` adds cross-section fit (2×2 rejects 100 mm, 2×6 accepts it),
+  90-degree rotation, too-thick parts, zero-section fallback and project-part section carryover.
+  `ui_test` checks the default 2×2 material/section, 5-column piece table, section CSV row,
+  synthetic `box_dovetail`-style 100 mm parts rejected by 2×2 and accepted by 2×6, the single
+  `Layouts…` menu action, both tabs sharing project parts and export names, and rendering.
+  Full `ctest` passes (14/14). The combined window was not inspected by hand on a display.
+- **State.** Uncommitted on `dev` (with the Session 545–547 docs edits and linear stock work).
+
+## Session 547 — Linear stock cutting planner (#35)
+
+- **Model (`src/model/cutting.{h,cpp}`).** Added `CutItem`, `CutPlacement` and `CutPlan`
+  with `packStock()` (best-fit decreasing: pieces sorted longest first, each placed on the
+  board with the least usable material left, opening a new board only when none fits;
+  kerf only between pieces so pieces sit flush with either factory end) and
+  `cutItemsFromParts()` (project board parts with their quantities). The plan splits the
+  first `availableCount` boards as in stock and the rest as extras to buy, reports used
+  length, per-board offcut and waste, and lists pieces longer than the stock or with
+  non-positive length in `unplaced`. Pure and UI-free.
+- **Window (`src/ui/StockLayoutWindow.{h,cpp}`).** Added a sibling non-modal window next to
+  Sheet Layout with material name, stock length, on-hand count, editable kerf preset combo,
+  a 3-column piece table (Name, Length, Qty), Add piece/Remove, From project (adds missing
+  board parts and refreshes matching quantities without duplicating), a scaled board strip
+  canvas with labelled pieces, kerf gaps and offcut, board picker, summary (boards needed,
+  in stock, to buy, waste), highlighted **Need to buy** warnings naming each extra board and
+  its assigned pieces, and a **Not fitting** list. Rows are tinted with the same colour as
+  their strip segment. **Export report…** writes the CSV report (stock settings, summary,
+  board/status/part/start/length rows and not-fitting list); **Export PDF…** writes one
+  landscape A4 page per board with the same drawing and details. Both remember their export
+  folder and show a status note.
+- **Integration (`MainWindow`, `CMakeLists.txt`, `SpanishText.cpp`, `docs/USER_GUIDE.md`).**
+  Added File -> Linear Stock… beside Sheet Layout, window ownership/theme/unit/project-name
+  updates, and automatic loading of project board parts on first open. Added sources,
+  `cutting_test` to CMake/ctest, Spanish entries and the user-guide section. Removed roadmap
+  item 35.
+- **Tests.** New `cutting_test` covers the 4 × 400 mm + 6 × 280 mm example, exact-length
+  fits, kerf vs flush ends, unplaced copies, invalid stock, on-hand classification and board
+  parts conversion. `ui_test` covers the menu action, From project and quantity refresh,
+  example plan and summary, extra-board labels and board picker, kerf/stock/on-hand changes,
+  not-fitting list (including a project board part longer than the stock, which uses no
+  board), row tints, CSV and PDF exports, empty-list refusal and rendering. Full `ctest`
+  passes (14/14). The window and generated PDF pages were not inspected by hand on a
+  display.
+- **State.** Uncommitted on `dev` (with the Session 545–546 docs edits).
+
+## Session 546 — Linear stock planner feasibility and integration advice
+
+- **Discussed only.** Estimated roadmap item 35: a pure 1D cutting-stock model beside
+`packSheets` plus a sibling window next to Sheet Layout is a small-to-medium feature, roughly
+one or two focused sessions for a solid single-material version. The sheet packer and geometry
+kernel need no changes; kerf presets, units, theme helpers, project parts and the PDF/CSV
+export patterns can be reused. Recommended a separate `StockLayoutWindow` (or shared top-level
+mode) rather than bending `SheetLayoutWindow` around a second layout type, and starting with
+one stock spec per run, on-hand count split into "in stock" and "need to buy" boards, and
+minimising board count first with longest usable offcut as the tie-breaker.
+- **Docs only.** No code changed and no tests run.
+- **State.** Uncommitted docs on `dev` with Session 545.
+
+## Session 545 — Linear stock cutting planner recorded as an idea
+
+- **User idea.** A way to input the material actually on hand (for example a 2×2 of 3.2 m)
+and the pieces needed (for example 4 × 400 mm and 6 × 280 mm), then see the best way to cut
+them and any extra stock needed, with the pieces assigned to each extra board. Sheet Layout
+today only handles 2D sheets.
+- **Docs only.** Recorded as roadmap item 35 with the example, open questions (single or
+several stock rows, on-hand quantity behaviour, optimisation objective) and a verify list.
+No code changed and no tests run.
+- **State.** Uncommitted docs on `dev`.
+
+## Session 544 — Review of the fractional-inch and sheet-layout changes
 
 - **Reviewed.** Session 543 (`6de86bc`): fractional inches and stock snapping, the
 maximal-rectangle sheet packer and the Sheet Layout PDF. The build is clean apart from the

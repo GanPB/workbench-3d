@@ -67,7 +67,9 @@
 #include "ui/RouterPanel.h"
 #include "ui/PartsDocument.h"
 #include "ui/Kerf.h"
+#include "ui/LayoutWindow.h"
 #include "ui/SheetLayoutWindow.h"
+#include "ui/StockLayoutWindow.h"
 #include "ui/ProjectLibrary.h"
 #include "ui/PropertiesPanel.h"
 #include "ui/StartWindow.h"
@@ -3995,9 +3997,16 @@ int main(int argc, char** argv)
         sheetModel.addBoard(wb::Vec3(1.0, 0.0, 0.0), 0.3, 0.018, 0.2, "Side 2");
 
         bool haveLayoutAction = false;
-        for (QAction* action : window.findChildren<QAction*>())
-            if (action->text() == QStringLiteral("Sheet &Layout…")) haveLayoutAction = true;
-        check(haveLayoutAction, "the File menu offers Sheet Layout");
+        bool separateLayoutActions = false;
+        for (QAction* action : window.findChildren<QAction*>()) {
+            if (action->text() == QStringLiteral("Layouts…")) haveLayoutAction = true;
+            if (action->text() == QStringLiteral("Sheet &Layout…") ||
+                action->text() == QStringLiteral("Linear &Stock…"))
+                separateLayoutActions = true;
+        }
+        check(haveLayoutAction, "the File menu offers the combined Layouts window");
+        check(!separateLayoutActions,
+              "sheet and linear stock no longer have separate File menu actions");
 
         SheetLayoutWindow sheetWindow(&sheetModel);
         sheetWindow.resize(1000, 660);
@@ -4299,6 +4308,347 @@ int main(int argc, char** argv)
             check(invalidStatus->text().contains(QStringLiteral("positive length")),
                   "Add to editor reports an invalid selected piece");
         }
+    }
+
+    // --- Linear stock cutting planner: stock, pieces, extra boards, export ---
+    {
+        wb::Document cutModel;
+        for (int i = 1; i <= 4; ++i) {
+            const std::string name = "Rail " + std::to_string(i);
+            cutModel.addBoard(wb::Vec3(1.0 * i, 0.0, 0.0), 0.4, 0.038, 0.038, name);
+        }
+
+        StockLayoutWindow stockWindow(&cutModel);
+        stockWindow.resize(1000, 660);
+        stockWindow.setUnit(wb::Unit::Millimeter);
+        QLineEdit* stockMaterialEdit =
+            stockWindow.findChild<QLineEdit*>(QStringLiteral("stockName"));
+        QDoubleSpinBox* stockWidthSpin =
+            stockWindow.findChild<QDoubleSpinBox*>(QStringLiteral("stockWidth"));
+        QDoubleSpinBox* stockThicknessSpin =
+            stockWindow.findChild<QDoubleSpinBox*>(QStringLiteral("stockThickness"));
+        check(stockMaterialEdit && stockMaterialEdit->text() == QStringLiteral("2×2"),
+              "the linear stock window starts with the 2×2 material set");
+        check(stockWidthSpin && stockThicknessSpin &&
+                  stockWidthSpin->value() == 38.0 && stockThicknessSpin->value() == 38.0,
+              "the linear stock window starts with a 38 x 38 mm 2×2 section");
+        stockWindow.setStockName(QStringLiteral("2×2"));
+        stockWindow.setStock(3.2, 1, 0.0032);
+        check(stockWindow.defaultReportFileName() == QStringLiteral("stock_layout_cuts.csv"),
+              "the default cutting report name falls back to stock_layout");
+        check(stockWindow.defaultLayoutFileName() == QStringLiteral("stock_layout.pdf"),
+              "the default stock layout PDF name falls back to stock_layout");
+        stockWindow.setProjectName(QStringLiteral("Cabinet"));
+        check(stockWindow.defaultReportFileName() == QStringLiteral("Cabinet_cuts.csv"),
+              "the default cutting report name uses the project base name");
+        check(stockWindow.defaultLayoutFileName() == QStringLiteral("Cabinet_stock.pdf"),
+              "the default stock layout PDF name uses the project base name");
+
+        stockWindow.useProjectParts();
+        check(stockWindow.pieceCount() == 1,
+              "the window reads the project's board parts as one part line");
+        const wb::CutPlan railsOnly = stockWindow.packedPlan();
+        check(railsOnly.boardCount == 1 && railsOnly.placements.size() == 4,
+              "the four project rails fit on one board");
+        stockWindow.addPiece(QStringLiteral("Stretcher"), 0.28, 6);
+        check(stockWindow.pieceCount() == 2, "a typed piece joins the cutting list");
+        stockWindow.useProjectParts();
+        QTableWidget* cutRows =
+            stockWindow.findChild<QTableWidget*>(QStringLiteral("cutPieceTable"));
+        check(stockWindow.pieceCount() == 2 && cutRows && cutRows->columnCount() == 5 &&
+                  cutRows->item(0, 0) &&
+                  cutRows->item(0, 0)->text() == QStringLiteral("Rail") &&
+                  cutRows->item(1, 0) &&
+                  cutRows->item(1, 0)->text() == QStringLiteral("Stretcher"),
+              "From project keeps typed pieces and adds no duplicate project part");
+        check(cutRows && cutRows->item(0, 2) && cutRows->item(0, 2)->text() ==
+                              QStringLiteral("38") &&
+                  cutRows->item(0, 3) &&
+                  cutRows->item(0, 3)->text() == QStringLiteral("38"),
+              "project parts carry their cross-section into the cutting list");
+
+        const wb::CutPlan twoBoards = stockWindow.packedPlan();
+        check(twoBoards.boardCount == 2 && twoBoards.placements.size() == 10 &&
+                  twoBoards.unplaced.empty(),
+              "4 x 400 mm and 6 x 280 mm need two boards");
+        check(twoBoards.inStockCount() == 1 && twoBoards.extraCount() == 1,
+              "one board is in stock and one has to be bought");
+        QLabel* cutSummary = stockWindow.findChild<QLabel*>(QStringLiteral("stockSummary"));
+        QLabel* needBuy = stockWindow.findChild<QLabel*>(QStringLiteral("stockNeedBuy"));
+        check(cutSummary && cutSummary->text().contains(QStringLiteral("2 board(s) needed")),
+              "the summary counts the boards needed");
+        check(cutSummary && cutSummary->text().contains(QStringLiteral("In stock: 1")) &&
+                  cutSummary->text().contains(QStringLiteral("To buy: 1")),
+              "the summary splits in-stock and to-buy boards");
+        check(cutSummary && cutSummary->text().contains(QStringLiteral("Waste")),
+              "the summary shows the waste");
+        check(needBuy && needBuy->text().contains(QStringLiteral("Need another")) &&
+                  needBuy->text().contains(QStringLiteral("board 2")) &&
+                  needBuy->text().contains(QStringLiteral("Stretcher")) &&
+                  needBuy->text().contains(QStringLiteral("2×2")),
+              "the extra board is labelled with the piece that needs it");
+        QComboBox* boardPicker =
+            stockWindow.findChild<QComboBox*>(QStringLiteral("stockBoardPicker"));
+        check(boardPicker && boardPicker->count() == 2 &&
+                  boardPicker->itemText(0).contains(QStringLiteral("In stock")) &&
+                  boardPicker->itemText(1).contains(QStringLiteral("Need to buy")),
+              "the board picker labels in-stock and extra boards");
+        if (boardPicker) {
+            boardPicker->setCurrentIndex(1);
+            check(stockWindow.packedPlan().boardCount == 2,
+                  "the board picker keeps the same plan while switching boards");
+        }
+
+        // The kerf can push pieces onto another board, and the on-hand count
+        // only changes which boards are extras.
+        stockWindow.setStock(3.3, 1, 0.0);
+        check(stockWindow.packedPlan().boardCount == 1,
+              "the example fits on one 3.3 m board with no kerf");
+        stockWindow.setStock(3.3, 1, 0.0032);
+        check(stockWindow.packedPlan().boardCount == 2,
+              "the kerf pushes the same pieces onto two 3.3 m boards");
+        stockWindow.setStock(3.2, 2, 0.0032);
+        check(stockWindow.packedPlan().extraCount() == 0 &&
+                  needBuy && needBuy->isHidden() && needBuy->text().isEmpty(),
+              "enough stock on hand hides the need-to-buy warning");
+        stockWindow.setStock(3.2, 0, 0.0032);
+        check(stockWindow.packedPlan().extraCount() == 2 &&
+                  needBuy && needBuy->text().contains(QStringLiteral("board 1")) &&
+                  needBuy->text().contains(QStringLiteral("board 2")),
+              "no stock on hand lists both boards as extras");
+        stockWindow.setStock(3.2, 1, 0.0032);
+
+        QComboBox* stockKerf = stockWindow.findChild<QComboBox*>(QStringLiteral("stockKerf"));
+        check(stockKerf && stockKerf->isEditable() &&
+                  stockKerf->currentText() == QStringLiteral("3.2 mm"),
+              "the kerf list shows the stock's 3.2 mm with its decimal");
+        QDoubleSpinBox* stockLengthSpin =
+            stockWindow.findChild<QDoubleSpinBox*>(QStringLiteral("stockLength"));
+        QSpinBox* stockAvailableSpin =
+            stockWindow.findChild<QSpinBox*>(QStringLiteral("stockAvailable"));
+        check(stockLengthSpin && stockAvailableSpin &&
+                  stockLengthSpin->value() == 3200.0 && stockAvailableSpin->value() == 1,
+              "the stock length and on-hand count fields show the settings");
+
+        stockWindow.addPiece(QStringLiteral("Beam"), 4.0, 1);
+        const wb::CutPlan withBeam = stockWindow.packedPlan();
+        check(withBeam.unplaced.size() == 1,
+              "a piece longer than the stock is listed as unplaced");
+        QLabel* cutNotFitting =
+            stockWindow.findChild<QLabel*>(QStringLiteral("stockNotFitting"));
+        check(cutNotFitting && cutNotFitting->text().contains(QStringLiteral("Beam")),
+              "the window lists the piece that does not fit");
+        if (cutRows) {
+            check(cutRows->item(0, 0) &&
+                      cutRows->item(0, 0)->data(Qt::BackgroundRole).isValid(),
+                  "each piece row is tinted with its colour");
+            check(cutRows->item(0, 0) && cutRows->item(1, 0) &&
+                      cutRows->item(0, 0)->background().color() !=
+                          cutRows->item(1, 0)->background().color(),
+                  "two piece rows have different colours");
+        }
+
+        // Report and PDF exports write the current pieces and stock settings.
+        QTemporaryDir stockDir;
+        {
+            QPushButton* reportButton = stockWindow.findChild<QPushButton*>(
+                QStringLiteral("exportStockReportButton"));
+            check(reportButton && reportButton->text() == QStringLiteral("Export report…"),
+                  "the linear stock window offers Export report…");
+            const QString stockReportPath = stockDir.filePath(QStringLiteral("cuts.csv"));
+            std::string reportError;
+            const bool reportWritten = stockWindow.exportReportCsv(stockReportPath, &reportError);
+            check(reportWritten, ("Linear Stock exports its own report: " + reportError).c_str());
+            if (reportWritten) {
+                QFile file(stockReportPath);
+                const bool opened = file.open(QIODevice::ReadOnly);
+                const QString report = opened ? QString::fromUtf8(file.readAll()) : QString();
+                check(report.contains(QStringLiteral("Stock,2×2 · 3200 mm")),
+                      "the cutting report names the material and stock length");
+                check(report.contains(QStringLiteral("Section,38 mm × 38 mm")),
+                      "the cutting report records the stock cross-section");
+                check(report.contains(QStringLiteral("Kerf,3.2 mm")),
+                      "the cutting report uses the window's kerf");
+                check(report.contains(QStringLiteral("Stock pieces needed,2")) &&
+                          report.contains(QStringLiteral("In stock,1")) &&
+                          report.contains(QStringLiteral("To buy,1")),
+                      "the cutting report splits in-stock and to-buy boards");
+                check(report.contains(QStringLiteral("Board,Status,Part,Start,Length")) &&
+                          report.contains(QStringLiteral("In stock")) &&
+                          report.contains(QStringLiteral("Rail")) &&
+                          report.contains(QStringLiteral("Stretcher")),
+                      "the cutting report lists boards, status and pieces");
+                check(report.contains(QStringLiteral("Not fitting")) &&
+                          report.contains(QStringLiteral("Beam")),
+                      "the cutting report includes pieces that do not fit");
+            }
+            const QString windowPath = stockDir.filePath(QStringLiteral("from_window"));
+            const bool windowWritten = stockWindow.exportReportTo(windowPath, &reportError);
+            check(windowWritten && QFile::exists(windowPath + QStringLiteral(".csv")),
+                  "exportReportTo adds the CSV extension and writes the file");
+            QLabel* stockStatus =
+                stockWindow.findChild<QLabel*>(QStringLiteral("stockStatus"));
+            check(stockStatus &&
+                      stockStatus->text() == QStringLiteral("Exported from_window.csv"),
+                  "the window status names the exported cutting report");
+            QSettings savedFolder;
+            check(savedFolder.value(QStringLiteral("export/stockFolder")).toString() ==
+                      QFileInfo(windowPath).absolutePath(),
+                  "exporting remembers the cutting report folder");
+
+            QPushButton* stockPdfButton = stockWindow.findChild<QPushButton*>(
+                QStringLiteral("exportStockLayoutPdfButton"));
+            check(stockPdfButton && stockPdfButton->text() == QStringLiteral("Export PDF…"),
+                  "the linear stock window offers Export PDF…");
+            const QString stockPdfPath = stockDir.filePath(QStringLiteral("cuts.pdf"));
+            std::string pdfError;
+            const bool pdfWritten = stockWindow.exportLayoutPdf(stockPdfPath, &pdfError);
+            check(pdfWritten, ("Linear Stock exports a PDF layout: " + pdfError).c_str());
+            if (pdfWritten) {
+                QFile pdf(stockPdfPath);
+                const bool opened = pdf.open(QIODevice::ReadOnly);
+                const QByteArray bytes = opened ? pdf.readAll() : QByteArray();
+                check(bytes.startsWith("%PDF-") && bytes.size() > 4000,
+                      "the cutting layout PDF has a PDF header and real content");
+                check(bytes.count("/Type /Page") >= 2,
+                      "the cutting layout PDF has a page for each board");
+            }
+            const QString pdfBase = stockDir.filePath(QStringLiteral("drawn_cuts"));
+            const bool pdfToWritten = stockWindow.exportLayoutPdfTo(pdfBase, &pdfError);
+            check(pdfToWritten && QFile::exists(pdfBase + QStringLiteral(".pdf")),
+                  "exportLayoutPdfTo adds the PDF extension and writes the file");
+            check(stockStatus &&
+                      stockStatus->text() == QStringLiteral("Exported drawn_cuts.pdf"),
+                  "the window status names the exported cutting PDF");
+
+            StockLayoutWindow emptyStockWindow(nullptr);
+            std::string emptyError;
+            check(!emptyStockWindow.exportReportCsv(
+                      stockDir.filePath(QStringLiteral("empty.csv")), &emptyError) &&
+                      !emptyError.empty(),
+                  "exporting a cutting report with no pieces is refused");
+            QPushButton* emptyReportButton = emptyStockWindow.findChild<QPushButton*>(
+                QStringLiteral("exportStockReportButton"));
+            QLabel* emptyStatus =
+                emptyStockWindow.findChild<QLabel*>(QStringLiteral("stockStatus"));
+            check(emptyReportButton && emptyStatus,
+                  "the empty cutting window has its button and status");
+            if (emptyReportButton && emptyStatus) {
+                emptyReportButton->click();
+                check(emptyStatus->text() ==
+                          QStringLiteral("Add a piece before exporting a report."),
+                      "the cutting Export report button explains an empty list");
+            }
+            check(!emptyStockWindow.exportLayoutPdf(
+                      stockDir.filePath(QStringLiteral("empty.pdf")), &emptyError) &&
+                      !emptyError.empty(),
+                  "exporting a cutting PDF with no pieces is refused");
+            QPushButton* emptyPdfButton = emptyStockWindow.findChild<QPushButton*>(
+                QStringLiteral("exportStockLayoutPdfButton"));
+            if (emptyPdfButton && emptyStatus) {
+                emptyPdfButton->click();
+                check(emptyStatus->text() ==
+                          QStringLiteral("Add a piece before exporting a layout."),
+                      "the cutting Export PDF button explains an empty list");
+            }
+        }
+
+        check(!stockWindow.grab().isNull(), "the linear stock window renders");
+
+        // From project refreshes a matching row's quantity without duplicating.
+        wb::Document refreshCutModel;
+        refreshCutModel.addBoard(wb::Vec3(0.0, 0.0, 0.0), 0.4, 0.038, 0.038, "Rail 1");
+        StockLayoutWindow refreshCutWindow(&refreshCutModel);
+        refreshCutWindow.setUnit(wb::Unit::Millimeter);
+        refreshCutWindow.useProjectParts();
+        QTableWidget* refreshCutTable =
+            refreshCutWindow.findChild<QTableWidget*>(QStringLiteral("cutPieceTable"));
+        check(refreshCutTable && refreshCutTable->rowCount() == 1 &&
+                  refreshCutTable->item(0, 4) &&
+                  refreshCutTable->item(0, 4)->text() == QStringLiteral("1"),
+              "From project starts with the project quantity");
+        refreshCutModel.addBoard(wb::Vec3(1.0, 0.0, 0.0), 0.4, 0.038, 0.038, "Rail 2");
+        refreshCutWindow.useProjectParts();
+        check(refreshCutTable && refreshCutTable->rowCount() == 1 &&
+                  refreshCutTable->item(0, 4) &&
+                  refreshCutTable->item(0, 4)->text() == QStringLiteral("2"),
+              "From project refreshes a matching cutting row to the new quantity");
+
+        // A project part longer than the stock is listed as not fitting and
+        // uses no board.
+        wb::Document oversizeCutModel;
+        oversizeCutModel.addBoard(wb::Vec3(0.0, 0.0, 0.0), 4.0, 0.038, 0.038, "Beam 1");
+        StockLayoutWindow oversizeCutWindow(&oversizeCutModel);
+        oversizeCutWindow.setUnit(wb::Unit::Millimeter);
+        oversizeCutWindow.setStock(3.2, 1, 0.0032);
+        oversizeCutWindow.useProjectParts();
+        const wb::CutPlan oversizePlan = oversizeCutWindow.packedPlan();
+        check(oversizePlan.boardCount == 0 && oversizePlan.placements.empty() &&
+                  oversizePlan.unplaced.size() == 1 &&
+                  oversizePlan.unplaced[0].name == "Beam",
+              "a project part longer than the stock is listed as unplaced");
+        QLabel* oversizeNotFitting =
+            oversizeCutWindow.findChild<QLabel*>(QStringLiteral("stockNotFitting"));
+        check(oversizeNotFitting && !oversizeNotFitting->isHidden() &&
+                  oversizeNotFitting->text().contains(QStringLiteral("Beam")) &&
+                  oversizeNotFitting->text().contains(QStringLiteral("4000 mm")),
+              "the window names the project part that does not fit");
+        QLabel* oversizeSummary =
+            oversizeCutWindow.findChild<QLabel*>(QStringLiteral("stockSummary"));
+        check(oversizeSummary &&
+                  oversizeSummary->text().contains(QStringLiteral("0 board(s) needed")),
+              "a part that does not fit uses no stock board");
+
+        // box_dovetail-style parts are 100 x 15 mm, which cannot be cut from a
+        // 2x2 (38 x 38 mm) section, but fit a 2x6 (140 x 38 mm) one.
+        wb::Document sectionCutModel;
+        sectionCutModel.addBoard(wb::Vec3(0.0, 0.0, 0.0), 0.28, 0.015, 0.100,
+                                 "Mahogany front");
+        sectionCutModel.addBoard(wb::Vec3(1.0, 0.0, 0.0), 0.18, 0.015, 0.100,
+                                 "Mahogany left");
+        StockLayoutWindow sectionWindow(&sectionCutModel);
+        sectionWindow.setUnit(wb::Unit::Millimeter);
+        sectionWindow.useProjectParts();
+        const wb::CutPlan tooWide = sectionWindow.packedPlan();
+        check(tooWide.boardCount == 0 && tooWide.unplaced.size() == 2,
+              "100 mm-wide parts do not fit the default 2x2 stock");
+        QLabel* sectionNotFitting =
+            sectionWindow.findChild<QLabel*>(QStringLiteral("stockNotFitting"));
+        check(sectionNotFitting && !sectionNotFitting->isHidden() &&
+                  sectionNotFitting->text().contains(QStringLiteral("Mahogany front")) &&
+                  sectionNotFitting->text().contains(QStringLiteral("100 mm")),
+              "the not-fitting list names the oversize part and its section");
+        sectionWindow.setStockSection(0.140, 0.038);
+        const wb::CutPlan twoBySix = sectionWindow.packedPlan();
+        check(twoBySix.boardCount == 1 && twoBySix.placements.size() == 2 &&
+                  twoBySix.unplaced.empty(),
+              "the same parts fit a 2x6 (140 x 38 mm) section");
+
+        // The sheet and linear stock pages share one window as two tabs.
+        wb::Document layoutModel;
+        layoutModel.addBoard(wb::Vec3(0.0, 0.0, 0.0), 0.3, 0.018, 0.2, "Side 1");
+        LayoutWindow layoutWindow(&layoutModel);
+        layoutWindow.setUnit(wb::Unit::Millimeter);
+        check(layoutWindow.tabs() && layoutWindow.tabs()->count() == 2 &&
+                  layoutWindow.tabs()->tabText(0) == QStringLiteral("Sheet layout") &&
+                  layoutWindow.tabs()->tabText(1) == QStringLiteral("Linear stock"),
+              "the layout window has a sheet tab and a linear stock tab");
+        check(layoutWindow.sheetLayout() && layoutWindow.stockLayout(),
+              "both layout pages live inside the one window");
+        check(layoutWindow.currentTab() == 0, "the sheet tab is shown first");
+        layoutWindow.setCurrentTab(1);
+        check(layoutWindow.currentTab() == 1, "the linear stock tab can be selected");
+        layoutWindow.useProjectParts();
+        check(layoutWindow.sheetLayout()->pieceCount() == 1 &&
+                  layoutWindow.stockLayout()->pieceCount() == 1,
+              "opening the layout window fills both tabs from the project");
+        layoutWindow.setProjectName(QStringLiteral("Cabinet"));
+        check(layoutWindow.sheetLayout()->defaultReportFileName() ==
+                      QStringLiteral("Cabinet_sheets.csv") &&
+                  layoutWindow.stockLayout()->defaultReportFileName() ==
+                      QStringLiteral("Cabinet_cuts.csv"),
+              "both tabs share the project base name for exports");
+        check(!layoutWindow.grab().isNull(), "the combined layout window renders");
     }
 
     // --- Export Parts PDF: the menu entry, the unit list and a real export ---

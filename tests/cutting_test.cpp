@@ -1,0 +1,270 @@
+// Long-stock cutting plans: best-fit packing with kerf, on-hand classification
+// and project board parts. No Qt, no window.
+
+#include <cmath>
+#include <cstdio>
+#include <string>
+#include <vector>
+
+#include "model/cutting.h"
+#include "model/document.h"
+#include "model/parts.h"
+
+namespace {
+
+int failures = 0;
+
+void check(bool condition, const std::string& what)
+{
+    if (condition) return;
+    std::printf("cutting_test: FAIL - %s\n", what.c_str());
+    ++failures;
+}
+
+bool near(double a, double b, double eps = 1e-9) { return std::abs(a - b) <= eps; }
+
+const wb::CutPlacement* placementOn(const wb::CutPlan& plan, int board, int order)
+{
+    int seen = 0;
+    for (const wb::CutPlacement& placement : plan.placements) {
+        if (placement.board != board) continue;
+        if (seen == order) return &placement;
+        ++seen;
+    }
+    return nullptr;
+}
+
+int piecesOn(const wb::CutPlan& plan, int board)
+{
+    int count = 0;
+    for (const wb::CutPlacement& placement : plan.placements)
+        if (placement.board == board) ++count;
+    return count;
+}
+
+}  // namespace
+
+int main()
+{
+    const double kerf = 0.0032;
+    const double stock = 3.2;
+
+    {
+        // The example from the user: 4 x 400 mm and 6 x 280 mm from 3.2 m stock.
+        std::vector<wb::CutItem> items = {
+            wb::CutItem{"Rail", 0.400, 4},
+            wb::CutItem{"Stretcher", 0.280, 6},
+        };
+        const wb::CutPlan plan = wb::packStock(items, stock, kerf, 1);
+        check(plan.boardCount == 2, "the example needs two boards");
+        check(plan.placements.size() == 10, "all ten pieces are placed");
+        check(plan.unplaced.empty(), "nothing is left unplaced");
+        check(plan.inStockCount() == 1, "one board is in stock");
+        check(plan.extraCount() == 1, "one board has to be bought");
+        check(plan.boardInStock(0) && !plan.boardInStock(1),
+              "only the first board is in stock");
+        check(!plan.boardInStock(-1) && !plan.boardInStock(2),
+              "out-of-range boards are not in stock");
+        check(near(plan.usedLength, 4 * 0.4 + 6 * 0.28), "used length is the piece total");
+        check(near(plan.waste(), 1.0 - plan.usedLength / (2.0 * stock)),
+              "waste is the share of the used stock outside the pieces");
+
+        check(piecesOn(plan, 0) == 9 && piecesOn(plan, 1) == 1,
+              "best-fit fills the first board and leaves one piece for the extra");
+        const wb::CutPlacement* first = placementOn(plan, 0, 0);
+        check(first && near(first->start, 0.0) && near(first->length, 0.4),
+              "the first cut starts at the factory end");
+        bool kerfOk = true;
+        for (int board = 0; board < plan.boardCount; ++board) {
+            const wb::CutPlacement* previous = nullptr;
+            for (int order = 0; order < piecesOn(plan, board); ++order) {
+                const wb::CutPlacement* current = placementOn(plan, board, order);
+                if (!current) {
+                    kerfOk = false;
+                    break;
+                }
+                if (previous) {
+                    const double gap = current->start - (previous->start + previous->length);
+                    if (!near(gap, kerf, 1e-9)) kerfOk = false;
+                }
+                if (current->start + current->length > stock + 1e-9) kerfOk = false;
+                previous = current;
+            }
+        }
+        check(kerfOk, "cuts sit in order with exactly one kerf between pieces and fit the stock");
+        check(near(plan.boardOffcut(0), stock - (4 * 0.4 + 5 * 0.28 + 8 * kerf)),
+              "the first board's offcut accounts for the pieces and kerfs");
+        check(near(plan.boardOffcut(1), stock - 0.28),
+              "the extra board keeps a long offcut");
+        check(near(plan.boardOffcut(-1), 0.0) && near(plan.boardOffcut(5), 0.0),
+              "an out-of-range board has no offcut");
+    }
+
+    {
+        // Exact-length fits: a single full-length piece fits, but two halves
+        // need the kerf gap between them.
+        const std::vector<wb::CutItem> exact = {wb::CutItem{"Full", stock, 1}};
+        const wb::CutPlan one = wb::packStock(exact, stock, kerf, 0);
+        check(one.boardCount == 1 && one.placements.size() == 1 && one.unplaced.empty(),
+              "a full-length piece fits exactly");
+        check(one.inStockCount() == 0 && one.extraCount() == 1,
+              "with none on hand the board is extra");
+
+        const std::vector<wb::CutItem> halves = {wb::CutItem{"Half", stock / 2.0, 2}};
+        const wb::CutPlan noKerf = wb::packStock(halves, stock, 0.0, 1);
+        check(noKerf.boardCount == 1 && noKerf.placements.size() == 2,
+              "two halves fit exactly with no kerf");
+        const wb::CutPlan withKerf = wb::packStock(halves, stock, kerf, 1);
+        check(withKerf.boardCount == 2,
+              "the kerf pushes the second half onto another board");
+        const wb::CutPlan singleKerf = wb::packStock(exact, stock, kerf, 1);
+        check(singleKerf.boardCount == 1 && singleKerf.placements.size() == 1,
+              "a piece flush at both ends needs no kerf");
+    }
+
+    {
+        // Pieces that cannot fit are listed, one per copy, and invalid lengths
+        // too. Stock length itself must be positive.
+        std::vector<wb::CutItem> items = {
+            wb::CutItem{"Too long", 4.0, 2},
+            wb::CutItem{"Zero", 0.0, 1},
+            wb::CutItem{"Negative", -0.5, 3},
+            wb::CutItem{"Good", 0.5, 1},
+        };
+        const wb::CutPlan plan = wb::packStock(items, stock, kerf, 1);
+        check(plan.boardCount == 1 && plan.placements.size() == 1,
+              "only the fitting piece is placed");
+        check(plan.unplaced.size() == 6,
+              "every impossible copy is listed as unplaced");
+        int tooLong = 0;
+        int zero = 0;
+        int negative = 0;
+        for (const wb::CutItem& entry : plan.unplaced) {
+            if (entry.name == "Too long") ++tooLong;
+            if (entry.name == "Zero") ++zero;
+            if (entry.name == "Negative") ++negative;
+            if (entry.quantity != 1) tooLong += 100;
+        }
+        check(tooLong == 2 && zero == 1 && negative == 3,
+              "unplaced copies are counted one by one under their names");
+
+        const wb::CutPlan badStock = wb::packStock(items, 0.0, kerf, 1);
+        check(badStock.boardCount == 0 && badStock.placements.empty() &&
+                  badStock.unplaced.empty(),
+              "a non-positive stock length produces an empty plan");
+        const wb::CutPlan empty = wb::packStock({}, stock, kerf, 1);
+        check(empty.boardCount == 0 && near(empty.waste(), 0.0),
+              "an empty list uses no boards and has no waste");
+    }
+
+    {
+        // On-hand count only classifies boards; the packing stays the same.
+        const std::vector<wb::CutItem> items = {wb::CutItem{"Piece", 1.0, 5}};
+        const wb::CutPlan three = wb::packStock(items, 2.5, 0.1, 0);
+        check(three.boardCount == 3, "five 1 m pieces with 0.1 m kerf need three boards");
+        check(three.inStockCount() == 0 && three.extraCount() == 3,
+              "with zero on hand every board is extra");
+        const wb::CutPlan two = wb::packStock(items, 2.5, 0.1, 2);
+        check(two.boardCount == 3 && two.inStockCount() == 2 && two.extraCount() == 1,
+              "two on hand leaves one board to buy");
+        const wb::CutPlan many = wb::packStock(items, 2.5, 0.1, 10);
+        check(many.boardCount == 3 && many.inStockCount() == 3 && many.extraCount() == 0,
+              "more stock on hand than needed means nothing to buy");
+        check(three.placements.size() == many.placements.size(),
+              "available count does not change placement count");
+        bool same = three.placements.size() == many.placements.size();
+        if (same) {
+            for (std::size_t i = 0; i < three.placements.size(); ++i) {
+                const wb::CutPlacement& a = three.placements[i];
+                const wb::CutPlacement& b = many.placements[i];
+                if (a.board != b.board || a.item != b.item || !near(a.start, b.start) ||
+                    !near(a.length, b.length))
+                    same = false;
+            }
+        }
+        check(same, "available count leaves the packing untouched");
+        check(near(two.boardOffcut(0), 2.5 - (2.0 + 0.1)) &&
+                  near(two.boardOffcut(1), 2.5 - (2.0 + 0.1)),
+              "the first two boards take two pieces each");
+        check(near(two.boardOffcut(2), 1.5),
+              "the last board takes the remaining piece");
+    }
+
+    {
+        // Project board parts become cut items with their quantities; other
+        // shapes are skipped.
+        wb::Document document;
+        document.addBoard(wb::Vec3(0.0, 0.0, 0.0), 2.0, 0.03, 0.3, "Shelf 1");
+        document.addBoard(wb::Vec3(3.0, 0.0, 0.0), 2.0, 0.03, 0.3, "Shelf 2");
+        document.addBoard(wb::Vec3(6.0, 0.0, 0.0), 1.2, 0.03, 0.3, "Side");
+        const wb::PartsCollection parts = wb::collectParts(document);
+        const std::vector<wb::CutItem> items = wb::cutItemsFromParts(parts);
+        check(items.size() == 2, "the project boards become two cut items");
+        if (items.size() == 2) {
+            check(items[0].name == "Shelf" && near(items[0].length, 2.0) &&
+                      items[0].quantity == 2,
+                  "matching boards group into one item with their quantity");
+            check(items[1].name == "Side" && near(items[1].length, 1.2) &&
+                      items[1].quantity == 1,
+                  "the other board keeps its own length");
+            check(near(items[0].width, 0.3) && near(items[0].thickness, 0.03),
+                  "project parts carry their cross-section into the cutting list");
+        }
+        wb::Document empty;
+        check(wb::cutItemsFromParts(wb::collectParts(empty)).empty(),
+              "an empty project has no cut items");
+    }
+
+    {
+        // Cross-section fit: a 100 x 15 mm part cannot come from a 2x2
+        // (38 x 38 mm) board, fits a 2x6 (140 x 38 mm) one, and may be turned
+        // 90 degrees. A zero stock or item section skips the check.
+        const std::vector<wb::CutItem> wide = {
+            wb::CutItem{"Front", 0.28, 1, 0.100, 0.015},
+            wb::CutItem{"Narrow", 0.30, 1, 0.038, 0.015},
+        };
+        const wb::CutPlan twoByTwo = wb::packStock(wide, stock, kerf, 1, 0.038, 0.038);
+        check(twoByTwo.boardCount == 1 && twoByTwo.placements.size() == 1,
+              "only the narrow part is placed on 2x2 stock");
+        check(twoByTwo.unplaced.size() == 1 && twoByTwo.unplaced[0].name == "Front" &&
+                  near(twoByTwo.unplaced[0].width, 0.100) &&
+                  near(twoByTwo.unplaced[0].thickness, 0.015),
+              "the too-wide part keeps its section in the unplaced list");
+        check(near(twoByTwo.stockWidth, 0.038) && near(twoByTwo.stockThickness, 0.038),
+              "the plan records the stock cross-section");
+
+        const wb::CutPlan twoBySix = wb::packStock(wide, stock, kerf, 1, 0.140, 0.038);
+        check(twoBySix.boardCount == 1 && twoBySix.placements.size() == 2 &&
+                  twoBySix.unplaced.empty(),
+              "both parts fit 2x6 stock");
+
+        const std::vector<wb::CutItem> rotated = {
+            wb::CutItem{"Turned", 0.5, 1, 0.015, 0.100},
+        };
+        const wb::CutPlan turned = wb::packStock(rotated, stock, kerf, 1, 0.140, 0.038);
+        check(turned.boardCount == 1 && turned.placements.size() == 1 &&
+                  turned.unplaced.empty(),
+              "a part fits when turned 90 degrees in the stock section");
+        const wb::CutPlan tooThick = wb::packStock(
+            {wb::CutItem{"Block", 0.5, 1, 0.100, 0.100}}, stock, kerf, 1, 0.140, 0.038);
+        check(tooThick.boardCount == 0 && tooThick.unplaced.size() == 1,
+              "a part thicker than the stock section does not fit");
+
+        const wb::CutPlan unchecked = wb::packStock(wide, stock, kerf, 1);
+        check(unchecked.boardCount == 1 && unchecked.placements.size() == 2 &&
+                  unchecked.unplaced.empty() &&
+                  near(unchecked.stockWidth, 0.0) && near(unchecked.stockThickness, 0.0),
+              "a stock with no section skips the cross-section check");
+        const wb::CutPlan noItemSection =
+            wb::packStock({wb::CutItem{"Plain", 0.5, 1}}, stock, kerf, 1, 0.038, 0.038);
+        check(noItemSection.boardCount == 1 && noItemSection.placements.size() == 1,
+              "a piece with no section fits any stock section");
+    }
+
+    if (failures) {
+        std::printf("cutting_test: %d failures\n", failures);
+        return 1;
+    }
+    std::printf("cutting_test: PASS\n");
+    return 0;
+}

@@ -931,7 +931,6 @@ void SheetLayoutWindow::setViewMode(ViewMode mode)
 SheetLayoutWindow::SheetLayoutWindow(wb::Document* document, QWidget* parent)
     : QWidget(parent), document_(document)
 {
-    setWindowFlag(Qt::Window, true);
     setWindowTitle(tr("Sheet layout"));
     setObjectName(QStringLiteral("sheetLayoutWindow"));
     setAttribute(Qt::WA_StyledBackground, true);
@@ -943,9 +942,6 @@ SheetLayoutWindow::SheetLayoutWindow(wb::Document* document, QWidget* parent)
     layout->setContentsMargins(16, 14, 16, 14);
     layout->setSpacing(10);
 
-    auto* title = new QLabel(tr("Sheet layout"), this);
-    title->setObjectName(QStringLiteral("sheetTitle"));
-    layout->addWidget(title);
     auto* hint = new QLabel(
         tr("Type the pieces you need, or use the board parts from the project. Viewing the "
            "layout does not change the model."),

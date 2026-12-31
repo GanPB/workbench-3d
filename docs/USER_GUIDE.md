@@ -553,32 +553,54 @@ were. The next Esc clears the selection, and inside a component it leaves the co
   - A progress window shows the current step; **Cancel** stops the export and removes the
     part-written file. A model with no grouped parts shows a message instead. The PDF text is
     English only.
-- **File -> Sheet Layout…** opens a non-modal window that lays pieces out on a sheet, drawn to
-  scale. Set the sheet **Width**, **Length**, **Thickness** and **Kerf** (default 1220 × 2440 ×
-  18 mm, kerf 3.2 mm, in the project unit); **Thickness** and **Kerf** are lists of common sizes
-  (realistic kerfs from 1.2 mm to 4.4 mm) and you can type another value, including a decimal
-  millimetre such as 2.3 mm. Type pieces in the table (**Name**, **Length**,
-  **Width**, **Qty**) with **Add piece** and **Remove**, or press **From project** to add the
-  project's board parts with their quantities. Existing pieces stay in the list; a project part
-  that is already listed is not added twice, and its row takes the project's current quantity.
-  Each piece row has its own colour, used as a
-  soft tint on the row and for the pieces in both views. The drawing shows the sheet, the
-  placed pieces with their names, the waste, the width above the top edge and the length along
-  the right side; the line below gives the sheets
-  needed and the waste percent, and lists pieces that fit no sheet in a highlighted
-  **Not fitting** warning box. Pieces may sit flush with the sheet edges; the kerf is kept
-  between pieces, and short pieces fill gaps beside taller ones. When
-  more than one sheet is needed a **Sheet** picker shows one sheet at a time. Viewing the layout
-  never changes the model. **Add to editor** adds the selected piece rows (quantity of copies
-  each) to the model as named boards, placed clear of the existing geometry, in one undo step,
-  and the view zooms to show them at once. **Export report…** writes the current piece list,
-  sheet size and kerf to a CSV sheet report. **Export PDF…** writes one PDF page per drawn
-  sheet, with the same layout, sheet size, kerf and a list of pieces that do not fit. The
-  **2D** and **3D** buttons switch the drawing: 2D
-  shows the sheet flat to scale, 3D shows the chosen sheet as a thin board with the pieces as
-  flat boxes (thickness from the **Thickness** field).
-  In 3D, drag to orbit, use the wheel to zoom, and double-click to go back to the default
-  three-quarter view. The sheet picker chooses which sheet is drawn.
+- **File -> Layouts…** opens one non-modal window with two tabs: **Sheet layout** and
+  **Linear stock**. Both tabs share the project, the active unit, the theme and the default
+  export name; viewing either tab never changes the model.
+  - **Sheet layout** lays pieces out on a sheet, drawn to scale. Set the sheet **Width**,
+    **Length**, **Thickness** and **Kerf** (default 1220 × 2440 × 18 mm, kerf 3.2 mm, in the
+    project unit); **Thickness** and **Kerf** are lists of common sizes (realistic kerfs from
+    1.2 mm to 4.4 mm) and you can type another value, including a decimal millimetre such as
+    2.3 mm. Type pieces in the table (**Name**, **Length**, **Width**, **Qty**) with **Add
+    piece** and **Remove**, or press **From project** to add the project's board parts with
+    their quantities. Existing pieces stay in the list; a project part that is already listed
+    is not added twice, and its row takes the project's current quantity. Each piece row has
+    its own colour, used as a soft tint on the row and for the pieces in both views. The
+    drawing shows the sheet, the placed pieces with their names, the waste, the width above
+    the top edge and the length along the right side; the line below gives the sheets needed
+    and the waste percent, and lists pieces that fit no sheet in a highlighted **Not fitting**
+    warning box. Pieces may sit flush with the sheet edges; the kerf is kept between pieces,
+    and short pieces fill gaps beside taller ones. When more than one sheet is needed a
+    **Sheet** picker shows one sheet at a time. **Add to editor** adds the selected piece rows
+    (quantity of copies each) to the model as named boards, placed clear of the existing
+    geometry, in one undo step, and the view zooms to show them at once. **Export report…**
+    writes the current piece list, sheet size and kerf to a CSV sheet report. **Export PDF…**
+    writes one PDF page per drawn sheet, with the same layout, sheet size, kerf and a list of
+    pieces that do not fit. The **2D** and **3D** buttons switch the drawing: 2D shows the
+    sheet flat to scale, 3D shows the chosen sheet as a thin board with the pieces as flat
+    boxes (thickness from the **Thickness** field). In 3D, drag to orbit, use the wheel to
+    zoom, and double-click to go back to the default three-quarter view.
+  - **Linear stock** plans cuts along long stock, such as a 2×2 board of 3.2 m. Set the
+    **Material** name (starts as `2×2`), **Stock length**, **Have** (how many lengths you
+    already own), **Kerf**, and the **Section width** and **Section thickness** (defaults to
+    38 × 38 mm for a dressed 2×2). Type pieces into the table (**Name**, **Length**, **Width**,
+    **Thickness**, **Qty**) with **Add piece** and **Remove**, or press **From project** to add
+    the project's board parts with their quantities and cross-sections (existing pieces stay
+    and a matching row takes the project's current quantity and section). A piece with a
+    section wider or thicker than the stock (after allowing a 90-degree turn) does not fit and
+    is listed in the same highlighted **Not fitting** box as pieces longer than the stock; a
+    2×2 stock therefore rejects a 100 mm-wide board part that a 2×6 stock accepts. The drawing
+    shows the chosen board as a strip to scale, with each piece in its row's colour and
+    labelled with its name and length, the kerf gaps between pieces, and the remaining offcut.
+    Pieces sit flush with the factory end and the kerf is kept only between pieces. Pieces are
+    packed to use as few boards as possible, filling the earlier boards tightly so spare
+    boards keep the longest usable offcut. The line below gives the boards needed, how many
+    are in stock, how many must be bought and the waste percent. Boards beyond the **Have**
+    count are marked **Need to buy**, and a warning names each extra board with the pieces
+    assigned to it (for example `Need another 2×2 · 3200 mm — board 2: 1 × 280 mm
+    (Stretcher)`). When more than one board is needed a **Board** picker chooses which one is
+    drawn. **Export report…** writes the pieces, stock length, section, on-hand count and kerf
+    as a CSV cutting report; **Export PDF…** writes one PDF page per board, with the same
+    cuts, offcut, section and list of pieces that do not fit.
 - **File -> Export Sheet Report…** writes a sheet-goods nesting report as CSV for the project's
   board parts. To export the pieces typed in Sheet Layout, use **Export report…** in that
   window instead. The window takes the sheet width, sheet length and kerf (default 1220 × 2440 mm,

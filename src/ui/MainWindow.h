@@ -36,7 +36,7 @@ class QToolButton;
 class QVBoxLayout;
 class PropertiesPanel;
 class CollectionsPanel;
-class SheetLayoutWindow;
+class LayoutWindow;
 class ScenesPanel;
 class FinishPanel;
 class JointsPanel;
@@ -125,7 +125,7 @@ private slots:
     void exportPartsDocument();
     void exportCutList();
     void exportSheetReport();
-    void openSheetLayout();
+    void openLayout();
     void makeGroup();
     void makeComponent();
     void resetView();
@@ -240,7 +240,7 @@ private:
     Viewport* viewport_ = nullptr;
     PropertiesPanel* propertiesPanel_ = nullptr;
     CollectionsPanel* collectionsPanel_ = nullptr;
-    SheetLayoutWindow* sheetLayoutWindow_ = nullptr;
+    LayoutWindow* layoutWindow_ = nullptr;
     ScenesPanel* scenesPanel_ = nullptr;
     FinishPanel* finishPanel_ = nullptr;
     JointsPanel* jointsPanel_ = nullptr;
@@ -319,7 +319,7 @@ private:
     QAction* exportAct_ = nullptr;
     QAction* partsPdfAct_ = nullptr;
     QAction* sheetReportAct_ = nullptr;
-    QAction* sheetLayoutAct_ = nullptr;
+    QAction* layoutAct_ = nullptr;
     QAction* undoAct_ = nullptr;
     QAction* redoAct_ = nullptr;
     QAction* copyAct_ = nullptr;

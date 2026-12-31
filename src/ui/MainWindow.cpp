@@ -67,7 +67,7 @@
 #include "ui/PartsDocument.h"
 #include "ui/Kerf.h"
 #include "ui/CollectionsPanel.h"
-#include "ui/SheetLayoutWindow.h"
+#include "ui/LayoutWindow.h"
 #include "ui/ScenesPanel.h"
 #include "ui/JointsPanel.h"
 #include "ui/BoardsPanel.h"
@@ -758,10 +758,10 @@ void MainWindow::createActions()
         tr("Write a sheet-goods nesting report as CSV for the board parts."));
     connect(sheetReportAct_, &QAction::triggered, this, &MainWindow::exportSheetReport);
 
-    sheetLayoutAct_ = new QAction(tr("Sheet &Layout…"), this);
-    sheetLayoutAct_->setStatusTip(
-        tr("Show the sheet layout window for cut pieces and project parts."));
-    connect(sheetLayoutAct_, &QAction::triggered, this, &MainWindow::openSheetLayout);
+    layoutAct_ = new QAction(tr("Layouts…"), this);
+    layoutAct_->setStatusTip(
+        tr("Open the sheet layout and linear stock tabs for cut pieces and project parts."));
+    connect(layoutAct_, &QAction::triggered, this, &MainWindow::openLayout);
 
     exitAct_ = new QAction(tr("E&xit"), this);
     exitAct_->setShortcut(QKeySequence::Quit);
@@ -971,7 +971,7 @@ void MainWindow::createMenus()
     fileMenu->addAction(exportAct_);
     fileMenu->addAction(partsPdfAct_);
     fileMenu->addAction(sheetReportAct_);
-    fileMenu->addAction(sheetLayoutAct_);
+    fileMenu->addAction(layoutAct_);
     fileMenu->addSeparator();
     fileMenu->addAction(exitAct_);
 
@@ -1541,7 +1541,7 @@ void MainWindow::applyInterfaceTheme()
     if (alertLabel_) alertLabel_->setStyleSheet(alertStyleSheet());
     if (propertiesPanel_) propertiesPanel_->restyle();
     if (collectionsPanel_) collectionsPanel_->restyle();
-    if (sheetLayoutWindow_) sheetLayoutWindow_->restyle();
+    if (layoutWindow_) layoutWindow_->restyle();
     if (scenesPanel_) scenesPanel_->restyle();
     if (finishPanel_) finishPanel_->restyle();
     if (jointsPanel_) jointsPanel_->restyle();
@@ -1651,7 +1651,7 @@ void MainWindow::editPreferences()
     // Unit-dependent readouts redraw with the chosen inch fraction.
     const wb::Unit formattedUnit = viewport_->unit();
     if (collectionsPanel_) collectionsPanel_->setUnit(formattedUnit);
-    if (sheetLayoutWindow_) sheetLayoutWindow_->setUnit(formattedUnit);
+    if (layoutWindow_) layoutWindow_->setUnit(formattedUnit);
     if (jointsPanel_) jointsPanel_->setUnit(formattedUnit);
     if (boardsPanel_) boardsPanel_->setUnit(formattedUnit);
     if (routerPanel_) routerPanel_->setUnit(formattedUnit);
@@ -3249,12 +3249,12 @@ void MainWindow::exportPartsDocument()
     showStatusMessage(tr("Exported %1").arg(QFileInfo(path).fileName()), 3000);
 }
 
-void MainWindow::openSheetLayout()
+void MainWindow::openLayout()
 {
-    if (!sheetLayoutWindow_) {
-        sheetLayoutWindow_ = new SheetLayoutWindow(&viewport_->document(), this);
-        sheetLayoutWindow_->setUnit(viewport_->unit());
-        connect(sheetLayoutWindow_, &SheetLayoutWindow::documentEdited, this, [this] {
+    if (!layoutWindow_) {
+        layoutWindow_ = new LayoutWindow(&viewport_->document(), this);
+        layoutWindow_->setUnit(viewport_->unit());
+        connect(layoutWindow_, &LayoutWindow::documentEdited, this, [this] {
             // The boards were added to the document outside the viewport, so
             // rebuild its cached mesh before framing. Without this the new
             // boards stayed invisible until the next tool change.
@@ -3266,18 +3266,18 @@ void MainWindow::openSheetLayout()
             refreshStatus();
             updateWindowTitle();
         });
-        // Start from the project's board parts when the model has any.
+        // Start both tabs from the project's board parts when the model has any.
         if (!wb::sheetItemsFromParts(wb::collectParts(viewport_->document())).empty())
-            sheetLayoutWindow_->useProjectParts();
+            layoutWindow_->useProjectParts();
     } else {
-        sheetLayoutWindow_->setUnit(viewport_->unit());
+        layoutWindow_->setUnit(viewport_->unit());
     }
-    sheetLayoutWindow_->setProjectName(currentPath_.isEmpty()
-                                           ? QString()
-                                           : QFileInfo(currentPath_).completeBaseName());
-    sheetLayoutWindow_->show();
-    sheetLayoutWindow_->raise();
-    sheetLayoutWindow_->activateWindow();
+    layoutWindow_->setProjectName(currentPath_.isEmpty()
+                                      ? QString()
+                                      : QFileInfo(currentPath_).completeBaseName());
+    layoutWindow_->show();
+    layoutWindow_->raise();
+    layoutWindow_->activateWindow();
 }
 
 void MainWindow::exportSheetReport()
@@ -3521,12 +3521,12 @@ void MainWindow::updateWindowTitle()
                                                 : QFileInfo(currentPath_).fileName();
     const QString mark = isModified() ? QStringLiteral(" *") : QString();
     setWindowTitle(tr("%1%2 — Workbench 3D").arg(name, mark));
-    // Keep the Sheet Layout report's default file name current when the
+    // Keep the layout report and PDF default file names current when the
     // project is saved or another project is opened while the window is open.
-    if (sheetLayoutWindow_)
-        sheetLayoutWindow_->setProjectName(currentPath_.isEmpty()
-                                               ? QString()
-                                               : QFileInfo(currentPath_).completeBaseName());
+    if (layoutWindow_)
+        layoutWindow_->setProjectName(currentPath_.isEmpty()
+                                          ? QString()
+                                          : QFileInfo(currentPath_).completeBaseName());
 }
 
 void MainWindow::closeEvent(QCloseEvent* event)
@@ -3572,7 +3572,7 @@ void MainWindow::onUnitsChanged(int index)
     const auto unit = static_cast<wb::Unit>(units_->itemData(index).toInt());
     viewport_->setUnit(unit);
     if (collectionsPanel_) collectionsPanel_->setUnit(unit);
-    if (sheetLayoutWindow_) sheetLayoutWindow_->setUnit(unit);
+    if (layoutWindow_) layoutWindow_->setUnit(unit);
     if (jointsPanel_) jointsPanel_->setUnit(unit);
     if (boardsPanel_) boardsPanel_->setUnit(unit);
     if (routerPanel_) routerPanel_->setUnit(unit);
