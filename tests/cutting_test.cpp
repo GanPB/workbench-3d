@@ -42,19 +42,23 @@ int piecesOn(const wb::CutPlan& plan, int board)
     return count;
 }
 
+/// Checks every placement against its own board's length and cross-section, so
+/// the check also covers mixed stock options.
 bool placementsFitWithoutOverlap(const wb::CutPlan& plan, double eps = 1e-9)
 {
     for (std::size_t i = 0; i < plan.placements.size(); ++i) {
         const wb::CutPlacement& a = plan.placements[i];
         if (a.board < 0 || a.board >= plan.boardCount || a.start < -eps ||
-            a.start + a.length > plan.stockLength + eps)
+            a.start + a.length > plan.boardLength(a.board) + eps)
             return false;
-        if (plan.stockWidth > 0.0 &&
-            (a.widthOffset < -eps || a.widthOffset + a.width > plan.stockWidth + eps))
+        const double boardWidth = plan.boardWidth(a.board);
+        const double boardThickness = plan.boardThickness(a.board);
+        if (boardWidth > 0.0 &&
+            (a.widthOffset < -eps || a.widthOffset + a.width > boardWidth + eps))
             return false;
-        if (plan.stockThickness > 0.0 &&
+        if (boardThickness > 0.0 &&
             (a.thicknessOffset < -eps ||
-             a.thicknessOffset + a.thickness > plan.stockThickness + eps))
+             a.thicknessOffset + a.thickness > boardThickness + eps))
             return false;
         for (std::size_t j = i + 1; j < plan.placements.size(); ++j) {
             const wb::CutPlacement& b = plan.placements[j];
@@ -316,6 +320,201 @@ int main()
               "a fifth full-length square needs exactly one extra stock board");
         check(placementsFitWithoutOverlap(twoBoards),
               "the multi-board cross-section cuts fit without overlapping");
+    }
+
+    {
+        // Two available board lengths: the long piece takes the long stock on
+        // hand and the short piece takes the short stock on hand, with no buy.
+        const std::vector<wb::StockOption> options = {
+            wb::StockOption{"Long", 2.4, 0.038, 0.038, 1},
+            wb::StockOption{"Short", 1.2, 0.038, 0.038, 1},
+        };
+        const std::vector<wb::CutItem> items = {
+            wb::CutItem{"Rail", 2.0, 1, 0.038, 0.038},
+            wb::CutItem{"Stretcher", 1.0, 1, 0.038, 0.038},
+        };
+        const wb::CutPlan plan = wb::packStockOptions(items, options, kerf);
+        check(plan.boardCount == 2 && plan.placements.size() == 2 && plan.unplaced.empty(),
+              "two available board lengths place both pieces on two boards");
+        check(plan.inStockCount() == 2 && plan.extraCount() == 0,
+              "two on-hand options cover the cut list with no purchase");
+        check(plan.boards.size() == 2 && plan.boardStockName(0) == "Long" &&
+                  plan.boardStockName(1) == "Short",
+              "each board names the stock option it comes from");
+        check(plan.boards.size() == 2 && plan.boards[0].option == 0 &&
+                  plan.boards[1].option == 1,
+              "each board records its stock option index");
+        check(near(plan.boardLength(0), 2.4) && near(plan.boardLength(1), 1.2),
+              "each board keeps its own stock length");
+        check(near(plan.boardOffcut(0), 0.4) && near(plan.boardOffcut(1), 0.2),
+              "offcuts come from each board's own length");
+        check(placementsFitWithoutOverlap(plan),
+              "mixed-length placements fit their boards without overlapping");
+        check(near(plan.waste(), 1.0 - 3.0 / 3.6),
+              "waste is measured across all used board lengths");
+        check(plan.purchases().empty(), "nothing is recommended for purchase");
+    }
+
+    {
+        // Mixed sections: the wide piece fits only the 2x6 option and the
+        // narrow one fits either, so the narrow piece uses the free 2x2 board.
+        const std::vector<wb::StockOption> options = {
+            wb::StockOption{"2×2", 3.2, 0.038, 0.038, 1},
+            wb::StockOption{"2×6", 3.2, 0.140, 0.038, 1},
+        };
+        const std::vector<wb::CutItem> items = {
+            wb::CutItem{"Wide", 3.2, 1, 0.140, 0.038},
+            wb::CutItem{"Narrow", 0.30, 1, 0.038, 0.015},
+        };
+        const wb::CutPlan plan = wb::packStockOptions(items, options, kerf);
+        check(plan.boardCount == 2 && plan.placements.size() == 2 && plan.unplaced.empty(),
+              "mixed sections place every piece on the option that fits it");
+        check(plan.boards.size() == 2 && plan.boards[0].option == 1 &&
+                  plan.boards[1].option == 0 && plan.boardStockName(0) == "2×6" &&
+                  plan.boardStockName(1) == "2×2",
+              "the wide piece takes the 2x6 board and the narrow piece the 2x2 board");
+        check(plan.inStockCount() == 2 && plan.extraCount() == 0,
+              "both fitting options are on hand");
+        check(placementsFitWithoutOverlap(plan),
+              "mixed-section placements stay inside their own board section");
+    }
+
+    {
+        // Finite inventory is consumed before extra boards are bought, and a
+        // piece that fits no option is reported.
+        const std::vector<wb::StockOption> options = {
+            wb::StockOption{"2×2", 2.5, 0.038, 0.038, 2},
+        };
+        const std::vector<wb::CutItem> items = {wb::CutItem{"Piece", 1.0, 5}};
+        const wb::CutPlan plan = wb::packStockOptions(items, options, 0.1);
+        check(plan.boardCount == 3 && plan.placements.size() == 5 && plan.unplaced.empty(),
+              "five 1 m pieces on 2.5 m stock need three boards");
+        check(plan.inStockCount() == 2 && plan.extraCount() == 1,
+              "two boards on hand are used before one board is bought");
+        check(plan.boardInStock(0) && plan.boardInStock(1) && !plan.boardInStock(2),
+              "the first two boards are in stock and the third is to buy");
+        const std::vector<wb::StockPurchase> purchases = plan.purchases();
+        check(purchases.size() == 1 && purchases[0].count == 1 &&
+                  purchases[0].stockName == "2×2" && near(purchases[0].length, 2.5),
+              "the purchase list groups the extra board under its option");
+    }
+
+    {
+        // On-hand stock is preferred over buying a shorter board.
+        const std::vector<wb::StockOption> options = {
+            wb::StockOption{"Short", 1.2, 0.038, 0.038, 0},
+            wb::StockOption{"Long", 3.0, 0.038, 0.038, 5},
+        };
+        const std::vector<wb::CutItem> items = {wb::CutItem{"Piece", 1.0, 2}};
+        const wb::CutPlan plan = wb::packStockOptions(items, options, kerf);
+        check(plan.boardCount == 1 && plan.inStockCount() == 1 && plan.extraCount() == 0,
+              "on-hand stock is used before recommending a purchase");
+        check(plan.boards.size() == 1 && plan.boards[0].option == 1 &&
+                  plan.boardStockName(0) == "Long",
+              "the on-hand option wins over the shorter option to buy");
+        check(plan.purchases().empty(), "no purchase is recommended while stock is on hand");
+    }
+
+    {
+        // A shortage reports the board options to buy and the pieces that fit
+        // no option at all.
+        const std::vector<wb::StockOption> options = {
+            wb::StockOption{"2×2", 2.0, 0.038, 0.038, 1},
+            wb::StockOption{"2×6", 2.0, 0.140, 0.038, 0},
+        };
+        const std::vector<wb::CutItem> items = {
+            wb::CutItem{"Rail", 1.5, 2},
+            wb::CutItem{"Beam", 3.0, 1},
+            wb::CutItem{"Wide", 0.5, 1, 0.100, 0.015},
+        };
+        const wb::CutPlan plan = wb::packStockOptions(items, options, kerf);
+        check(plan.boardCount == 3 && plan.placements.size() == 3,
+              "the fitting pieces are placed across the options");
+        check(plan.inStockCount() == 1 && plan.extraCount() == 2,
+              "the shortage needs two boards beyond the on-hand stock");
+        check(plan.unplaced.size() == 1 && plan.unplaced[0].name == "Beam",
+              "the piece longer than every option is listed as unplaced");
+        const std::vector<wb::StockPurchase> purchases = plan.purchases();
+        check(purchases.size() == 2, "the shortage reports both options to buy");
+        if (purchases.size() == 2) {
+            check(purchases[0].stockName == "2×6" && purchases[0].count == 1 &&
+                      purchases[1].stockName == "2×2" && purchases[1].count == 1,
+                  "each purchase recommendation names its option and count");
+        }
+        check(placementsFitWithoutOverlap(plan),
+              "shortage placements fit their own boards without overlapping");
+    }
+
+    {
+        // Kerf, 90-degree rotation and bounds across mixed board types.
+        const std::vector<wb::StockOption> options = {
+            wb::StockOption{"Square", 2.0, 0.089, 0.089, 1},
+            wb::StockOption{"Beam", 2.0, 0.140, 0.038, 1},
+        };
+        const std::vector<wb::CutItem> items = {
+            wb::CutItem{"Square 40", 2.0, 4, 0.040, 0.040},
+            wb::CutItem{"Turned", 0.9, 2, 0.015, 0.100},
+        };
+        const wb::CutPlan plan = wb::packStockOptions(items, options, 0.0032);
+        check(plan.boardCount == 2 && plan.placements.size() == 6 && plan.unplaced.empty(),
+              "the mixed-section cut list fits two boards");
+        check(plan.boards.size() == 2 && plan.boards[0].option == 0 &&
+                  plan.boards[1].option == 1,
+              "squares use the square stock and turned pieces the beam stock");
+        check(piecesOn(plan, 0) == 4 && piecesOn(plan, 1) == 2,
+              "four squares and two turned pieces land on their boards");
+        check(placementsFitWithoutOverlap(plan),
+              "kerf, rotation and bounds hold across both board types");
+        const wb::CutPlacement* firstTurned = placementOn(plan, 1, 0);
+        const wb::CutPlacement* secondTurned = placementOn(plan, 1, 1);
+        check(firstTurned && secondTurned && near(firstTurned->width, 0.100) &&
+                  near(firstTurned->thickness, 0.015),
+              "the turned piece is rotated into the beam section");
+        check(firstTurned && secondTurned &&
+                  near(secondTurned->start - (firstTurned->start + firstTurned->length),
+                       0.0032),
+              "the two turned pieces keep exactly one kerf between them");
+        const double stockVolume =
+            2.0 * 0.089 * 0.089 + 2.0 * 0.140 * 0.038;
+        const double usedVolume =
+            4.0 * 2.0 * 0.040 * 0.040 + 2.0 * 0.9 * 0.100 * 0.015;
+        check(near(plan.waste(), 1.0 - usedVolume / stockVolume, 1e-9),
+              "waste is measured across the mixed board volumes");
+    }
+
+    {
+        // One stock option reproduces the single-stock planner exactly.
+        const std::vector<wb::CutItem> items = {
+            wb::CutItem{"Rail", 0.400, 4},
+            wb::CutItem{"Stretcher", 0.280, 6},
+        };
+        const wb::CutPlan single = wb::packStock(items, stock, kerf, 1);
+        const std::vector<wb::StockOption> options = {
+            wb::StockOption{"2×2", stock, 0.0, 0.0, 1},
+        };
+        const wb::CutPlan merged = wb::packStockOptions(items, options, kerf);
+        bool same = single.boardCount == merged.boardCount &&
+                    single.placements.size() == merged.placements.size() &&
+                    single.unplaced.size() == merged.unplaced.size() &&
+                    single.inStockCount() == merged.inStockCount() &&
+                    single.extraCount() == merged.extraCount() &&
+                    near(single.usedLength, merged.usedLength) &&
+                    near(single.waste(), merged.waste());
+        if (same) {
+            for (std::size_t i = 0; i < single.placements.size(); ++i) {
+                const wb::CutPlacement& a = single.placements[i];
+                const wb::CutPlacement& b = merged.placements[i];
+                if (a.board != b.board || a.item != b.item || !near(a.start, b.start) ||
+                    !near(a.length, b.length) || !near(a.widthOffset, b.widthOffset) ||
+                    !near(a.thicknessOffset, b.thicknessOffset))
+                    same = false;
+            }
+            for (int board = 0; board < single.boardCount; ++board) {
+                if (!near(single.boardOffcut(board), merged.boardOffcut(board)))
+                    same = false;
+            }
+        }
+        check(same, "one stock option reproduces the single-stock planner");
     }
 
     if (failures) {

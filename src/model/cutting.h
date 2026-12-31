@@ -19,6 +19,18 @@ struct CutItem {
     double thickness = 0.0;
 };
 
+/// One stock option the user has on hand or can buy: a material/stock name, a
+/// length, a cross-section and a finite on-hand count. A zero `width` or
+/// `thickness` means the section is not checked. Options are never mixed on
+/// one board; each board comes from exactly one option.
+struct StockOption {
+    std::string name;
+    double length = 0.0;
+    double width = 0.0;
+    double thickness = 0.0;
+    int available = 0;
+};
+
 /// One piece placed along a stock length. `board` is the 0-based stock piece,
 /// `start` is the distance from its factory end, and `length` is the piece's
 /// length along the stock.
@@ -34,18 +46,41 @@ struct CutPlacement {
     double thickness = 0.0;
 };
 
+/// One board in the plan: the stock option it comes from, its own length and
+/// cross-section, and whether it is already on hand or has to be bought.
+struct CutBoard {
+    int option = 0;
+    std::string stockName;
+    double length = 0.0;
+    double width = 0.0;
+    double thickness = 0.0;
+    bool inStock = false;
+};
+
+/// How many boards of one stock option have to be bought.
+struct StockPurchase {
+    int option = 0;
+    std::string stockName;
+    double length = 0.0;
+    double width = 0.0;
+    double thickness = 0.0;
+    int count = 0;
+};
+
 /// The result of cutting the items from long stock. Read-only over the model.
 struct CutPlan {
     /// Stock pieces that receive at least one cut.
     int boardCount = 0;
-    /// How many stock pieces the user has on hand. Board indices below this
-    /// count are in stock; the rest have to be bought.
+    /// Total number of stock pieces on hand across all options.
     int availableCount = 0;
-    /// Length of one stock piece, in metres.
+    /// Length, width and thickness of the first stock option, in metres. Kept
+    /// for the single-stock workflow; every board carries its own dimensions
+    /// in `boards`.
     double stockLength = 0.0;
-    /// Stock cross-section, in metres. Zero means the section is not checked.
     double stockWidth = 0.0;
     double stockThickness = 0.0;
+    /// Every board in the plan, in board-index order.
+    std::vector<CutBoard> boards;
     std::vector<CutPlacement> placements;
     /// Copies that fit on no stock piece, one entry per copy.
     std::vector<CutItem> unplaced;
@@ -56,28 +91,47 @@ struct CutPlan {
 
     /// Stock pieces that are already on hand.
     int inStockCount() const;
-    /// Stock pieces that have to be bought beyond the on-hand count.
+    /// Stock pieces that have to be bought beyond the on-hand counts.
     int extraCount() const;
     /// True when `board` is one of the on-hand stock pieces.
     bool boardInStock(int board) const;
+    /// Length of one board, in metres. Returns 0 for an out-of-range board.
+    double boardLength(int board) const;
+    /// Cross-section of one board, in metres. Zero means the section is not
+    /// checked for that board.
+    double boardWidth(int board) const;
+    double boardThickness(int board) const;
+    /// Material/stock name of one board, empty when the option has none.
+    std::string boardStockName(int board) const;
     /// Usable material left after the last piece on `board`, in metres. This
     /// does not subtract a final trim kerf, matching the gap rule between
     /// pieces.
     double boardOffcut(int board) const;
-    /// Share of the used stock outside the placed pieces. Uses volume when the
-    /// stock section is known, otherwise length. Returns 0 when no stock is in use.
+    /// Share of the used stock outside the placed pieces. Each board uses its
+    /// own volume when its section is known, otherwise its length. Returns 0
+    /// when no stock is in use.
     double waste() const;
+    /// Boards that have to be bought, grouped by stock option in the order the
+    /// options first appear in the plan.
+    std::vector<StockPurchase> purchases() const;
 };
 
 /// Packs pieces along stock length and across the stock cross-section using a
-/// best-fit heuristic. Pieces may share a section lane sequentially, or occupy
-/// separate lanes when their lengths overlap. The cross-section may turn 90
-/// degrees. Kerf is kept between length cuts and section lanes. A piece that
-/// exceeds stock length or cross-section, or has a non-positive length, is
-/// listed in `unplaced`. A zero stock section skips section packing, as does a
-/// piece with no cross-section dimensions. `availableCount` classifies the
-/// resulting boards as in stock or extra. Pure: it reads nothing and changes
-/// nothing.
+/// best-fit heuristic, across any number of stock options. Every board uses
+/// the length and cross-section of its own option, and pieces may share a
+/// section lane sequentially or occupy separate lanes when their lengths
+/// overlap. The cross-section may turn 90 degrees. Kerf is kept between length
+/// cuts and section lanes. On-hand stock is used before any board is bought:
+/// when a piece needs a new board, a fitting option with stock left on hand
+/// comes first, then the smallest fitting option to buy. A piece that fits no
+/// option, or has a non-positive length, is listed in `unplaced`. A zero stock
+/// section skips section packing, as does a piece with no cross-section
+/// dimensions. Pure: it reads nothing and changes nothing.
+CutPlan packStockOptions(const std::vector<CutItem>& items,
+                         const std::vector<StockOption>& options, double kerf);
+
+/// Single-stock convenience wrapper around `packStockOptions`: one option with
+/// the given length, section and on-hand count.
 CutPlan packStock(const std::vector<CutItem>& items, double stockLength, double kerf,
                   int availableCount, double stockWidth = 0.0,
                   double stockThickness = 0.0);

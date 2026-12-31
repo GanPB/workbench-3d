@@ -23,6 +23,8 @@
 #include <QPageLayout>
 #include <QPageSize>
 #include <QPainter>
+#include <QPair>
+#include <QVector>
 #include <QPdfWriter>
 #include <QPushButton>
 #include <QScrollArea>
@@ -137,10 +139,13 @@ QString boardPiecesText(const wb::CutPlan& plan, int board,
 /// right end. The same drawing serves the window's canvas and the PDF layout.
 /// `print` uses fixed light colours and no theme backdrop.
 void drawStockPlan(QPainter& painter, const QRectF& area, const wb::CutPlan& plan, int board,
-                   const std::vector<wb::CutItem>& items, const QString& stockName,
-                   double stockLength, wb::Unit unit, bool print)
+                   const std::vector<wb::CutItem>& items, wb::Unit unit, bool print)
 {
     painter.setRenderHint(QPainter::Antialiasing, true);
+    const double stockLength = plan.boardLength(board);
+    const double stockWidth = plan.boardWidth(board);
+    const double stockThickness = plan.boardThickness(board);
+    const QString stockName = QString::fromStdString(plan.boardStockName(board));
     const UiColors& colors = uiColors();
     const QColor ink = print ? QColor(17, 24, 39) : colors.ink;
     const QColor muted = print ? QColor(90, 98, 112) : colors.muted;
@@ -192,7 +197,7 @@ void drawStockPlan(QPainter& painter, const QRectF& area, const wb::CutPlan& pla
 
     // Room for the nominal width dimension on the right and the length
     // dimensions below the board.
-    const double rightSpace = plan.stockWidth > 0.0 && plan.stockThickness > 0.0 ? 92.0 : 42.0;
+    const double rightSpace = stockWidth > 0.0 && stockThickness > 0.0 ? 92.0 : 42.0;
     const double bottomSpace = 36.0;
     const double usableWidth = std::max(10.0, fitArea.width() - rightSpace);
     const double usableHeight = std::max(20.0, fitArea.height() - 18.0 - bottomSpace);
@@ -215,18 +220,18 @@ void drawStockPlan(QPainter& painter, const QRectF& area, const wb::CutPlan& pla
     for (const wb::CutPlacement& placement : plan.placements) {
         if (placement.board != board) continue;
         boardUsedLength += placement.length;
-        const double pieceWidth = placement.width > 0.0 ? placement.width : plan.stockWidth;
+        const double pieceWidth = placement.width > 0.0 ? placement.width : stockWidth;
         const double pieceThickness =
-            placement.thickness > 0.0 ? placement.thickness : plan.stockThickness;
+            placement.thickness > 0.0 ? placement.thickness : stockThickness;
         boardUsedVolume += placement.length * pieceWidth * pieceThickness;
-        const double pieceHeight = plan.stockWidth > 0.0
-                                       ? barHeight * std::clamp(pieceWidth / plan.stockWidth, 0.0,
+        const double pieceHeight = stockWidth > 0.0
+                                       ? barHeight * std::clamp(pieceWidth / stockWidth, 0.0,
                                                                 1.0)
                                        : barHeight;
-        const double pieceTop = plan.stockWidth > 0.0
+        const double pieceTop = stockWidth > 0.0
                                     ? top + barHeight *
                                                 std::clamp(placement.widthOffset /
-                                                               plan.stockWidth,
+                                                               stockWidth,
                                                            0.0, 1.0)
                                     : top;
         const QRectF pieceRect(left + placement.start * scale,
@@ -262,10 +267,9 @@ void drawStockPlan(QPainter& painter, const QRectF& area, const wb::CutPlan& pla
         const double boardWaste =
             stockLength > 0.0
                 ? std::max(0.0, 1.0 -
-                                    (plan.stockWidth > 0.0 && plan.stockThickness > 0.0
+                                    (stockWidth > 0.0 && stockThickness > 0.0
                                          ? boardUsedVolume /
-                                               (stockLength * plan.stockWidth *
-                                                plan.stockThickness)
+                                               (stockLength * stockWidth * stockThickness)
                                          : boardUsedLength / stockLength))
                 : 0.0;
         QColor wasteFill = warning;
@@ -328,7 +332,7 @@ void drawStockPlan(QPainter& painter, const QRectF& area, const wb::CutPlan& pla
     drawLengthDimension(left, left + width, bar.bottom() + 30.0,
                         QString::fromStdString(wb::formatLength(stockLength, unit)));
 
-    const QString section = sectionLabel(plan.stockWidth, plan.stockThickness, unit);
+    const QString section = sectionLabel(stockWidth, stockThickness, unit);
     if (!section.isEmpty()) {
         const double xDim = bar.right() + 14.0;
         painter.setPen(QPen(muted, 1.0));
@@ -344,9 +348,9 @@ void drawStockPlan(QPainter& painter, const QRectF& area, const wb::CutPlan& pla
 
         // A small end-on cross-section view shows how the planner uses both
         // stock dimensions. Repeated cuts through one lane overlay naturally.
-        const double profileScale = 38.0 / std::max(plan.stockWidth, plan.stockThickness);
-        const double profileWidth = plan.stockWidth * profileScale;
-        const double profileHeight = plan.stockThickness * profileScale;
+        const double profileScale = 38.0 / std::max(stockWidth, stockThickness);
+        const double profileWidth = stockWidth * profileScale;
+        const double profileHeight = stockThickness * profileScale;
         const QRectF profile(bar.right() + 42.0,
                              bar.center().y() - profileHeight * 0.5,
                              profileWidth, profileHeight);
@@ -358,9 +362,9 @@ void drawStockPlan(QPainter& painter, const QRectF& area, const wb::CutPlan& pla
         for (const wb::CutPlacement& placement : plan.placements) {
             if (placement.board != board) continue;
             const double pieceWidth =
-                placement.width > 0.0 ? placement.width : plan.stockWidth;
+                placement.width > 0.0 ? placement.width : stockWidth;
             const double pieceThickness =
-                placement.thickness > 0.0 ? placement.thickness : plan.stockThickness;
+                placement.thickness > 0.0 ? placement.thickness : stockThickness;
             const QRectF pieceSection(
                 profile.left() + placement.widthOffset * profileScale,
                 profile.top() + placement.thicknessOffset * profileScale,
@@ -385,12 +389,9 @@ public:
         setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Expanding);
     }
 
-    void setPlanData(const wb::CutPlan& plan, double stockLength, const QString& stockName,
-                     const std::vector<wb::CutItem>& items, wb::Unit unit)
+    void setPlanData(const wb::CutPlan& plan, const std::vector<wb::CutItem>& items, wb::Unit unit)
     {
         plan_ = plan;
-        stockLength_ = stockLength;
-        stockName_ = stockName;
         items_ = items;
         unit_ = unit;
         const int boards = std::max(1, plan_.boardCount);
@@ -404,22 +405,18 @@ protected:
         QPainter painter(this);
         painter.fillRect(rect(), uiColors().surface);
         if (plan_.boardCount <= 0) {
-            drawStockPlan(painter, QRectF(rect()), plan_, 0, items_, stockName_, stockLength_,
-                          unit_, false);
+            drawStockPlan(painter, QRectF(rect()), plan_, 0, items_, unit_, false);
             return;
         }
         const double rowHeight = static_cast<double>(height()) / plan_.boardCount;
         for (int board = 0; board < plan_.boardCount; ++board) {
             const QRectF band(0.0, board * rowHeight, width(), rowHeight);
-            drawStockPlan(painter, band, plan_, board, items_, stockName_, stockLength_, unit_,
-                          false);
+            drawStockPlan(painter, band, plan_, board, items_, unit_, false);
         }
     }
 
 private:
     wb::CutPlan plan_;
-    double stockLength_ = 0.0;
-    QString stockName_;
     std::vector<wb::CutItem> items_;
     wb::Unit unit_ = wb::Unit::Millimeter;
 };
@@ -483,7 +480,7 @@ private:
 namespace {
 
 bool writeStockPlanPdf(const wb::CutPlan& plan, const std::vector<wb::CutItem>& items,
-                       const QString& stockName, double stockLength, double kerf,
+                       const std::vector<wb::StockOption>& options, double kerf,
                        wb::Unit unit, const QString& projectName, const QString& path,
                        std::string* error)
 {
@@ -492,7 +489,10 @@ bool writeStockPlanPdf(const wb::CutPlan& plan, const std::vector<wb::CutItem>& 
         return false;
     };
     if (items.empty()) return fail("Add a piece before exporting a layout.");
-    if (!(stockLength > 0.0)) return fail("The stock length must be positive.");
+    bool anyStock = false;
+    for (const wb::StockOption& option : options)
+        if (option.length > 0.0) anyStock = true;
+    if (!anyStock) return fail("The stock length must be positive.");
 
     const QString title = projectName.trimmed().isEmpty()
                               ? QStringLiteral("Linear Stock")
@@ -511,9 +511,9 @@ bool writeStockPlanPdf(const wb::CutPlan& plan, const std::vector<wb::CutItem>& 
         return QString::fromStdString(wb::formatLength(metres, unit));
     };
     const bool hasUnplaced = !plan.unplaced.empty();
-    const QString sectionText = sectionLabel(plan.stockWidth, plan.stockThickness, unit);
 
-    // The first pages are the cut list table, then one page per board.
+    // The first pages are the cut list table, then the summary page, then one
+    // page per board.
     const double tableTop = 158.0;
     const double headerHeight = 26.0;
     const double rowHeight = 28.0;
@@ -522,7 +522,9 @@ bool writeStockPlanPdf(const wb::CutPlan& plan, const std::vector<wb::CutItem>& 
         15, std::max(1, static_cast<int>((footerLineY - 14.0 - tableTop - headerHeight) / rowHeight)));
     const int rowCount = static_cast<int>(items.size());
     const int tablePages = std::max(1, (rowCount + rowsPerPage - 1) / rowsPerPage);
-    const int totalPages = tablePages + boards;
+    const int summaryPage = tablePages;
+    const int firstBoardPage = summaryPage + 1;
+    const int totalPages = firstBoardPage + boards;
 
     QFont bodyFont = painter.font();
     bodyFont.setPixelSize(9);
@@ -531,14 +533,22 @@ bool writeStockPlanPdf(const wb::CutPlan& plan, const std::vector<wb::CutItem>& 
     tableFont.setPixelSize(12);
     tableFont.setBold(false);
 
-    const QString reportDetails = QCoreApplication::translate("StockLayoutWindow", "Stock: %1")
-                                      .arg(materialLabel(stockName, stockLength, unit)) +
-                                  (sectionText.isEmpty() ? QString() : QStringLiteral("  ·  ") +
-                                      QCoreApplication::translate("StockLayoutWindow", "Section %1")
-                                          .arg(sectionText)) +
-                                  QStringLiteral("  ·  ") +
-                                  QCoreApplication::translate("StockLayoutWindow", "Kerf %1")
-                                      .arg(wb::formatKerf(kerf, unit));
+    QStringList optionLabels;
+    for (const wb::StockOption& option : options) {
+        if (!(option.length > 0.0)) continue;
+        QString label =
+            materialLabel(QString::fromStdString(option.name), option.length, unit);
+        const QString optionSection = sectionLabel(option.width, option.thickness, unit);
+        if (!optionSection.isEmpty())
+            label += QStringLiteral(" (") + optionSection + QStringLiteral(")");
+        optionLabels.append(label);
+    }
+    const QString reportDetails =
+        QCoreApplication::translate("StockLayoutWindow", "Stock: %1")
+            .arg(optionLabels.join(QStringLiteral("; "))) +
+        QStringLiteral("  ·  ") +
+        QCoreApplication::translate("StockLayoutWindow", "Kerf %1")
+            .arg(wb::formatKerf(kerf, unit));
     const auto beginPage = [&](int pageIndex) -> bool {
         return page.beginPage(pageIndex, title,
                               QCoreApplication::translate("StockLayoutWindow", "Linear stock"),
@@ -670,8 +680,145 @@ bool writeStockPlanPdf(const wb::CutPlan& plan, const std::vector<wb::CutItem>& 
         drawFooter(tablePage);
     }
 
+    // Summary page: every stock option with its usage, the boards to buy and
+    // the pieces that fit no option.
+    {
+        const int pageIndex = summaryPage;
+        if (!beginPage(pageIndex)) {
+            painter.end();
+            QFile::remove(path);
+            return fail("Could not add a page to the PDF file.");
+        }
+        wb::ui::pdf::drawMetrics(painter, pageW, 101.0,
+                                 {{QCoreApplication::translate("StockLayoutWindow", "Boards needed"),
+                                   QString::number(plan.boardCount)},
+                                  {QCoreApplication::translate("StockLayoutWindow", "In stock"),
+                                   QString::number(plan.inStockCount())},
+                                  {QCoreApplication::translate("StockLayoutWindow", "To buy"),
+                                   QString::number(plan.extraCount())},
+                                  {QCoreApplication::translate("StockLayoutWindow", "Waste"),
+                                   QString::number(plan.waste() * 100.0, 'f', 1) +
+                                       QStringLiteral(" %")}});
+        double y = 162.0;
+        QFont sectionHead = tableFont;
+        sectionHead.setBold(true);
+        const auto drawSectionRow = [&](const QVector<QPair<QString, double>>& tableColumns,
+                                        const QStringList& values, bool header, double* rowY) {
+            double x = 36.0;
+            painter.setFont(header ? sectionHead : tableFont);
+            painter.setPen(header ? muted : ink);
+            for (int column = 0; column < tableColumns.size(); ++column) {
+                const QString text = column < values.size() ? values.at(column) : QString();
+                const double width = tableColumns.at(column).second - 8.0;
+                painter.drawText(QRectF(x, *rowY, width, 22.0),
+                                 Qt::AlignLeft | Qt::AlignVCenter,
+                                 QFontMetricsF(painter.font())
+                                     .elidedText(text, Qt::ElideRight, width));
+                x += tableColumns.at(column).second;
+            }
+            *rowY += 22.0;
+        };
+        painter.setFont(sectionHead);
+        painter.setPen(ink);
+        painter.drawText(QRectF(36.0, y, pageW - 72.0, 20.0),
+                         Qt::AlignLeft | Qt::AlignVCenter,
+                         QCoreApplication::translate("StockLayoutWindow", "Stock options"));
+        y += 24.0;
+        const QVector<QPair<QString, double>> optionColumns = {
+            {QCoreApplication::translate("StockLayoutWindow", "Name"), 240.0},
+            {QCoreApplication::translate("StockLayoutWindow", "Length"), 110.0},
+            {QCoreApplication::translate("StockLayoutWindow", "Width"), 100.0},
+            {QCoreApplication::translate("StockLayoutWindow", "Thickness"), 100.0},
+            {QCoreApplication::translate("StockLayoutWindow", "On hand"), 80.0},
+            {QCoreApplication::translate("StockLayoutWindow", "Used"), 60.0},
+            {QCoreApplication::translate("StockLayoutWindow", "To buy"), 80.0},
+        };
+        QStringList optionHeader;
+        for (const auto& column : optionColumns) optionHeader << column.first;
+        drawSectionRow(optionColumns, optionHeader, true, &y);
+        for (int option = 0; option < static_cast<int>(options.size()); ++option) {
+            const wb::StockOption& entry = options[static_cast<std::size_t>(option)];
+            int used = 0;
+            int inStock = 0;
+            for (const wb::CutBoard& board : plan.boards) {
+                if (board.option != option) continue;
+                ++used;
+                if (board.inStock) ++inStock;
+            }
+            QStringList values;
+            values << QString::fromStdString(entry.name) << qLength(entry.length)
+                   << (entry.width > 0.0 ? qLength(entry.width) : QStringLiteral("—"))
+                   << (entry.thickness > 0.0 ? qLength(entry.thickness) : QStringLiteral("—"))
+                   << QString::number(entry.available) << QString::number(used)
+                   << QString::number(used - inStock);
+            drawSectionRow(optionColumns, values, false, &y);
+        }
+        y += 16.0;
+        const std::vector<wb::StockPurchase> purchases = plan.purchases();
+        if (!purchases.empty()) {
+            painter.setFont(sectionHead);
+            painter.setPen(ink);
+            painter.drawText(QRectF(36.0, y, pageW - 72.0, 20.0),
+                             Qt::AlignLeft | Qt::AlignVCenter,
+                             QCoreApplication::translate("StockLayoutWindow",
+                                                         "Purchase recommendations"));
+            y += 24.0;
+            const QVector<QPair<QString, double>> purchaseColumns = {
+                {QCoreApplication::translate("StockLayoutWindow", "Stock"), 250.0},
+                {QCoreApplication::translate("StockLayoutWindow", "Length"), 120.0},
+                {QCoreApplication::translate("StockLayoutWindow", "Width"), 100.0},
+                {QCoreApplication::translate("StockLayoutWindow", "Thickness"), 110.0},
+                {QCoreApplication::translate("StockLayoutWindow", "Quantity"), 90.0},
+            };
+            QStringList header;
+            for (const auto& column : purchaseColumns) header << column.first;
+            drawSectionRow(purchaseColumns, header, true, &y);
+            for (const wb::StockPurchase& purchase : purchases) {
+                painter.setPen(warning);
+                QStringList values;
+                values << QString::fromStdString(purchase.stockName) << qLength(purchase.length)
+                       << (purchase.width > 0.0 ? qLength(purchase.width) : QStringLiteral("—"))
+                       << (purchase.thickness > 0.0 ? qLength(purchase.thickness)
+                                                    : QStringLiteral("—"))
+                       << QString::number(purchase.count);
+                drawSectionRow(purchaseColumns, values, false, &y);
+            }
+            painter.setPen(ink);
+            y += 16.0;
+        }
+        if (hasUnplaced) {
+            painter.setFont(sectionHead);
+            painter.setPen(ink);
+            painter.drawText(QRectF(36.0, y, pageW - 72.0, 20.0),
+                             Qt::AlignLeft | Qt::AlignVCenter,
+                             QCoreApplication::translate("StockLayoutWindow", "Not fitting"));
+            y += 24.0;
+            const QVector<QPair<QString, double>> unplacedColumns = {
+                {QCoreApplication::translate("StockLayoutWindow", "Piece"), 250.0},
+                {QCoreApplication::translate("StockLayoutWindow", "Length"), 120.0},
+                {QCoreApplication::translate("StockLayoutWindow", "Width"), 100.0},
+                {QCoreApplication::translate("StockLayoutWindow", "Thickness"), 110.0},
+                {QCoreApplication::translate("StockLayoutWindow", "Quantity"), 90.0},
+            };
+            QStringList header;
+            for (const auto& column : unplacedColumns) header << column.first;
+            drawSectionRow(unplacedColumns, header, true, &y);
+            for (const wb::CutItem& entry : plan.unplaced) {
+                if (y > pageH - 60.0) break;
+                painter.setPen(warning);
+                QStringList values;
+                values << QString::fromStdString(entry.name) << qLength(entry.length)
+                       << (entry.width > 0.0 ? qLength(entry.width) : QStringLiteral("—"))
+                       << (entry.thickness > 0.0 ? qLength(entry.thickness) : QStringLiteral("—"))
+                       << QString::number(std::max(1, entry.quantity));
+                drawSectionRow(unplacedColumns, values, false, &y);
+            }
+        }
+        drawFooter(pageIndex);
+    }
+
     for (int board = 0; board < boards; ++board) {
-        const int pageIndex = tablePages + board;
+        const int pageIndex = firstBoardPage + board;
         if (!beginPage(pageIndex)) {
             painter.end();
             QFile::remove(path);
@@ -686,11 +833,24 @@ bool writeStockPlanPdf(const wb::CutPlan& plan, const std::vector<wb::CutItem>& 
         painter.setFont(bodyFont);
         painter.setPen(muted);
         const bool inStock = board < plan.boardCount && plan.boardInStock(board);
+        const QString boardMaterial =
+            board < plan.boardCount
+                ? materialLabel(QString::fromStdString(plan.boardStockName(board)),
+                                plan.boardLength(board), unit)
+                : QString();
+        const QString statusText =
+            boardMaterial.isEmpty()
+                ? statusLabel(inStock)
+                : boardMaterial + QStringLiteral("  ·  ") + statusLabel(inStock);
         QString details = QCoreApplication::translate("StockLayoutWindow",
                                                        "Board %1 of %2  ·  %3")
                               .arg(board + 1)
                               .arg(boards)
-                              .arg(statusLabel(inStock));
+                              .arg(statusText);
+        const QString sectionText =
+            board < plan.boardCount
+                ? sectionLabel(plan.boardWidth(board), plan.boardThickness(board), unit)
+                : QString();
         if (!sectionText.isEmpty()) {
             details += QStringLiteral("  ·  ") +
                        QCoreApplication::translate("StockLayoutWindow", "Section %1")
@@ -708,7 +868,7 @@ bool writeStockPlanPdf(const wb::CutPlan& plan, const std::vector<wb::CutItem>& 
                          Qt::AlignLeft | Qt::AlignVCenter, details);
 
         const QRectF sheetArea(36.0, 122.0, pageW - 72.0, pageH - 122.0 - bottomReserve);
-        drawStockPlan(painter, sheetArea, plan, board, items, stockName, stockLength, unit, true);
+        drawStockPlan(painter, sheetArea, plan, board, items, unit, true);
 
         double y = pageH - bottomReserve + 4.0;
         if (board < plan.boardCount) {
@@ -729,7 +889,9 @@ bool writeStockPlanPdf(const wb::CutPlan& plan, const std::vector<wb::CutItem>& 
                 painter.setPen(warning);
                 const QString buy =
                     QCoreApplication::translate("StockLayoutWindow", "Need another %1")
-                        .arg(materialLabel(stockName, stockLength, unit));
+                        .arg(materialLabel(
+                            QString::fromStdString(plan.boardStockName(board)),
+                            plan.boardLength(board), unit));
                 painter.drawText(QRectF(36.0, y, pageW - 72.0, 14.0),
                                  Qt::AlignLeft | Qt::AlignVCenter, buy);
                 y += 16.0;
@@ -881,7 +1043,9 @@ StockLayoutWindow::StockLayoutWindow(wb::Document* document, QWidget* parent)
 
     connect(stockLength_, QOverload<double>::of(&QDoubleSpinBox::valueChanged), this,
             [this](double) {
-                if (!updating_) recompute();
+                if (updating_) return;
+                updateOptionFromControls();
+                recompute();
             });
     connect(stockWidth_, QOverload<double>::of(&QDoubleSpinBox::valueChanged), this,
             [this](double) {
@@ -893,7 +1057,9 @@ StockLayoutWindow::StockLayoutWindow(wb::Document* document, QWidget* parent)
             });
     connect(stockAvailable_, QOverload<int>::of(&QSpinBox::valueChanged), this,
             [this](int) {
-                if (!updating_) recompute();
+                if (updating_) return;
+                updateOptionFromControls();
+                recompute();
             });
 
     auto* stockRow = new QHBoxLayout();
@@ -955,6 +1121,82 @@ StockLayoutWindow::StockLayoutWindow(wb::Document* document, QWidget* parent)
     stockRow->addWidget(boardPickerBox_);
     layout->addLayout(stockRow);
     layout->addLayout(sectionRow);
+
+    auto* optionsLabel = new QLabel(tr("Stock options"), this);
+    optionsLabel->setObjectName(QStringLiteral("stockSection"));
+    layout->addWidget(optionsLabel);
+    optionTable_ = new QTableWidget(0, 5, this);
+    optionTable_->setObjectName(QStringLiteral("stockOptionTable"));
+    optionTable_->setHorizontalHeaderLabels(
+        {tr("Name"), tr("Length"), tr("Width"), tr("Thickness"), tr("On hand")});
+    optionTable_->horizontalHeader()->setSectionResizeMode(0, QHeaderView::Stretch);
+    for (int column = 1; column < 5; ++column)
+        optionTable_->horizontalHeader()->setSectionResizeMode(column, QHeaderView::ResizeToContents);
+    optionTable_->verticalHeader()->setVisible(false);
+    optionTable_->setSelectionBehavior(QAbstractItemView::SelectRows);
+    optionTable_->setSelectionMode(QAbstractItemView::SingleSelection);
+    optionTable_->setEditTriggers(QAbstractItemView::DoubleClicked |
+                                  QAbstractItemView::EditKeyPressed |
+                                  QAbstractItemView::SelectedClicked |
+                                  QAbstractItemView::AnyKeyPressed);
+    optionTable_->setMaximumHeight(120);
+    connect(optionTable_, &QTableWidget::cellChanged, this, [this](int row, int) {
+        if (updating_) return;
+        if (row == currentOption_) syncControlsFromOption();
+        recompute();
+    });
+    connect(optionTable_, &QTableWidget::currentCellChanged, this,
+            [this](int currentRow, int, int, int) {
+                if (updating_ || currentRow < 0) return;
+                currentOption_ = currentRow;
+                syncControlsFromOption();
+                recompute();
+            });
+    layout->addWidget(optionTable_);
+    auto* optionButtons = new QHBoxLayout();
+    optionButtons->setSpacing(6);
+    auto* addStockButton = new QPushButton(tr("Add stock"), this);
+    addStockButton->setObjectName(QStringLiteral("addStockOptionButton"));
+    addStockButton->setFocusPolicy(Qt::NoFocus);
+    auto* removeStockButton = new QPushButton(tr("Remove stock"), this);
+    removeStockButton->setObjectName(QStringLiteral("removeStockOptionButton"));
+    removeStockButton->setFocusPolicy(Qt::NoFocus);
+    optionButtons->addWidget(addStockButton);
+    optionButtons->addWidget(removeStockButton);
+    optionButtons->addStretch(1);
+    layout->addLayout(optionButtons);
+    connect(addStockButton, &QPushButton::clicked, this, [this] {
+        const double optionScale = wb::unitInMeters(unit_);
+        const double length = stockLength_ ? stockLength_->value() * optionScale : 3.2;
+        const double width = stockWidth_ ? stockWidth_->value() * optionScale : 0.0;
+        const double thickness = stockThickness_ ? stockThickness_->value() * optionScale : 0.0;
+        addOptionRow(QString(), length > 0.0 ? length : 3.2, width, thickness, 1);
+        const int row = optionTable_->rowCount() - 1;
+        {
+            const QSignalBlocker block(optionTable_);
+            optionTable_->setCurrentCell(row, 0);
+        }
+        currentOption_ = row;
+        syncControlsFromOption();
+        recompute();
+    });
+    connect(removeStockButton, &QPushButton::clicked, this, [this] {
+        if (!optionTable_ || optionTable_->rowCount() <= 1) return;
+        int row = optionTable_->currentRow();
+        if (row < 0) row = currentOption_;
+        if (row < 0 || row >= optionTable_->rowCount()) return;
+        {
+            const QSignalBlocker block(optionTable_);
+            optionTable_->removeRow(row);
+        }
+        currentOption_ = std::min(row, optionTable_->rowCount() - 1);
+        {
+            const QSignalBlocker block(optionTable_);
+            optionTable_->setCurrentCell(currentOption_, 0);
+        }
+        syncControlsFromOption();
+        recompute();
+    });
 
     auto* body = new QHBoxLayout();
     body->setSpacing(12);
@@ -1070,7 +1312,11 @@ StockLayoutWindow::StockLayoutWindow(wb::Document* document, QWidget* parent)
     connect(exportPdfButton, &QPushButton::clicked, this,
             &StockLayoutWindow::exportLayoutPdfDialog);
 
+    addOptionRow(stockName_->itemText(static_cast<int>(wb::BoardPreset::TwoByTwo)), 3.2,
+                 defaultWidth, defaultThickness, 1);
+    currentOption_ = 0;
     loadSettings();
+    syncControlsFromOption();
     recompute();
 }
 
@@ -1126,6 +1372,18 @@ void StockLayoutWindow::setUnit(wb::Unit unit)
             }
         }
     }
+    if (optionTable_) {
+        const QSignalBlocker block(optionTable_);
+        for (int row = 0; row < optionTable_->rowCount(); ++row) {
+            for (int column = 1; column <= 3; ++column) {
+                QTableWidgetItem* item = optionTable_->item(row, column);
+                if (!item || item->text().trimmed().isEmpty()) continue;
+                const double metres = parseMetres(item->text(), old);
+                if (metres > 0.0)
+                    item->setText(QString::fromStdString(wb::formatNumber(metres, unit_)));
+            }
+        }
+    }
     recompute();
 }
 
@@ -1144,6 +1402,7 @@ void StockLayoutWindow::setStock(double length, int available, double kerf)
     stockLength_->setValue(length / scale);
     stockAvailable_->setValue(std::max(0, available));
     wb::fillKerfCombo(stockKerf_, kerf, unit_, false);
+    updateOptionFromControls();
     recompute();
 }
 
@@ -1156,6 +1415,7 @@ void StockLayoutWindow::setStockSection(double width, double thickness)
     stockWidth_->setValue(std::max(0.0, width) / scale);
     stockThickness_->setValue(std::max(0.0, thickness) / scale);
     markStockCustom();
+    updateOptionFromControls();
     recompute();
 }
 
@@ -1175,13 +1435,23 @@ void StockLayoutWindow::setStockName(const QString& name)
         }
     }
     stockName_->setCurrentIndex(index >= 0 ? index : custom);
+    if (optionTable_ && currentOption_ >= 0 && currentOption_ < optionTable_->rowCount()) {
+        const QSignalBlocker rowBlock(optionTable_);
+        QTableWidgetItem* item = optionTable_->item(currentOption_, 0);
+        const QString rowName = index >= 0 ? trimmed : QString();
+        if (item)
+            item->setText(rowName);
+        else
+            optionTable_->setItem(currentOption_, 0, new QTableWidgetItem(rowName));
+    }
     recompute();
 }
 
 void StockLayoutWindow::applyStockPreset(int index)
 {
     if (index < 0) return;
-    if (index == stockName_->count() - 1) {
+    const int custom = stockName_->count() - 1;
+    if (index == custom) {
         // Custom stock: keep the nominal width and thickness as they are for
         // the user to edit.
         recompute();
@@ -1198,6 +1468,16 @@ void StockLayoutWindow::applyStockPreset(int index)
         if (stockWidth_) stockWidth_->setValue(width / scale);
         if (stockThickness_) stockThickness_->setValue(thickness / scale);
     }
+    if (optionTable_ && currentOption_ >= 0 && currentOption_ < optionTable_->rowCount()) {
+        const QSignalBlocker rowBlock(optionTable_);
+        QTableWidgetItem* item = optionTable_->item(currentOption_, 0);
+        const QString name = stockName_->itemText(index).trimmed();
+        if (item)
+            item->setText(name);
+        else
+            optionTable_->setItem(currentOption_, 0, new QTableWidgetItem(name));
+    }
+    updateOptionFromControls();
     recompute();
 }
 
@@ -1205,6 +1485,7 @@ void StockLayoutWindow::applyStockSectionChange()
 {
     if (!stockWidth_ || !stockThickness_) return;
     markStockCustom();
+    updateOptionFromControls();
     recompute();
 }
 
@@ -1214,53 +1495,237 @@ void StockLayoutWindow::markStockCustom()
     const int last = stockName_->count() - 1;
     const int current = stockName_->currentIndex();
     // Only a preset entry turns into Custom; Custom itself stays as it is.
+    // A custom section loses the preset name, so boards are labelled honestly.
     if (current < 0 || current >= last) return;
-    const QSignalBlocker block(stockName_);
-    stockName_->setCurrentIndex(last);
+    {
+        const QSignalBlocker block(stockName_);
+        stockName_->setCurrentIndex(last);
+    }
+    if (optionTable_ && currentOption_ >= 0 && currentOption_ < optionTable_->rowCount()) {
+        QTableWidgetItem* item = optionTable_->item(currentOption_, 0);
+        if (!item) return;
+        const QString name = item->text().trimmed();
+        for (int i = 0; i < last; ++i) {
+            if (stockName_->itemText(i).trimmed() == name) {
+                const QSignalBlocker rowBlock(optionTable_);
+                item->setText(QString());
+                break;
+            }
+        }
+    }
+}
+
+void StockLayoutWindow::addOptionRow(const QString& name, double length, double width,
+                                     double thickness, int available)
+{
+    if (!optionTable_) return;
+    const QSignalBlocker block(optionTable_);
+    const int row = optionTable_->rowCount();
+    optionTable_->insertRow(row);
+    optionTable_->setItem(row, 0, new QTableWidgetItem(name));
+    optionTable_->setItem(
+        row, 1,
+        new QTableWidgetItem(QString::fromStdString(wb::formatNumber(length, unit_))));
+    optionTable_->setItem(
+        row, 2, new QTableWidgetItem(width > 0.0 ? QString::fromStdString(wb::formatNumber(
+                                                         width, unit_))
+                                                 : QString()));
+    optionTable_->setItem(
+        row, 3, new QTableWidgetItem(thickness > 0.0
+                                         ? QString::fromStdString(wb::formatNumber(
+                                               thickness, unit_))
+                                         : QString()));
+    optionTable_->setItem(row, 4, new QTableWidgetItem(QString::number(std::max(0, available))));
+}
+
+void StockLayoutWindow::addStockOption(const QString& name, double length, double width,
+                                       double thickness, int available)
+{
+    addOptionRow(name, length, width, thickness, available);
+    if (optionTable_ && optionTable_->rowCount() > 0) {
+        if (currentOption_ < 0 || currentOption_ >= optionTable_->rowCount())
+            currentOption_ = optionTable_->rowCount() - 1;
+        {
+            const QSignalBlocker block(optionTable_);
+            optionTable_->setCurrentCell(currentOption_, 0);
+        }
+        syncControlsFromOption();
+    }
+    recompute();
+}
+
+void StockLayoutWindow::clearStockOptions()
+{
+    if (!optionTable_) return;
+    const QSignalBlocker block(optionTable_);
+    optionTable_->setRowCount(0);
+    currentOption_ = 0;
+}
+
+int StockLayoutWindow::stockOptionCount() const
+{
+    return optionTable_ ? optionTable_->rowCount() : 0;
+}
+
+std::vector<wb::StockOption> StockLayoutWindow::stockOptions() const
+{
+    std::vector<wb::StockOption> options;
+    if (!optionTable_) return options;
+    for (int row = 0; row < optionTable_->rowCount(); ++row) {
+        const auto cellText = [&](int column) {
+            const QTableWidgetItem* item = optionTable_->item(row, column);
+            return item ? item->text().trimmed() : QString();
+        };
+        wb::StockOption option;
+        option.name = cellText(0).toStdString();
+        option.length = parseMetres(cellText(1), unit_);
+        option.width = parseMetres(cellText(2), unit_);
+        option.thickness = parseMetres(cellText(3), unit_);
+        if (!(option.width > 0.0) || !(option.thickness > 0.0)) {
+            option.width = 0.0;
+            option.thickness = 0.0;
+        }
+        bool ok = false;
+        const int available = cellText(4).toInt(&ok);
+        option.available = ok ? std::max(0, available) : 0;
+        options.push_back(option);
+    }
+    return options;
+}
+
+void StockLayoutWindow::syncControlsFromOption()
+{
+    if (!optionTable_ || !stockLength_ || optionTable_->rowCount() == 0) return;
+    if (currentOption_ < 0) currentOption_ = 0;
+    if (currentOption_ >= optionTable_->rowCount())
+        currentOption_ = optionTable_->rowCount() - 1;
+    const auto cellText = [&](int column) {
+        const QTableWidgetItem* item = optionTable_->item(currentOption_, column);
+        return item ? item->text().trimmed() : QString();
+    };
+    const double scale = wb::unitInMeters(unit_);
+    const double length = parseMetres(cellText(1), unit_);
+    const double width = parseMetres(cellText(2), unit_);
+    const double thickness = parseMetres(cellText(3), unit_);
+    bool ok = false;
+    const int available = cellText(4).toInt(&ok);
+    const QSignalBlocker lengthBlock(stockLength_);
+    const QSignalBlocker widthBlock(stockWidth_);
+    const QSignalBlocker thicknessBlock(stockThickness_);
+    const QSignalBlocker availableBlock(stockAvailable_);
+    const QSignalBlocker nameBlock(stockName_);
+    stockLength_->setValue(std::max(stockLength_->minimum(), length / scale));
+    if (stockWidth_) stockWidth_->setValue(std::max(0.0, width) / scale);
+    if (stockThickness_) stockThickness_->setValue(std::max(0.0, thickness) / scale);
+    if (stockAvailable_) stockAvailable_->setValue(ok ? std::max(0, available) : 0);
+    const QString name = cellText(0);
+    const int custom = stockName_->count() - 1;
+    int index = -1;
+    if (!name.isEmpty()) {
+        for (int i = 0; i < custom; ++i) {
+            if (stockName_->itemText(i).trimmed() == name) {
+                index = i;
+                break;
+            }
+        }
+    }
+    stockName_->setCurrentIndex(index >= 0 ? index : custom);
+}
+
+void StockLayoutWindow::updateOptionFromControls()
+{
+    if (!optionTable_ || optionTable_->rowCount() == 0) return;
+    if (currentOption_ < 0 || currentOption_ >= optionTable_->rowCount()) return;
+    const double scale = wb::unitInMeters(unit_);
+    const QSignalBlocker block(optionTable_);
+    const int row = currentOption_;
+    const auto setCell = [&](int column, const QString& text) {
+        QTableWidgetItem* item = optionTable_->item(row, column);
+        if (item)
+            item->setText(text);
+        else
+            optionTable_->setItem(row, column, new QTableWidgetItem(text));
+    };
+    const int custom = stockName_ ? stockName_->count() - 1 : 0;
+    if (stockName_ && stockName_->currentIndex() >= 0 && stockName_->currentIndex() < custom)
+        setCell(0, stockName_->itemText(stockName_->currentIndex()).trimmed());
+    setCell(1, QString::fromStdString(wb::formatNumber(stockLength_->value() * scale, unit_)));
+    if (stockWidth_)
+        setCell(2, stockWidth_->value() > 0.0
+                        ? QString::fromStdString(
+                              wb::formatNumber(stockWidth_->value() * scale, unit_))
+                        : QString());
+    if (stockThickness_)
+        setCell(3, stockThickness_->value() > 0.0
+                        ? QString::fromStdString(
+                              wb::formatNumber(stockThickness_->value() * scale, unit_))
+                        : QString());
+    if (stockAvailable_) setCell(4, QString::number(stockAvailable_->value()));
 }
 
 void StockLayoutWindow::loadSettings()
 {
     QSettings settings;
-    const double scale = wb::unitInMeters(unit_);
-    if (settings.contains(QStringLiteral("layout/stock/length"))) {
-        const double length = settings.value(QStringLiteral("layout/stock/length")).toDouble();
-        const QSignalBlocker block(stockLength_);
-        stockLength_->setValue(length / scale);
+    bool loadedOptions = false;
+    const int count = settings.beginReadArray(QStringLiteral("layout/stock/options"));
+    if (count > 0 && optionTable_) {
+        const QSignalBlocker block(optionTable_);
+        optionTable_->setRowCount(0);
+        for (int index = 0; index < count; ++index) {
+            settings.setArrayIndex(index);
+            const QString name = settings.value(QStringLiteral("name")).toString();
+            const double length = settings.value(QStringLiteral("length"), 0.0).toDouble();
+            const double width = settings.value(QStringLiteral("width"), 0.0).toDouble();
+            const double thickness = settings.value(QStringLiteral("thickness"), 0.0).toDouble();
+            const int available = settings.value(QStringLiteral("available"), 0).toInt();
+            addOptionRow(name, length, width, thickness, available);
+        }
+        loadedOptions = optionTable_->rowCount() > 0;
     }
-    if (settings.contains(QStringLiteral("layout/stock/available"))) {
-        const QSignalBlocker block(stockAvailable_);
-        stockAvailable_->setValue(settings.value(QStringLiteral("layout/stock/available")).toInt());
-    }
-    if (settings.contains(QStringLiteral("layout/stock/width")) && stockWidth_) {
-        const double width = settings.value(QStringLiteral("layout/stock/width")).toDouble();
-        const QSignalBlocker block(stockWidth_);
-        stockWidth_->setValue(width / scale);
-    }
-    if (settings.contains(QStringLiteral("layout/stock/thickness")) && stockThickness_) {
-        const double thickness = settings.value(QStringLiteral("layout/stock/thickness")).toDouble();
-        const QSignalBlocker block(stockThickness_);
-        stockThickness_->setValue(thickness / scale);
+    settings.endArray();
+    if (!loadedOptions && optionTable_ && optionTable_->rowCount() > 0) {
+        const QSignalBlocker block(optionTable_);
+        const auto setCell = [&](int column, const QString& text) {
+            QTableWidgetItem* item = optionTable_->item(0, column);
+            if (item)
+                item->setText(text);
+            else
+                optionTable_->setItem(0, column, new QTableWidgetItem(text));
+        };
+        if (settings.contains(QStringLiteral("layout/stock/name"))) {
+            const QString name =
+                settings.value(QStringLiteral("layout/stock/name")).toString().trimmed();
+            setCell(0, name);
+        }
+        if (settings.contains(QStringLiteral("layout/stock/length"))) {
+            const double length = settings.value(QStringLiteral("layout/stock/length")).toDouble();
+            setCell(1, QString::fromStdString(wb::formatNumber(length, unit_)));
+        }
+        if (settings.contains(QStringLiteral("layout/stock/available"))) {
+            setCell(4, QString::number(
+                           settings.value(QStringLiteral("layout/stock/available")).toInt()));
+        }
+        if (settings.contains(QStringLiteral("layout/stock/width"))) {
+            const double width = settings.value(QStringLiteral("layout/stock/width")).toDouble();
+            setCell(2, width > 0.0 ? QString::fromStdString(wb::formatNumber(width, unit_))
+                                   : QString());
+        }
+        if (settings.contains(QStringLiteral("layout/stock/thickness"))) {
+            const double thickness =
+                settings.value(QStringLiteral("layout/stock/thickness")).toDouble();
+            setCell(3, thickness > 0.0 ? QString::fromStdString(wb::formatNumber(thickness, unit_))
+                                       : QString());
+        }
     }
     if (settings.contains(QStringLiteral("layout/stock/kerf"))) {
         const double kerf = settings.value(QStringLiteral("layout/stock/kerf")).toDouble();
         wb::fillKerfCombo(stockKerf_, kerf, unit_, false);
     }
-    if (settings.contains(QStringLiteral("layout/stock/name")) && stockName_) {
-        const QString name = settings.value(QStringLiteral("layout/stock/name")).toString().trimmed();
-        const QSignalBlocker block(stockName_);
-        const int custom = stockName_->count() - 1;
-        int index = -1;
-        if (!name.isEmpty()) {
-            for (int i = 0; i < custom; ++i) {
-                if (stockName_->itemText(i).trimmed() == name) {
-                    index = i;
-                    break;
-                }
-            }
-        }
-        stockName_->setCurrentIndex(index >= 0 ? index : custom);
+    if (optionTable_ && optionTable_->rowCount() > 0) {
+        const QSignalBlocker block(optionTable_);
+        optionTable_->setCurrentCell(0, 0);
     }
+    currentOption_ = 0;
     settingsReady_ = true;
 }
 
@@ -1269,6 +1734,8 @@ void StockLayoutWindow::saveSettings()
     if (!stockLength_) return;
     const double scale = wb::unitInMeters(unit_);
     QSettings settings;
+    // Legacy single-stock keys for the selected option, so older builds still
+    // read a sensible stock.
     settings.setValue(QStringLiteral("layout/stock/name"), stockMaterial());
     settings.setValue(QStringLiteral("layout/stock/length"), stockLength_->value() * scale);
     settings.setValue(QStringLiteral("layout/stock/available"),
@@ -1278,6 +1745,18 @@ void StockLayoutWindow::saveSettings()
     settings.setValue(QStringLiteral("layout/stock/thickness"),
                       stockThickness_ ? stockThickness_->value() * scale : 0.0);
     settings.setValue(QStringLiteral("layout/stock/kerf"), wb::kerfFromCombo(stockKerf_, unit_));
+    const std::vector<wb::StockOption> options = stockOptions();
+    settings.beginWriteArray(QStringLiteral("layout/stock/options"));
+    for (int index = 0; index < static_cast<int>(options.size()); ++index) {
+        settings.setArrayIndex(index);
+        const wb::StockOption& option = options[static_cast<std::size_t>(index)];
+        settings.setValue(QStringLiteral("name"), QString::fromStdString(option.name));
+        settings.setValue(QStringLiteral("length"), option.length);
+        settings.setValue(QStringLiteral("width"), option.width);
+        settings.setValue(QStringLiteral("thickness"), option.thickness);
+        settings.setValue(QStringLiteral("available"), option.available);
+    }
+    settings.endArray();
 }
 
 void StockLayoutWindow::addPieceRow(const QString& name, double length, double width,
@@ -1405,6 +1884,10 @@ int StockLayoutWindow::pieceCount() const
 
 QString StockLayoutWindow::stockMaterial() const
 {
+    if (optionTable_ && currentOption_ >= 0 && currentOption_ < optionTable_->rowCount()) {
+        const QTableWidgetItem* item = optionTable_->item(currentOption_, 0);
+        return item ? item->text().trimmed() : QString();
+    }
     if (!stockName_) return QString();
     const int current = stockName_->currentIndex();
     // The Custom entry stands for a board with its own section, so it has no
@@ -1415,23 +1898,19 @@ QString StockLayoutWindow::stockMaterial() const
 
 QString StockLayoutWindow::boardTitle(int board, const wb::CutPlan& plan) const
 {
-    return tr("Board %1 of %2")
-               .arg(board + 1)
-               .arg(plan.boardCount) +
-           QStringLiteral(" · ") +
-           (plan.boardInStock(board) ? tr("In stock") : tr("Need to buy"));
+    QString title = tr("Board %1 of %2").arg(board + 1).arg(plan.boardCount);
+    const QString material = materialLabel(QString::fromStdString(plan.boardStockName(board)),
+                                            plan.boardLength(board), unit_);
+    if (!material.isEmpty()) title += QStringLiteral(" · ") + material;
+    title += QStringLiteral(" · ") +
+             (plan.boardInStock(board) ? tr("In stock") : tr("Need to buy"));
+    return title;
 }
 
 wb::CutPlan StockLayoutWindow::packedPlan() const
 {
     if (!stockLength_) return wb::CutPlan{};
-    const double scale = wb::unitInMeters(unit_);
-    const double length = stockLength_->value() * scale;
-    const double width = stockWidth_ ? stockWidth_->value() * scale : 0.0;
-    const double thickness = stockThickness_ ? stockThickness_->value() * scale : 0.0;
-    const int available = stockAvailable_ ? stockAvailable_->value() : 0;
-    return wb::packStock(pieces(), length, wb::kerfFromCombo(stockKerf_, unit_), available,
-                         width, thickness);
+    return wb::packStockOptions(pieces(), stockOptions(), wb::kerfFromCombo(stockKerf_, unit_));
 }
 
 void StockLayoutWindow::useProjectParts()
@@ -1504,16 +1983,10 @@ void StockLayoutWindow::useProjectParts()
 void StockLayoutWindow::recompute()
 {
     if (!stockLength_ || !canvas_) return;
-    const double scale = wb::unitInMeters(unit_);
-    const double stockLength = stockLength_->value() * scale;
-    const double stockWidth = stockWidth_ ? stockWidth_->value() * scale : 0.0;
-    const double stockThickness = stockThickness_ ? stockThickness_->value() * scale : 0.0;
     const double kerf = wb::kerfFromCombo(stockKerf_, unit_);
-    const int available = stockAvailable_->value();
     std::vector<int> rows;
     const std::vector<wb::CutItem> items = pieces(&rows);
-    const wb::CutPlan plan =
-        wb::packStock(items, stockLength, kerf, available, stockWidth, stockThickness);
+    const wb::CutPlan plan = wb::packStockOptions(items, stockOptions(), kerf);
     updateRowColors(rows);
 
     if (boardIndex_ >= plan.boardCount) boardIndex_ = std::max(0, plan.boardCount - 1);
@@ -1528,7 +2001,7 @@ void StockLayoutWindow::recompute()
         if (boardPickerBox_) boardPickerBox_->setVisible(false);
     }
 
-    canvas_->setPlanData(plan, stockLength, stockMaterial(), items, unit_);
+    canvas_->setPlanData(plan, items, unit_);
 
     if (summary_) {
         if (items.empty()) {
@@ -1553,10 +2026,22 @@ void StockLayoutWindow::recompute()
     if (needBuy_) {
         if (plan.extraCount() > 0) {
             QStringList lines;
-            const QString material = materialLabel(stockMaterial(), stockLength, unit_);
+            const std::vector<wb::StockPurchase> purchases = plan.purchases();
+            QStringList labels;
+            for (const wb::StockPurchase& purchase : purchases) {
+                const QString label = materialLabel(
+                    QString::fromStdString(purchase.stockName), purchase.length, unit_);
+                labels.append(purchases.size() > 1
+                                  ? QStringLiteral("%1 ×%2").arg(label).arg(purchase.count)
+                                  : label);
+            }
             lines.append(tr("Need %n more board(s): %1", nullptr, plan.extraCount())
-                             .arg(material));
-            for (int board = plan.inStockCount(); board < plan.boardCount; ++board) {
+                             .arg(labels.join(QStringLiteral(", "))));
+            for (int board = 0; board < plan.boardCount; ++board) {
+                if (plan.boardInStock(board)) continue;
+                const QString material = materialLabel(
+                    QString::fromStdString(plan.boardStockName(board)), plan.boardLength(board),
+                    unit_);
                 const QString piecesText = boardPiecesText(plan, board, items, unit_);
                 lines.append(tr("Need another %1 — board %2: %3")
                                  .arg(material)
@@ -1621,25 +2106,25 @@ bool StockLayoutWindow::exportReportCsv(const QString& path, std::string* error)
     if (!stockLength_) return fail("The stock length must be positive.");
     const std::vector<wb::CutItem> items = pieces();
     if (items.empty()) return fail("Add a piece before exporting a report.");
-    const double scale = wb::unitInMeters(unit_);
-    const double stockLength = stockLength_->value() * scale;
-    if (!(stockLength > 0.0)) return fail("The stock length must be positive.");
-    const double stockWidth = stockWidth_ ? stockWidth_->value() * scale : 0.0;
-    const double stockThickness = stockThickness_ ? stockThickness_->value() * scale : 0.0;
+    const std::vector<wb::StockOption> options = stockOptions();
+    bool anyStock = false;
+    for (const wb::StockOption& option : options)
+        if (option.length > 0.0) anyStock = true;
+    if (!anyStock) return fail("The stock length must be positive.");
     const double kerf = wb::kerfFromCombo(stockKerf_, unit_);
-    const int available = stockAvailable_ ? stockAvailable_->value() : 0;
-    const wb::CutPlan plan = wb::packStock(items, stockLength, kerf, available, stockWidth,
-                                           stockThickness);
+    const wb::CutPlan plan = wb::packStockOptions(items, options, kerf);
     const auto qLength = [this](double metres) {
         return QString::fromStdString(wb::formatLength(metres, unit_));
     };
 
     QStringList lines;
     lines.append(QStringLiteral("Cutting stock plan"));
+    const wb::StockOption& first = options.front();
     lines.append(QStringLiteral("Stock,%1")
-                     .arg(csvField(materialLabel(stockMaterial(), stockLength, unit_))));
-    lines.append(QStringLiteral("Stock length,%1").arg(csvField(qLength(stockLength))));
-    const QString section = sectionLabel(stockWidth, stockThickness, unit_);
+                     .arg(csvField(materialLabel(QString::fromStdString(first.name),
+                                                first.length, unit_))));
+    lines.append(QStringLiteral("Stock length,%1").arg(csvField(qLength(first.length))));
+    const QString section = sectionLabel(first.width, first.thickness, unit_);
     if (!section.isEmpty())
         lines.append(QStringLiteral("Section,%1").arg(csvField(section)));
     lines.append(QStringLiteral("Kerf,%1").arg(wb::formatKerf(std::max(0.0, kerf), unit_)));
@@ -1651,13 +2136,51 @@ bool StockLayoutWindow::exportReportCsv(const QString& path, std::string* error)
     lines.append(QStringLiteral("Pieces placed,%1").arg(plan.placements.size()));
     lines.append(QStringLiteral("Pieces not fitting,%1").arg(plan.unplaced.size()));
     lines.append(QString());
+    lines.append(QStringLiteral("Stock options"));
+    lines.append(QStringLiteral("Name,Length,Width,Thickness,On hand,Used,In stock,To buy"));
+    for (int option = 0; option < static_cast<int>(options.size()); ++option) {
+        const wb::StockOption& entry = options[static_cast<std::size_t>(option)];
+        int used = 0;
+        int inStock = 0;
+        for (const wb::CutBoard& board : plan.boards) {
+            if (board.option != option) continue;
+            ++used;
+            if (board.inStock) ++inStock;
+        }
+        lines.append(
+            QStringList{csvField(QString::fromStdString(entry.name)),
+                        csvField(qLength(entry.length)),
+                        entry.width > 0.0 ? csvField(qLength(entry.width)) : QString(),
+                        entry.thickness > 0.0 ? csvField(qLength(entry.thickness)) : QString(),
+                        QString::number(entry.available), QString::number(used),
+                        QString::number(inStock), QString::number(used - inStock)}
+                .join(QLatin1Char(',')));
+    }
+    lines.append(QString());
+    lines.append(QStringLiteral("Boards"));
+    lines.append(QStringLiteral("Board,Stock,Status,Length,Width,Thickness,Offcut"));
+    for (int board = 0; board < plan.boardCount; ++board) {
+        const wb::CutBoard& entry = plan.boards[static_cast<std::size_t>(board)];
+        lines.append(
+            QStringList{QString::number(board + 1), csvField(QString::fromStdString(entry.stockName)),
+                        plan.boardInStock(board) ? QStringLiteral("In stock")
+                                                 : QStringLiteral("To buy"),
+                        csvField(qLength(entry.length)),
+                        entry.width > 0.0 ? csvField(qLength(entry.width)) : QString(),
+                        entry.thickness > 0.0 ? csvField(qLength(entry.thickness)) : QString(),
+                        csvField(qLength(plan.boardOffcut(board)))}
+                .join(QLatin1Char(',')));
+    }
+    lines.append(QString());
     lines.append(QStringLiteral(
-        "Board,Status,Part,Start,Length,Width offset,Thickness offset,Piece width,Piece thickness"));
+        "Board,Stock,Status,Part,Start,Length,Width offset,Thickness offset,Piece width,Piece thickness"));
     for (const wb::CutPlacement& placement : plan.placements) {
         if (placement.item < 0 || placement.item >= static_cast<int>(items.size())) continue;
         const wb::CutItem& item = items[static_cast<std::size_t>(placement.item)];
+        const wb::CutBoard& board = plan.boards[static_cast<std::size_t>(placement.board)];
         lines.append(
             QStringList{QString::number(placement.board + 1),
+                        csvField(QString::fromStdString(board.stockName)),
                         plan.boardInStock(placement.board) ? QStringLiteral("In stock")
                                                            : QStringLiteral("To buy"),
                         csvField(QString::fromStdString(item.name)),
@@ -1670,6 +2193,22 @@ bool StockLayoutWindow::exportReportCsv(const QString& path, std::string* error)
                         csvField(placement.thickness > 0.0 ? qLength(placement.thickness)
                                                            : QStringLiteral("—"))}
                 .join(QLatin1Char(',')));
+    }
+    const std::vector<wb::StockPurchase> purchases = plan.purchases();
+    if (!purchases.empty()) {
+        lines.append(QString());
+        lines.append(QStringLiteral("Purchase recommendations"));
+        lines.append(QStringLiteral("Stock,Length,Width,Thickness,Quantity"));
+        for (const wb::StockPurchase& purchase : purchases) {
+            lines.append(
+                QStringList{csvField(QString::fromStdString(purchase.stockName)),
+                            csvField(qLength(purchase.length)),
+                            purchase.width > 0.0 ? csvField(qLength(purchase.width)) : QString(),
+                            purchase.thickness > 0.0 ? csvField(qLength(purchase.thickness))
+                                                     : QString(),
+                            QString::number(purchase.count)}
+                    .join(QLatin1Char(',')));
+        }
     }
     if (!plan.unplaced.empty()) {
         std::vector<wb::CutItem> grouped;
@@ -1749,17 +2288,10 @@ bool StockLayoutWindow::exportLayoutPdf(const QString& path, std::string* error)
     if (!stockLength_) return fail("The stock length must be positive.");
     const std::vector<wb::CutItem> items = pieces();
     if (items.empty()) return fail("Add a piece before exporting a layout.");
-    const double scale = wb::unitInMeters(unit_);
-    const double stockLength = stockLength_->value() * scale;
-    if (!(stockLength > 0.0)) return fail("The stock length must be positive.");
-    const double stockWidth = stockWidth_ ? stockWidth_->value() * scale : 0.0;
-    const double stockThickness = stockThickness_ ? stockThickness_->value() * scale : 0.0;
+    const std::vector<wb::StockOption> options = stockOptions();
     const double kerf = wb::kerfFromCombo(stockKerf_, unit_);
-    const int available = stockAvailable_ ? stockAvailable_->value() : 0;
-    const wb::CutPlan plan = wb::packStock(items, stockLength, kerf, available, stockWidth,
-                                           stockThickness);
-    return writeStockPlanPdf(plan, items, stockMaterial(), stockLength, kerf, unit_, projectName_,
-                             path, error);
+    const wb::CutPlan plan = wb::packStockOptions(items, options, kerf);
+    return writeStockPlanPdf(plan, items, options, kerf, unit_, projectName_, path, error);
 }
 
 bool StockLayoutWindow::exportLayoutPdfTo(QString path, std::string* error)

@@ -4642,7 +4642,7 @@ int main(int argc, char** argv)
                           report.contains(QStringLiteral("In stock,1")) &&
                           report.contains(QStringLiteral("To buy,1")),
                       "the cutting report splits in-stock and to-buy boards");
-                check(report.contains(QStringLiteral("Board,Status,Part,Start,Length")) &&
+                check(report.contains(QStringLiteral("Board,Stock,Status,Part,Start,Length")) &&
                           report.contains(QStringLiteral("In stock")) &&
                           report.contains(QStringLiteral("Rail")) &&
                           report.contains(QStringLiteral("Stretcher")),
@@ -4792,6 +4792,130 @@ int main(int argc, char** argv)
         check(twoBySix.boardCount == 1 && twoBySix.placements.size() == 2 &&
                   twoBySix.unplaced.empty(),
               "the same parts fit a 2x6 (140 x 38 mm) section");
+
+        // Stock options: several boards on hand, source and status in the UI
+        // and in both exports, with the model untouched.
+        {
+            wb::Document inventoryModel;
+            inventoryModel.addBoard(wb::Vec3(0.0, 0.0, 0.0), 2.0, 0.038, 0.038, "Long rail");
+            inventoryModel.addBoard(wb::Vec3(3.0, 0.0, 0.0), 0.9, 0.038, 0.038, "Short rail");
+            StockLayoutWindow optionWindow(&inventoryModel);
+            optionWindow.setUnit(wb::Unit::Millimeter);
+            optionWindow.clearStockOptions();
+            optionWindow.addStockOption(QStringLiteral("2×2 long"), 2.4, 0.038, 0.038, 1);
+            optionWindow.addStockOption(QStringLiteral("2×2 short"), 1.2, 0.038, 0.038, 1);
+            check(optionWindow.stockOptionCount() == 2,
+                  "the linear stock window keeps two stock option rows");
+            QTableWidget* optionTable =
+                optionWindow.findChild<QTableWidget*>(QStringLiteral("stockOptionTable"));
+            check(optionTable && optionTable->rowCount() == 2 &&
+                      optionTable->columnCount() == 5 && optionTable->horizontalHeaderItem(0) &&
+                      optionTable->horizontalHeaderItem(0)->text() == QStringLiteral("Name") &&
+                      optionTable->horizontalHeaderItem(4) &&
+                      optionTable->horizontalHeaderItem(4)->text() == QStringLiteral("On hand"),
+                  "the stock option table shows name, sizes and on-hand counts");
+            check(optionTable && optionTable->item(0, 1) &&
+                      optionTable->item(0, 1)->text() == QStringLiteral("2400") &&
+                      optionTable->item(0, 4) &&
+                      optionTable->item(0, 4)->text() == QStringLiteral("1"),
+                  "stock option rows show their length and on-hand count");
+            QPushButton* addStock =
+                optionWindow.findChild<QPushButton*>(QStringLiteral("addStockOptionButton"));
+            QPushButton* removeStock =
+                optionWindow.findChild<QPushButton*>(QStringLiteral("removeStockOptionButton"));
+            check(addStock && addStock->text() == QStringLiteral("Add stock") && removeStock &&
+                      removeStock->text() == QStringLiteral("Remove stock"),
+                  "the window offers Add stock and Remove stock");
+            if (addStock) {
+                addStock->click();
+                check(optionWindow.stockOptionCount() == 3,
+                      "Add stock adds another stock option row");
+                if (removeStock) removeStock->click();
+                check(optionWindow.stockOptionCount() == 2,
+                      "Remove stock removes the selected stock option row");
+            }
+            optionWindow.useProjectParts();
+            check(optionWindow.pieceCount() == 2, "project parts fill the option window");
+            const wb::CutPlan optionPlan = optionWindow.packedPlan();
+            check(optionPlan.boardCount == 2 && optionPlan.inStockCount() == 2 &&
+                      optionPlan.extraCount() == 0 && optionPlan.unplaced.empty(),
+                  "two on-hand stock options cover the project parts with no buy");
+            check(optionPlan.boards.size() == 2 &&
+                      optionPlan.boardStockName(0) == "2×2 long" &&
+                      optionPlan.boardStockName(1) == "2×2 short",
+                  "the plan picks the long and the short stock option");
+            QLabel* optionSummary =
+                optionWindow.findChild<QLabel*>(QStringLiteral("stockSummary"));
+            check(optionSummary && optionSummary->text().contains(QStringLiteral("In stock: 2")) &&
+                      optionSummary->text().contains(QStringLiteral("To buy: 0")),
+                  "the summary separates in-stock boards from boards to buy");
+            QComboBox* optionPicker =
+                optionWindow.findChild<QComboBox*>(QStringLiteral("stockBoardPicker"));
+            check(optionPicker && optionPicker->count() == 2 &&
+                      optionPicker->itemText(0).contains(QStringLiteral("2×2 long")) &&
+                      optionPicker->itemText(0).contains(QStringLiteral("In stock")),
+                  "the board picker names each board's stock option and status");
+
+            // A shortage of the short option: extra boards are named with
+            // their option and the piece that needs them.
+            optionWindow.addPiece(QStringLiteral("Short rail"), 0.9, 2);
+            check(optionWindow.pieceCount() == 3, "the extra short pieces are listed");
+            const wb::CutPlan shortage = optionWindow.packedPlan();
+            check(shortage.boardCount == 4 && shortage.inStockCount() == 2 &&
+                      shortage.extraCount() == 2,
+                  "the extra short pieces need two boards to buy");
+            QLabel* optionNeedBuy =
+                optionWindow.findChild<QLabel*>(QStringLiteral("stockNeedBuy"));
+            check(optionNeedBuy && !optionNeedBuy->isHidden() &&
+                      optionNeedBuy->text().contains(QStringLiteral("2×2 short")) &&
+                      optionNeedBuy->text().contains(QStringLiteral("Short rail")),
+                  "the need-to-buy note names the stock option and its pieces");
+            // Planning reads the model only: pieces and boards are unchanged.
+            check(optionWindow.pieceCount() == 3 &&
+                      wb::collectParts(inventoryModel).parts.size() == 2,
+                  "planning across stock options does not change the model");
+
+            QTemporaryDir optionDir;
+            const QString optionCsvPath = optionDir.filePath(QStringLiteral("options.csv"));
+            std::string optionError;
+            const bool optionCsvWritten =
+                optionWindow.exportReportCsv(optionCsvPath, &optionError);
+            check(optionCsvWritten,
+                  ("the stock option report exports: " + optionError).c_str());
+            if (optionCsvWritten) {
+                QFile file(optionCsvPath);
+                const bool opened = file.open(QIODevice::ReadOnly);
+                const QString report = opened ? QString::fromUtf8(file.readAll()) : QString();
+                check(report.contains(QStringLiteral("Stock options")) &&
+                          report.contains(QStringLiteral("2×2 long")) &&
+                          report.contains(QStringLiteral("2×2 short")),
+                      "the CSV report lists every stock option");
+                check(report.contains(QStringLiteral("Board,Stock,Status,Part,Start,Length")),
+                      "the CSV placements carry the board's stock option and status");
+                check(report.contains(QStringLiteral("Purchase recommendations")) &&
+                          report.contains(
+                              QStringLiteral("Stock,Length,Width,Thickness,Quantity")),
+                      "the CSV report includes purchase recommendations");
+                check(report.contains(QStringLiteral("To buy")) &&
+                          report.contains(QStringLiteral("In stock")),
+                      "the CSV report keeps in-stock and to-buy status");
+            }
+            const QString optionPdfPath = optionDir.filePath(QStringLiteral("options.pdf"));
+            const bool optionPdfWritten =
+                optionWindow.exportLayoutPdf(optionPdfPath, &optionError);
+            check(optionPdfWritten,
+                  ("the stock option layout exports: " + optionError).c_str());
+            if (optionPdfWritten) {
+                QFile pdf(optionPdfPath);
+                const bool opened = pdf.open(QIODevice::ReadOnly);
+                const QByteArray bytes = opened ? pdf.readAll() : QByteArray();
+                check(bytes.startsWith("%PDF-") && bytes.size() > 4000,
+                      "the multi-option layout PDF has real content");
+                check(bytes.count("/Type /Page") >= 6,
+                      "the layout PDF has a table page, a summary page and one page per board");
+            }
+            check(!optionWindow.grab().isNull(), "the multi-option stock window renders");
+        }
 
         // The sheet and linear stock pages share one window as two tabs.
         wb::Document layoutModel;

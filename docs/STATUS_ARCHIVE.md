@@ -17549,3 +17549,271 @@ faces in, erase an edge, all with undo.
 - Whether pushing a face into itself should clamp at the opposite face or refuse.
 - Text tool scope: screen-facing labels only, or true 3D text geometry?
 
+
+## Session 549 — Linear stock: stock presets, clearer labels, piece section and size indicators
+
+- **Stock selector (`src/ui/StockLayoutWindow.{h,cpp}`).** The **Material** text field became an
+  editable **Stock** combo box that lists the software's lumber presets (`1×2` to `4×4`). Picking
+  a preset fills **Nominal width** and **Nominal thickness** from the preset's dressed section
+  (2×2 → 38 × 38 mm, 2×4 → 89 × 38 mm) and updates the piece rows that carried the old stock
+  section. A last **Custom…** entry clears the stock name for typing a board that is not a
+  preset, and the nominal section stays editable; a custom name can also be typed directly.
+  Labels now read **Stock**, **On hand**, **Nominal width** and **Nominal thickness**.
+- **Piece section.** **Add piece** and the three-argument `addPiece()` start a piece with the
+  stock's nominal width and thickness instead of an empty section.
+- **Size indicators (`drawStockPlan`).** The 2D drawing and the PDF pages now show a dimension
+  line with the piece length under each piece segment, the overall stock length under the
+  board, and the nominal section on the right edge. Space is reserved so the labels stay clear
+  of the board.
+- **Spanish and docs.** Updated entries for the new labels and tooltips in `SpanishText.cpp`; the
+  linear stock section of `docs/USER_GUIDE.md` describes the stock list, piece section and size
+  indicators.
+- **Tests.** `ui_test` checks the editable preset combo (9 lumber presets, 2×2 default), the 2×4
+  preset setting 89 × 38 mm, rows following the new preset section, Add piece filling the
+  nominal section, the return to 2×2, and **Custom…** clearing the name while keeping the
+  section. `language_test` and `cutting_test` pass. Build clean
+  apart from existing warnings. The combo, labels and dimension drawing were not inspected by
+  hand on a display (covered by the offscreen render check only).
+- **State.** Uncommitted on `dev`.
+
+## Session 548 — Linear stock cross-section fit and unified Layouts window
+
+- **Feedback.** Opening `projects/box_dovetail.wb` showed a blank **Material** field and let
+  its 100 mm- and 148 mm-wide parts fit a 2×2 stock by length alone. Sheet Layout and Linear
+  Stock were also two separate File-menu windows instead of one window with tabs.
+- **Model (`src/model/cutting.{h,cpp}`).** `CutItem` now carries `width` and `thickness`;
+  `packStock()` takes optional stock width/thickness and lists a piece as unplaced when its
+  cross-section does not fit, allowing a 90-degree turn. A zero stock or item section skips the
+  check, preserving the length-only API. `cutItemsFromParts()` carries each board part's
+  section. `CutPlan` records `stockWidth` and `stockThickness`.
+- **Linear stock tab (`src/ui/StockLayoutWindow.{h,cpp}`).** Defaults to material `2×2`, stock
+  length 3.2 m and a dressed 38 × 38 mm section, so the Material field is never blank. Added
+  **Section width**, **Section thickness** and piece **Width**/**Thickness** table columns
+  (5 columns total); project parts fill their dimensions, and the unit conversion, row
+  matching, not-fitting list, CSV report (new `Section` row and Width/Thickness columns) and
+  PDF details carry the section.
+- **Unified window (`src/ui/LayoutWindow.{h,cpp}`).** One non-modal **Layouts** window holds
+  **Sheet layout** and **Linear stock** as tabs sharing the document, unit, theme, project
+  base name and project-part loading. Replaced File -> Sheet Layout… and File -> Linear Stock…
+  with one **File -> Layouts…** action and updated `MainWindow` ownership/refresh paths, CMake,
+  Spanish entries and `docs/USER_GUIDE.md`. The old Sheet Layout/Linear Stock headings were removed
+  from the pages; each tab has its own hint, controls and export buttons.
+- **Tests.** `cutting_test` adds cross-section fit (2×2 rejects 100 mm, 2×6 accepts it),
+  90-degree rotation, too-thick parts, zero-section fallback and project-part section carryover.
+  `ui_test` checks the default 2×2 material/section, 5-column piece table, section CSV row,
+  synthetic `box_dovetail`-style 100 mm parts rejected by 2×2 and accepted by 2×6, the single
+  `Layouts…` menu action, both tabs sharing project parts and export names, and rendering.
+  Full `ctest` passes (14/14). The combined window was not inspected by hand on a display.
+- **State.** Uncommitted on `dev` (with the Session 545–547 docs edits and linear stock work).
+
+## Session 547 — Linear stock cutting planner (#35)
+
+- **Model (`src/model/cutting.{h,cpp}`).** Added `CutItem`, `CutPlacement` and `CutPlan`
+  with `packStock()` (best-fit decreasing: pieces sorted longest first, each placed on the
+  board with the least usable material left, opening a new board only when none fits;
+  kerf only between pieces so pieces sit flush with either factory end) and
+  `cutItemsFromParts()` (project board parts with their quantities). The plan splits the
+  first `availableCount` boards as in stock and the rest as extras to buy, reports used
+  length, per-board offcut and waste, and lists pieces longer than the stock or with
+  non-positive length in `unplaced`. Pure and UI-free.
+- **Window (`src/ui/StockLayoutWindow.{h,cpp}`).** Added a sibling non-modal window next to
+  Sheet Layout with material name, stock length, on-hand count, editable kerf preset combo,
+  a 3-column piece table (Name, Length, Qty), Add piece/Remove, From project (adds missing
+  board parts and refreshes matching quantities without duplicating), a scaled board strip
+  canvas with labelled pieces, kerf gaps and offcut, board picker, summary (boards needed,
+  in stock, to buy, waste), highlighted **Need to buy** warnings naming each extra board and
+  its assigned pieces, and a **Not fitting** list. Rows are tinted with the same colour as
+  their strip segment. **Export report…** writes the CSV report (stock settings, summary,
+  board/status/part/start/length rows and not-fitting list); **Export PDF…** writes one
+  landscape A4 page per board with the same drawing and details. Both remember their export
+  folder and show a status note.
+- **Integration (`MainWindow`, `CMakeLists.txt`, `SpanishText.cpp`, `docs/USER_GUIDE.md`).**
+  Added File -> Linear Stock… beside Sheet Layout, window ownership/theme/unit/project-name
+  updates, and automatic loading of project board parts on first open. Added sources,
+  `cutting_test` to CMake/ctest, Spanish entries and the user-guide section. Removed roadmap
+  item 35.
+- **Tests.** New `cutting_test` covers the 4 × 400 mm + 6 × 280 mm example, exact-length
+  fits, kerf vs flush ends, unplaced copies, invalid stock, on-hand classification and board
+  parts conversion. `ui_test` covers the menu action, From project and quantity refresh,
+  example plan and summary, extra-board labels and board picker, kerf/stock/on-hand changes,
+  not-fitting list (including a project board part longer than the stock, which uses no
+  board), row tints, CSV and PDF exports, empty-list refusal and rendering. Full `ctest`
+  passes (14/14). The window and generated PDF pages were not inspected by hand on a
+  display.
+- **State.** Uncommitted on `dev` (with the Session 545–546 docs edits).
+
+## Session 546 — Linear stock planner feasibility and integration advice
+
+- **Discussed only.** Estimated roadmap item 35: a pure 1D cutting-stock model beside
+`packSheets` plus a sibling window next to Sheet Layout is a small-to-medium feature, roughly
+one or two focused sessions for a solid single-material version. The sheet packer and geometry
+kernel need no changes; kerf presets, units, theme helpers, project parts and the PDF/CSV
+export patterns can be reused. Recommended a separate `StockLayoutWindow` (or shared top-level
+mode) rather than bending `SheetLayoutWindow` around a second layout type, and starting with
+one stock spec per run, on-hand count split into "in stock" and "need to buy" boards, and
+minimising board count first with longest usable offcut as the tie-breaker.
+- **Docs only.** No code changed and no tests run.
+- **State.** Uncommitted docs on `dev` with Session 545.
+
+## Session 545 — Linear stock cutting planner recorded as an idea
+
+- **User idea.** A way to input the material actually on hand (for example a 2×2 of 3.2 m)
+and the pieces needed (for example 4 × 400 mm and 6 × 280 mm), then see the best way to cut
+them and any extra stock needed, with the pieces assigned to each extra board. Sheet Layout
+today only handles 2D sheets.
+- **Docs only.** Recorded as roadmap item 35 with the example, open questions (single or
+several stock rows, on-hand quantity behaviour, optimisation objective) and a verify list.
+No code changed and no tests run.
+- **State.** Uncommitted docs on `dev`.
+
+## Session 544 — Review of the fractional-inch and sheet-layout changes
+
+- **Reviewed.** Session 543 (`6de86bc`): fractional inches and stock snapping, the
+maximal-rectangle sheet packer and the Sheet Layout PDF. The build is clean apart from the
+existing warnings, and full `ctest` passes (13/13). The diff already matches what Sessions
+540–543 describe; Session 543 was already committed and pushed to `origin/dev` before this
+review, so the working tree had no code edits (only the untracked sample projects).
+- **Fixed in review.** `wb::parseLength` rounded every inch value to the chosen inch fraction,
+so a decimal kerf in an inch project (for example the 3.2 mm preset shown as `0.125 in` or
+`0.0472 in`) was rounded to 1/16 in before the kerf writer saw it, and the Sheet Layout
+thickness combo ignored its stored preset and returned the rounded display value. Added a
+`roundInches` parameter to `parseLength` (default true, unchanged for ordinary lengths);
+`parseKerfMetres` and the Sheet Layout preset combo read decimal values unrounded and prefer
+a matching item's stored value. Also rejected two leading signs such as `--5` in
+`parseNumeric`. Added `units_test` and `ui_test` checks for exact inch parsing, the double-sign
+refusal and exact inch kerf/combo values.
+- **Docs.** Marked Sessions 540–543 as committed (`0fbe908` and `6de86bc`, pushed to
+`origin/dev`) instead of uncommitted. No user-guide change needed.
+- **Verified.** Debug build clean (existing warnings only); full `ctest` passes (13/13).
+- **State.** Committed in `70a9c9d` and pushed to `origin/dev`.
+
+## Session 543 — Fractional inches and stock snapping (#27), layout packing and PDF (#34)
+
+- **#27 units (`src/units/units.{h,cpp}`).** Added `setInchFraction()` / `inchFraction()`
+(default 1/16 in; 0 is decimal), `roundToInchFraction()`, fractional inch parsing for `5 1/2"`,
+`5-1/2"`, `1/2"` and `5 1/2 in`, and fractional inch readouts such as `5 1/2 in` and `5 9/16 in`.
+Typed inch values round to the selected fraction; millimetres, centimetres and metres keep their
+old rules. `splitMeasurement` keeps mixed inch numbers as one token and joins a unit after a
+space. Added `standardStockLengths()` (600 mm to 4.8 m, including 1220 and 2440 mm) and
+`snapToNextStockLength()` (lengths from 300 mm up round to the next stock size).
+- **#27 UI and tools (`PreferencesDialog`, `MainWindow`, `Viewport`, `tools.{h,cpp}`).**
+Preferences -> Camera -> Drawing now has **Inch fractions** (Decimal, 1/2, 1/4, 1/8, 1/16,
+1/32 in; default 1/16) and **Snap line and board lengths to standard stock sizes** (off by
+default). Stored as `input/inchFraction` and `input/stockSizeSnap`; changing them refreshes
+unit readouts. `LineTool` (dragged picked endpoints and typed lengths) and `BoardTool` typed
+lengths snap up to the next stock size when enabled; points snapped to geometry stay exact.
+- **#34 packer (`src/model/nesting.{h,cpp}`).** Replaced the shelf rows with a maximal-rectangle
+packer behind the same `packSheets` output: pieces try every free rectangle lowest/leftmost,
+prefer unrotated, and keep the kerf on all sides of each placed piece. Window, CSV and PDF now
+all share the stronger layout. `parts_test` adds a case where a short piece fills the gap beside
+a taller one on one sheet and checks bounds and kerf gaps.
+- **#34 layout PDF (`src/ui/SheetLayoutWindow.{h,cpp}`).** The 2D drawing is one shared function
+for the canvas and the PDF. Added **Export PDF…**, `defaultLayoutFileName()`, `exportLayoutPdf()`
+and `exportLayoutPdfTo()`: one A4 page per used sheet (or one page saying nothing fits), with
+project name, sheet number, sheet size, kerf, labelled pieces, not-fitting list and page
+footer; remembers `export/sheetFolder` and shows the exported note. Spanish entries, user guide
+and roadmap updated; #27 and #34 are removed from the roadmap.
+- **Tests.** `units_test` covers fraction parsing/formatting, 1/16 and 1/32 rounding, round
+trips and stock snapping; `tools_test` covers typed board and line stock snapping and the off
+case; `parts_test` covers the stronger packer; `ui_test` covers the fraction and stock-snap
+preferences, Export PDF button/defaults, single- and three-sheet PDFs, extension, folder memory,
+status note and empty-list refusal. Full `ctest` passes (13/13). Buttons and generated PDF pages
+were not inspected by hand on screen.
+- **State.** Committed in `6de86bc` and pushed to `origin/dev`.
+
+## Session 542 — Roadmap refreshed after the export report
+
+- **Roadmap (`docs/ROADMAP.md`).** Added a "Next up" note: item 33 Windows CI first, then
+the remaining item 34 packing and layout PDF work, then item 27 fractional inches for the
+CNC/DXF path. Retitled item 34 to its remaining scope (stronger packer and layout PDF, effort
+M), updated the piece-list wording for From project's quantity refresh, and recorded the
+Session 541 export-flow helpers and tests. Item 26 points to item 34 for the drawn layout and
+CSV export.
+- **State.** Committed in `0fbe908` and pushed to `origin/dev` with sessions 540–541.
+
+## Session 541 — Export report review fixes
+
+- **Export flow (`src/ui/SheetLayoutWindow.{h,cpp}`).** Added `defaultReportFileName()` and
+`exportReportTo()`; the Export report button uses them. `exportReportTo()` adds `.csv` when
+missing, remembers `export/sheetFolder` and shows the exported status note. The dialog path
+and the button wiring now share the same flow.
+- **Project name (`src/ui/MainWindow.cpp`).** `updateWindowTitle()` keeps the Sheet Layout
+project base name current when a project is saved or another project is opened while the
+window is open. The class comment and wording now say the report contains the piece list,
+sheet size and kerf (not thickness). Spanish tooltip updated.
+- **Tests and docs.** `ui_test` checks the Export report button, default file names (fallback
+and project base name), `.csv` extension, remembered folder, exported status note and the
+empty-list button click. USER_GUIDE and ROADMAP wording updated.
+- **Verified.** Builds clean (existing warnings only); full `ctest` passes. Button dialog not
+clicked live on screen.
+- **State.** Committed in `0fbe908` and pushed to `origin/dev`.
+
+## Session 540 — Export report from Sheet Layout
+
+- **Report writer (`src/ui/PartsDocument.{h,cpp}`).** Added an overload of
+`exportSheetReportCsv` that takes a piece list and settings. The document overload now reads
+the project parts and calls the same writer, so both report paths produce the same CSV.
+- **Sheet Layout (`src/ui/SheetLayoutWindow.{h,cpp}`, `MainWindow.cpp`).** Added an
+**Export report…** button. It saves the current piece list and sheet width, length and kerf as
+CSV, remembers the folder in `export/sheetFolder`, uses the project base name for the default
+file name, and reports the number of pieces through the CSV writer. An empty list is refused
+with a status note. Spanish entries added.
+- **Tests and docs.** `ui_test` checks the window report includes typed and not-fitting
+pieces, prints `Kerf,3.2 mm` and the sheet size, follows sheet and kerf changes, and refuses an
+empty list. USER_GUIDE and ROADMAP updated.
+- **Verified.** Builds clean (existing warnings only); `units_test`, `parts_test`,
+`language_test`, `ui_test`, `screenshot_check` pass. The button was not tried live on screen.
+- **State.** Committed in `0fbe908` and pushed to `origin/dev`.
+
+## Session 539 — Review cleanups for Sheet Layout and From project
+
+- **From project (`src/ui/SheetLayoutWindow.cpp`, `.h`).** `useProjectParts()` now updates a
+matching row to the project part's current quantity, while typed pieces stay and missing
+project parts are still added. Header comment updated to match.
+- **Add to editor message (`src/ui/SheetLayoutWindow.cpp`, `SpanishText.cpp`).** A selected row
+with an invalid size now reports that it needs a positive length and width, instead of saying
+no piece is selected.
+- **Board presets (`src/ui/BoardsPanel.cpp`).** The lumber count is computed from the preset
+list instead of a hard-coded 9, so a new preset cannot land in the wrong grid.
+- **Batch add guard (`src/model/document.{h,cpp}`).** `addBoards()` skips invalid sizes before
+opening the edit and aborts the whole batch if a later board fails to build, so no partial
+geometry stays. The scratch scene in the 3D sheet view lifts each piece 1e-5 m off the sheet
+so every box builds separately and is not merged with the sheet top.
+- **Docs and status.** `docs/STATUS.md` no longer calls sessions 525–537 uncommitted or
+unpushed; they are in commits `88dee33` and `ef11a01`. USER_GUIDE notes the quantity refresh.
+- **Tests.** `ui_test` checks quantity refresh and the invalid-piece message; `parts_test`
+checks invalid-size skipping in `addBoards()`. Build passes; `units_test`, `parts_test`,
+`language_test`, `ui_test`, `screenshot_check` pass. Not tested live by hand.
+- **State.** Committed together on `dev` with session 538.
+
+## Session 538 — Decimal kerf in the sheet report (uncommitted)
+
+- **Shared kerf helper (`src/ui/Kerf.{h,cpp}`).** Moved the kerf presets, formatting, parsing
+and combo handling out of `SheetLayoutWindow.cpp` into one place. It uses metres internally,
+prints up to one decimal in millimetres (so 3.2 mm prints `3.2 mm`, 3 mm prints `3 mm`) and
+four decimals in other units. Normal lengths still use `wb::parseLength` and its
+whole-millimetre rule; kerf accepts decimal millimetres and zero.
+- **Export Sheet Report dialog (`src/ui/MainWindow.cpp`).** The kerf field is now an editable
+combo with the same presets as Sheet Layout and the same 3.2 mm default. Width and length stay
+whole-millimetre spin boxes. The chosen kerf is still saved in settings.
+- **CSV (`src/ui/PartsDocument.cpp`, `PartsDocument.h`).** The report prints the kerf through
+the shared formatter, so a 3.2 mm kerf writes `Kerf,3.2 mm` and 3 mm still writes
+`Kerf,3 mm`. `SheetReportSettings` default kerf is 3.2 mm.
+- **Tests and docs.** `ui_test` checks kerf formatting, parsing of fractional and zero kerfs,
+the shared combo, and both CSV forms. USER_GUIDE and ROADMAP updated.
+- **Verified.** Builds clean (existing warnings only); `units_test`, `parts_test`,
+`language_test`, `ui_test`, `screenshot_check` pass. Not tested live by hand.
+- **State.** Committed together on `dev` with session 539.
+
+## Session 537 — From project keeps typed pieces
+
+- **From project (`src/ui/SheetLayoutWindow.cpp`).** `useProjectParts()` no longer clears the
+piece table. It adds only project board parts that are not already listed (same name, length
+and width), so a typed piece survives the button and pressing it twice adds no duplicates.
+The status note says how many project parts were added, or that the list already has them.
+The button tooltip and Spanish entry say the same.
+- **Tests and docs.** `ui_test` checks that after typing a piece, From project keeps it and
+does not duplicate the project part. USER_GUIDE updated.
+- **Verified.** Builds clean (existing warnings only); `units_test`, `parts_test`,
+`language_test`, `ui_test`, `screenshot_check` pass. Not tested live by hand.
+- **State.** Committed in `ef11a01` and pushed to `origin/dev`.

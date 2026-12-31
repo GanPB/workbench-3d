@@ -23,13 +23,14 @@ class Document;
 }
 
 /// A resizable, non-modal window that plans cuts along long stock. The user
-/// types the material on hand (name, stock length, how many lengths are
-/// available, and the kerf) and the pieces needed, or copies the project's
-/// board parts into the list. The plan shows each board as a strip to scale,
-/// labels boards beyond the on-hand count as needing to be bought with their
-/// assigned pieces, and lists pieces longer than the stock. The window only
-/// reads the project; "Export report" writes a CSV cutting report and "Export
-/// PDF" prints every board as a layout page.
+/// keeps a list of stock options on hand (each with a material name, length,
+/// cross-section and how many are available) and the pieces needed, or copies
+/// the project's board parts into the list. The plan picks boards across the
+/// options, uses on-hand stock before recommending purchases, shows each board
+/// as a strip to scale with its stock option and status (in stock or need to
+/// buy), and lists pieces that fit no option. The window only reads the
+/// project; "Export report" writes a CSV cutting report and "Export PDF"
+/// prints every board as a layout page plus a summary page.
 class StockLayoutWindow : public QWidget {
     Q_OBJECT
 
@@ -43,40 +44,49 @@ public:
     /// Rebuilds the stylesheet from the active theme's colours.
     void restyle();
 
-    /// Sets the stock length in metres, the on-hand count and the kerf gap.
+    /// Sets the current stock option's length in metres, its on-hand count and
+    /// the kerf gap.
     void setStock(double length, int available, double kerf);
-    /// Sets the stock cross-section width and thickness in metres. Pieces with
-    /// a known section that does not fit are listed as not fitting.
+    /// Sets the current stock option's cross-section width and thickness in
+    /// metres. Pieces with a known section that does not fit any option are
+    /// listed as not fitting.
     void setStockSection(double width, double thickness);
-    /// Sets the material/section name shown beside the stock length.
+    /// Sets the current stock option's material/section name.
     void setStockName(const QString& name);
+    /// Adds a stock option row (all sizes in metres) and selects it.
+    void addStockOption(const QString& name, double length, double width, double thickness,
+                        int available);
+    /// Removes every stock option row.
+    void clearStockOptions();
+    /// Number of stock option rows.
+    int stockOptionCount() const;
     /// Adds one row to the piece list; length is in metres.
     void addPiece(const QString& name, double length, int quantity);
     /// Adds one row with its cross-section (all sizes in metres); the width
-    /// and thickness are checked against the stock section.
+    /// and thickness are checked against the stock options.
     void addPiece(const QString& name, double length, double width, double thickness,
                   int quantity);
     /// Adds the project's board parts and quantities to the list. Existing rows
     /// stay, and a matching project part takes its current quantity.
     void useProjectParts();
     int pieceCount() const;
-    /// The current cutting plan for the listed pieces and stock settings.
+    /// The current cutting plan for the listed pieces and stock options.
     wb::CutPlan packedPlan() const;
     /// Base name for the default export file names (the project's file name).
     void setProjectName(const QString& name) { projectName_ = name; }
     QString defaultReportFileName() const;
     QString defaultLayoutFileName() const;
 
-    /// Writes the current piece list, stock length, on-hand count and kerf as a
-    /// CSV cutting report.
+    /// Writes the current stock options, piece list and kerf as a CSV cutting
+    /// report.
     bool exportReportCsv(const QString& path, std::string* error = nullptr) const;
     /// Writes the report to `path` (adding `.csv` when missing), remembers the
     /// folder and shows an exported note. Returns false and fills `error` when
     /// the list is empty or the file cannot be written.
     bool exportReportTo(QString path, std::string* error = nullptr);
 
-    /// Writes one PDF page per board (or one page saying nothing fits) with
-    /// the current piece list and stock settings.
+    /// Writes one PDF page per board plus a summary page with the stock
+    /// options, purchases and pieces that do not fit.
     bool exportLayoutPdf(const QString& path, std::string* error = nullptr) const;
     /// Writes the layout PDF to `path` (adding `.pdf` when missing), remembers
     /// the folder and shows an exported note.
@@ -88,9 +98,14 @@ protected:
 private:
     void applyStyle();
     std::vector<wb::CutItem> pieces(std::vector<int>* rows = nullptr) const;
+    std::vector<wb::StockOption> stockOptions() const;
     void updateRowColors(const std::vector<int>& rows);
     void addPieceRow(const QString& name, double length, double width, double thickness,
                      int quantity);
+    void addOptionRow(const QString& name, double length, double width, double thickness,
+                      int available);
+    void syncControlsFromOption();
+    void updateOptionFromControls();
     void applyStockPreset(int index);
     void removeSelectedPieces();
     void recompute();
@@ -99,7 +114,7 @@ private:
     void exportLayoutPdfDialog();
     QString stockMaterial() const;
     QString boardTitle(int board, const wb::CutPlan& plan) const;
-    /// Reads the saved stock settings and writes them back on each change, so
+    /// Reads the saved stock options and writes them back on each change, so
     /// the setup survives between sessions.
     void loadSettings();
     void saveSettings();
@@ -116,6 +131,7 @@ private:
     bool updating_ = false;
     bool settingsReady_ = false;
     int boardIndex_ = 0;
+    int currentOption_ = 0;
 
     QComboBox* stockName_ = nullptr;
     QDoubleSpinBox* stockLength_ = nullptr;
@@ -123,6 +139,7 @@ private:
     QDoubleSpinBox* stockThickness_ = nullptr;
     QSpinBox* stockAvailable_ = nullptr;
     QComboBox* stockKerf_ = nullptr;
+    QTableWidget* optionTable_ = nullptr;
     QWidget* boardPickerBox_ = nullptr;
     QComboBox* boardPicker_ = nullptr;
     QTableWidget* table_ = nullptr;
