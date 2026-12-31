@@ -2,6 +2,7 @@
 
 #include "ui/AppStyle.h"
 #include "ui/Kerf.h"
+#include "ui/PdfReportStyle.h"
 #include "ui/PartsDocument.h"
 
 #include <QAbstractItemView>
@@ -789,10 +790,10 @@ bool writeSheetLayoutPdf(const wb::SheetLayout& layout, const std::vector<wb::Sh
     painter.setRenderHint(QPainter::TextAntialiasing, true);
     const double scaleX = writer.width() / pageW;
     const double scaleY = writer.height() / pageH;
-    const QColor ink(17, 24, 39);
-    const QColor muted(90, 98, 112);
+    const QColor ink = wb::ui::pdf::ink();
+    const QColor muted = wb::ui::pdf::muted();
     const QColor warning(140, 75, 15);
-    const QColor rule(200, 205, 213);
+    const QColor rule = wb::ui::pdf::rule();
     const int sheets = std::max(1, layout.sheetCount);
     const auto qLength = [unit](double metres) {
         return QString::fromStdString(wb::formatLength(metres, unit));
@@ -802,7 +803,7 @@ bool writeSheetLayoutPdf(const wb::SheetLayout& layout, const std::vector<wb::Sh
                                 : projectName.trimmed() + QStringLiteral(" — Sheet Layout");
 
     // The first pages are the cut list table, then one page per sheet.
-    const double tableTop = 100.0;
+    const double tableTop = 158.0;
     const double headerHeight = 26.0;
     const double rowHeight = 28.0;
     const double footerLineY = pageH - 26.0;
@@ -812,9 +813,6 @@ bool writeSheetLayoutPdf(const wb::SheetLayout& layout, const std::vector<wb::Sh
     const int tablePages = std::max(1, (rowCount + rowsPerPage - 1) / rowsPerPage);
     const int totalPages = tablePages + sheets;
 
-    QFont headingFont = painter.font();
-    headingFont.setPixelSize(15);
-    headingFont.setBold(true);
     QFont bodyFont = painter.font();
     bodyFont.setPixelSize(9);
     bodyFont.setBold(false);
@@ -822,30 +820,20 @@ bool writeSheetLayoutPdf(const wb::SheetLayout& layout, const std::vector<wb::Sh
     tableFont.setPixelSize(12);
     tableFont.setBold(false);
 
+    const QString reportDetails =
+        QCoreApplication::translate("SheetLayoutWindow", "Sheet: %1 × %2  ·  Kerf %3")
+            .arg(qLength(sheetWidth), qLength(sheetLength), formatKerf(kerf, unit));
     const auto beginPage = [&](int pageIndex) -> bool {
         if (pageIndex > 0 && !writer.newPage()) return false;
         painter.setWorldTransform(QTransform::fromScale(scaleX, scaleY));
         painter.fillRect(QRectF(0.0, 0.0, pageW, pageH), Qt::white);
-        painter.setFont(headingFont);
-        painter.setPen(ink);
-        painter.drawText(QRectF(36.0, 20.0, pageW - 72.0, 22.0),
-                         Qt::AlignLeft | Qt::AlignVCenter, heading);
+        wb::ui::pdf::drawHeader(painter, pageW, heading,
+                                QCoreApplication::translate("SheetLayoutWindow", "Sheet layout"),
+                                reportDetails);
         return true;
     };
     const auto drawFooter = [&](int pageIndex) {
-        painter.setPen(QPen(rule, 0.8));
-        painter.drawLine(QPointF(36.0, pageH - 26.0), QPointF(pageW - 36.0, pageH - 26.0));
-        QFont footFont = bodyFont;
-        footFont.setPixelSize(8);
-        painter.setFont(footFont);
-        painter.setPen(muted);
-        painter.drawText(QRectF(36.0, pageH - 22.0, pageW - 72.0, 12.0),
-                         Qt::AlignLeft | Qt::AlignVCenter, title);
-        painter.drawText(QRectF(36.0, pageH - 22.0, pageW - 72.0, 12.0),
-                         Qt::AlignRight | Qt::AlignVCenter,
-                         QCoreApplication::translate("SheetLayoutWindow", "Page %1 of %2")
-                             .arg(pageIndex + 1)
-                             .arg(totalPages));
+        wb::ui::pdf::drawFooter(painter, pageW, pageH, title, pageIndex + 1, totalPages);
     };
 
     // Cut list table: one row per piece with its ID, sides, quantity and the
@@ -888,33 +876,20 @@ bool writeSheetLayoutPdf(const wb::SheetLayout& layout, const std::vector<wb::Sh
             QFile::remove(path);
             return fail("Could not add a page to the PDF file.");
         }
-        QFont sectionFont = bodyFont;
-        sectionFont.setPixelSize(12);
-        sectionFont.setBold(true);
-        painter.setFont(sectionFont);
-        painter.setPen(ink);
-        painter.drawText(QRectF(36.0, 43.0, pageW - 72.0, 16.0),
-                         Qt::AlignLeft | Qt::AlignVCenter,
-                         QCoreApplication::translate("SheetLayoutWindow", "Cut list"));
-        painter.setFont(bodyFont);
-        painter.setPen(muted);
-        const QString details =
-            QCoreApplication::translate("SheetLayoutWindow", "Sheet: %1 × %2  ·  Kerf %3")
-                .arg(qLength(sheetWidth), qLength(sheetLength),
-                     formatKerf(kerf, unit));
-        painter.drawText(QRectF(36.0, 61.0, pageW - 72.0, 14.0),
-                         Qt::AlignLeft | Qt::AlignVCenter, details);
-        const QString totals =
-            QCoreApplication::translate("SheetLayoutWindow", "%n sheet(s) needed", nullptr,
-                                        layout.sheetCount) +
-            QStringLiteral("  ·  ") +
-            QCoreApplication::translate("SheetLayoutWindow", "Waste: %1 %")
-                .arg(QString::number(layout.waste() * 100.0, 'f', 1));
-        painter.drawText(QRectF(36.0, 77.0, pageW - 72.0, 14.0),
-                         Qt::AlignLeft | Qt::AlignVCenter, totals);
+        wb::ui::pdf::drawMetrics(painter, pageW, 101.0,
+                                 {{QCoreApplication::translate("SheetLayoutWindow", "Sheets needed"),
+                                   QString::number(layout.sheetCount)},
+                                  {QCoreApplication::translate("SheetLayoutWindow", "Waste"),
+                                   QString::number(layout.waste() * 100.0, 'f', 1) +
+                                       QStringLiteral(" %")},
+                                  {QCoreApplication::translate("SheetLayoutWindow", "Reusable offcut area"),
+                                   QString::fromStdString(wb::formatArea(layout.reusableRemnantArea, unit))},
+                                  {QCoreApplication::translate("SheetLayoutWindow", "Pieces listed"),
+                                   QString::number(static_cast<qulonglong>(items.size()))}});
 
-        painter.fillRect(QRectF(tableLeft, tableTop, tableWidth, headerHeight),
-                         QColor(238, 242, 248));
+        painter.setPen(Qt::NoPen);
+        painter.setBrush(wb::ui::pdf::panel());
+        painter.drawRoundedRect(QRectF(tableLeft, tableTop, tableWidth, headerHeight), 3.0, 3.0);
         QFont headFont = tableFont;
         headFont.setBold(true);
         painter.setFont(headFont);
@@ -934,6 +909,10 @@ bool writeSheetLayoutPdf(const wb::SheetLayout& layout, const std::vector<wb::Sh
         double y = tableTop + headerHeight;
         for (int index = rowStart; index < rowEnd; ++index) {
             const wb::SheetItem& item = items[static_cast<std::size_t>(index)];
+            if ((index - rowStart) % 2 == 1) {
+                painter.fillRect(QRectF(tableLeft, y, tableWidth, rowHeight),
+                                 wb::ui::pdf::rowAlternate());
+            }
             painter.setFont(tableFont);
             const QColor fill = pieceColor(index, true);
             painter.setPen(QPen(fill.darker(150), 0.6));
@@ -1002,12 +981,12 @@ bool writeSheetLayoutPdf(const wb::SheetLayout& layout, const std::vector<wb::Sh
                 .arg(sheets)
                 .arg(qLength(sheetWidth), qLength(sheetLength),
                      formatKerf(kerf, unit));
-        painter.drawText(QRectF(36.0, 43.0, pageW - 72.0, 16.0),
+        painter.drawText(QRectF(36.0, 98.0, pageW - 72.0, 16.0),
                          Qt::AlignLeft | Qt::AlignVCenter, details);
 
         const bool hasUnplaced = !layout.unplaced.empty();
         const double bottomReserve = hasUnplaced ? 68.0 : 38.0;
-        const QRectF sheetArea(36.0, 66.0, pageW - 72.0, pageH - 66.0 - bottomReserve);
+        const QRectF sheetArea(36.0, 122.0, pageW - 72.0, pageH - 122.0 - bottomReserve);
         drawSheetLayout(painter, sheetArea, layout, sheet, sheetWidth, sheetLength, items, unit,
                         true);
 

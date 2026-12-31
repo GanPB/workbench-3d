@@ -2,6 +2,7 @@
 
 #include "ui/AppStyle.h"
 #include "ui/Kerf.h"
+#include "ui/PdfReportStyle.h"
 
 #include <QAbstractItemView>
 #include <QComboBox>
@@ -492,10 +493,10 @@ bool writeStockPlanPdf(const wb::CutPlan& plan, const std::vector<wb::CutItem>& 
     painter.setRenderHint(QPainter::TextAntialiasing, true);
     const double scaleX = writer.width() / pageW;
     const double scaleY = writer.height() / pageH;
-    const QColor ink(17, 24, 39);
-    const QColor muted(90, 98, 112);
+    const QColor ink = wb::ui::pdf::ink();
+    const QColor muted = wb::ui::pdf::muted();
     const QColor warning(140, 75, 15);
-    const QColor rule(200, 205, 213);
+    const QColor rule = wb::ui::pdf::rule();
     const int boards = std::max(1, plan.boardCount);
     const auto qLength = [unit](double metres) {
         return QString::fromStdString(wb::formatLength(metres, unit));
@@ -504,7 +505,7 @@ bool writeStockPlanPdf(const wb::CutPlan& plan, const std::vector<wb::CutItem>& 
     const QString sectionText = sectionLabel(plan.stockWidth, plan.stockThickness, unit);
 
     // The first pages are the cut list table, then one page per board.
-    const double tableTop = 100.0;
+    const double tableTop = 158.0;
     const double headerHeight = 26.0;
     const double rowHeight = 28.0;
     const double footerLineY = 569.0;
@@ -514,9 +515,6 @@ bool writeStockPlanPdf(const wb::CutPlan& plan, const std::vector<wb::CutItem>& 
     const int tablePages = std::max(1, (rowCount + rowsPerPage - 1) / rowsPerPage);
     const int totalPages = tablePages + boards;
 
-    QFont headingFont = painter.font();
-    headingFont.setPixelSize(15);
-    headingFont.setBold(true);
     QFont bodyFont = painter.font();
     bodyFont.setPixelSize(9);
     bodyFont.setBold(false);
@@ -524,30 +522,25 @@ bool writeStockPlanPdf(const wb::CutPlan& plan, const std::vector<wb::CutItem>& 
     tableFont.setPixelSize(12);
     tableFont.setBold(false);
 
+    const QString reportDetails = QCoreApplication::translate("StockLayoutWindow", "Stock: %1")
+                                      .arg(materialLabel(stockName, stockLength, unit)) +
+                                  (sectionText.isEmpty() ? QString() : QStringLiteral("  ·  ") +
+                                      QCoreApplication::translate("StockLayoutWindow", "Section %1")
+                                          .arg(sectionText)) +
+                                  QStringLiteral("  ·  ") +
+                                  QCoreApplication::translate("StockLayoutWindow", "Kerf %1")
+                                      .arg(wb::formatKerf(kerf, unit));
     const auto beginPage = [&](int pageIndex) -> bool {
         if (pageIndex > 0 && !writer.newPage()) return false;
         painter.setWorldTransform(QTransform::fromScale(scaleX, scaleY));
         painter.fillRect(QRectF(0.0, 0.0, pageW, pageH), Qt::white);
-        painter.setFont(headingFont);
-        painter.setPen(ink);
-        painter.drawText(QRectF(36.0, 20.0, pageW - 72.0, 22.0),
-                         Qt::AlignLeft | Qt::AlignVCenter, title);
+        wb::ui::pdf::drawHeader(painter, pageW, title,
+                                QCoreApplication::translate("StockLayoutWindow", "Linear stock"),
+                                reportDetails);
         return true;
     };
     const auto drawFooter = [&](int pageIndex) {
-        painter.setPen(QPen(rule, 0.8));
-        painter.drawLine(QPointF(36.0, pageH - 26.0), QPointF(pageW - 36.0, pageH - 26.0));
-        QFont footFont = bodyFont;
-        footFont.setPixelSize(8);
-        painter.setFont(footFont);
-        painter.setPen(muted);
-        painter.drawText(QRectF(36.0, pageH - 22.0, pageW - 72.0, 12.0),
-                         Qt::AlignLeft | Qt::AlignVCenter, title);
-        painter.drawText(QRectF(36.0, pageH - 22.0, pageW - 72.0, 12.0),
-                         Qt::AlignRight | Qt::AlignVCenter,
-                         QCoreApplication::translate("StockLayoutWindow", "Page %1 of %2")
-                             .arg(pageIndex + 1)
-                             .arg(totalPages));
+        wb::ui::pdf::drawFooter(painter, pageW, pageH, title, pageIndex + 1, totalPages);
     };
 
     // Cut list table: one row per listed piece with its ID, sizes, quantity and
@@ -582,45 +575,20 @@ bool writeStockPlanPdf(const wb::CutPlan& plan, const std::vector<wb::CutItem>& 
             QFile::remove(path);
             return fail("Could not add a page to the PDF file.");
         }
-        QFont sectionFont = bodyFont;
-        sectionFont.setPixelSize(12);
-        sectionFont.setBold(true);
-        painter.setFont(sectionFont);
-        painter.setPen(ink);
-        painter.drawText(QRectF(36.0, 43.0, pageW - 72.0, 16.0),
-                         Qt::AlignLeft | Qt::AlignVCenter,
-                         QCoreApplication::translate("StockLayoutWindow", "Cut list"));
-        painter.setFont(bodyFont);
-        painter.setPen(muted);
-        QString details = QCoreApplication::translate("StockLayoutWindow", "Stock: %1")
-                              .arg(materialLabel(stockName, stockLength, unit));
-        if (!sectionText.isEmpty()) {
-            details += QStringLiteral("  ·  ") +
-                       QCoreApplication::translate("StockLayoutWindow", "Section %1")
-                           .arg(sectionText);
-        }
-        details += QStringLiteral("  ·  ") +
-                   QCoreApplication::translate("StockLayoutWindow", "Kerf %1")
-                       .arg(wb::formatKerf(kerf, unit));
-        painter.drawText(QRectF(36.0, 61.0, pageW - 72.0, 14.0),
-                         Qt::AlignLeft | Qt::AlignVCenter, details);
-        QString totals =
-            QCoreApplication::translate("StockLayoutWindow", "Boards needed: %1")
-                .arg(plan.boardCount);
-        totals += QStringLiteral("  ·  ") +
-                  QCoreApplication::translate("StockLayoutWindow", "In stock: %1")
-                      .arg(plan.inStockCount());
-        totals += QStringLiteral("  ·  ") +
-                  QCoreApplication::translate("StockLayoutWindow", "To buy: %1")
-                      .arg(plan.extraCount());
-        totals += QStringLiteral("  ·  ") +
-                  QCoreApplication::translate("StockLayoutWindow", "Waste: %1 %")
-                      .arg(QString::number(plan.waste() * 100.0, 'f', 1));
-        painter.drawText(QRectF(36.0, 77.0, pageW - 72.0, 14.0),
-                         Qt::AlignLeft | Qt::AlignVCenter, totals);
+        wb::ui::pdf::drawMetrics(painter, pageW, 101.0,
+                                 {{QCoreApplication::translate("StockLayoutWindow", "Boards needed"),
+                                   QString::number(plan.boardCount)},
+                                  {QCoreApplication::translate("StockLayoutWindow", "In stock"),
+                                   QString::number(plan.inStockCount())},
+                                  {QCoreApplication::translate("StockLayoutWindow", "To buy"),
+                                   QString::number(plan.extraCount())},
+                                  {QCoreApplication::translate("StockLayoutWindow", "Waste"),
+                                   QString::number(plan.waste() * 100.0, 'f', 1) +
+                                       QStringLiteral(" %")}});
 
-        painter.fillRect(QRectF(tableLeft, tableTop, tableWidth, headerHeight),
-                         QColor(238, 242, 248));
+        painter.setPen(Qt::NoPen);
+        painter.setBrush(wb::ui::pdf::panel());
+        painter.drawRoundedRect(QRectF(tableLeft, tableTop, tableWidth, headerHeight), 3.0, 3.0);
         QFont headFont = tableFont;
         headFont.setBold(true);
         painter.setFont(headFont);
@@ -640,6 +608,10 @@ bool writeStockPlanPdf(const wb::CutPlan& plan, const std::vector<wb::CutItem>& 
         double y = tableTop + headerHeight;
         for (int index = rowStart; index < rowEnd; ++index) {
             const wb::CutItem& item = items[static_cast<std::size_t>(index)];
+            if ((index - rowStart) % 2 == 1) {
+                painter.fillRect(QRectF(tableLeft, y, tableWidth, rowHeight),
+                                 wb::ui::pdf::rowAlternate());
+            }
             painter.setFont(tableFont);
             // Colour swatch matching the piece colour on the board pages.
             const QColor fill = pieceColor(index, true);
@@ -725,10 +697,12 @@ bool writeStockPlanPdf(const wb::CutPlan& plan, const std::vector<wb::CutItem>& 
         details += QStringLiteral("  ·  ") +
                    QCoreApplication::translate("StockLayoutWindow", "Waste %1 %")
                        .arg(QString::number(plan.waste() * 100.0, 'f', 1));
-        painter.drawText(QRectF(36.0, 43.0, pageW - 72.0, 16.0),
+        painter.setFont(bodyFont);
+        painter.setPen(muted);
+        painter.drawText(QRectF(36.0, 98.0, pageW - 72.0, 16.0),
                          Qt::AlignLeft | Qt::AlignVCenter, details);
 
-        const QRectF sheetArea(36.0, 66.0, pageW - 72.0, pageH - 66.0 - bottomReserve);
+        const QRectF sheetArea(36.0, 122.0, pageW - 72.0, pageH - 122.0 - bottomReserve);
         drawStockPlan(painter, sheetArea, plan, board, items, stockName, stockLength, unit, true);
 
         double y = pageH - bottomReserve + 4.0;
