@@ -8,6 +8,7 @@
 #include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <limits>
 #include <sstream>
 #include <string>
 
@@ -25,13 +26,12 @@ namespace {
 
 int g_failures = 0;
 
-void check(bool condition, const std::string& what)
+void checkFailed(const std::string& what, const char* file, int line)
 {
-    if (!condition) {
-        std::printf("io_test: FAIL - %s\n", what.c_str());
-        ++g_failures;
-    }
+    std::printf("io_test: FAIL - %s (%s:%d)\n", what.c_str(), file, line);
+    ++g_failures;
 }
+#define check(condition, what) do { if (!(condition)) checkFailed((what), __FILE__, __LINE__); } while (0)
 
 bool near(double a, double b, double epsilon = 1e-9) { return std::abs(a - b) <= epsilon; }
 
@@ -780,6 +780,101 @@ void aFailedSaveKeepsTheOldFile()
           "the replacement is what is on disk now");
 
     std::filesystem::remove(filePath, ignored);
+}
+
+/// Exports go through a temp file the same way the document save does, so a
+/// failed export cannot truncate the file the user already has.
+void aFailedExportKeepsTheOldFile()
+{
+    const wb::Document original = makeDocument();
+    std::string error;
+    std::error_code ignored;
+
+    const std::filesystem::path stlPath =
+        std::filesystem::temp_directory_path() / "workbench-atomic.stl";
+    std::filesystem::path stlTemporary = stlPath;
+    stlTemporary += ".tmp";
+    std::filesystem::remove_all(stlTemporary, ignored);
+    std::filesystem::remove(stlPath, ignored);
+    check(wb::exportDocumentFile(original, wb::ExportFormat::Stl, stlPath.string(), &error),
+          "the mesh export is written once: " + error);
+    check(!std::filesystem::exists(stlTemporary), "a finished export leaves no temporary file");
+    const auto stlSize = std::filesystem::file_size(stlPath, ignored);
+
+    wb::Document replacement;
+    replacement.addFace({wb::Vec3(0.0, 0.0, 0.0), wb::Vec3(1.0, 0.0, 0.0),
+                         wb::Vec3(1.0, 1.0, 0.0), wb::Vec3(0.0, 1.0, 0.0)});
+    check(std::filesystem::create_directory(stlTemporary), "the export temp path is blocked");
+    error.clear();
+    check(!wb::exportDocumentFile(replacement, wb::ExportFormat::Obj, stlPath.string(), &error),
+          "a mesh export that cannot write its temporary file fails");
+    check(std::filesystem::file_size(stlPath, ignored) == stlSize,
+          "the failed mesh export leaves the old file in place");
+    std::filesystem::remove_all(stlTemporary, ignored);
+    std::filesystem::remove(stlPath, ignored);
+
+    const std::filesystem::path skpPath =
+        std::filesystem::temp_directory_path() / "workbench-atomic.skp";
+    std::filesystem::path skpTemporary = skpPath;
+    skpTemporary += ".tmp";
+    std::filesystem::remove_all(skpTemporary, ignored);
+    std::filesystem::remove(skpPath, ignored);
+    check(wb::exportSkpFile(original, skpPath.string(), &error),
+          "the SketchUp export is written once: " + error);
+    check(!std::filesystem::exists(skpTemporary), "a finished SketchUp export leaves no temporary file");
+    const auto skpSize = std::filesystem::file_size(skpPath, ignored);
+
+    check(std::filesystem::create_directory(skpTemporary), "the SketchUp export temp path is blocked");
+    error.clear();
+    check(!wb::exportSkpFile(original, skpPath.string(), &error),
+          "a SketchUp export that cannot write its temporary file fails");
+    check(std::filesystem::file_size(skpPath, ignored) == skpSize,
+          "the failed SketchUp export leaves the old file in place");
+    std::filesystem::remove_all(skpTemporary, ignored);
+    std::filesystem::remove(skpPath, ignored);
+}
+
+/// Values the reader refuses must not enter the document, and the writer
+/// refuses them too, so a save that succeeds always loads back.
+void unloadableValuesAreRefused()
+{
+    const double nan = std::numeric_limits<double>::quiet_NaN();
+    const double inf = std::numeric_limits<double>::infinity();
+    wb::Document document = makeDocument();
+    const std::uint64_t revision = document.revision();
+    check(!document.moveVertices({0}, wb::Vec3(nan, 0.0, 0.0)),
+          "a move with a non-finite offset is refused");
+    check(!document.moveFaces({0}, wb::Vec3(0.0, inf, 0.0)),
+          "a face move with a non-finite offset is refused");
+    check(document.revision() == revision, "the refused moves change nothing");
+    check(!document.addText(wb::Vec3(0.0), "   "), "a whitespace-only label is refused");
+    check(!document.addText(wb::Vec3(0.0), "\t\n"), "a tab-only label is refused");
+    check(!document.addText(wb::Vec3(nan, 0.0, 0.0), "Label"),
+          "a label at a non-finite point is refused");
+    check(document.addText(wb::Vec3(0.0), "Label"), "a normal label is accepted");
+    check(!document.setText(0, "   "), "rewriting a label to spaces is refused");
+
+    // The writer refuses a mesh that somehow holds a non-finite vertex, so
+    // the old file on disk stays as it was.
+    const std::filesystem::path path =
+        std::filesystem::temp_directory_path() / "workbench-nonfinite.wb";
+    std::error_code ignored;
+    std::filesystem::remove(path, ignored);
+    std::string error;
+    check(wb::saveDocumentFile(document, path.string(), &error),
+          "the valid document is saved: " + error);
+    wb::Document broken = makeDocument();
+    broken.mesh().addVertex(wb::Vec3(nan, 0.0, 0.0));
+    error.clear();
+    check(!wb::saveDocumentFile(broken, path.string(), &error) && !error.empty(),
+          "the writer refuses a non-finite vertex");
+    wb::Document loaded;
+    error.clear();
+    check(wb::loadDocumentFile(loaded, path.string(), &error),
+          "the old file still loads: " + error);
+    check(loaded.texts().size() == document.texts().size(),
+          "the old file still holds its label");
+    std::filesystem::remove(path, ignored);
 }
 
 std::uint32_t readLittleEndian(const std::string& bytes, std::size_t offset)
@@ -2643,6 +2738,8 @@ int main()
     olderFilesStillLoad();
     accentedPathRoundTrips();
     aFailedSaveKeepsTheOldFile();
+    aFailedExportKeepsTheOldFile();
+    unloadableValuesAreRefused();
     exportRoundTrips();
     softenedEdgeRoundTrips();
     overhangRoundTrips();
@@ -2664,7 +2761,7 @@ int main()
     duplicatePointLinesLoadAsOne();
 
     if (g_failures == 0) {
-        std::printf("io_test: all checks passed\n");
+    std::printf("io_test: all checks passed\n");
         return 0;
     }
     std::printf("io_test: %d failure(s)\n", g_failures);

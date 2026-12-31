@@ -115,21 +115,28 @@ Everything else is decoration.
 ```
 src/
   main.cpp              entry point; GL surface format must be set before QApplication
-  kernel/               half-edge mesh, weld, split, coplanar merge, triangulation
-  model/                document, shared camera maths (no Qt, no GL)
-  infer/                inference: pure function, no Qt widgets
+  kernel/               half-edge mesh, weld, split, coplanar merge, joint patterns, triangulation
+  model/                document, undo, parts, sheet nesting, linear cutting, camera maths (no Qt, no GL)
+  infer/                inference: pure function, snapping, board snapping
   units/                Unit enum, length parsing and formatting (no Qt)
-  tools/                Line, Rectangle, Circle/polygon, Push/Pull, Eraser state machines (no Qt, no GL)
-  render/               Grid, Viewport, solid/edge/overlay passes
-  ui/                   MainWindow and panels
-  io/                   (M6) save/load
+  tools/                draw, modify, joint and measure tools (no Qt, no GL)
+  render/               Viewport, grid, mesh renderer, overlays, router cues
+  ui/                   MainWindow, panels, Layouts window, reports, preferences
+  io/                   .wb save/load, STL/OBJ export, .skp import/export; third_party/ holds OpenSKP and miniz
 tests/
   render_smoke.cpp      headless GL verification
   camera_test.cpp       camera maths
   kernel_test.cpp       mesh topology and operations
   tools_test.cpp        inference, tools, face splitting, typed dimensions
-  fuzz_test.cpp         seeded randomized modelling sequences
+  io_test.cpp           document save/load and exports
+  parts_test.cpp        parts, sheet nesting
+  cutting_test.cpp      linear stock cutting plan
+  language_test.cpp     interface translation table
   units_test.cpp        length parsing/formatting, display round trips
+  perf_test.cpp         loose performance ceilings
+  fuzz_test.cpp         seeded randomized modelling sequences
+  ui_test.cpp           main window wiring and exports
+  screenshot_check.cpp  window renders for comparison
 ```
 
 Naming: `PascalCase` types, `camelCase` methods and locals, trailing underscore on private
@@ -308,8 +315,12 @@ anchor lands on that axis and shows the axis colour — that is deliberate, and 
 
 ### 7.8 One tool shape
 
-`idle → collecting points → preview → commit → (chain for repeated tools)`. A `PointTool` base
-class owns that loop plus VCB handling; concrete tools implement `onPoint/onPreview/onCommit`.
+`idle → collecting points → preview → commit → (chain for repeated tools)`. The tools follow
+this loop by convention, not through a shared base class: each tool declares `activate`, `cancel`,
+`hover`, `click`, `previewLines`, `prompt` and the apply/preview pair for typed values, takes its
+points from `infer()`, and commits a document edit. `tools.cpp` still holds all of them in one
+file; splitting it per tool and adding the base class is planned work (see
+`docs/PROJECT_ANALYSIS.md`, H2).
 
 ### 7.9 Units: metres inside, the project unit at the edges
 

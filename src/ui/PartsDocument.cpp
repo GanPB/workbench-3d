@@ -103,7 +103,7 @@ QString csvField(const QString& text)
 QString cutListSize(const wb::PartGroup& part, wb::Unit unit)
 {
     const QString size = fmtSize(part.length, part.width, part.thickness, unit);
-    return part.isBoard ? size : QStringLiteral("Bounding box %1").arg(size);
+    return part.isBoard ? size : QCoreApplication::translate("PartsDocument", "Bounding box %1").arg(size);
 }
 
 // --- text ------------------------------------------------------------------
@@ -257,7 +257,7 @@ void footer(QPainter& painter, const QString& projectName, int pageNumber, int t
     const TextStyle style{8.0, kMuted};
     textLeft(painter, X(0.045), Y(0.040), projectName, style);
     textRight(painter, X(0.955), Y(0.040),
-              QStringLiteral("Page %1 of %2").arg(pageNumber).arg(totalPages), style);
+              QCoreApplication::translate("PartsDocument", "Page %1 of %2").arg(pageNumber).arg(totalPages), style);
 }
 
 // --- offscreen rendering ---------------------------------------------------
@@ -764,24 +764,24 @@ void drawPartViews(QPainter& painter, const wb::PartGroup& part, wb::Unit unit,
 
     const TextStyle labelStyle{8.5, kMuted, true};
     QPointF at = frame.map(L * 0.5, W + 0.045 * S);
-    textBottomCenter(painter, at.x(), at.y(), QStringLiteral("TOP VIEW"), labelStyle);
+    textBottomCenter(painter, at.x(), at.y(), QCoreApplication::translate("PartsDocument", "TOP VIEW"), labelStyle);
     at = frame.map(L * 0.5, -gap + 0.045 * S);
-    textBottomCenter(painter, at.x(), at.y(), QStringLiteral("SIDE VIEW"), labelStyle);
+    textBottomCenter(painter, at.x(), at.y(), QCoreApplication::translate("PartsDocument", "SIDE VIEW"), labelStyle);
 
     const QString suffix = QString::fromLatin1(wb::unitSuffix(unit));
     dimV(painter, frame, 0.0, W, -offset, 0.0, offset,
-         QStringLiteral("W  %1 %2").arg(fmtNumber(W, unit), suffix), false);
+         QCoreApplication::translate("PartsDocument", "W  %1 %2").arg(fmtNumber(W, unit), suffix), false);
     dimH(painter, frame, 0.0, L, sideY - offset, sideY, offset,
-         QStringLiteral("L  %1 %2").arg(fmtNumber(L, unit), suffix));
+         QCoreApplication::translate("PartsDocument", "L  %1 %2").arg(fmtNumber(L, unit), suffix));
     dimV(painter, frame, sideY, sideY + T, L + offset, L, offset,
-         QStringLiteral("T  %1 %2").arg(fmtNumber(T, unit), suffix), true);
+         QCoreApplication::translate("PartsDocument", "T  %1 %2").arg(fmtNumber(T, unit), suffix), true);
 
     // Grain arrow along the length, inside the top view.
     const double grainY = W * 0.5;
     arrowLine(painter, frame.map(L * 0.30, grainY), frame.map(L * 0.56, grainY), kMuted, 1.0, 5.0,
               false, true);
     at = frame.map(L * 0.59, grainY);
-    textLeft(painter, at.x(), at.y(), QStringLiteral("grain"), TextStyle{8.5, kMuted, false, true});
+    textLeft(painter, at.x(), at.y(), QCoreApplication::translate("PartsDocument", "grain"), TextStyle{8.5, kMuted, false, true});
 }
 
 // --- pages -----------------------------------------------------------------
@@ -858,7 +858,7 @@ void drawGeneralPage(QPainter& painter, const wb::Document& document,
     const TextStyle titleStyle{27.0, kInk, true};
     textLeft(painter, X(0.045), Y(0.934), projectName, titleStyle);
     textRight(painter, X(0.955), Y(0.934),
-              QStringLiteral("Units: %1").arg(QString::fromLatin1(wb::unitSuffix(unit))),
+              QCoreApplication::translate("PartsDocument", "Units: %1").arg(QString::fromLatin1(wb::unitSuffix(unit))),
               TextStyle{10.0, kMuted});
     painter.setPen(QPen(kRule, 1.0));
     painter.drawLine(QPointF(X(0.045), Y(0.892)), QPointF(X(0.955), Y(0.892)));
@@ -878,7 +878,7 @@ void drawGeneralPage(QPainter& painter, const wb::Document& document,
     // Parts list, each line with a small render of the part.
     const double left = 0.655;
     const double right = 0.955;
-    textLeft(painter, X(left), Y(0.850), QStringLiteral("Parts list"),
+    textLeft(painter, X(left), Y(0.850), QCoreApplication::translate("PartsDocument", "Parts list"),
              TextStyle{13.0, kInk, true});
     double y = 0.826;
     painter.setPen(QPen(kInk, 0.9));
@@ -897,9 +897,9 @@ void drawGeneralPage(QPainter& painter, const wb::Document& document,
         textLeft(painter, tx, Y(top - 0.012), partHeading(index + 1, quantity, part),
                  TextStyle{11.0, kInk, true});
         textLeft(painter, tx, Y(top - 0.036),
-                 QStringLiteral("%1  ·  %2  ·  Grain: %3")
+                 QCoreApplication::translate("PartsDocument", "%1  ·  %2  ·  Grain: %3")
                      .arg(fmtSize(part.length, part.width, part.thickness, unit),
-                          q(part.material), q(wb::partGrainLabel(part.grain))),
+                          q(part.material), QCoreApplication::translate("PartsDocument", wb::partGrainLabel(part.grain))),
                  TextStyle{8.6, kInk});
         const QStringList names = partPieceNames(collection, part);
         const bool showNames = quantity > 1 && !names.isEmpty();
@@ -914,11 +914,11 @@ void drawGeneralPage(QPainter& painter, const wb::Document& document,
     }
 
     const wb::PartsTotals totals = wb::partTotals(collection);
-    QString summary = QStringLiteral("%1 pieces  ·  %2 unique parts")
+    QString summary = QCoreApplication::translate("PartsDocument", "%1 pieces  ·  %2 unique parts")
                           .arg(totals.pieces)
                           .arg(totals.parts);
     if (totals.boardLength > 0.0) {
-        summary += QStringLiteral("  ·  Total length: %1")
+        summary += QCoreApplication::translate("PartsDocument", "  ·  Total length: %1")
                        .arg(q(wb::formatLength(totals.boardLength, unit)));
     }
     textLeft(painter, X(left), Y(0.225), summary, TextStyle{9.5, kMuted});
@@ -938,14 +938,14 @@ void drawExplodedBadge(QPainter& painter, const QPointF& point, int number)
 void drawExplodedPage(QPainter& painter, const ExplodedView& exploded, const StillImage& still,
                       const QString& projectName, wb::Unit unit, int pageNumber, int totalPages)
 {
-    textLeft(painter, X(0.045), Y(0.934), QStringLiteral("Exploded view"),
+    textLeft(painter, X(0.045), Y(0.934), QCoreApplication::translate("PartsDocument", "Exploded view"),
              TextStyle{27.0, kInk, true});
     textRight(painter, X(0.955), Y(0.934),
-              QStringLiteral("Units: %1").arg(QString::fromLatin1(wb::unitSuffix(unit))),
+              QCoreApplication::translate("PartsDocument", "Units: %1").arg(QString::fromLatin1(wb::unitSuffix(unit))),
               TextStyle{10.0, kMuted});
     painter.setPen(QPen(kRule, 1.0));
     painter.drawLine(QPointF(X(0.045), Y(0.892)), QPointF(X(0.955), Y(0.892)));
-    textLeft(painter, X(0.045), Y(0.862), QStringLiteral("Numbers match the parts list."),
+    textLeft(painter, X(0.045), Y(0.862), QCoreApplication::translate("PartsDocument", "Numbers match the parts list."),
              TextStyle{10.0, kMuted});
 
     const QRectF imageRect = fractionRect(0.045, 0.075, 0.91, 0.775);
@@ -984,19 +984,19 @@ void drawPartPage(QPainter& painter, const wb::PartsCollection& collection,
     const int quantity = wb::partQuantity(collection, part);
     textLeft(painter, X(0.045), Y(0.930), partHeading(partNumber, quantity, part),
              TextStyle{26.0, kInk, true});
-    QString detail = QStringLiteral("%1  ·  %2  ·  Grain: %3")
+    QString detail = QCoreApplication::translate("PartsDocument", "%1  ·  %2  ·  Grain: %3")
                          .arg(fmtSize(part.length, part.width, part.thickness, unit),
-                              q(part.material), q(wb::partGrainLabel(part.grain)));
+                              q(part.material), QCoreApplication::translate("PartsDocument", wb::partGrainLabel(part.grain)));
     if (part.isBoard) {
-        detail += QStringLiteral("  ·  Total length: %1")
+        detail += QCoreApplication::translate("PartsDocument", "  ·  Total length: %1")
                       .arg(q(wb::formatLength(wb::partTotalLength(collection, part), unit)));
     }
     textLeft(painter, X(0.045), Y(0.874), detail, TextStyle{11.5, kInk});
     const QStringList names = partPieceNames(collection, part);
     if (quantity > 1) {
         const QString line = names.isEmpty()
-                                 ? QStringLiteral("%1 pieces").arg(quantity)
-                                 : QStringLiteral("%1 pieces: %2")
+                                 ? QCoreApplication::translate("PartsDocument", "%1 pieces").arg(quantity)
+                                 : QCoreApplication::translate("PartsDocument", "%1 pieces: %2")
                                        .arg(quantity)
                                        .arg(names.join(QStringLiteral(", ")));
         textLeft(painter, X(0.045), Y(0.836), line, TextStyle{9.0, kMuted});
@@ -1008,10 +1008,10 @@ void drawPartPage(QPainter& painter, const wb::PartsCollection& collection,
     drawImageFit(painter, image.image, imageRect.x(), imageRect.y(), imageRect.width(),
                  imageRect.height());
 
-    textLeft(painter, X(0.510), Y(0.770), QStringLiteral("Measurements"),
+    textLeft(painter, X(0.510), Y(0.770), QCoreApplication::translate("PartsDocument", "Measurements"),
              TextStyle{12.0, kInk, true});
     textLeft(painter, X(0.510), Y(0.734),
-             QStringLiteral("L = length   ·   W = width   ·   T = thickness   ·   in %1")
+             QCoreApplication::translate("PartsDocument", "L = length   ·   W = width   ·   T = thickness   ·   in %1")
                  .arg(QString::fromLatin1(wb::unitSuffix(unit))),
              TextStyle{8.2, kMuted});
     const QRectF viewsRect = fractionRect(0.500, 0.095, 0.465, 0.610);
@@ -1053,21 +1053,21 @@ bool exportSheetReportCsv(const std::vector<wb::SheetItem>& items, wb::Unit unit
         settings.sheetThickness);
 
     QStringList lines;
-    lines.append(QStringLiteral("Sheet nesting report"));
-    lines.append(QStringLiteral("Sheet,%1 × %2")
+    lines.append(QCoreApplication::translate("PartsDocument", "Sheet nesting report"));
+    lines.append(QCoreApplication::translate("PartsDocument", "Sheet,%1 × %2")
                      .arg(q(wb::formatLength(settings.sheetWidth, unit)),
                           q(wb::formatLength(settings.sheetLength, unit))));
-    lines.append(QStringLiteral("Kerf,%1")
+    lines.append(QCoreApplication::translate("PartsDocument", "Kerf,%1")
                      .arg(wb::formatKerf(std::max(0.0, settings.kerf), unit)));
-    lines.append(QStringLiteral("Sheets needed,%1").arg(layout.sheetCount));
-    lines.append(QStringLiteral("Waste,%1 %").arg(
+    lines.append(QCoreApplication::translate("PartsDocument", "Sheets needed,%1").arg(layout.sheetCount));
+    lines.append(QCoreApplication::translate("PartsDocument", "Waste,%1 %").arg(
         QString::number(layout.waste() * 100.0, 'f', 1)));
-    lines.append(QStringLiteral("Reusable offcut area,%1")
+    lines.append(QCoreApplication::translate("PartsDocument", "Reusable offcut area,%1")
                      .arg(q(wb::formatArea(layout.reusableRemnantArea, unit))));
-    lines.append(QStringLiteral("Parts placed,%1").arg(layout.placements.size()));
-    lines.append(QStringLiteral("Parts not fitting,%1").arg(layout.unplaced.size()));
+    lines.append(QCoreApplication::translate("PartsDocument", "Parts placed,%1").arg(layout.placements.size()));
+    lines.append(QCoreApplication::translate("PartsDocument", "Parts not fitting,%1").arg(layout.unplaced.size()));
     lines.append(QString());
-    lines.append(QStringLiteral("Sheet,Part,X,Y,Length,Width,Rotated"));
+    lines.append(QCoreApplication::translate("PartsDocument", "Sheet,Part,X,Y,Length,Width,Rotated"));
     for (const wb::SheetPlacement& placement : layout.placements) {
         if (placement.item < 0 || placement.item >= static_cast<int>(items.size())) continue;
         const wb::SheetItem& item = items[static_cast<std::size_t>(placement.item)];
@@ -1076,7 +1076,7 @@ bool exportSheetReportCsv(const std::vector<wb::SheetItem>& items, wb::Unit unit
                                  q(wb::formatLength(placement.y, unit)),
                                  q(wb::formatLength(placement.length, unit)),
                                  q(wb::formatLength(placement.width, unit)),
-                                 placement.rotated ? QStringLiteral("Yes") : QStringLiteral("No")}
+                                 placement.rotated ? QCoreApplication::translate("PartsDocument", "Yes") : QCoreApplication::translate("PartsDocument", "No")}
                          .join(QLatin1Char(',')));
     }
 
@@ -1098,8 +1098,8 @@ bool exportSheetReportCsv(const std::vector<wb::SheetItem>& items, wb::Unit unit
                                                 std::max(1, copy.quantity)});
         }
         lines.append(QString());
-        lines.append(QStringLiteral("Not fitting"));
-        lines.append(QStringLiteral("Part,Length,Width,Quantity"));
+        lines.append(QCoreApplication::translate("PartsDocument", "Not fitting"));
+        lines.append(QCoreApplication::translate("PartsDocument", "Part,Length,Width,Quantity"));
         for (const wb::SheetItem& entry : grouped) {
             lines.append(QStringList{csvField(q(entry.name)),
                                      q(wb::formatLength(entry.length, unit)),
@@ -1151,7 +1151,7 @@ bool exportCutListCsv(const wb::Document& document, wb::Unit unit, const QString
         return fail("This model has no grouped parts. Group each part first.");
 
     QStringList lines;
-    lines.append(QStringLiteral("Part,Quantity,Finished size,Material,Grain,Total length"));
+    lines.append(QCoreApplication::translate("PartsDocument", "Part,Quantity,Finished size,Material,Grain,Total length"));
     for (const wb::PartGroup& part : collection.parts) {
         const int quantity = wb::partQuantity(collection, part);
         const double total = wb::partTotalLength(collection, part);
@@ -1159,13 +1159,13 @@ bool exportCutListCsv(const wb::Document& document, wb::Unit unit, const QString
                               QString::number(quantity),
                               csvField(cutListSize(part, unit)),
                               csvField(q(part.material)),
-                              csvField(q(wb::partGrainLabel(part.grain))),
+                              csvField(QCoreApplication::translate("PartsDocument", wb::partGrainLabel(part.grain))),
                               part.isBoard ? csvField(q(wb::formatLength(total, unit)))
                                            : QString()};
         lines.append(row.join(QLatin1Char(',')));
     }
     const wb::PartsTotals totals = wb::partTotals(collection);
-    const QStringList totalRow{QStringLiteral("Total"), QString::number(totals.pieces),
+    const QStringList totalRow{QCoreApplication::translate("PartsDocument", "Total"), QString::number(totals.pieces),
                                QString(), QString(), QString(),
                                totals.boardLength > 0.0
                                    ? csvField(q(wb::formatLength(totals.boardLength, unit)))

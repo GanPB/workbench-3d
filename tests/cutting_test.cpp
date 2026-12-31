@@ -14,12 +14,12 @@ namespace {
 
 int failures = 0;
 
-void check(bool condition, const std::string& what)
+void checkFailed(const std::string& what, const char* file, int line)
 {
-    if (condition) return;
-    std::printf("cutting_test: FAIL - %s\n", what.c_str());
+    std::printf("cutting_test: FAIL - %s (%s:%d)\n", what.c_str(), file, line);
     ++failures;
 }
+#define check(condition, what) do { if (!(condition)) checkFailed((what), __FILE__, __LINE__); } while (0)
 
 bool near(double a, double b, double eps = 1e-9) { return std::abs(a - b) <= eps; }
 
@@ -319,7 +319,7 @@ int main()
     }
 
     if (failures) {
-        std::printf("cutting_test: %d failures\n", failures);
+    std::printf("cutting_test: %d failures\n", failures);
         return 1;
     }
     std::printf("cutting_test: PASS\n");

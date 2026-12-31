@@ -14,6 +14,17 @@ name. The tag is the release interface, and it must match the project version.
 - Nothing else is stamped: the binary carries no version string, and About reads
   the same number from the project.
 
+## Version scheme
+
+- The project is at **0.x**: the minor number goes up for a release (0.3.0), the
+  patch number for a fix release (0.2.1).
+- The published releases are `v0.1.0` and `v0.2.0`.
+- The `v1.x` tags are local-only and were never published: `v1.0.1` and `v1.0.2`
+  pointed at commits on no branch and were deleted (session 567); `v1.0.0`,
+  `v1.1.0` and `v1.1.1` are ancestors of `dev` and `main` but exist only in the
+  local clone. Do not reuse a 1.x number: anyone who saw a 1.x build would read a
+  later release as older.
+
 ## Before the tag
 
 1. Bump the version in `CMakeLists.txt` if this release is not the same number.

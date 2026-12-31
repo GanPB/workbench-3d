@@ -1053,6 +1053,13 @@ private:
     int nextSceneId_ = 1;
     int activeComponent_ = -1;
     std::uint64_t revision_ = 1;
+    /// History is a per-command delta, not a full snapshot, with one deliberate
+    /// exception: the six edit paths that copy the whole mesh
+    /// (`makeComponentInstanceUnique`, `copyFaces`, `arrayFaces`,
+    /// `arrayFacesRotated`, `copyFacesRotated` and `pasteClipboard`) clear the mesh
+    /// first and then assign the copy, which promotes their undo step to a full
+    /// snapshot. The copy path holds a second mesh anyway, and threading a delta
+    /// through it is not worth the complexity for these infrequent edits.
     std::vector<UndoEntry> undo_;
     std::vector<UndoEntry> redo_;
     bool historySuspended_ = false;

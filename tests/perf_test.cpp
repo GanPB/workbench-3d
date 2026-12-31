@@ -61,13 +61,12 @@ void checkTime(const char* what, double measured, double ceiling)
 #endif
 }
 
-void check(bool condition, const char* what)
+void checkFailed(const char* what, const char* file, int line)
 {
-    if (!condition) {
-        std::printf("perf_test: FAIL - %s\n", what);
-        ++g_failures;
-    }
+    std::printf("perf_test: FAIL - %s (%s:%d)\n", what, file, line);
+    ++g_failures;
 }
+#define check(condition, what) do { if (!(condition)) checkFailed((what), __FILE__, __LINE__); } while (0)
 
 }  // namespace
 
@@ -101,7 +100,7 @@ int main()
         documentAddMs = elapsed;
         check(added == 600, "all 600 quads were added");
         check(document.mesh().faceCount() == 600, "the document holds 600 faces");
-        checkTime("600 faces added one at a time", elapsed, 10000.0);
+        checkTime("600 faces added one at a time", elapsed, 2500.0);
     }
 
     // The same quads welded straight into a mesh, with no document behind it.
@@ -125,7 +124,7 @@ int main()
         const double elapsed = milliseconds(start, Clock::now());
         check(mesh.faceCount() == 600, "the bare mesh holds 600 faces");
         checkTime("600 quads welded, no document", elapsed, 500.0);
-        std::printf("perf_test: note - the document run spends %.0f%% of its time beyond the "
+    std::printf("perf_test: note - the document run spends %.0f%% of its time beyond the "
                     "bare mesh (overlap search and edit bookkeeping)\n",
                     documentAddMs > 0.0 ? 100.0 * (1.0 - elapsed / documentAddMs) : 0.0);
     }
@@ -188,14 +187,14 @@ int main()
         }
         const double built = milliseconds(buildStart, Clock::now());
         check(document.mesh().faceCount() == kFaces, "the large model holds its faces");
-        checkTime("1020 faces built one at a time", built, 25000.0);
+        checkTime("1020 faces built one at a time", built, 6500.0);
 
         const auto addStart = Clock::now();
         const bool added = document.addFace({wb::Vec3(0.0, 0.0, 0.02), wb::Vec3(0.04, 0.0, 0.02),
                                             wb::Vec3(0.04, 0.04, 0.02),
                                             wb::Vec3(0.0, 0.04, 0.02)});
         check(added, "a face can still be added to the large model");
-        checkTime("one face added to 1020", milliseconds(addStart, Clock::now()), 500.0);
+        checkTime("one face added to 1020", milliseconds(addStart, Clock::now()), 50.0);
 
         Camera camera;
         camera.setViewport(1280, 800);
@@ -438,7 +437,7 @@ int main()
     }
 
     if (g_failures == 0) {
-        std::printf("perf_test: PASS\n");
+    std::printf("perf_test: PASS\n");
         return 0;
     }
     std::printf("perf_test: %d failure(s)\n", g_failures);

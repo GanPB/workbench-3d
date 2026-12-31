@@ -250,6 +250,9 @@ Mesh Mesh::copyWithoutIndices() const
     copy.faceColors_ = faceColors_;
     copy.faceFinishes_ = faceFinishes_;
     copy.smoothEdges_ = smoothEdges_;
+    // A refused split restores this backup, and nothing rebuilds the router-cut
+    // records from topology, so they have to come back with it.
+    copy.routerCuts_ = routerCuts_;
     return copy;
 }
 
@@ -314,6 +317,31 @@ int Mesh::addVertexWelded(const Vec3& position)
         }
     }
     return addVertex(position);
+}
+
+int Mesh::vertexNear(const Vec3& position, double tolerance) const
+{
+    const long long reach = std::max<long long>(
+        0, static_cast<long long>(std::ceil(tolerance / kWeldTolerance)));
+    const CellKey cell = cellOf(position);
+    int best = -1;
+    double bestDistance = tolerance;
+    for (long long dx = -reach; dx <= reach; ++dx) {
+        for (long long dy = -reach; dy <= reach; ++dy) {
+            for (long long dz = -reach; dz <= reach; ++dz) {
+                const auto it = spatialHash_.find({cell.x + dx, cell.y + dy, cell.z + dz});
+                if (it == spatialHash_.end()) continue;
+                for (int index : it->second) {
+                    const double distance = glm::distance(vertices_[index].position, position);
+                    if (distance <= bestDistance) {
+                        best = index;
+                        bestDistance = distance;
+                    }
+                }
+            }
+        }
+    }
+    return best;
 }
 
 // ---------------------------------------------------------------------------
@@ -1566,6 +1594,7 @@ int Mesh::splitFaceByInnerLoop(int face, const std::vector<Vec3>& innerLoop)
     // Weld the new boundary. Refuse a boundary that lands on an existing corner
     // of this face; touching needs a split at the touch point, not a hole.
     const std::size_t vertexMark = vertices_.size();
+    const int faceIdMark = nextFaceId_;
     std::vector<int> inner;
     inner.reserve(cleaned.size());
     for (const Vec3& point : cleaned) {
@@ -1615,7 +1644,13 @@ int Mesh::splitFaceByInnerLoop(int face, const std::vector<Vec3>& innerLoop)
     holes.push_back({});
     faceIds.push_back(nextFaceId_++);
 
-    if (!rebuildFromLoops(loops, faceIds, &holes, hasNonManifoldEdges())) return -1;
+    if (!rebuildFromLoops(loops, faceIds, &holes, hasNonManifoldEdges())) {
+        // A failed rebuild must not leave the boundary vertices behind.
+        vertices_.resize(vertexMark);
+        nextFaceId_ = faceIdMark;
+        rebuildSpatialHash();
+        return -1;
+    }
     return innerFace;
 }
 
@@ -6409,6 +6444,8 @@ int Mesh::extrudeFaceDetached(int face, double distance, PushPullRefusal* refusa
     // The new volume gets its own boundary vertices, sitting exactly on the
     // face's boundary. Reusing the face's vertices would put a third face on
     // every edge of the surface and break the half-edge structure.
+    const std::size_t vertexMark = vertices_.size();
+    const int faceIdMark = nextFaceId_;
     std::vector<std::vector<int>> base(detachedLoops.size());
     std::vector<std::vector<int>> top(detachedLoops.size());
     for (std::size_t li = 0; li < detachedLoops.size(); ++li) {
@@ -6464,8 +6501,13 @@ int Mesh::extrudeFaceDetached(int face, double distance, PushPullRefusal* refusa
 
     const int capIndex = static_cast<int>(loops.size()) - 1;
     const bool allowExistingNonManifold = hasNonManifoldEdges();
-    if (!rebuildFromLoops(loops, faceIds, &holes, allowExistingNonManifold))
+    if (!rebuildFromLoops(loops, faceIds, &holes, allowExistingNonManifold)) {
+        // A refused rebuild must not leave the volume's vertices behind.
+        vertices_.resize(vertexMark);
+        nextFaceId_ = faceIdMark;
+        rebuildSpatialHash();
         return refuse(PushPullRefusal::RebuildFailed);
+    }
     softenExtrudedSeams(base, top);
     return cover >= 0 ? cover : capIndex;
 }
@@ -7662,6 +7704,26 @@ bool Mesh::validate(std::string* error) const
         }
     }
 
+    // Every vertex points back at the half-edge that leaves it, and every edge
+    // slot names the two half-edges that run along its pair of vertices.
+    for (int v = 0; v < vertexCount(); ++v) {
+        const int halfEdge = vertices_[v].halfEdge;
+        if (halfEdge >= halfEdgeCount())
+            return report("vertex " + std::to_string(v) + " has a bad half-edge");
+        if (halfEdge >= 0 && halfEdges_[halfEdge].origin != v)
+            return report("vertex " + std::to_string(v) + " points at a foreign half-edge");
+    }
+    for (const auto& [pair, slot] : edgeSlots_) {
+        for (int halfEdge : slot) {
+            if (halfEdge >= halfEdgeCount())
+                return report("an edge slot refers to a missing half-edge");
+        }
+        if (slot[0] >= 0 && halfEdges_[slot[0]].origin != pair.first)
+            return report("an edge slot disagrees with its vertices");
+        if (slot[1] >= 0 && halfEdges_[slot[1]].origin != pair.second)
+            return report("an edge slot disagrees with its vertices");
+    }
+
     for (int f = 0; f < faceCount(); ++f) {
         const int start = faces_[f].halfEdge;
         if (start < 0 || start >= halfEdgeCount())
@@ -7678,6 +7740,10 @@ bool Mesh::validate(std::string* error) const
         } while (halfEdge != start);
 
         if (edges < 3) return report("face " + std::to_string(f) + " has fewer than 3 edges");
+
+        // No planarity check here: the corner cap the second fillet builds is an
+        // 8-gon with two corners off its plane (seen when the check was tried in
+        // session 567), so faces are not guaranteed flat yet.
 
         for (int holeStart : faces_[f].holes) {
             if (holeStart < 0 || holeStart >= halfEdgeCount())

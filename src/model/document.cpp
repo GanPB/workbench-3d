@@ -253,12 +253,41 @@ FlatBounds polygonBounds(const std::vector<Vec3>& polygon, int axis)
     return bounds;
 }
 
+/// Faces whose bounding box meets the polygon's, in ascending face order. Every
+/// coplanar face that contains or overlaps `polygon` is among them, so the
+/// searches below look at a few faces near the shape instead of every face in
+/// the model: adding a shape used to cost time in proportion to the whole model,
+/// which made drawing many small faces grow faster than linearly.
+std::vector<int> candidateFacesForPolygon(const Mesh& mesh, const std::vector<Vec3>& polygon)
+{
+    WB_PROFILE_SCOPE("candidateFacesForPolygon");
+    Vec3 low(1e300);
+    Vec3 high(-1e300);
+    for (const Vec3& point : polygon) {
+        low.x = std::min(low.x, point.x);
+        low.y = std::min(low.y, point.y);
+        low.z = std::min(low.z, point.z);
+        high.x = std::max(high.x, point.x);
+        high.y = std::max(high.y, point.y);
+        high.z = std::max(high.z, point.z);
+    }
+    low -= Vec3(kWeldTolerance);
+    high += Vec3(kWeldTolerance);
+    std::vector<int> faces;
+    mesh.facesInBox(low, high, [&faces](int face) {
+        faces.push_back(face);
+        return true;
+    });
+    std::sort(faces.begin(), faces.end());
+    return faces;
+}
+
 /// Face that strictly contains `polygon` in its own plane, or -1. "Strictly"
 /// means no boundary contact: a polygon that touches an edge needs a split at
 /// the touch point, which is the line path's job.
 int containingFaceForPolygon(const Mesh& mesh, const std::vector<Vec3>& polygon)
 {
-    for (int face = 0; face < mesh.faceCount(); ++face) {
+    for (int face : candidateFacesForPolygon(mesh, polygon)) {
         const Vec3 normal = mesh.faceNormal(face);
         const int start = mesh.faces()[face].halfEdge;
         if (start < 0) continue;
@@ -361,7 +390,7 @@ int containingFaceForPolygon(const Mesh& mesh, const std::vector<Vec3>& polygon)
 /// their union instead of stacking a second face over the first.
 int overlappingFaceForPolygon(const Mesh& mesh, const std::vector<Vec3>& polygon)
 {
-    for (int face = 0; face < mesh.faceCount(); ++face) {
+    for (int face : candidateFacesForPolygon(mesh, polygon)) {
         const Vec3 normal = mesh.faceNormal(face);
         const int start = mesh.faces()[face].halfEdge;
         if (start < 0) continue;
@@ -576,6 +605,24 @@ OpeningMatch openingForPolygon(const Mesh& mesh, const std::vector<Vec3>& polygo
         }
     }
     return {};
+}
+
+/// True when every coordinate is a real number: a saved non-finite value reads
+/// as `nan` and the reader refuses it.
+bool finitePoint(const Vec3& point)
+{
+    return std::isfinite(point.x) && std::isfinite(point.y) && std::isfinite(point.z);
+}
+
+/// True when `text` has a character that is not a space, tab or line break. A
+/// label of only spaces would save as an empty label, which the reader refuses.
+bool hasVisibleText(const std::string& text)
+{
+    for (char character : text) {
+        if (character != ' ' && character != '\t' && character != '\n' && character != '\r')
+            return true;
+    }
+    return false;
 }
 
 bool validInstanceTransform(const InstanceTransform& transform)
@@ -1292,7 +1339,6 @@ int Document::createGroup(const std::vector<int>& faces, const std::string& name
     group.faceIds = std::move(ids);
     groups_.push_back(std::move(group));
     edit.commit();
-    touch();
     return groups_.back().id;
 }
 
@@ -1309,7 +1355,6 @@ bool Document::renameGroup(int id, const std::string& name)
     ScopedEdit edit(*this, EditGroups);
     it->name = unique;
     edit.commit();
-    touch();
     return true;
 }
 
@@ -1322,7 +1367,6 @@ bool Document::removeGroup(int id)
     ScopedEdit edit(*this, EditGroups);
     groups_.erase(it);
     edit.commit();
-    touch();
     return true;
 }
 
@@ -1462,7 +1506,6 @@ bool Document::makeComponentInstanceUnique(int instanceId)
     selection_.faces = newFaces;
     if (newFaces.empty()) selection_.instances = newPlacementIds;
     edit.commit();
-    touch();
     return true;
 }
 
@@ -1502,7 +1545,6 @@ int Document::addScene(const std::string& name, const CameraView& view)
         scene.name = wanted + " " + std::to_string(suffix);
     scenes_.push_back(std::move(scene));
     edit.commit();
-    touch();
     return scenes_.back().id;
 }
 
@@ -1535,7 +1577,6 @@ bool Document::renameScene(int id, const std::string& name)
     ScopedEdit edit(*this, EditScenes);
     it->name = unique;
     edit.commit();
-    touch();
     return true;
 }
 
@@ -1548,7 +1589,6 @@ bool Document::removeScene(int id)
     ScopedEdit edit(*this, EditScenes);
     scenes_.erase(it);
     edit.commit();
-    touch();
     return true;
 }
 
@@ -1593,7 +1633,6 @@ bool Document::setHiddenInstances(const std::vector<int>& instanceIds)
                        [this](int id) { return isInstanceHidden(id); }),
         selection_.instances.end());
     edit.commit();
-    touch();
     return true;
 }
 
@@ -1702,7 +1741,6 @@ int Document::createComponent(const std::vector<int>& faces, const std::string& 
     component.faceIds = std::move(ids);
     components_.push_back(std::move(component));
     edit.commit();
-    touch();
     return components_.back().id;
 }
 
@@ -1716,7 +1754,6 @@ int Document::createEmptyComponent(const std::string& name)
     component.name = uniqueCollectionName(wanted, -1, -1);
     components_.push_back(std::move(component));
     edit.commit();
-    touch();
     return components_.back().id;
 }
 
@@ -1734,7 +1771,6 @@ bool Document::renameComponent(int id, const std::string& name)
     ScopedEdit edit(*this, EditComponents);
     it->name = unique;
     edit.commit();
-    touch();
     return true;
 }
 
@@ -1749,7 +1785,6 @@ bool Document::removeComponent(int id)
     components_.erase(it);
     pruneEmptyComponents();
     edit.commit();
-    touch();
     return true;
 }
 
@@ -1768,7 +1803,6 @@ int Document::addComponentInstance(int componentId, const InstanceTransform& tra
     instance.transform = transform;
     componentInstances_.push_back(instance);
     edit.commit();
-    touch();
     return instance.id;
 }
 
@@ -1824,7 +1858,6 @@ int Document::addNestedComponentInstance(int parentId, int componentId,
     instance.transform = transform;
     componentInstances_.push_back(instance);
     edit.commit();
-    touch();
     return instance.id;
 }
 
@@ -1850,7 +1883,6 @@ bool Document::setComponentInstanceTransform(int instanceId, const InstanceTrans
     ScopedEdit edit(*this, EditComponents);
     it->transform = transform;
     edit.commit();
-    touch();
     return true;
 }
 
@@ -1865,7 +1897,6 @@ bool Document::renameComponentInstance(int instanceId, const std::string& name)
     ScopedEdit edit(*this, EditComponents);
     it->name = name;
     edit.commit();
-    touch();
     return true;
 }
 
@@ -1894,7 +1925,6 @@ bool Document::transformComponentInstances(const std::vector<int>& instanceIds,
         return false;
     }
     edit.commit();
-    touch();
     return true;
 }
 
@@ -1919,7 +1949,6 @@ bool Document::removeComponentInstance(int instanceId)
     componentInstances_.erase(it);
     pruneEmptyComponents();
     edit.commit();
-    touch();
     return true;
 }
 
@@ -2085,7 +2114,6 @@ bool Document::explodeComponentInstance(int instanceId)
     selection_.clear();
     selection_.faces = std::move(newFaces);
     edit.commit();
-    touch();
     return true;
 }
 
@@ -2207,7 +2235,6 @@ bool Document::setCollectionGrain(std::vector<Group>& collections, int id,
     ScopedEdit edit(*this, EditGroups | EditComponents);
     it->grain = wanted;
     edit.commit();
-    touch();
     return true;
 }
 
@@ -2227,7 +2254,6 @@ bool Document::setGroupJointPitch(int id, double pitch)
     ScopedEdit edit(*this, EditGroups);
     it->jointPitch = wanted;
     edit.commit();
-    touch();
     return true;
 }
 
@@ -2239,7 +2265,6 @@ bool Document::setGroupBoardTag(int id, bool isBoard)
     ScopedEdit edit(*this, EditGroups);
     it->isBoard = isBoard;
     edit.commit();
-    touch();
     return true;
 }
 
@@ -2298,7 +2323,6 @@ bool Document::setFaceGrains(const std::vector<int>& faces, const Vec3& directio
             faceGrains_[id] = wanted;
     }
     edit.commit();
-    touch();
     return true;
 }
 
@@ -2397,7 +2421,7 @@ bool addFaceEnclosingCoplanarFaces(Mesh& mesh, const std::vector<Vec3>& polygon)
     };
 
     std::vector<int> enclosed;
-    for (int face = 0; face < mesh.faceCount(); ++face) {
+    for (int face : candidateFacesForPolygon(mesh, polygon)) {
         const Vec3 faceNormal = mesh.faceNormal(face);
         if (glm::dot(faceNormal, normal) < 1.0 - 1e-6) continue;
         const int start = mesh.faces()[face].halfEdge;
@@ -2542,7 +2566,7 @@ bool Document::addFaceInternal(const std::vector<Vec3>& polygon)
         // along the old edge. Curved shapes keep the seam so a line through a
         // circle stays visible and splits the circle.
         std::vector<int> spanned;
-        for (int face = 0; face < mesh_.faceCount(); ++face) {
+        for (int face : candidateFacesForPolygon(mesh_, cleaned)) {
             if (faceInteriorOverlapsPolygon(mesh_, face, cleaned)) spanned.push_back(face);
         }
         if (spanned.size() > 1 && mesh_.mergeCoplanarFaces(spanned) > 0)
@@ -2565,7 +2589,7 @@ bool Document::addFaceInternal(const std::vector<Vec3>& polygon)
     // A shape drawn around an opening of a coplanar face - a bigger circle
     // around a smaller circle already on a box face - becomes that face's new
     // opening, with the enclosed geometry kept and a ring face around it.
-    for (int face = 0; face < mesh_.faceCount(); ++face) {
+    for (int face : candidateFacesForPolygon(mesh_, cleaned)) {
         if (!mesh_.faceHasHoles(face)) continue;
         if (mesh_.splitFaceByEnclosingLoop(face, cleaned) >= 0) return true;
     }
@@ -2726,7 +2750,6 @@ bool Document::addFace(const std::vector<Vec3>& polygon, bool softenLoop)
     if (softenLoop) softenCurveEdges(polygon, true);
     reconcileEntities(selected);
     edit.commit();
-    touch();
     return true;
 }
 
@@ -2764,7 +2787,6 @@ bool Document::addFaceAndExtrude(const std::vector<Vec3>& polygon, double height
     consumeLooseEdgesUnderFaces();
     reconcileEntities(selected);
     edit.commit();
-    touch();
     return true;
 }
 
@@ -2844,7 +2866,6 @@ int Document::addBoard(const Vec3& origin, double length, double thickness, doub
     if (id < 0) return -1;
     reconcileEntities(selected);
     edit.commit();
-    touch();
     return id;
 }
 
@@ -2876,7 +2897,6 @@ std::vector<int> Document::addBoards(const std::vector<BoardSpec>& boards)
     }
     reconcileEntities(selected);
     edit.commit();
-    touch();
     return ids;
 }
 
@@ -2888,7 +2908,6 @@ bool Document::fillRim(const std::vector<int>& rim)
     consumeLooseEdgesUnderFaces();
     reconcileEntities(selected);
     edit.commit();
-    touch();
     return true;
 }
 
@@ -2903,7 +2922,6 @@ bool Document::addFaceWithHoles(const std::vector<Vec3>& polygon,
     consumeLooseEdgesUnderFaces();
     reconcileEntities(selected);
     edit.commit();
-    touch();
     return true;
 }
 
@@ -2931,7 +2949,6 @@ bool Document::addFaceFromVertices(const std::vector<int>& loop,
     consumeLooseEdgesUnderFaces();
     reconcileEntities(selected);
     edit.commit();
-    touch();
     return true;
 }
 
@@ -2945,7 +2962,6 @@ int Document::extrudeFace(int face, double distance, bool asNew, PushPullRefusal
 
     reconcileEntities(selected);
     edit.commit();
-    touch();
     return top;
 }
 
@@ -3022,6 +3038,9 @@ int widenPocketAt(Mesh& mesh, const std::vector<Vec3>& footprint, double depth,
 
         Mesh scratch = mesh;
         if (!scratch.moveVertices({topA, topB, bottomA, bottomB}, delta)) return -1;
+        // Same as the other whole-mesh replacements: clear first so the undo
+        // delta is promoted to a full snapshot.
+        mesh.clear();
         mesh = std::move(scratch);
         mesh.rebuildDerivedIndices();
         return face;
@@ -3184,7 +3203,6 @@ int Document::cutJoint(int face, const std::vector<Vec3>& footprint, double dept
     }
     reconcileEntities(selected);
     edit.commit();
-    touch();
     return floor;
 }
 
@@ -3287,7 +3305,6 @@ int Document::cutTenon(int face, const std::vector<Vec3>& footprint, double dept
     }
     reconcileEntities(selected);
     edit.commit();
-    touch();
     return tenon;
 }
 
@@ -3386,7 +3403,6 @@ std::vector<int> Document::cutJoints(int face, const std::vector<std::vector<Vec
     }
     reconcileEntities(selected);
     edit.commit();
-    touch();
     return floors;
 }
 
@@ -3412,7 +3428,6 @@ int Document::drillFace(int face, PushPullRefusal* refusal)
     adoptNewFacesIntoGroup(groups_, mesh_, cutGroup, knownFaceIds);
     reconcileEntities(selected);
     edit.commit();
-    touch();
     return result;
 }
 
@@ -3462,7 +3477,6 @@ int Document::fillOpenings(int face)
     adoptNewFacesIntoGroup(groups_, mesh_, fillGroup, knownFaceIds);
     reconcileEntities(selected);
     edit.commit();
-    touch();
     return cap;
 }
 
@@ -3499,7 +3513,6 @@ int Document::offsetFace(int face, double distance)
 
     reconcileEntities(selected);
     edit.commit();
-    touch();
     return inner;
 }
 
@@ -3513,7 +3526,6 @@ int Document::filletEdge(int halfEdge, double radius, int segments, FilletRefusa
 
     reconcileEntities(selected);
     edit.commit();
-    touch();
     return firstFace;
 }
 
@@ -3527,24 +3539,24 @@ int Document::routerEdge(int halfEdge, const RouterBit& bit, RouterRefusal* refu
 
     reconcileEntities(selected);
     edit.commit();
-    touch();
     return firstFace;
 }
 
 bool Document::moveFaces(const std::vector<int>& faces, const Vec3& delta)
 {
+    if (!finitePoint(delta)) return false;
+
     ScopedEdit edit(*this, EditMesh);
     if (!mesh_.moveFaces(faces, delta)) return false;
 
     edit.commit();
-    touch();
     return true;
 }
 
 bool Document::moveVertices(const std::vector<int>& vertices, const Vec3& delta,
                             const std::vector<int>& segments)
 {
-    if (glm::length(delta) <= kGeometryEpsilon) return false;
+    if (!finitePoint(delta) || glm::length(delta) <= kGeometryEpsilon) return false;
 
     ScopedEdit edit(*this,
                     (vertices.empty() ? 0u : EditMesh) | (segments.empty() ? 0u : EditLooseEdges));
@@ -3563,7 +3575,6 @@ bool Document::moveVertices(const std::vector<int>& vertices, const Vec3& delta,
     if (!changed) return false;
 
     edit.commit();
-    touch();
     return true;
 }
 
@@ -3718,7 +3729,6 @@ bool Document::rotateVertices(const std::vector<int>& vertices, const Vec3& pivo
     if (!changed) return false;
 
     edit.commit();
-    touch();
     return true;
 }
 
@@ -3758,7 +3768,6 @@ bool Document::scaleVertices(const std::vector<int>& vertices, const Vec3& pivot
     if (!changed) return false;
 
     edit.commit();
-    touch();
     return true;
 }
 
@@ -3796,7 +3805,6 @@ bool Document::addLooseSegments(const std::vector<Segment>& segments)
     ScopedEdit edit(*this, EditLooseEdges);
     looseEdges_.insert(looseEdges_.end(), added.begin(), added.end());
     edit.commit();
-    touch();
     return true;
 }
 
@@ -3810,7 +3818,6 @@ bool Document::addGuide(const Vec3& a, const Vec3& b, bool dotted, const Annotat
     guide.owner = owner;
     guides_.push_back(guide);
     edit.commit();
-    touch();
     return true;
 }
 
@@ -3821,7 +3828,6 @@ bool Document::eraseGuide(int index)
     ScopedEdit edit(*this, EditGuides);
     guides_.erase(guides_.begin() + index);
     edit.commit();
-    touch();
     return true;
 }
 
@@ -3839,7 +3845,6 @@ bool Document::addDimension(const Vec3& a, const Vec3& b, const Vec3& offset,
     dimension.owner = owner;
     dimensions_.push_back(dimension);
     edit.commit();
-    touch();
     return true;
 }
 
@@ -3850,7 +3855,6 @@ bool Document::eraseDimension(int index)
     ScopedEdit edit(*this, EditDimensions);
     dimensions_.erase(dimensions_.begin() + index);
     edit.commit();
-    touch();
     return true;
 }
 
@@ -3872,7 +3876,6 @@ bool Document::setDimension(int index, const Dimension& dimension)
     ScopedEdit edit(*this, EditDimensions);
     dimensions_[index] = dimension;
     edit.commit();
-    touch();
     return true;
 }
 
@@ -3892,7 +3895,6 @@ int Document::addPoint(const Vec3& position, const AnnotationOwner& owner)
     marker.owner = owner;
     points_.push_back(marker);
     edit.commit();
-    touch();
     return static_cast<int>(points_.size()) - 1;
 }
 
@@ -3910,7 +3912,6 @@ bool Document::movePoints(const std::vector<int>& points, const Vec3& delta)
     ScopedEdit edit(*this, EditPoints);
     for (int index : valid) points_[index].position += delta;
     edit.commit();
-    touch();
     return true;
 }
 
@@ -3929,28 +3930,26 @@ bool Document::erasePoint(int index)
     }
     selection_.points = kept;
     edit.commit();
-    touch();
     return true;
 }
 
 bool Document::addText(const Vec3& position, const std::string& text,
                        const AnnotationOwner& owner)
 {
-    if (text.empty()) return false;
+    if (!finitePoint(position) || !hasVisibleText(text)) return false;
 
     ScopedEdit edit(*this, EditTexts);
     TextLabel label{position, text};
     label.owner = owner;
     texts_.push_back(label);
     edit.commit();
-    touch();
     return true;
 }
 
 bool Document::addText(const Vec3& anchor, const Vec3& position, const std::string& text,
                        const AnnotationOwner& owner)
 {
-    if (text.empty()) return false;
+    if (!finitePoint(anchor) || !finitePoint(position) || !hasVisibleText(text)) return false;
 
     ScopedEdit edit(*this, EditTexts);
     TextLabel label;
@@ -3965,7 +3964,6 @@ bool Document::addText(const Vec3& anchor, const Vec3& position, const std::stri
     }
     texts_.push_back(label);
     edit.commit();
-    touch();
     return true;
 }
 
@@ -4000,19 +3998,18 @@ bool Document::eraseText(int index)
     ScopedEdit edit(*this, EditTexts);
     texts_.erase(texts_.begin() + index);
     edit.commit();
-    touch();
     return true;
 }
 
 bool Document::setText(int index, const std::string& text)
 {
-    if (index < 0 || index >= static_cast<int>(texts_.size()) || text.empty()) return false;
+    if (index < 0 || index >= static_cast<int>(texts_.size()) || !hasVisibleText(text))
+        return false;
     if (texts_[index].text == text) return false;
 
     ScopedEdit edit(*this, EditTexts);
     texts_[index].text = text;
     edit.commit();
-    touch();
     return true;
 }
 
@@ -4024,7 +4021,6 @@ bool Document::moveText(int index, const Vec3& position)
     ScopedEdit edit(*this, EditTexts);
     texts_[index].position = position;
     edit.commit();
-    touch();
     return true;
 }
 
@@ -4053,7 +4049,6 @@ bool Document::deleteSelection()
         }
         pruneEmptyComponents();
         edit.commit();
-        touch();
         return true;
     }
 
@@ -4379,7 +4374,6 @@ bool Document::deleteEntities(const SelectionIds& ids, bool keepBorders)
     selection_.guides.clear();
     selection_.dimensions.clear();
     edit.commit();
-    touch();
     return true;
 }
 
@@ -4432,7 +4426,6 @@ bool Document::copyFaces(const std::vector<int>& faces, const Vec3& delta)
     selection_.edges.clear();
     selection_.vertices.clear();
     edit.commit();
-    touch();
     return true;
 }
 
@@ -4466,7 +4459,6 @@ bool Document::copyComponentInstances(const std::vector<int>& instanceIds, const
     selection_.clear();
     selection_.instances = newIds;
     edit.commit();
-    touch();
     return true;
 }
 
@@ -4535,7 +4527,6 @@ bool Document::arrayFaces(const std::vector<int>& faces, const Vec3& delta, int 
     selection_.clear();
     selection_.faces = std::move(selectionFaces);
     edit.commit();
-    touch();
     return true;
 }
 
@@ -4598,7 +4589,6 @@ bool Document::arrayComponentInstances(const std::vector<int>& instanceIds, cons
     selection_.clear();
     selection_.instances = std::move(selectionIds);
     edit.commit();
-    touch();
     return true;
 }
 
@@ -4677,7 +4667,6 @@ bool Document::arrayFacesRotated(const std::vector<int>& faces, const Vec3& pivo
     selection_.clear();
     selection_.faces = std::move(selectionFaces);
     edit.commit();
-    touch();
     return true;
 }
 
@@ -4735,7 +4724,6 @@ bool Document::arrayComponentInstancesRotated(const std::vector<int>& instanceId
     selection_.clear();
     selection_.instances = std::move(selectionIds);
     edit.commit();
-    touch();
     return true;
 }
 
@@ -4800,7 +4788,6 @@ bool Document::copyFacesRotated(const std::vector<int>& faces, const Vec3& pivot
     selection_.clear();
     selection_.faces = std::move(newFaces);
     edit.commit();
-    touch();
     return true;
 }
 
@@ -4837,7 +4824,6 @@ bool Document::copyComponentInstancesRotated(const std::vector<int>& instanceIds
     selection_.clear();
     selection_.instances = std::move(newIds);
     edit.commit();
-    touch();
     return true;
 }
 
@@ -4861,7 +4847,6 @@ bool Document::copySegments(const std::vector<Segment>& segments, const Vec3& de
     selection_.clear();
     selection_.segments = std::move(newSegments);
     edit.commit();
-    touch();
     return true;
 }
 
@@ -4891,7 +4876,6 @@ bool Document::arraySegments(const std::vector<int>& segments, const Vec3& delta
     selection_.clear();
     selection_.segments = std::move(selected);
     edit.commit();
-    touch();
     return true;
 }
 
@@ -4915,7 +4899,6 @@ bool Document::copySegmentsRotated(const std::vector<Segment>& segments, const V
     selection_.clear();
     selection_.segments = std::move(newSegments);
     edit.commit();
-    touch();
     return true;
 }
 
@@ -4950,7 +4933,6 @@ bool Document::arraySegmentsRotated(const std::vector<int>& segments, const Vec3
     selection_.clear();
     selection_.segments = std::move(selected);
     edit.commit();
-    touch();
     return true;
 }
 
@@ -4983,7 +4965,6 @@ bool Document::copyPoints(const std::vector<Vec3>& positions, const Vec3& delta)
     selection_.clear();
     selection_.points = std::move(newPoints);
     edit.commit();
-    touch();
     return true;
 }
 
@@ -5017,7 +4998,6 @@ bool Document::arrayPoints(const std::vector<int>& points, const Vec3& delta, in
     selection_.clear();
     selection_.points = std::move(selected);
     edit.commit();
-    touch();
     return true;
 }
 
@@ -5218,7 +5198,6 @@ bool Document::pasteClipboard(const Vec3& delta)
     selection_.faces = std::move(newFaces);
     selection_.instances = std::move(newInstances);
     edit.commit();
-    touch();
     return true;
 }
 
@@ -5326,7 +5305,6 @@ bool Document::eraseFace(int face)
     if (!closesHost) keepFaceBorder(border);
     reconcileEntities(selected);
     edit.commit();
-    touch();
     return true;
 }
 
@@ -5338,7 +5316,6 @@ bool Document::eraseEdge(int halfEdge)
 
     reconcileEntities(selected);
     edit.commit();
-    touch();
     return true;
 }
 
@@ -5349,7 +5326,6 @@ bool Document::eraseLooseEdge(int index)
     ScopedEdit edit(*this, EditLooseEdges);
     looseEdges_.erase(looseEdges_.begin() + index);
     edit.commit();
-    touch();
     return true;
 }
 
@@ -5362,25 +5338,32 @@ bool Document::addEdge(const Vec3& a, const Vec3& b)
     consumeLooseEdgesUnderFaces();
     reconcileEntities(selected);
     edit.commit();
-    touch();
     return true;
 }
 
 bool Document::splitEdgeUnderPoint(const Vec3& point)
 {
+    WB_PROFILE_SCOPE("Document::splitEdgeUnderPoint");
     // A point that lands in the middle of an edge splits it. Without that the
     // geometry leaves a T-junction: no vertex at the point, so it cannot be
     // selected, moved or deleted on its own, an erase near it takes the whole
     // edge with the faces that meet along it, and no loop can close through it.
-    for (int vertex = 0; vertex < mesh_.vertexCount(); ++vertex)
-        if (glm::distance(mesh_.vertices()[vertex].position, point) <= kWeldTolerance)
-            return false;
+    if (mesh_.vertexNear(point, kWeldTolerance) >= 0) return false;
 
+    // Cheap axis-aligned rejection before the exact segment distance: most
+    // edges in a larger model are nowhere near the point, and this runs for
+    // every corner of every added shape.
+    const Vec3 low = point - Vec3(kOnEdgeTolerance);
+    const Vec3 high = point + Vec3(kOnEdgeTolerance);
     for (int halfEdge = 0; halfEdge < mesh_.halfEdgeCount(); ++halfEdge) {
         const HalfEdge& edge = mesh_.halfEdges()[halfEdge];
         if (edge.next < 0) continue;
         const Vec3 from = mesh_.vertices()[edge.origin].position;
         const Vec3 to = mesh_.vertices()[mesh_.halfEdges()[edge.next].origin].position;
+        if (((from.x < low.x && to.x < low.x) || (from.x > high.x && to.x > high.x)) ||
+            ((from.y < low.y && to.y < low.y) || (from.y > high.y && to.y > high.y)) ||
+            ((from.z < low.z && to.z < low.z) || (from.z > high.z && to.z > high.z)))
+            continue;
         if (glm::distance(from, to) <= kOnEdgeTolerance) continue;
 
         Vec3 closest;
@@ -5552,6 +5535,7 @@ bool Document::addEdgeInternal(const Vec3& a, const Vec3& b)
 
 void Document::fillLoopsBeside(int face)
 {
+    WB_PROFILE_SCOPE("Document::fillLoopsBeside");
     // A face that lands between two empty regions closes both of them: its
     // boundary supplies the seams they were missing. Three faces erased from the
     // top of a slab are restored by drawing the middle one, because the two
@@ -5880,7 +5864,6 @@ bool Document::addPolyline(const std::vector<Vec3>& points, bool softenSegments)
     if (softenSegments) softenCurveEdges(points, false);
     reconcileEntities(selected);
     edit.commit();
-    touch();
     return true;
 }
 
@@ -5904,7 +5887,6 @@ bool Document::setFaceFinishes(const std::vector<int>& faces, FaceFinish finish)
     if (!changed) return false;
 
     edit.commit();
-    touch();
     return true;
 }
 
@@ -5929,7 +5911,6 @@ bool Document::setFaceColors(const std::vector<int>& faces, const Vec3& color)
     if (!changed) return false;
 
     edit.commit();
-    touch();
     return true;
 }
 
@@ -5953,7 +5934,6 @@ bool Document::setEdgeSmoothing(const std::vector<int>& edges, bool smooth)
     if (!changed) return false;
 
     edit.commit();
-    touch();
     return true;
 }
 
@@ -5977,7 +5957,6 @@ bool Document::clearFaceColors(const std::vector<int>& faces)
     if (!changed) return false;
 
     edit.commit();
-    touch();
     return true;
 }
 
@@ -6020,7 +5999,6 @@ bool Document::applyMaterial(const std::vector<int>& faces, const Material& mate
     if (!changed) return false;
 
     edit.commit();
-    touch();
     return true;
 }
 
@@ -6374,7 +6352,6 @@ void Document::clear()
     nextSceneId_ = 1;
     activeComponent_ = -1;
     edit.commit();
-    touch();
 }
 
 // ---------------------------------------------------------------------------
@@ -6487,6 +6464,7 @@ void Document::beginEdit(UndoEntry& entry, unsigned mask)
 
 void Document::commitEdit(UndoEntry& entry)
 {
+    WB_PROFILE_SCOPE("Document::commitEdit");
     if (entry.hasMeshDelta) mesh_.endDelta();
     if (historySuspended_) return;
 
@@ -6510,6 +6488,10 @@ void Document::commitEdit(UndoEntry& entry)
     }
 
     redo_.clear();
+    // Every committed edit moves the revision, so a tool that compares the
+    // revision before and after its own command cannot be fooled by an edit
+    // path that forgot its touch() call.
+    ++revision_;
 }
 
 void Document::abortEdit(UndoEntry& entry)

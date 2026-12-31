@@ -568,6 +568,8 @@ if (BUILD_TESTING)
         src/ui/SpanishText.cpp
     )
     target_include_directories(language_test PRIVATE src)
+    target_compile_definitions(language_test PRIVATE
+        WORKBENCH_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
     target_link_libraries(language_test PRIVATE Qt6::Core)
     workbench_warnings(language_test)
 

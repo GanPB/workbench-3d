@@ -283,7 +283,7 @@ int blankGridRows(const QImage& image, int firstRow, int lastRow, int minimumPix
 bool spacingStaysUsable()
 {
     if (!(Grid::spacingFor(0.002) < 0.001)) {
-        std::printf("render_smoke: grid did not subdivide for a close-up view\n");
+    std::printf("render_smoke: grid did not subdivide for a close-up view\n");
         return false;
     }
     for (double height = 0.001; height < 13000.0; height *= 1.7) {
@@ -460,7 +460,7 @@ int main(int argc, char** argv)
     const QImage defaultFrame = defaultRaw.convertToFormat(QImage::Format_RGB32);
     defaultFrame.save(QStringLiteral("render_smoke.png"));
     if (!framebufferIsOpaque(defaultRaw)) {
-        std::printf("render_smoke: the grid lowered the framebuffer alpha\n");
+    std::printf("render_smoke: the grid lowered the framebuffer alpha\n");
         ok = false;
     }
 
@@ -487,7 +487,7 @@ int main(int argc, char** argv)
             continue;
         }
         const bool found = axisColourNear(defaultFrame, px, py, probe.axis);
-        std::printf("render_smoke: %-22s -> pixel (%d,%d): %s\n", probe.label, px, py,
+    std::printf("render_smoke: %-22s -> pixel (%d,%d): %s\n", probe.label, px, py,
                     found ? "ok" : "MISSING");
         ok = ok && found;
     }
@@ -495,7 +495,7 @@ int main(int argc, char** argv)
     const long defaultDrawn = drawnPixels(defaultFrame);
     std::printf("render_smoke: default view, %ld drawn pixels\n", defaultDrawn);
     if (defaultDrawn < 20000) {
-        std::printf("render_smoke: grid appears not to have been drawn\n");
+    std::printf("render_smoke: grid appears not to have been drawn\n");
         ok = false;
     }
 
@@ -528,7 +528,7 @@ int main(int argc, char** argv)
 
         const long drawn = drawnPixels(frame);
         const bool enough = drawn >= testCase.minPixels;
-        std::printf("render_smoke: %-24s %ld drawn pixels: %s\n", testCase.label, drawn,
+    std::printf("render_smoke: %-24s %ld drawn pixels: %s\n", testCase.label, drawn,
                     enough ? "ok" : "TOO EMPTY");
         ok = ok && enough;
     }
@@ -597,7 +597,7 @@ int main(int argc, char** argv)
             ok = false;
         }
         const bool enough = drawn >= 20000 && cells >= 10.0 && cells <= 60.0 && opaque;
-        std::printf("render_smoke: close to a face                view %.4g m, %.1f cells, %ld px: %s\n",
+    std::printf("render_smoke: close to a face                view %.4g m, %.1f cells, %ld px: %s\n",
                     closeCamera.viewHeight(), cells, drawn, enough ? "ok" : "BLANK");
         ok = ok && enough;
     }
@@ -684,7 +684,7 @@ int main(int argc, char** argv)
 
         const double ratio = nearDrawn > 0 ? static_cast<double>(farDrawn) / nearDrawn : 0.0;
         const bool closeEnough = nearDrawn > 5000 && std::abs(ratio - 1.0) < 0.02;
-        std::printf("render_smoke: model at the origin %ld px, at 5 km %ld px (%.3f): %s\n",
+    std::printf("render_smoke: model at the origin %ld px, at 5 km %ld px (%.3f): %s\n",
                     nearDrawn, farDrawn, ratio, closeEnough ? "ok" : "DETAIL LOST");
         ok = ok && closeEnough;
     }
@@ -724,7 +724,7 @@ int main(int argc, char** argv)
         }
         const long total = static_cast<long>(kWidth) * kHeight;
         const bool stable = changed <= total / 100;
-        std::printf("render_smoke: grid with a lifted reference, %ld of %ld px differ: %s\n",
+    std::printf("render_smoke: grid with a lifted reference, %ld of %ld px differ: %s\n",
                     changed, total, stable ? "ok" : "GRID MOVED");
         ok = ok && stable;
     }
@@ -829,7 +829,7 @@ int main(int argc, char** argv)
     const QImage boxFrame = boxRaw.convertToFormat(QImage::Format_RGB32);
     boxFrame.save(QStringLiteral("render_box.png"));
     if (!framebufferIsOpaque(boxRaw)) {
-        std::printf("render_smoke: the solid mesh pass lowered the framebuffer alpha\n");
+    std::printf("render_smoke: the solid mesh pass lowered the framebuffer alpha\n");
         ok = false;
     }
 
@@ -845,14 +845,14 @@ int main(int argc, char** argv)
 
     int boxFaceLum = 0;
     if (!faceOnScreen || !edgeOnScreen) {
-        std::printf("render_smoke: box probes project off-screen\n");
+    std::printf("render_smoke: box probes project off-screen\n");
         ok = false;
     } else {
         boxFaceLum = luminance(boxFrame.pixel(faceX, faceY));
         const int edgeLum = darkestLuminanceNear(boxFrame, edgeX, edgeY);
         const int clearLum = luminance(kClear);
 
-        std::printf("render_smoke: box top face luminance %d at (%d,%d), "
+    std::printf("render_smoke: box top face luminance %d at (%d,%d), "
                     "edge luminance %d at (%d,%d), background %d\n",
                     boxFaceLum, faceX, faceY, edgeLum, edgeX, edgeY, clearLum);
 
@@ -903,7 +903,7 @@ int main(int argc, char** argv)
         const int xrayFaceLum = luminance(xrayFrame.pixel(faceX, faceY));
         const int xrayHiddenLum =
             hiddenOnScreen ? darkestLuminanceNear(xrayFrame, hiddenX, hiddenY, kEdgeSearch) : -1;
-        std::printf("render_smoke: x-ray top face %d (solid %d), hidden corner edge %d -> %d "
+    std::printf("render_smoke: x-ray top face %d (solid %d), hidden corner edge %d -> %d "
                     "at (%d,%d)\n",
                     xrayFaceLum, boxFaceLum, solidHiddenLum, xrayHiddenLum, hiddenX, hiddenY);
 
@@ -927,7 +927,7 @@ int main(int argc, char** argv)
                                           ? darkestLuminanceNear(restoredFrame, hiddenX, hiddenY,
                                                                  kEdgeSearch)
                                           : -1;
-        std::printf("render_smoke: solid restore top face %d, hidden corner edge %d\n",
+    std::printf("render_smoke: solid restore top face %d, hidden corner edge %d\n",
                     restoredFaceLum, restoredHiddenLum);
 
         if (std::abs(restoredFaceLum - boxFaceLum) > 2) {
@@ -973,7 +973,7 @@ int main(int argc, char** argv)
         const int halfWallLum = wallOnScreen ? luminance(half.pixel(wallX, wallY)) : 0;
         const int halfTopLum = luminance(half.pixel(faceX, faceY));
 
-        std::printf("render_smoke: section at z=0.5: %ld of %ld px drawn, wall %d -> %d, "
+    std::printf("render_smoke: section at z=0.5: %ld of %ld px drawn, wall %d -> %d, "
                     "top %d -> %d\n",
                     halfDrawn, wholeDrawn, wholeWallLum, halfWallLum, luminance(wholeTop),
                     halfTopLum);
@@ -1000,7 +1000,7 @@ int main(int argc, char** argv)
         const QImage empty = sectionFrame(true, -1.0);
         empty.save(QStringLiteral("render_section_all.png"));
         const long emptyDrawn = drawnPixels(empty);
-        std::printf("render_smoke: section below the box draws %ld px\n", emptyDrawn);
+    std::printf("render_smoke: section below the box draws %ld px\n", emptyDrawn);
         if (emptyDrawn != 0) {
             std::printf("render_smoke: the section did not remove the whole model\n");
             ok = false;
@@ -1042,7 +1042,7 @@ int main(int argc, char** argv)
     lineTool.click(query);
 
     if (document.mesh().faceCount() != 2) {
-        std::printf("render_smoke: line tool did not cut the rectangle (%d faces)\n",
+    std::printf("render_smoke: line tool did not cut the rectangle (%d faces)\n",
                     document.mesh().faceCount());
         ok = false;
     }
@@ -1097,14 +1097,14 @@ int main(int argc, char** argv)
                                                markerY);
 
     if (!cutOnScreen || !leftFaceOnScreen || !markerOnScreen) {
-        std::printf("render_smoke: drawing probes project off-screen\n");
+    std::printf("render_smoke: drawing probes project off-screen\n");
         ok = false;
     } else {
         const int cutLum = darkestLuminanceNear(drawFrame, cutX, cutY);
         const int faceLum = luminance(drawFrame.pixel(faceX2, faceY2));
         const int markerLum = darkestLuminanceNear(drawFrame, markerX, markerY);
 
-        std::printf("render_smoke: split edge luminance %d, face luminance %d, "
+    std::printf("render_smoke: split edge luminance %d, face luminance %d, "
                     "midpoint marker luminance %d\n",
                     cutLum, faceLum, markerLum);
 
@@ -1344,7 +1344,7 @@ int main(int argc, char** argv)
 
         const double dashedCoverage = coverage(dashedStart, dashedEnd);
         const double solidCoverage = coverage(solidStart, solidEnd);
-        std::printf("render_smoke: angle guide coverage dashed %.2f solid %.2f\n",
+    std::printf("render_smoke: angle guide coverage dashed %.2f solid %.2f\n",
                     dashedCoverage, solidCoverage);
         if (dashedCoverage < 0.0 || solidCoverage < 0.0) {
             std::printf("render_smoke: an angle guide line projects off-screen\n");
@@ -1874,7 +1874,7 @@ int main(int argc, char** argv)
                 deepest = std::min(deepest, lum);
             }
         }
-        std::printf("render_smoke: wood face %d warm px, luminance %d..%d\n", woodPixels,
+    std::printf("render_smoke: wood face %d warm px, luminance %d..%d\n", woodPixels,
                     deepest, finest);
         if (woodPixels < 40000) {
             std::printf("render_smoke: the wood face is not on screen or not warm\n");
@@ -1924,7 +1924,7 @@ int main(int argc, char** argv)
                 cubeDarkest = std::min(cubeDarkest, lum);
             }
         }
-        std::printf("render_smoke: wood cube %d warm px, luminance %d..%d\n", cubePixels,
+    std::printf("render_smoke: wood cube %d warm px, luminance %d..%d\n", cubePixels,
                     cubeDarkest, cubeLightest);
         if (cubePixels < 100000) {
             std::printf("render_smoke: the wood cube is not on screen or not warm\n");
@@ -1954,7 +1954,7 @@ int main(int argc, char** argv)
                 if (std::abs(luminance(before[x]) - luminance(after[x])) > 8) ++moved;
             }
         }
-        std::printf("render_smoke: stored grain direction moved %lld px\n", moved);
+    std::printf("render_smoke: stored grain direction moved %lld px\n", moved);
         if (moved < 5000) {
             std::printf("render_smoke: a stored grain direction does not reach the shader\n");
             ok = false;
@@ -1997,7 +1997,7 @@ int main(int argc, char** argv)
                 brickDarkest = std::min(brickDarkest, lum);
             }
         }
-        std::printf("render_smoke: brick face %d warm px, luminance %d..%d\n", warmPixels,
+    std::printf("render_smoke: brick face %d warm px, luminance %d..%d\n", warmPixels,
                     brickDarkest, brickLightest);
         if (warmPixels < 30000) {
             std::printf("render_smoke: the brick face is not on screen or not warm\n");
@@ -2030,7 +2030,7 @@ int main(int argc, char** argv)
                 concreteDarkest = std::min(concreteDarkest, lum);
             }
         }
-        std::printf("render_smoke: concrete face %d grey px, luminance %d..%d\n", greyPixels,
+    std::printf("render_smoke: concrete face %d grey px, luminance %d..%d\n", greyPixels,
                     concreteDarkest, concreteLightest);
         if (greyPixels < 30000) {
             std::printf("render_smoke: the concrete face is not on screen or not grey\n");
@@ -2074,7 +2074,7 @@ int main(int argc, char** argv)
                 walnutLightest = std::max(walnutLightest, luminance(pixel));
             }
         }
-        std::printf("render_smoke: walnut face %d warm px, brightest %d\n", walnutPixels,
+    std::printf("render_smoke: walnut face %d warm px, brightest %d\n", walnutPixels,
                     walnutLightest);
         if (walnutPixels < 30000) {
             std::printf("render_smoke: the walnut face is not on screen or not warm\n");
@@ -2119,7 +2119,7 @@ int main(int argc, char** argv)
                     ++darkPixels;
             }
         }
-        std::printf("render_smoke: checker face %d light px, %d dark px\n", lightPixels,
+    std::printf("render_smoke: checker face %d light px, %d dark px\n", lightPixels,
                     darkPixels);
         if (lightPixels < 5000 || darkPixels < 5000) {
             std::printf("render_smoke: the checker face is missing one of its two tones\n");
@@ -2158,7 +2158,7 @@ int main(int argc, char** argv)
                     ++creamPixels;
             }
         }
-        std::printf("render_smoke: stripe face %d teal px, %d cream px\n", tealPixels,
+    std::printf("render_smoke: stripe face %d teal px, %d cream px\n", tealPixels,
                     creamPixels);
         if (tealPixels < 20000 || creamPixels < 20000) {
             std::printf("render_smoke: the stripe face is missing one of its two tones\n");
@@ -2199,7 +2199,7 @@ int main(int argc, char** argv)
                     ++boardPixels;
             }
         }
-        std::printf("render_smoke: herringbone face %d board px, %d seam px\n", boardPixels,
+    std::printf("render_smoke: herringbone face %d board px, %d seam px\n", boardPixels,
                     seamPixels);
         if (boardPixels < 30000 || seamPixels < 2000) {
             std::printf("render_smoke: the herringbone face has no grain or no seams\n");
@@ -2241,7 +2241,7 @@ int main(int argc, char** argv)
                 lo = std::min(lo, lum);
             }
         }
-        std::printf("render_smoke: %.2f m oak cube %d warm px, luminance %d..%d\n", size, warm, lo,
+    std::printf("render_smoke: %.2f m oak cube %d warm px, luminance %d..%d\n", size, warm, lo,
                     hi);
         if (warm < 80000 || hi - lo < 25) {
             std::printf("render_smoke: %.2f m oak cube lost its grain or warmth\n", size);
@@ -2284,7 +2284,7 @@ int main(int argc, char** argv)
                 lo = std::min(lo, lum);
             }
         }
-        std::printf("render_smoke: 2.0x0.16x0.04 m oak plank %d warm px, luminance %d..%d\n", warm,
+    std::printf("render_smoke: 2.0x0.16x0.04 m oak plank %d warm px, luminance %d..%d\n", warm,
                     lo, hi);
         if (warm < 20000 || hi - lo < 25) {
             std::printf("render_smoke: elongated oak plank has no grain\n");
@@ -2339,7 +2339,7 @@ int main(int argc, char** argv)
             maxEdgeDeviation(plainEdges, sketchViewProjection, edgeA, edgeB, 0.44, 0.56);
         const int sketchyDeviation =
             maxEdgeDeviation(sketchyEdges, sketchViewProjection, edgeA, edgeB, 0.44, 0.56);
-        std::printf("render_smoke: edge deviation plain %d px, sketchy %d px\n", plainDeviation,
+    std::printf("render_smoke: edge deviation plain %d px, sketchy %d px\n", plainDeviation,
                     sketchyDeviation);
         if (plainDeviation < 0 || plainDeviation > 2) {
             std::printf("render_smoke: the plain edge is not ruler straight\n");

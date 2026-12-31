@@ -16,13 +16,12 @@ namespace {
 
 int g_failures = 0;
 
-void check(bool condition, const std::string& what)
+void checkFailed(const std::string& what, const char* file, int line)
 {
-    if (!condition) {
-        std::printf("fuzz_test: FAIL - %s\n", what.c_str());
-        ++g_failures;
-    }
+    std::printf("fuzz_test: FAIL - %s (%s:%d)\n", what.c_str(), file, line);
+    ++g_failures;
 }
+#define check(condition, what) do { if (!(condition)) checkFailed((what), __FILE__, __LINE__); } while (0)
 
 bool finitePoint(const wb::Vec3& point)
 {
@@ -263,7 +262,7 @@ int main()
     for (unsigned seed = 1; seed <= 12; ++seed) runSeed(seed, 80);
 
     if (g_failures == 0) {
-        std::printf("fuzz_test: PASS\n");
+    std::printf("fuzz_test: PASS\n");
         return 0;
     }
     std::printf("fuzz_test: %d failure(s)\n", g_failures);

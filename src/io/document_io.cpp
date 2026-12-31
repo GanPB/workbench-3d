@@ -1,12 +1,7 @@
 #include "document_io.h"
+#include "atomic_file.h"
 
 #include <filesystem>
-
-#ifdef _WIN32
-#define WIN32_LEAN_AND_MEAN
-#define NOMINMAX
-#include <windows.h>
-#endif
 
 #include <algorithm>
 #include <cmath>
@@ -122,6 +117,58 @@ bool saveDocument(const Document& document, std::ostream& out, std::string* erro
         if (error) *error = message;
         return false;
     };
+
+    // The reader refuses a non-finite number and a blank text label, so the
+    // writer refuses them too: a save that succeeds must load back.
+    const auto finite = [](const Vec3& point) {
+        return std::isfinite(point.x) && std::isfinite(point.y) && std::isfinite(point.z);
+    };
+    const auto visibleText = [](const std::string& text) {
+        for (char character : text) {
+            if (character != ' ' && character != '\t' && character != '\n' && character != '\r')
+                return true;
+        }
+        return false;
+    };
+    const auto finiteView = [](const CameraView& view) {
+        return std::isfinite(view.target.x) && std::isfinite(view.target.y) &&
+               std::isfinite(view.target.z) && std::isfinite(view.distance) &&
+               std::isfinite(view.yaw) && std::isfinite(view.pitch) &&
+               std::isfinite(view.orthoHeight);
+    };
+    for (const Vertex& vertex : document.mesh().vertices())
+        if (!finite(vertex.position)) return fail("The document holds a vertex that cannot be saved.");
+    for (const Segment& line : document.looseEdges())
+        if (!finite(line.a) || !finite(line.b))
+            return fail("The document holds a line that cannot be saved.");
+    for (const Segment& guide : document.guides())
+        if (!finite(guide.a) || !finite(guide.b))
+            return fail("The document holds a guide that cannot be saved.");
+    for (const Dimension& dimension : document.dimensions())
+        if (!finite(dimension.a) || !finite(dimension.b) || !finite(dimension.offset))
+            return fail("The document holds a dimension that cannot be saved.");
+    for (const PointMarker& marker : document.points())
+        if (!finite(marker.position))
+            return fail("The document holds a point that cannot be saved.");
+    for (const TextLabel& label : document.texts()) {
+        if (!finite(label.position) || !finite(label.anchor))
+            return fail("The document holds a label that cannot be saved.");
+        if (!visibleText(label.text)) return fail("A text label is empty.");
+    }
+    for (const Group& group : document.groups())
+        if (!finite(group.grain)) return fail("The document holds a group that cannot be saved.");
+    for (const Component& component : document.components())
+        if (!finite(component.grain))
+            return fail("The document holds a component that cannot be saved.");
+    for (const ComponentInstance& instance : document.componentInstances()) {
+        for (double value : instance.transform.matrix) {
+            if (!std::isfinite(value))
+                return fail("The document holds a placement that cannot be saved.");
+        }
+    }
+    for (const Scene& scene : document.scenes())
+        if (!finiteView(scene.view))
+            return fail("The document holds a scene that cannot be saved.");
 
     out << "workbench " << kFormatVersion << "\n";
     out << std::setprecision(17);
@@ -920,25 +967,6 @@ bool loadDocument(Document& document, std::istream& in, std::string* error)
     document = std::move(loaded);
     return true;
 }
-
-namespace {
-
-/// Replaces `target` with `source` in one step. std::filesystem::rename refuses
-/// to overwrite an existing file on Windows, and the replace has to be atomic
-/// there too, so the platform's own call is used where it exists.
-bool replaceFile(const std::filesystem::path& source, const std::filesystem::path& target)
-{
-#ifdef _WIN32
-    return MoveFileExW(source.c_str(), target.c_str(),
-                       MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH) != 0;
-#else
-    std::error_code failure;
-    std::filesystem::rename(source, target, failure);
-    return !failure;
-#endif
-}
-
-}  // namespace
 
 bool saveDocumentFile(const Document& document, const std::string& path, std::string* error)
 {

@@ -7,8 +7,7 @@ Testing/
 *.user
 *.o
 *.so
-*.png
-!tests/screenshots/*.png
-!docs/**/*.png
-!resources/**/*.png
+# Stray renders written to the repository root by local probes. Only those are
+# ignored: a new image anywhere else must show up in git status.
+/render_*.png
 .cache/

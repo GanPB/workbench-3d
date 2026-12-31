@@ -26,13 +26,12 @@ namespace {
 
 int g_failures = 0;
 
-void check(bool condition, const std::string& what)
+void checkFailed(const std::string& what, const char* file, int line)
 {
-    if (!condition) {
-        std::printf("kernel_test: FAIL - %s\n", what.c_str());
-        ++g_failures;
-    }
+    std::printf("kernel_test: FAIL - %s (%s:%d)\n", what.c_str(), file, line);
+    ++g_failures;
 }
+#define check(condition, what) do { if (!(condition)) checkFailed((what), __FILE__, __LINE__); } while (0)
 
 bool near(double a, double b, double epsilon = 1e-9) { return std::abs(a - b) <= epsilon; }
 
@@ -1851,6 +1850,108 @@ void routerInsetMovesTheCut()
     check(freeHalfEdges(tooWide) == 0, "the refused wide inset leaves the box closed");
 }
 
+void testFarGeometryKeepsDoubleLinePositions()
+{
+    // Far from the origin, a float cast would round a line endpoint to a
+    // different double (at 1e6 the step is about 0.06). Every rendered line
+    // coordinate must still be one of the mesh's double coordinates.
+    const wb::Vec3 min(1000000.123456789, 2000000.987654321, 3000000.111111111);
+    const wb::Mesh box = wb::makeBox(min, min + wb::Vec3(1.0, 1.0, 1.0));
+    const wb::RenderMesh render = wb::triangulate(box);
+    bool exact = !render.linePositions.empty();
+    for (double value : render.linePositions) {
+        bool found = false;
+        for (const wb::Vertex& vertex : box.vertices()) {
+            if (value == vertex.position.x || value == vertex.position.y ||
+                value == vertex.position.z) {
+                found = true;
+                break;
+            }
+        }
+        if (!found) {
+            exact = false;
+            break;
+        }
+    }
+    check(exact, "line positions stay double precision far from the origin");
+}
+
+void testCopyWithoutIndicesKeepsRouterCuts()
+{
+    const double s = 0.1;
+    wb::Mesh mesh = wb::makeBox(s);
+    int edge = -1;
+    double bestDistance = 1e9;
+    for (int h = 0; h < mesh.halfEdgeCount(); ++h) {
+        const wb::HalfEdge& halfEdge = mesh.halfEdges()[h];
+        if (halfEdge.twin < 0 || halfEdge.next < 0) continue;
+        if (halfEdge.face < 0 || mesh.faces()[halfEdge.face].normal.z <= 0.99) continue;
+        const wb::Vec3 a = mesh.vertices()[halfEdge.origin].position;
+        const wb::Vec3 b = mesh.vertices()[mesh.halfEdges()[halfEdge.next].origin].position;
+        if (std::abs(a.z - s) > 1e-6 || std::abs(b.z - s) > 1e-6) continue;
+        if (std::abs(glm::dot(glm::normalize(b - a), wb::Vec3(1.0, 0.0, 0.0))) < 0.98) continue;
+        const double distance = glm::length((a + b) * 0.5 - wb::Vec3(s * 0.5, 0.0, s));
+        if (distance < bestDistance) {
+            bestDistance = distance;
+            edge = h;
+        }
+    }
+    const wb::RouterBit bit{wb::RouterBitKind::RoundNose, 0.02, 0.01, 45.0, false, 0.0};
+    wb::RouterRefusal refusal = wb::RouterRefusal::None;
+    check(edge >= 0 && mesh.routerEdge(edge, bit, &refusal) >= 0,
+          "the router cut for the copy test succeeds");
+    check(!mesh.routerCuts().empty(), "a router cut records its context");
+    // A refused split restores this backup; the records must come back with it.
+    const wb::Mesh copy = mesh.copyWithoutIndices();
+    check(copy.routerCuts().size() == mesh.routerCuts().size(),
+          "copyWithoutIndices keeps the router-cut records");
+}
+
+void testVertexNearAndFacesInBox()
+{
+    wb::Mesh mesh = wb::makeBox(0.1);
+    const int vertexCount = mesh.vertexCount();
+    check(vertexCount == 8, "the box has eight vertices");
+    for (int vertex = 0; vertex < vertexCount; ++vertex) {
+        const wb::Vec3 position = mesh.vertices()[vertex].position;
+        check(mesh.vertexNear(position + wb::Vec3(1e-7, -1e-7, 0.0), wb::kWeldTolerance) == vertex,
+              "vertexNear finds the vertex at its own position");
+        check(mesh.vertexNear(position + wb::Vec3(0.01, 0.0, 0.0), wb::kWeldTolerance) == -1,
+              "vertexNear misses a point far from any vertex");
+    }
+
+    // A vertex created by a later edit joins the grid too.
+    const int start = mesh.halfEdges()[0].origin;
+    const int end = mesh.halfEdges()[mesh.halfEdges()[0].next].origin;
+    const wb::Vec3 middle = (mesh.vertices()[start].position + mesh.vertices()[end].position) * 0.5;
+    check(mesh.splitEdge(0, middle) >= 0, "the box edge splits at its midpoint");
+    const int added = mesh.vertexNear(middle, wb::kWeldTolerance);
+    check(added >= 0 && glm::distance(mesh.vertices()[added].position, middle) <= wb::kWeldTolerance,
+          "vertexNear finds the vertex made by the split");
+
+    // facesInBox visits the faces whose box meets the query box, and stops
+    // when the visitor asks it to.
+    std::vector<int> all;
+    mesh.facesInBox(wb::Vec3(-1.0), wb::Vec3(1.0), [&all](int face) {
+        all.push_back(face);
+        return true;
+    });
+    check(all.size() == static_cast<std::size_t>(mesh.faceCount()),
+          "facesInBox visits every face for a box around the model");
+    std::vector<int> none;
+    mesh.facesInBox(wb::Vec3(2.0), wb::Vec3(3.0), [&none](int face) {
+        none.push_back(face);
+        return true;
+    });
+    check(none.empty(), "facesInBox visits no face for a box away from the model");
+    int visited = 0;
+    mesh.facesInBox(wb::Vec3(-1.0), wb::Vec3(1.0), [&visited](int) {
+        ++visited;
+        return false;
+    });
+    check(visited == 1, "facesInBox stops when the visitor returns false");
+}
+
 void testRoutingEdges()
 {
     const auto profileContains = [](const std::vector<glm::dvec2>& points, double x, double y) {
@@ -2990,6 +3091,9 @@ int main()
     testFilletingEdges();
     routerCornersStayClosed();
     routerInsetMovesTheCut();
+    testFarGeometryKeepsDoubleLinePositions();
+    testCopyWithoutIndicesKeepsRouterCuts();
+    testVertexNearAndFacesInBox();
     testRoutingEdges();
     testNoOpEditsAndRefusedFaces();
     testMultipleHoles();
@@ -3015,7 +3119,7 @@ int main()
     testRepairingDetachedCaps();
 
     if (g_failures == 0) {
-        std::printf("kernel_test: PASS\n");
+    std::printf("kernel_test: PASS\n");
         return 0;
     }
     std::printf("kernel_test: %d failure(s)\n", g_failures);

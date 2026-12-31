@@ -647,9 +647,7 @@ RenderMesh triangulate(const Mesh& mesh, const std::vector<Vec3>& faceGrain)
             const Vec3& from = mesh.vertices()[edge.origin].position;
             const Vec3& to = mesh.vertices()[mesh.halfEdges()[next].origin].position;
             out.linePositions.insert(out.linePositions.end(),
-                                     {static_cast<float>(from.x), static_cast<float>(from.y),
-                                      static_cast<float>(from.z), static_cast<float>(to.x),
-                                      static_cast<float>(to.y), static_cast<float>(to.z)});
+                                     {from.x, from.y, from.z, to.x, to.y, to.z});
         }
     }
 

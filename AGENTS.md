@@ -16,6 +16,8 @@ SketchUp clone (no styles, scenes, plugins, 3D Warehouse) and *not* a parametric
 
 **Update `docs/STATUS.md` at the end of every work session**, before your final message. It is how
 the next session picks up context. Keep it factual: what changed, what you verified, what is broken.
+Keep `docs/STATUS.md` short: a "Current state" block at the top and the recent sessions below it.
+When the session log passes about 30 entries, move the oldest ones to `docs/STATUS_ARCHIVE.md`.
 
 ## Build, run, verify
 
@@ -26,10 +28,11 @@ cmake --build build
 cd build && ctest --output-on-failure   # headless render check
 ```
 
-`ctest` runs thirteen checks: `render_smoke` (real GL context on an offscreen surface, draws the grid
+`ctest` runs fourteen checks: `render_smoke` (real GL context on an offscreen surface, draws the grid
 and axes into an FBO and samples the projected pixels), `camera_test`, `kernel_test`, `tools_test`,
 `io_test`, `parts_test` (groups and components grouped into parts with size and material),
-`language_test`, `units_test`, `perf_test` (loose ceilings on the cost of adding a face
+`cutting_test` (the linear stock cutting plan: best fit, kerf, cross-section fit and on-hand
+boards), `language_test`, `units_test`, `perf_test` (loose ceilings on the cost of adding a face
 and picking one, and on a 1,020-face model's edit, pick, push/pull and undo, printed so a trend
 shows), `fuzz_test` (seeded randomized draw/push/pull/erase/heal/undo sequences validating the mesh
 and render output at every step), `ui_test` (builds the main window, opens a document and exports
@@ -104,16 +107,16 @@ is the public branch and publishes only user-facing files: `src/`, `tests/`, `re
 `LICENSE`, `README.md`.
 
 These paths are tracked on `dev` but untracked on `main` (listed in its `.gitignore`): `projects/`,
-`AGENTS.md`, and the internal docs (`docs/BUILDING.md`, `CODE_SIGNING.md`, `PROJECT_GUIDE.md`,
-`RELEASING.md`, `ROADMAP.md`, `STATUS.md`, `WINDOWS.md`). They remain on disk on `dev`, but
-switching the checkout to `main` removes them from the working tree; `git switch dev` brings them
-back.
+`AGENTS.md`, and the internal docs (`docs/BUILDING.md`, `CODE_SIGNING.md`, `PROJECT_ANALYSIS.md`,
+`PROJECT_GUIDE.md`, `RELEASING.md`, `ROADMAP.md`, `STATUS.md`, `STATUS_ARCHIVE.md`, `WINDOWS.md`).
+They remain on disk on `dev`, but switching the checkout to `main` removes them from the working
+tree; `git switch dev` brings them back.
 
 When merging `dev` into `main`, resolve `docs/STATUS.md` by keeping the deletion, then untrack the
 internal paths again before pushing:
 
 ```bash
-git rm -r --cached projects AGENTS.md docs/{BUILDING,CODE_SIGNING,PROJECT_GUIDE,RELEASING,ROADMAP,STATUS,WINDOWS}.md
+git rm -r --cached projects AGENTS.md docs/{BUILDING,CODE_SIGNING,PROJECT_ANALYSIS,PROJECT_GUIDE,RELEASING,ROADMAP,STATUS,STATUS_ARCHIVE,WINDOWS}.md
 ```
 
 Commit that with the merge so `main` never pushes the internal files back.

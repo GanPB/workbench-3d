@@ -17,13 +17,12 @@ namespace {
 
 int g_failures = 0;
 
-void check(bool condition, const char* what)
+void checkFailed(const char* what, const char* file, int line)
 {
-    if (!condition) {
-        std::printf("camera_test: FAIL - %s\n", what);
-        ++g_failures;
-    }
+    std::printf("camera_test: FAIL - %s (%s:%d)\n", what, file, line);
+    ++g_failures;
 }
+#define check(condition, what) do { if (!(condition)) checkFailed((what), __FILE__, __LINE__); } while (0)
 
 bool near(double a, double b, double epsilon = 1e-9)
 {
@@ -773,7 +772,7 @@ int main()
     testGroundFrameFollowsTheGround();
 
     if (g_failures == 0) {
-        std::printf("camera_test: PASS\n");
+    std::printf("camera_test: PASS\n");
         return 0;
     }
     std::printf("camera_test: %d failure(s)\n", g_failures);

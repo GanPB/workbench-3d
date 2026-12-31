@@ -562,6 +562,9 @@ private:
     int fpsActiveFrames_ = 0;
 
     bool ready_ = false;
+    /// True once initialization got past the GL function setup: the grid and
+    /// renderer may hold GL objects even when `ready_` stays false.
+    bool resourcesCreated_ = false;
     /// The document revision the vertex buffers were built from. A tool can move
     /// the model while merely hovering (the Move tool drags the selection with
     /// the cursor), so a hover compares this and rebuilds.

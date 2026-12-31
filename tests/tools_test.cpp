@@ -31,13 +31,12 @@ namespace {
 
 int g_failures = 0;
 
-void check(bool condition, const std::string& what)
+void checkFailed(const std::string& what, const char* file, int line)
 {
-    if (!condition) {
-        std::printf("tools_test: FAIL - %s\n", what.c_str());
-        ++g_failures;
-    }
+    std::printf("tools_test: FAIL - %s (%s:%d)\n", what.c_str(), file, line);
+    ++g_failures;
 }
+#define check(condition, what) do { if (!(condition)) checkFailed((what), __FILE__, __LINE__); } while (0)
 
 bool near(double a, double b, double epsilon = 1e-9) { return std::abs(a - b) <= epsilon; }
 
@@ -17714,7 +17713,7 @@ int main()
     aPushLeavesTheSelectionOnItsOwnFace();
 
     if (g_failures == 0) {
-        std::printf("tools_test: all checks passed\n");
+    std::printf("tools_test: all checks passed\n");
         return 0;
     }
     std::printf("tools_test: %d failure(s)\n", g_failures);

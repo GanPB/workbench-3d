@@ -13,6 +13,7 @@
 
 #include <openskp/create.hpp>
 
+#include "atomic_file.h"
 #include "model/document.h"
 
 namespace wb {
@@ -111,6 +112,13 @@ bool exportSkpFile(const Document& document, const std::string& path, std::strin
         if (error) *error = "There is nothing to export: the model has no faces.";
         return false;
     }
+
+    // OpenSKP's writer truncates its target, so it writes beside it and the
+    // whole file is moved over the target once written.
+    const std::filesystem::path targetPath = fromUtf8(path);
+    std::filesystem::path temporaryPath = targetPath;
+    temporaryPath += ".tmp";
+    std::error_code ignored;
 
     try {
         auto builder = openskp::create();
@@ -440,15 +448,23 @@ bool exportSkpFile(const Document& document, const std::string& path, std::strin
             builder->add_scene(scene.name.empty() ? "Scene" : scene.name, options);
         }
 
-        builder->save(fromUtf8(path));
-        return true;
+        builder->save(temporaryPath);
     } catch (const std::exception& exception) {
+        std::filesystem::remove(temporaryPath, ignored);
         if (error) *error = exception.what();
         return false;
     } catch (...) {
+        std::filesystem::remove(temporaryPath, ignored);
         if (error) *error = "Could not write the SketchUp model.";
         return false;
     }
+
+    if (!replaceFile(temporaryPath, targetPath)) {
+        std::filesystem::remove(temporaryPath, ignored);
+        if (error) *error = "Could not replace " + path + ".";
+        return false;
+    }
+    return true;
 }
 
 }  // namespace wb

@@ -11,12 +11,12 @@ namespace {
 
 int failures = 0;
 
-void check(bool condition, const std::string& what)
+void checkFailed(const std::string& what, const char* file, int line)
 {
-    if (condition) return;
-    std::printf("parts_test: FAIL - %s\n", what.c_str());
+    std::printf("parts_test: FAIL - %s (%s:%d)\n", what.c_str(), file, line);
     ++failures;
 }
+#define check(condition, what) do { if (!(condition)) checkFailed((what), __FILE__, __LINE__); } while (0)
 
 bool partTotalLengthNear(double value, double expected)
 {
@@ -334,7 +334,7 @@ int main()
     }
 
     if (failures) {
-        std::printf("parts_test: %d failures\n", failures);
+    std::printf("parts_test: %d failures\n", failures);
         return 1;
     }
     std::printf("parts_test: PASS\n");

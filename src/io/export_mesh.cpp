@@ -9,6 +9,7 @@
 #include <ostream>
 #include <string>
 
+#include "atomic_file.h"
 #include "kernel/triangulate.h"
 #include "model/document.h"
 #include "model/document_render.h"
@@ -119,15 +120,37 @@ bool exportDocument(const Document& document, ExportFormat format, std::ostream&
 bool exportDocumentFile(const Document& document, ExportFormat format, const std::string& path,
                         std::string* error)
 {
-    std::ofstream out(fromUtf8(path), std::ios::binary | std::ios::trunc);
-    if (!out) {
-        if (error) *error = "Could not open " + path + " for writing.";
-        return false;
+    // Like the document save, the export goes to a temp file beside the target
+    // and is moved over it only when whole, so a failed export leaves the old
+    // file intact.
+    const std::filesystem::path target = fromUtf8(path);
+    std::filesystem::path temporary = target;
+    temporary += ".tmp";
+
+    std::error_code ignored;
+    {
+        std::ofstream out(temporary, std::ios::binary | std::ios::trunc);
+        if (!out) {
+            if (error) *error = "Could not open " + path + " for writing.";
+            return false;
+        }
+        if (!exportDocument(document, format, out, error)) {
+            out.close();
+            std::filesystem::remove(temporary, ignored);
+            return false;
+        }
+        out.flush();
+        if (!out) {
+            out.close();
+            std::filesystem::remove(temporary, ignored);
+            if (error) *error = "Could not write " + path + ".";
+            return false;
+        }
     }
-    if (!exportDocument(document, format, out, error)) return false;
-    out.flush();
-    if (!out) {
-        if (error) *error = "Could not write " + path + ".";
+
+    if (!replaceFile(temporary, target)) {
+        std::filesystem::remove(temporary, ignored);
+        if (error) *error = "Could not replace " + path + ".";
         return false;
     }
     return true;

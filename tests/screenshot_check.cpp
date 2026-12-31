@@ -50,13 +50,15 @@ int g_failures = 0;
 /// prints nothing at all otherwise, so the log cannot say which one.
 bool g_tracing = false;
 
-void check(bool condition, const char* what)
+void checkFailed(const char* what, const char* file, int line)
 {
-    if (g_tracing) std::printf("screenshot_check: ok - %s\n", what);
-    if (condition) return;
-    std::printf("screenshot_check: FAIL - %s\n", what);
+    std::printf("screenshot_check: FAIL - %s (%s:%d)\n", what, file, line);
     ++g_failures;
 }
+#define check(condition, what) do { \
+    if (g_tracing) std::printf("screenshot_check: ok - %s\n", what); \
+    if (!(condition)) checkFailed((what), __FILE__, __LINE__); \
+} while (0)
 
 /// Which platform's goldens this run belongs to. A golden is a raster of the
 /// platform's own fonts: glyph shapes, hinting and widths differ between Windows,
@@ -103,7 +105,7 @@ void save(const QString& name, const QPixmap& shot)
                            platformKey() + QStringLiteral(".png");
     const QImage reference(golden);
     if (reference.isNull()) {
-        std::printf("screenshot_check: %-16s written, no %s golden yet\n", qPrintable(name),
+    std::printf("screenshot_check: %-16s written, no %s golden yet\n", qPrintable(name),
                     qPrintable(platformKey()));
         return;
     }
@@ -361,7 +363,7 @@ int main(int argc, char** argv)
     }
 
     if (g_failures == 0) {
-        std::printf("screenshot_check: all checks passed\n");
+    std::printf("screenshot_check: all checks passed\n");
         return 0;
     }
     std::printf("screenshot_check: %d failure(s)\n", g_failures);

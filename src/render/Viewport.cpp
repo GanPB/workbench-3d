@@ -361,7 +361,7 @@ Viewport::Viewport(QWidget* parent)
 
 Viewport::~Viewport()
 {
-    if (!ready_) return;
+    if (!resourcesCreated_) return;
     makeCurrent();
     grid_.destroy(this);
     meshRenderer_.destroy(this);
@@ -390,6 +390,9 @@ void Viewport::initializeGL()
     glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
     glDisable(GL_CULL_FACE);
 
+    // From here on the partial results have GL objects to free, even when the
+    // shader setup below fails.
+    resourcesCreated_ = true;
     ready_ = grid_.initialize(this) && meshRenderer_.initialize(this);
     if (!ready_) {
         const QString reason = tr("The viewport shaders failed to compile.");

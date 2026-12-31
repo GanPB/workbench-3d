@@ -9,7 +9,7 @@ jobs:
   linux:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Install dependencies
         run: |
@@ -39,7 +39,7 @@ jobs:
       # for a human to look at.
       - name: Keep the shell screenshots
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: shell-screenshots
           path: build/screenshots
@@ -51,7 +51,7 @@ jobs:
   linux-release:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Install dependencies
         run: |
@@ -103,7 +103,7 @@ jobs:
   windows:
     runs-on: windows-2022
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       # Ninja with the compiler on PATH, as docs/WINDOWS.md recommends. Asking
       # CMake for the Visual Studio generator instead makes it search for a VS
@@ -175,7 +175,7 @@ jobs:
 
       - name: Keep the test log
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: windows-test-log
           path: test.log
@@ -187,7 +187,7 @@ jobs:
       # from once they have been looked at.
       - name: Keep the shell screenshots
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: shell-screenshots-windows
           path: build/screenshots
@@ -201,7 +201,7 @@ jobs:
   sanitizers:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Install dependencies
         run: |
@@ -231,7 +231,7 @@ jobs:
     if: startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Install dependencies
         run: |
@@ -253,7 +253,7 @@ jobs:
           cpack
 
       - name: Upload the Linux archive
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: workbench-linux
           path: build-release/Workbench-*-Linux.tar.gz
@@ -276,7 +276,7 @@ jobs:
       actions: read
       contents: read
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Set up MSVC
         uses: ilammy/msvc-dev-cmd@v1
@@ -320,7 +320,7 @@ jobs:
       - name: Upload the application for signing
         if: vars.SIGNPATH_ORGANIZATION_ID != ''
         id: unsigned-program
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           # Not workbench-*: the release job publishes every artifact matching
           # that, and these two hold the unsigned copies.
@@ -360,7 +360,7 @@ jobs:
       - name: Upload the installer for signing
         if: vars.SIGNPATH_ORGANIZATION_ID != ''
         id: unsigned-installer
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: signpath-installer-unsigned
           path: build-release/Workbench-*-win64.exe
@@ -396,7 +396,7 @@ jobs:
       # The artifact is zipped by the runner, so the download holds the
       # installer and the portable ZIP side by side.
       - name: Upload the installer
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: workbench-windows
           path: |
@@ -415,7 +415,7 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       # The tag names the release; the project version names the artefacts. They
       # must agree, or the release would have an installer filename that does
@@ -428,7 +428,7 @@ jobs:
             exit 1
           fi
 
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           pattern: workbench-*
           path: dist

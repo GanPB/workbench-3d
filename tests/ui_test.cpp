@@ -85,13 +85,15 @@ int failures = 0;
 /// The Windows job sets it; a normal run stays quiet.
 bool tracing = false;
 
-void check(bool condition, const char* what)
+void checkFailed(const char* what, const char* file, int line)
 {
-    if (tracing) std::printf("ui_test: ok - %s\n", what);
-    if (condition) return;
-    std::printf("ui_test: FAILED %s\n", what);
+    std::printf("ui_test: FAILED %s (%s:%d)\n", what, file, line);
     ++failures;
 }
+#define check(condition, what) do { \
+    if (tracing) std::printf("ui_test: ok - %s\n", what); \
+    if (!(condition)) checkFailed((what), __FILE__, __LINE__); \
+} while (0)
 
 }  // namespace
 

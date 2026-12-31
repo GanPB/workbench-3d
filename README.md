@@ -62,14 +62,22 @@ Get the latest packages from the [Workbench 3D Releases page](https://github.com
 
 ## Build from source
 
-See [Building Workbench 3D](docs/BUILDING.md) for Linux instructions and the
-[Windows guide](docs/WINDOWS.md) for Windows.
+Requirements: CMake 3.21 or newer, Ninja, a C++20 compiler (GCC 10+ or Clang 12+), Qt 6.4 or
+newer with Widgets, OpenGL and OpenGLWidgets, GLM, and an OpenGL 3.3-capable driver at runtime.
+
+```bash
+cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
+cmake --build build
+./build/workbench
+ctest --test-dir build --output-on-failure
+```
+
+The tests need no display server, except `render_smoke`, which needs an X connection on a headless
+Linux machine (for example `xvfb-run -a ctest --test-dir build --output-on-failure`).
 
 ## Documentation
 
 - [User Guide](docs/USER_GUIDE.md)
-- [Roadmap](docs/ROADMAP.md)
-- [Code signing policy](docs/CODE_SIGNING.md)
 - [Privacy](docs/PRIVACY.md)
 
 ## License
