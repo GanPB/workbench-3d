@@ -117,16 +117,19 @@ struct CutPlan {
 };
 
 /// Packs pieces along stock length and across the stock cross-section using a
-/// best-fit heuristic, across any number of stock options. Every board uses
-/// the length and cross-section of its own option, and pieces may share a
-/// section lane sequentially or occupy separate lanes when their lengths
-/// overlap. The cross-section may turn 90 degrees. Kerf is kept between length
-/// cuts and section lanes. On-hand stock is used before any board is bought:
-/// when a piece needs a new board, a fitting option with stock left on hand
-/// comes first, then the smallest fitting option to buy. A piece that fits no
-/// option, or has a non-positive length, is listed in `unplaced`. A zero stock
-/// section skips section packing, as does a piece with no cross-section
-/// dimensions. Pure: it reads nothing and changes nothing.
+/// best-fit heuristic, across any number of stock options. A piece with a
+/// cross-section stays within the options whose section fits it most tightly,
+/// so 40 x 40 pieces use 40 x 40 stock rather than filling a wider board that
+/// is already open; pieces without a section may use any fitting option. Every
+/// board uses the length and cross-section of its own option, and pieces may
+/// share a section lane sequentially or occupy separate lanes when their
+/// lengths overlap. The cross-section may turn 90 degrees. Kerf is kept between
+/// length cuts and section lanes. On-hand stock is used before any board is
+/// bought: when a piece needs a new board, a fitting option with stock left on
+/// hand comes first, then the smallest fitting option to buy. A piece that
+/// fits no option, or has a non-positive length, is listed in `unplaced`. A
+/// zero stock section skips section packing, as does a piece with no
+/// cross-section dimensions. Pure: it reads nothing and changes nothing.
 CutPlan packStockOptions(const std::vector<CutItem>& items,
                          const std::vector<StockOption>& options, double kerf);
 

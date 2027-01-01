@@ -54,6 +54,8 @@ public:
     /// Adds the project's board parts and quantities to the list. Existing rows
     /// stay, and a matching project part takes its current quantity.
     void useProjectParts();
+    /// Empties the piece list (used when the open project changes).
+    void clearPieces();
     int pieceCount() const;
     /// The current packing of the listed pieces on the current sheet settings.
     wb::SheetLayout packedLayout() const;

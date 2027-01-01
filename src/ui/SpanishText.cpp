@@ -308,6 +308,17 @@ const Entry kSpanish[] = {
     {"Add stock", "Añadir madera", nullptr},
     {"Remove stock", "Quitar madera", nullptr},
     {"Used", "Usadas", nullptr},
+    {"Each row is one stock you can cut from. Double-click a cell to edit its name, length, "
+     "section or on-hand count. A name you have not typed yourself follows the section, picking "
+     "a lumber preset when the width and thickness match one.",
+     "Cada fila es una madera de la que puedes cortar. Haz doble clic en una celda para editar "
+     "su nombre, largo, sección o cantidad disponible. Un nombre que no hayas escrito tú sigue "
+     "la sección y toma el nombre de una madera estándar cuando el ancho y el grosor coinciden.",
+     nullptr},
+    {"Custom", "Personalizado", nullptr},
+    {"Custom %1 × %2", "Personalizado %1 × %2", nullptr},
+    {"Used %1 · Offcut %2 · %3 %", "Usado %1 · Sobrante %2 · %3 %", nullptr},
+    {"%n board(s) used", "%n tabla usada", "%n tablas usadas"},
     {"Purchase recommendations", "Recomendaciones de compra", nullptr},
     {"Quantity", "Cantidad", nullptr},
     {"Board:", "Tabla:", nullptr},
@@ -345,6 +356,7 @@ const Entry kSpanish[] = {
     {"Sheets", "Tableros", nullptr},
     {"Sheet: %1 × %2  ·  Kerf %3", "Tablero: %1 × %2  ·  Ancho de corte %3", nullptr},
     {"Stock: %1", "Madera: %1", nullptr},
+    {"%1 stock options", "%1 opciones de madera", nullptr},
     {"Boards needed: %1", "Tablas necesarias: %1", nullptr},
     {"Not fitting", "No cabe", nullptr},
     {"In stock", "En existencia", nullptr},
@@ -352,6 +364,10 @@ const Entry kSpanish[] = {
     {"Piece", "Pieza", nullptr},
     {"Add a piece to see the cuts here.",
      "Añade una pieza para ver los cortes aquí.", nullptr},
+    {"Add a stock option to see the cuts.",
+     "Añade una opción de madera para ver los cortes.", nullptr},
+    {"Add a stock option to plan the cuts.",
+     "Añade una opción de madera para planificar los cortes.", nullptr},
     {"Nothing fits on this stock.", "Nada cabe en esta madera.", nullptr},
     {"Board %1 of %2", "Tabla %1 de %2", nullptr},
     {"Offcut: %1", "Sobrante: %1", nullptr},

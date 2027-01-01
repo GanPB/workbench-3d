@@ -9,11 +9,8 @@
 #include "units/units.h"
 
 class QComboBox;
-class QDoubleSpinBox;
 class QLabel;
-class QLineEdit;
 class QPushButton;
-class QSpinBox;
 class QTableWidget;
 class StockCanvas;
 class WasteBar;
@@ -25,12 +22,17 @@ class Document;
 /// A resizable, non-modal window that plans cuts along long stock. The user
 /// keeps a list of stock options on hand (each with a material name, length,
 /// cross-section and how many are available) and the pieces needed, or copies
-/// the project's board parts into the list. The plan picks boards across the
-/// options, uses on-hand stock before recommending purchases, shows each board
-/// as a strip to scale with its stock option and status (in stock or need to
-/// buy), and lists pieces that fit no option. The window only reads the
-/// project; "Export report" writes a CSV cutting report and "Export PDF"
-/// prints every board as a layout page plus a summary page.
+/// the project's board parts into the list. The option table is the single
+/// place to edit them: each row is one stock and the computed Used and To buy
+/// columns show how the current plan spends it. Options are stored per project
+/// (an untitled project starts from the default stock and is not stored), and
+/// the list may be emptied completely. The plan keeps each piece on the
+/// tightest-fitting stock section, picks boards across the options, uses
+/// on-hand stock before recommending purchases, groups the stacked board strips
+/// by stock option, and shows each board's used length, offcut and yield.
+/// Pieces that fit no option are listed. The window only reads the project;
+/// "Export report" writes a CSV cutting report and "Export PDF" prints every
+/// board as a layout page plus a summary page.
 class StockLayoutWindow : public QWidget {
     Q_OBJECT
 
@@ -69,11 +71,20 @@ public:
     /// Adds the project's board parts and quantities to the list. Existing rows
     /// stay, and a matching project part takes its current quantity.
     void useProjectParts();
+    /// Empties the piece list (used when the open project changes).
+    void clearPieces();
     int pieceCount() const;
     /// The current cutting plan for the listed pieces and stock options.
     wb::CutPlan packedPlan() const;
     /// Base name for the default export file names (the project's file name).
     void setProjectName(const QString& name) { projectName_ = name; }
+    /// Selects the project whose saved stock options are shown and edited.
+    /// An empty path is an untitled project: it starts from the default stock
+    /// and is not stored, so another project's stock never appears here.
+    void setProjectPath(const QString& path);
+    /// Switches the settings to a new path for the same project (Save As),
+    /// keeping the current stock options and storing them under the new path.
+    void adoptProjectPath(const QString& path);
     QString defaultReportFileName() const;
     QString defaultLayoutFileName() const;
 
@@ -104,44 +115,51 @@ private:
                      int quantity);
     void addOptionRow(const QString& name, double length, double width, double thickness,
                       int available);
-    void syncControlsFromOption();
-    void updateOptionFromControls();
-    void applyStockPreset(int index);
+    /// Clears the option table and restores the default 2×2 stock row.
+    void resetDefaultStockOptions();
+    /// QSettings group holding this project's stock options, empty when the
+    /// project has no path yet.
+    QString projectSettingsGroup() const;
+    /// Reads one option cell's trimmed text.
+    QString optionCellText(int row, int column) const;
+    /// Writes one option cell's text without firing cellChanged.
+    void setOptionCell(int row, int column, const QString& text);
+    /// The stock name that matches a width and thickness: a lumber preset
+    /// name, "Custom <width> × <thickness>", or "Custom" when incomplete.
+    QString autoOptionName(double width, double thickness) const;
+    /// True when this row's name still follows its section automatically
+    /// rather than a name the user typed.
+    bool optionNameIsAuto(int row) const;
+    /// Marks whether this row's name follows its section automatically.
+    void setOptionNameAuto(int row, bool automatic);
+    /// Updates an automatic row name after its width or thickness changed.
+    void syncOptionNameFromSection(int row);
+    /// Parses the selected option row; false when the selection is not valid.
+    bool currentStockOption(wb::StockOption& option) const;
+    /// Selects an option row and keeps currentOption_ in step.
+    void selectOptionRow(int row);
+    /// Updates the computed Used and To buy columns from the current plan.
+    void updateOptionStats(const wb::CutPlan& plan);
     void removeSelectedPieces();
     void recompute();
     void note(const QString& text);
     void exportReport();
     void exportLayoutPdfDialog();
-    QString stockMaterial() const;
-    QString boardTitle(int board, const wb::CutPlan& plan) const;
-    /// Reads the saved stock options and writes them back on each change, so
-    /// the setup survives between sessions.
+    /// Reads the saved stock options for the active project and writes them
+    /// back on each change. Untitled projects neither read nor write them.
     void loadSettings();
     void saveSettings();
-    /// Switches the stock name to Custom when the nominal width or thickness no
-    /// longer matches the selected preset.
-    void markStockCustom();
-    /// Applies a changed nominal width or thickness: switches the stock to
-    /// Custom and recomputes the plan without changing piece dimensions.
-    void applyStockSectionChange();
 
     wb::Document* document_ = nullptr;
     QString projectName_;
+    QString projectPath_;
     wb::Unit unit_ = wb::Unit::Millimeter;
     bool updating_ = false;
     bool settingsReady_ = false;
-    int boardIndex_ = 0;
     int currentOption_ = 0;
 
-    QComboBox* stockName_ = nullptr;
-    QDoubleSpinBox* stockLength_ = nullptr;
-    QDoubleSpinBox* stockWidth_ = nullptr;
-    QDoubleSpinBox* stockThickness_ = nullptr;
-    QSpinBox* stockAvailable_ = nullptr;
     QComboBox* stockKerf_ = nullptr;
     QTableWidget* optionTable_ = nullptr;
-    QWidget* boardPickerBox_ = nullptr;
-    QComboBox* boardPicker_ = nullptr;
     QTableWidget* table_ = nullptr;
     StockCanvas* canvas_ = nullptr;
     QLabel* summary_ = nullptr;

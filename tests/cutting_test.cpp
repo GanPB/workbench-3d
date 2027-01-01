@@ -247,6 +247,20 @@ int main()
         wb::Document empty;
         check(wb::cutItemsFromParts(wb::collectParts(empty)).empty(),
               "an empty project has no cut items");
+
+        // Generic group names with different board sizes are kept apart by
+        // adding each part's section to the shared role name.
+        wb::Document groups;
+        groups.addBoard(wb::Vec3(0.0, 0.0, 0.0), 0.700, 0.040, 0.040, "Group 1");
+        groups.addBoard(wb::Vec3(1.0, 0.0, 0.0), 0.700, 0.040, 0.040, "Group 2");
+        groups.addBoard(wb::Vec3(2.0, 0.0, 0.0), 0.400, 0.040, 0.070, "Group 3");
+        const std::vector<wb::CutItem> named = wb::cutItemsFromParts(wb::collectParts(groups));
+        check(named.size() == 2, "two different board sizes become two cut items");
+        if (named.size() == 2) {
+            check(named[0].name == "Group 700 × 40 × 40" && named[0].quantity == 2 &&
+                      named[1].name == "Group 400 × 70 × 40" && named[1].quantity == 1,
+                  "different-sized generic groups get their section in the name");
+        }
     }
 
     {
@@ -377,6 +391,102 @@ int main()
               "both fitting options are on hand");
         check(placementsFitWithoutOverlap(plan),
               "mixed-section placements stay inside their own board section");
+    }
+
+    {
+        // Exact-section stock keeps the pieces that match it even when a wider
+        // board is already open: all five 40 x 40 pieces go on the 3200 x 40 x 40
+        // board, and the two 70 x 40 pieces go on their own 3200 x 70 x 40 board.
+        const std::vector<wb::StockOption> options = {
+            wb::StockOption{"40×40", 3.2, 0.040, 0.040, 1},
+            wb::StockOption{"70×40", 3.2, 0.070, 0.040, 1},
+        };
+        const std::vector<wb::CutItem> items = {
+            wb::CutItem{"Rail", 0.450, 3, 0.040, 0.040},
+            wb::CutItem{"Stretcher", 0.280, 2, 0.040, 0.040},
+            wb::CutItem{"Wide", 0.800, 2, 0.070, 0.040},
+        };
+        const wb::CutPlan plan = wb::packStockOptions(items, options, kerf);
+        check(plan.boardCount == 2 && plan.placements.size() == 7 &&
+                  plan.unplaced.empty(),
+              "the matching-section pieces and wide pieces use two boards");
+        check(plan.inStockCount() == 2 && plan.extraCount() == 0,
+              "both matching stock options are on hand");
+        int narrowBoard = -1;
+        int wideBoard = -1;
+        for (int board = 0; board < plan.boardCount; ++board) {
+            if (plan.boards[static_cast<std::size_t>(board)].option == 0)
+                narrowBoard = board;
+            else if (plan.boards[static_cast<std::size_t>(board)].option == 1)
+                wideBoard = board;
+        }
+        check(narrowBoard >= 0 && wideBoard >= 0,
+              "the plan keeps one board for each stock option");
+        check(narrowBoard >= 0 && piecesOn(plan, narrowBoard) == 5 &&
+                  wideBoard >= 0 && piecesOn(plan, wideBoard) == 2,
+              "the five 40 x 40 pieces share the 40 x 40 board and the wide pieces the 70 x 40 board");
+        check(narrowBoard >= 0 &&
+                  near(plan.boardOffcut(narrowBoard),
+                       3.2 - (3 * 0.450 + 2 * 0.280 + 4 * kerf)) &&
+                  wideBoard >= 0 &&
+                  near(plan.boardOffcut(wideBoard), 3.2 - (2 * 0.800 + kerf)),
+              "each option's offcut accounts for only its own pieces");
+        bool flush = true;
+        for (const wb::CutPlacement& placement : plan.placements) {
+            const int option =
+                plan.boards[static_cast<std::size_t>(placement.board)].option;
+            if (option == 0 && (!near(placement.widthOffset, 0.0) ||
+                                !near(placement.width, 0.040) ||
+                                !near(placement.thicknessOffset, 0.0)))
+                flush = false;
+            if (option == 1 && (!near(placement.widthOffset, 0.0) ||
+                                !near(placement.width, 0.070)))
+                flush = false;
+        }
+        check(flush,
+              "pieces start at the stock corner with their own section, with no side waste");
+        check(placementsFitWithoutOverlap(plan),
+              "the exact-section placements fit their boards without overlapping");
+    }
+
+    {
+        // Mixed widths on one wider board: the 40 mm pieces get their own lane
+        // instead of sharing the 80 mm lane, and a kerf separates the lanes.
+        const std::vector<wb::StockOption> options = {
+            wb::StockOption{"150×51", 3.2, 0.150, 0.051, 1},
+        };
+        const std::vector<wb::CutItem> items = {
+            wb::CutItem{"Rail", 0.700, 3, 0.040, 0.040},
+            wb::CutItem{"Stretcher", 0.400, 2, 0.070, 0.040},
+            wb::CutItem{"Shelf", 0.600, 2, 0.080, 0.040},
+        };
+        const wb::CutPlan plan = wb::packStockOptions(items, options, kerf);
+        check(plan.boardCount == 1 && plan.placements.size() == 7 &&
+                  plan.unplaced.empty(),
+              "the mixed widths still fit one 150 x 51 board");
+        check(near(plan.boardOffcut(0), 3.2 - (3 * 0.700 + 2 * kerf)),
+              "the three 700 mm pieces share the narrow lane");
+        bool narrowSeparate = true;
+        int narrowCount = 0;
+        double narrowOffset = -1.0;
+        double wideEnd = 0.0;
+        for (const wb::CutPlacement& placement : plan.placements) {
+            if (near(placement.width, 0.040)) {
+                ++narrowCount;
+                if (narrowOffset < 0.0) narrowOffset = placement.widthOffset;
+                else if (!near(placement.widthOffset, narrowOffset)) narrowSeparate = false;
+            } else if (near(placement.widthOffset, 0.0)) {
+                wideEnd = std::max(wideEnd, placement.widthOffset + placement.width);
+            } else {
+                narrowSeparate = false;
+            }
+        }
+        check(narrowCount == 3 && narrowSeparate,
+              "the three 40 mm pieces all use the narrow lane");
+        check(narrowOffset >= wideEnd + kerf - 1e-9 && narrowOffset + 0.040 <= 0.150 + 1e-9,
+              "the narrow lane starts after the kerf beside the wide lane and stays in the stock");
+        check(placementsFitWithoutOverlap(plan),
+              "the mixed-width lanes do not overlap");
     }
 
     {

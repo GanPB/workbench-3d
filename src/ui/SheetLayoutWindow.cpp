@@ -1322,6 +1322,16 @@ void SheetLayoutWindow::setDocument(wb::Document* document)
     document_ = document;
 }
 
+void SheetLayoutWindow::clearPieces()
+{
+    if (!table_) return;
+    {
+        const QSignalBlocker block(table_);
+        table_->setRowCount(0);
+    }
+    recompute();
+}
+
 void SheetLayoutWindow::setUnit(wb::Unit unit)
 {
     if (!sheetWidth_) return;

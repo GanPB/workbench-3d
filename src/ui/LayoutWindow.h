@@ -32,8 +32,16 @@ public:
     void restyle();
     /// Base name for the default export file names on both tabs.
     void setProjectName(const QString& name);
+    /// Selects the project whose saved linear stock options are shown.
+    void setProjectPath(const QString& path);
+    /// Keeps the current linear stock options after Save As and stores them
+    /// under the new path.
+    void adoptProjectPath(const QString& path);
     /// Adds the project's board parts to both tabs.
     void useProjectParts();
+    /// Clears both piece lists and fills them from the current project, so a
+    /// newly opened project never shows the previous project's pieces.
+    void reloadProjectPieces();
 
     QTabWidget* tabs() const { return tabs_; }
     SheetLayoutWindow* sheetLayout() const { return sheet_; }
@@ -47,6 +55,7 @@ signals:
 
 protected:
     void changeEvent(QEvent* event) override;
+    void keyPressEvent(QKeyEvent* event) override;
 
 private:
     void applyStyle();

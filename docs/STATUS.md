@@ -7,16 +7,194 @@ the plan; `docs/PROJECT_ANALYSIS.md` has the current review findings.
 ## Current state
 
 - **Branch:** `dev`. Sessions 576–578 (H3, H1) are pushed as `0b937ee`. Session 579
-  (roadmap item 34, linear stock inventory and mixed-board optimization) is committed on
-  `dev` and **pending for review**.
+  (roadmap item 34, linear stock inventory and mixed-board optimization) is committed as
+  `3f3b4e2`; sessions 580–588 (linear stock options editor, board display, per-project stock
+  options, exact-section planning, automatic stock names, multi-lane layout fixes, sample
+  projects, layout project switching and Escape to close layouts) are uncommitted on `dev`.
+  Both are **pending for review**.
 - **Version:** 0.2.0. Published releases: `v0.1.0`, `v0.2.0`.
 - **Build and tests:** Debug build is up to date; `ctest` passes 14/14 (last full run:
-  session 579).
+  session 588).
 - **Broken:** nothing known.
 - **Next:** roadmap item 28 (SVG and DXF outline export), then item 12 (component
   instancing). Items 33 and 34 are closed.
-- **History:** sessions 550–579 are below. Sessions 2–549 are in `docs/STATUS_ARCHIVE.md`,
+- **History:** sessions 559–588 are below. Sessions 2–558 are in `docs/STATUS_ARCHIVE.md`,
   an internal file like this one.
+
+## Session 588 — Escape closes the Layouts window
+
+- **Layouts window (`src/ui/LayoutWindow.{h,cpp}`).** Added `keyPressEvent` handling
+  `Qt::Key_Escape` by closing the window; other keys pass through as before.
+- **Tests.** `ui_test` shows the combined Layout window, sends Escape and checks it closes.
+- **State.** Full `ctest` run passes 14/14.
+
+## Session 587 — Reload layout pieces on project switch; lane dimensions above and below
+
+- **Layout pieces follow the open project.** `SheetLayoutWindow::clearPieces()` and
+  `StockLayoutWindow::clearPieces()` empty their tables; `LayoutWindow::reloadProjectPieces()`
+  clears both tabs and fills them from the current project with `useProjectParts()`. The main
+  window calls it after opening, creating, clearing and recovering a project, next to
+  `setProjectPath`, so rows from the previous project no longer remain in the layout window.
+- **Lane dimensions.** With two or more cross-section lanes, the top lane's piece lengths are
+  drawn above the board and the remaining lanes' rows below it, with the overall stock length
+  under those; a single lane keeps its dimensions below. The header reserves room for the top
+  row, and the canvas row-height rule accounts for top and bottom rows.
+- **Tests and samples.** `ui_test` checks project switching reloads both piece lists and clears
+  them for an empty project. Regenerated the four sample PDFs with the new dimension layout;
+  full `ctest` run passes 14/14.
+
+## Session 586 — Complex custom-stock sample project and PDF header
+
+- **Complex sample (`projects/linear_stock_samples/dining_set.wb`).** Twenty boards across
+  four part groups: Table leg 750 × 80 × 30 ×4, Table apron 900 × 68 × 35 ×4, Tabletop slat
+  1100 × 105 × 40 ×6 and Bench slat 1150 × 55 × 55 ×6. Four custom stock options saved for the
+  project path: Custom 80 × 30 (3600, on hand 1), Custom 140 × 35 (3000, on hand 1),
+  Custom 220 × 40 (2600, on hand 2) and Custom 180 × 55 (2400, on hand 0). Planned result:
+  5 boards, 4 in stock, 1 to buy, 30.7 % waste; two-lane boards for aprons and tabletop slats,
+  a three-lane board for bench slats, and one board per custom stock option.
+- **PDF (`dining_set_stock.pdf`).** Exported beside the project (7 pages) and checked with
+  `pdftoppm`. The linear stock PDF header now prints `Stock: %1 stock options` with the kerf
+  when more than two options would overflow the single header line; the summary page lists all
+  options. Added the Spanish entry for the new header text.
+- **State.** Sample project, its settings and PDF created; full `ctest` run passes 14/14.
+
+## Session 585 — Sample linear stock projects and PDFs
+
+- **Sample projects (`projects/linear_stock_samples/`).** Created `bookshelf.wb` (7 boards:
+  2 sides, 3 shelves, 2 rails; 2×4 stock, 2440 mm, 2 on hand → 3 boards, 1 to buy),
+  `workbench_frame.wb` (9 boards: legs/stretchers in 2×2 and aprons/cross rail in 2×4; 3
+  boards with 1 to buy) and `multi_lane_rack.wb` (the 150 × 51 mixed-width two-lane case;
+  one board on hand). Stock options were saved per project path in the Workbench settings.
+- **PDFs.** Exported `bookshelf_stock.pdf`, `workbench_frame_stock.pdf` and
+  `multi_lane_rack_stock.pdf` beside each project through the Linear Stock PDF export; checked
+  the pages with `pdftoppm`, including the multi-lane board page.
+- **State.** Sample files and PDFs created for review; no source or test code changed in this
+  session. Working tree also holds sessions 580–584.
+
+## Session 584 — Fix multi-lane linear stock packing and drawing
+
+- **Lane selection (`src/model/cutting.cpp`).** A piece now compares an existing wider lane
+  with opening a new lane in the free cross-section. An exact existing lane still wins, but a
+  piece that fits a tight new lane opens it instead of sharing a wider lane. On the
+  `linear_layout_test` plan the three 700 × 40 pieces now all take the 40 mm lane, and the
+  80/70 mm pieces share the 80 mm lane; identical pieces are no longer split.
+- **Cross-section kerf.** The first free-section split on a new board reserves the piece
+  width/height plus the kerf when material remains, matching the later splits; the 40 mm lane
+  starts at 83.2 mm beside the 80 mm lane.
+- **Board drawing (`src/ui/StockLayoutWindow.cpp`).** Lane bands show the cross-section each
+  run occupies, narrower pieces get their side waste hatched inside the lane, and the end-on
+  profile draws lane footprints instead of overlapping piece rectangles. Length dimensions get
+  one row per lane with short ticks, and the canvas gives plans with four or more lanes taller
+  boards so all rows fit. The header's Used length is now the longest lane's consumption, so
+  Used + Offcut equals the stock length (2106 + 1094 mm for the test project).
+- **Part naming (`src/model/cutting.cpp`).** When several different board sizes share a generic
+  role such as `Group`, `cutItemsFromParts` appends the section to the name (`Group 700 × 40 ×
+  40`), while uniquely named parts are unchanged.
+- **Tests and docs.** `cutting_test` adds the 150 × 51 mixed-width lane case (lane placement,
+  kerf gap, offcut, no overlap) and duplicate generic-group naming. The Linear stock section of
+  `docs/USER_GUIDE.md` describes lane selection, lane kerf, per-lane dimensions and the header
+  used length. Re-rendered `projects/linear_layout_test.wb` offscreen to check the corrected
+  layout. Full `ctest` run: 14/14 passed.
+- **Still open:** pending review with sessions 580–583.
+
+## Session 583 — Diagnose the linear_layout_test linear stock layout
+
+- **Project read (`projects/linear_layout_test.wb`).** Seven untagged box groups are recognised
+  as boards and grouped into three parts, all named `Group` because the digit suffix is
+  stripped: 700 × 40 × 40 (×3), 400 × 70 × 40 (×2) and 600 × 80 × 40 (×2). The project's saved
+  stock option is one 3200 × 150 × 51 board on hand. The plan places all seven pieces on that
+  one board (4100 mm of cuts across parallel lanes, 61.4 % waste by volume).
+- **Why it looks off.**
+  - Lane selection: the 600 × 80 pieces open an 80 mm-wide lane; the first 700 × 40 piece is
+    then placed into that wider lane because there is length left, leaving 40 mm of width
+    unused for 700 mm. The other two 700 × 40 pieces open a 40 mm lane. Identical pieces are
+    split between rows. All three 700 × 40 pieces would fit the 40 mm lane (2106 mm with kerf),
+    leaving the 80 mm lane for the 80/70 pieces (2010 mm), still on one board.
+  - Kerf across lanes: the first free-section split on a new board reserves the piece width
+    without a kerf, so the 40 mm lane starts at 80 mm instead of 83.2 mm.
+  - Drawing: each piece's height follows its own width and its vertical position its width
+    offset, so pieces in one lane have different heights (80/70/40 mm) with white gaps; the
+    40 mm piece inside the 80 mm lane and the same pieces in the 40 mm lane look unrelated.
+  - Dimensions: every lane draws its piece dimensions on one line under the board, so labels
+    and ticks overlap.
+  - Header: `Used 4100 mm · Offcut 487 mm` adds all lanes' piece lengths (4100) while the
+    offcut comes from the longest lane end (2713 mm), so the two exceed the 3200 mm board.
+  - End-on profile: piece footprints are drawn instead of lanes and overlap in the 38 px
+    preview, reading as a small coloured jumble.
+- **State.** Diagnosis only; no code changed and the layout is not fixed yet.
+
+## Session 582 — Automatic stock names from the section
+
+- **Automatic names (`src/ui/StockLayoutWindow.{h,cpp}`).** The Name cell of a stock option
+  row now follows the Width and Thickness cells while the name has not been typed by the user:
+  a section matching a lumber preset (1×2 through 4×4, either orientation, allowing for unit
+  rounding) takes that preset's name, and any other section takes a custom label with its
+  dimensions in the project unit (`Custom 45 × 38`). An incomplete or zero section shows
+  `Custom`. Changing the project unit refreshes automatic custom names. Each row remembers
+  whether its name is automatic (`autoName` in the project's saved options).
+- **Manual names stay.** Editing the Name cell marks that row as user-named, so later Width or
+  Thickness edits do not replace it; automatic names still update after a reopen when their
+  rows are restored as automatic. Programmatic helpers (`setStockSection`, `setStockName`,
+  `setUnit`) follow the same rule.
+- **Spanish and guide.** Added `Custom` and `Custom %1 × %2` entries and updated the options
+  table tooltip; `docs/USER_GUIDE.md` describes the automatic names and manual override.
+- **Verified.** Build clean; `ctest --output-on-failure` 14/14 passed, including new `ui_test`
+  checks for preset naming, turned sections, custom labels, unit changes, save/restore and
+  keeping typed names.
+- **Still open:** pending review with sessions 580–581.
+
+## Session 581 — Per-project linear stock options and exact-section planning
+
+- **Per-project stock options (`src/ui/StockLayoutWindow.{h,cpp}`, `src/ui/LayoutWindow.{h,cpp}`,
+  `src/ui/MainWindow.cpp`).** Stock options are now stored in QSettings under a key derived from
+  the project's path, not in one global list. An untitled project starts from the default 2×2
+  stock and is not stored; each project loads and saves its own list. `setProjectPath` is called
+  when the layout window opens and whenever a project is opened, created, cleared, recovered or
+  saved as; `adoptProjectPath` keeps the current options across Save As. The old global
+  single-stock preference keys are no longer read or written; the kerf remains a shared setting.
+  Stock from one project never appears in another.
+- **Empty stock list.** `Remove stock` can now delete the last row, leaving an empty list. With
+  no stock options the plan draws a prompt ("Add a stock option to see the cuts.") and the
+  summary asks for a stock option; `Add stock` starts a default 2×2, 3200 mm row. An explicitly
+  emptied list is remembered for its project. Exporting an empty option list reports that a
+  stock option with a positive length is needed.
+- **Planner section families (`src/model/cutting.cpp`).** A piece with a cross-section now
+  stays within the stock options whose cross-section fits it most tightly (least spare area),
+  instead of jumping into an already-open wider board. Pieces without a section remain free to
+  use any fitting stock. `40 × 40` pieces therefore use `3200 × 40 × 40` stock while `70 × 40`
+  pieces use `70 × 40` stock, matching how the stock is laid out. Narrower pieces in a lane
+  start flush at the lane corner instead of being centred, so the drawing no longer shows waste
+  on both sides.
+- **Tests and docs.** `cutting_test` adds the reported 40×40 / 70×40 scenario with offcuts,
+  flush offsets and board assignment. `ui_test` covers removing every stock option, starting
+  again from empty, per-project settings isolation and the mixed-section project plan; the
+  Linear stock section of `docs/USER_GUIDE.md` now describes the options table, per-project
+  storage, different-section planning and the grouped board display. Spanish entries added for
+  the empty-list messages. Verified with the full `ctest` run (14/14) and an offscreen grab of
+  the reported project layout.
+- **Still open:** pending review; the user will try it before further changes.
+
+## Session 580 — Linear stock options editor and board display refinement
+
+- **Options editor (`src/ui/StockLayoutWindow.{h,cpp}`).** The separate per-option form is gone
+  (stock preset combo, length/section/on-hand fields, Custom handling and the hidden board
+  picker); the "Stock options" table is now the single place to edit stock, with editable Name,
+  Length, Width, Thickness and On hand cells and computed Used and To buy columns that update
+  from the plan (To buy highlighted when positive; the table fits up to four rows). Kerf moved
+  beside the plan summary. Add stock duplicates the selected row, or uses the 2×2 defaults when
+  empty; Remove stock keeps one row. The programmatic setters edit the selected row, and the
+  legacy single-stock settings keys still read and write.
+- **Board display.** The stacked canvas groups boards by stock option, each group headed by the
+  option's name, length, section and used/in-stock/to-buy counts. Every board header has two
+  lines: "Board i of N" with its stock status, then the option/section with used length,
+  offcut and yield % always visible. The clipped offcut label inside the hatch is removed, and
+  the header is constrained to the board width so it no longer overlaps the section dimension
+  and end profile.
+- **Tests and docs.** `ui_test` covers inline option editing, the read-only computed columns,
+  per-option usage, settings restore and the removed picker; Spanish entries added for the new
+  strings. Verified: build clean; `ctest --output-on-failure` 14/14 passed; offscreen grabs of
+  the single- and multi-option windows checked.
+- **Still open:** **pending for review.** The user will try it before further changes.
 
 ## Session 579 — Linear stock inventory and mixed-board optimization (item 34) — pending for review
 
@@ -460,148 +638,3 @@ the plan; `docs/PROJECT_ANALYSIS.md` has the current review findings.
 - **Verified.** Build clean; `ui_test` passes. A probe confirmed 4×4 → Custom → 100 × 100 mm
   and 90 × 90 mm keeps all 10 pieces placed. The window was not viewed on a display.
 - **State.** Uncommitted on `dev` with the earlier layout changes.
-
-## Session 558 — Linear stock list is read-only and Custom keeps its place
-
-- **Stock list (`src/ui/StockLayoutWindow.{h,cpp}`).** The **Stock** combo box is no longer
-  editable: the user picks a lumber preset or **Custom…** and cannot type into it. Picking
-  **Custom…** keeps the nominal width and thickness (the combo shows `Custom…` instead of going
-  blank) and the plan packs pieces with the typed section. Changing width or thickness on a
-  preset still switches the stock to **Custom…**. `stockMaterial()` returns the preset name only,
-  so the Custom entry has no preset name beside the stock length. Saved settings store an empty
-  name for Custom and a new window restores the Custom entry; an old typed name falls back to
-  Custom.
-- **Tooltip, Spanish and guide.** Updated the stock tooltip, its Spanish entry and the Linear
-  stock paragraph in `docs/USER_GUIDE.md` to match the read-only list.
-- **Tests (`tests/ui_test.cpp`).** Checks the combo is read-only, `setEditText` is refused,
-  Custom stays `Custom…` with its section, a Custom stock with a typed section still packs the
-  pieces, and the saved Custom state restores.
-- **Verified.** Build clean; `ui_test` passes and `language_test` passes. The window was not
-  viewed on a display.
-- **State.** Uncommitted on `dev` with the earlier layout changes.
-
-## Session 557 — Layout stock switches to Custom and layout settings persist
-
-- **Linear stock preset becomes Custom (`src/ui/StockLayoutWindow.{h,cpp}`).** When a preset stock
-  is selected and the user changes the nominal width or thickness (or `setStockSection()` changes
-  them), the stock name switches to `Custom…`. Programmatic preset picks do not trigger this.
-- **Saved layout settings.** Both tabs now store their fields in QSettings under `layout/stock/`
-  (name, length, on hand, width, thickness, kerf) and `layout/sheet/` (width, length, thickness,
-  kerf), in metres, and load them when the window is built. This keeps the setup between sessions.
-- **Verified.** Build clean; `ui_test` passes, including new checks for the Custom switch and for
-  a new window restoring saved stock settings.
-
-## Session 556 — Bigger cut list table in layout PDFs
-
-- **Both layout PDFs (`writeStockPlanPdf`, `writeSheetLayoutPdf`).** The cut list table now uses
-  its own 12 px font, 26 px header row and 28 px body rows (was 9 px text, 20 px header, 18 px
-  rows). The colour swatch is 14 px. A table page holds at most 15 rows, so the list stays short
-  per page and reads more easily.
-- **Verified.** Build clean; `ui_test` and `cutting_test` pass. The generated PDF pages were not
-  inspected by hand.
-
-## Session 555 — Cut list table in layout PDFs
-
-- **Linear stock PDF (`writeStockPlanPdf`, `src/ui/StockLayoutWindow.cpp`).** Added a cut list
-  page (more pages if the list runs long) before the board pages. Columns: colour swatch and ID,
-  Piece, Length, Width, Thickness, Qty, Boards. A piece with no placed copy shows **Not fitting**
-  in warning colour. The page header repeats stock, section, kerf, boards needed, in stock, to
-  buy and waste. Piece labels on the board drawing now carry the same `#ID` prefix.
-- **Sheet layout PDF (`writeSheetLayoutPdf`, `src/ui/SheetLayoutWindow.cpp`).** Added the same cut
-  list page with ID, Piece, Length, Width, Qty and Sheets, plus sheet size, kerf, sheets needed
-  and waste in the header. Piece labels on the sheet drawing also carry `#ID`.
-- **Spanish (`src/ui/SpanishText.cpp`).** Added entries for the cut list heading, `Stock: %1`,
-  `Boards needed: %1`, `Sheets`, `Sheet: %1 × %2  ·  Kerf %3` and `Not fitting`.
-- **Verified.** Build clean; `language_test`, `parts_test`, `cutting_test` and `ui_test` pass. The
-  generated PDF pages were not inspected by hand.
-- **State.** Committed on `dev` together with the layout field/unit changes from Sessions 552–554.
-
-## Session 554 — Layout fields: unit label outside the field
-
-- **Sheet layout (`src/ui/SheetLayoutWindow.cpp`).** Removed the ` mm` suffix from the Width and
-  Length spin boxes and from the Thickness and Kerf combo boxes. The unit now sits in a small
-  label beside each field and follows the project unit.
-- **Linear stock (`src/ui/StockLayoutWindow.cpp`).** Removed the suffix from Stock length,
-  Nominal width and Nominal thickness spin boxes and from the Kerf combo; unit labels sit beside
-  them and update with the unit.
-- **Kerf combo (`src/ui/Kerf.{h,cpp}`).** `fillKerfCombo()` gained a `withUnit` flag (default
-  true); both layout tabs pass false so the values are numbers only while reports and the
-  sheet-report dialog keep the unit text.
-- **Field spacing.** Each label, field and unit now sits in its own small group (4 px between
-  field and unit) and groups are 14 px apart, so a unit label no longer crowds the next field's
-  label (for example `mm` before `On hand:`). The thickness and kerf combos in both tabs are
-  narrower (64 px minimum instead of 96), and **On hand** is 48 to 60 px wide.
-- **Tests.** `ui_test` expectations for the layout thickness and kerf texts now read `18`, `3.2`
-  and `4.4`. Build clean; `language_test`, `parts_test`, `cutting_test` and `ui_test` pass. The
-  fields were not viewed on a display.
-- **State.** Uncommitted on `dev`.
-
-## Session 553 — Sheet layout: parts thicker than the sheet do not fit
-
-- **Model (`src/model/nesting.{h,cpp}`).** `SheetItem` gained a `thickness` field (metres,
-  zero means unconstrained) and `sheetItemsFromParts()` fills it from the part. `packSheets()`
-  took an optional `sheetThickness` (default 0, so old callers keep their behavior); when it is
-  positive, a piece with a known thickness thicker than the sheet goes to `unplaced`.
-- **Sheet layout (`src/ui/SheetLayoutWindow.cpp`).** `packedLayout()`, `recompute()`, the CSV
-  report and the PDF layout now pass the window's **Thickness** field (default 18 mm), so a
-  40 mm part on an 18 mm sheet appears under **Not fitting** instead of being packed. Changing
-  the sheet thickness makes it fit again.
-- **Reports (`src/ui/PartsDocument.{h,cpp}`).** `SheetReportSettings` gained `sheetThickness`
-  (default 0) and the report passes it to `packSheets()`.
-- **From project (`SheetLayoutWindow::useProjectParts`).** Parts thicker than the current
-  sheet thickness are now skipped, so they do not enter the sheet piece list at all. When no
-  project part fits, the status says `No board parts fit the sheet thickness.` The linear
-  stock tab still receives them.
-- **Verified.** Build clean; `parts_test`, `language_test`, `cutting_test` and `ui_test` pass.
-  `ui_test` covers a 40 mm part kept out of an 18 mm sheet list.
-- **State.** Uncommitted on `dev`; the earlier linear stock changes and the pre-existing local
-  files are left as they were.
-
-## Session 552 — Linear stock: stacked boards, clearer extras and waste indicator
-
-- **Piece labels (`drawStockPlan`, `src/ui/StockLayoutWindow.cpp`).** Each piece on the strip now
-  shows only its name inside; the length is shown once, on the dimension line below. Applies to
-  the 2D canvas and the PDF layout.
-- **All boards visible (`StockCanvas`).** Boards no longer need the hidden picker: the canvas
-  draws every board stacked top to bottom, one band per board, inside a scroll area with 160 px
-  minimum height per board. The picker widget stays in code (hidden) so existing wiring holds.
-- **More stock needed (`recompute`).** The warning now starts with a count line,
-  `Need N more board(s): <material>`, followed by the existing per-board piece lines.
-- **Waste indicator.** Offcuts are drawn with a hatched warning fill and labelled
-  `Offcut: <length> · Waste <percent> %`. A thin `WasteBar` under the summary shows the used
-  share of the stock against the waste share overall.
-- **Spanish.** Added entries for the new offcut/waste label, need-more-board count and waste-bar
-  tooltip in `SpanishText.cpp`.
-- **Verified.** Build clean; `language_test`, `cutting_test` and `ui_test` pass. The new stacked
-  layout and waste bar were not inspected by hand on a display (covered by offscreen render).
-- **State.** Uncommitted on `dev`; the pre-existing `.gitignore` edit and local sample projects
-  were left alone.
-
-## Session 551 — Subtler positive confirmation button
-
-- **Recent-project confirmation (`src/ui/StartWindow.cpp`).** The **Yes** button is now a quiet
-  outlined green action on the normal control surface (green text and border, ordinary hover and
-  pressed fills) instead of a filled green button, matching the negative **Cancel** treatment.
-- **Theme roles (`src/ui/AppStyle.{h,cpp}`).** Removed the unused `successHover` and
-  `successPressed` roles and tokens; `success` remains the single positive colour.
-- **Verified.** Build clean; full `ctest` passes **14/14**. Re-rendered the dialog on the display
-  in light and dark themes.
-- **State.** Committed and pushed to `origin/dev` with the recent-project confirmation change.
-
-## Session 550 — Text-only positive/negative recent-project confirmations
-
-- **Confirmation dialog (`src/ui/StartWindow.cpp`).** Removing a recent project or deleting
-  recent file(s) now uses one confirmation helper instead of `QMessageBox::question`'s standard
-  buttons. The platform theme's Yes/Cancel icons are cleared, and the buttons carry semantic
-  colour instead: **Yes** is the filled green positive action and **Cancel** is the red outlined
-  negative action. Applies to single and bulk remove/delete confirmations; labels still translate.
-- **Theme roles (`src/ui/AppStyle.{h,cpp}`).** Added `success`, `successHover` and
-  `successPressed` to `UiColors`, the named palettes and the `@success*` stylesheet tokens so the
-  positive action has light- and dark-theme greens.
-- **Spanish.** Added `Yes` → `Sí` to `SpanishText.cpp` for the new confirmation label.
-- **Tests.** `ui_test` checks that the recent confirmation buttons are Yes and Cancel, carry no
-  icons, and have the positive/negative object names. Build clean; full `ctest` passes
-  **14/14**. Rendered the dialog on the display in light, dark and forest themes to confirm the
-  iconless green Yes and red Cancel.
-- **State.** Uncommitted on `dev`; the pre-existing local sample projects and `.gitignore` edit
-  were left alone.

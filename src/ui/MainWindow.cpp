@@ -1221,6 +1221,10 @@ bool MainWindow::restoreRecoverySnapshot(const wb::RecoverySnapshot& snapshot, Q
     // Recovered work has not been saved by the user yet, so it opens modified:
     // the title keeps its star and Save writes it to the original path.
     savedRevision_ = 0;
+    if (layoutWindow_) {
+        layoutWindow_->setProjectPath(currentPath_);
+        layoutWindow_->reloadProjectPieces();
+    }
     viewport_->reloadDocument();
     updateWindowTitle();
     refreshProperties();
@@ -2894,6 +2898,10 @@ void MainWindow::newDocument()
     setSectionAxis(-1);
     currentPath_.clear();
     savedRevision_ = controller_->document().revision();
+    if (layoutWindow_) {
+        layoutWindow_->setProjectPath(currentPath_);
+        layoutWindow_->reloadProjectPieces();
+    }
     updateWindowTitle();
     viewport_->reloadDocument();
     refreshProperties();
@@ -2923,6 +2931,10 @@ bool MainWindow::openProject(const QString& path)
     // name instead of overwriting the original `.skp` file with text.
     currentPath_ = sketchUp ? QString() : info.absoluteFilePath();
     savedRevision_ = controller_->document().revision();
+    if (layoutWindow_) {
+        layoutWindow_->setProjectPath(currentPath_);
+        layoutWindow_->reloadProjectPieces();
+    }
     updateWindowTitle();
     viewport_->reloadDocument();
     if (!currentPath_.isEmpty()) noteRecentProject(currentPath_);
@@ -2950,6 +2962,10 @@ bool MainWindow::createProject(const QString& path)
         return false;
     }
 
+    if (layoutWindow_) {
+        layoutWindow_->setProjectPath(currentPath_);
+        layoutWindow_->reloadProjectPieces();
+    }
     updateWindowTitle();
     viewport_->reloadDocument();
     noteRecentProject(currentPath_);
@@ -3015,6 +3031,7 @@ bool MainWindow::saveDocumentAs()
     wb::clearRecoverySnapshot(recoveryDirectory().toStdString(), path.toStdString());
     autoSavedRevision_ = 0;
     currentPath_ = path;
+    if (layoutWindow_) layoutWindow_->adoptProjectPath(currentPath_);
     savedRevision_ = controller_->document().revision();
     updateWindowTitle();
     noteRecentProject(currentPath_);
@@ -3273,6 +3290,7 @@ void MainWindow::openLayout()
     } else {
         layoutWindow_->setUnit(viewport_->unit());
     }
+    layoutWindow_->setProjectPath(currentPath_);
     layoutWindow_->setProjectName(currentPath_.isEmpty()
                                       ? QString()
                                       : QFileInfo(currentPath_).completeBaseName());

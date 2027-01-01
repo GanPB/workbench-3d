@@ -1,4 +1,4 @@
-# Workbench — Status archive (sessions 2–536)
+# Workbench — Status archive (sessions 2–558)
 
 Older session entries moved out of `docs/STATUS.md` in session 567. Kept for history only;
 some sections near the bottom (file map, environment, open questions, next up) are stale and
@@ -17549,6 +17549,151 @@ faces in, erase an edge, all with undo.
 - Whether pushing a face into itself should clamp at the opposite face or refuse.
 - Text tool scope: screen-facing labels only, or true 3D text geometry?
 
+
+## Session 558 — Linear stock list is read-only and Custom keeps its place
+
+- **Stock list (`src/ui/StockLayoutWindow.{h,cpp}`).** The **Stock** combo box is no longer
+  editable: the user picks a lumber preset or **Custom…** and cannot type into it. Picking
+  **Custom…** keeps the nominal width and thickness (the combo shows `Custom…` instead of going
+  blank) and the plan packs pieces with the typed section. Changing width or thickness on a
+  preset still switches the stock to **Custom…**. `stockMaterial()` returns the preset name only,
+  so the Custom entry has no preset name beside the stock length. Saved settings store an empty
+  name for Custom and a new window restores the Custom entry; an old typed name falls back to
+  Custom.
+- **Tooltip, Spanish and guide.** Updated the stock tooltip, its Spanish entry and the Linear
+  stock paragraph in `docs/USER_GUIDE.md` to match the read-only list.
+- **Tests (`tests/ui_test.cpp`).** Checks the combo is read-only, `setEditText` is refused,
+  Custom stays `Custom…` with its section, a Custom stock with a typed section still packs the
+  pieces, and the saved Custom state restores.
+- **Verified.** Build clean; `ui_test` passes and `language_test` passes. The window was not
+  viewed on a display.
+- **State.** Uncommitted on `dev` with the earlier layout changes.
+
+## Session 557 — Layout stock switches to Custom and layout settings persist
+
+- **Linear stock preset becomes Custom (`src/ui/StockLayoutWindow.{h,cpp}`).** When a preset stock
+  is selected and the user changes the nominal width or thickness (or `setStockSection()` changes
+  them), the stock name switches to `Custom…`. Programmatic preset picks do not trigger this.
+- **Saved layout settings.** Both tabs now store their fields in QSettings under `layout/stock/`
+  (name, length, on hand, width, thickness, kerf) and `layout/sheet/` (width, length, thickness,
+  kerf), in metres, and load them when the window is built. This keeps the setup between sessions.
+- **Verified.** Build clean; `ui_test` passes, including new checks for the Custom switch and for
+  a new window restoring saved stock settings.
+
+## Session 556 — Bigger cut list table in layout PDFs
+
+- **Both layout PDFs (`writeStockPlanPdf`, `writeSheetLayoutPdf`).** The cut list table now uses
+  its own 12 px font, 26 px header row and 28 px body rows (was 9 px text, 20 px header, 18 px
+  rows). The colour swatch is 14 px. A table page holds at most 15 rows, so the list stays short
+  per page and reads more easily.
+- **Verified.** Build clean; `ui_test` and `cutting_test` pass. The generated PDF pages were not
+  inspected by hand.
+
+## Session 555 — Cut list table in layout PDFs
+
+- **Linear stock PDF (`writeStockPlanPdf`, `src/ui/StockLayoutWindow.cpp`).** Added a cut list
+  page (more pages if the list runs long) before the board pages. Columns: colour swatch and ID,
+  Piece, Length, Width, Thickness, Qty, Boards. A piece with no placed copy shows **Not fitting**
+  in warning colour. The page header repeats stock, section, kerf, boards needed, in stock, to
+  buy and waste. Piece labels on the board drawing now carry the same `#ID` prefix.
+- **Sheet layout PDF (`writeSheetLayoutPdf`, `src/ui/SheetLayoutWindow.cpp`).** Added the same cut
+  list page with ID, Piece, Length, Width, Qty and Sheets, plus sheet size, kerf, sheets needed
+  and waste in the header. Piece labels on the sheet drawing also carry `#ID`.
+- **Spanish (`src/ui/SpanishText.cpp`).** Added entries for the cut list heading, `Stock: %1`,
+  `Boards needed: %1`, `Sheets`, `Sheet: %1 × %2  ·  Kerf %3` and `Not fitting`.
+- **Verified.** Build clean; `language_test`, `parts_test`, `cutting_test` and `ui_test` pass. The
+  generated PDF pages were not inspected by hand.
+- **State.** Committed on `dev` together with the layout field/unit changes from Sessions 552–554.
+
+## Session 554 — Layout fields: unit label outside the field
+
+- **Sheet layout (`src/ui/SheetLayoutWindow.cpp`).** Removed the ` mm` suffix from the Width and
+  Length spin boxes and from the Thickness and Kerf combo boxes. The unit now sits in a small
+  label beside each field and follows the project unit.
+- **Linear stock (`src/ui/StockLayoutWindow.cpp`).** Removed the suffix from Stock length,
+  Nominal width and Nominal thickness spin boxes and from the Kerf combo; unit labels sit beside
+  them and update with the unit.
+- **Kerf combo (`src/ui/Kerf.{h,cpp}`).** `fillKerfCombo()` gained a `withUnit` flag (default
+  true); both layout tabs pass false so the values are numbers only while reports and the
+  sheet-report dialog keep the unit text.
+- **Field spacing.** Each label, field and unit now sits in its own small group (4 px between
+  field and unit) and groups are 14 px apart, so a unit label no longer crowds the next field's
+  label (for example `mm` before `On hand:`). The thickness and kerf combos in both tabs are
+  narrower (64 px minimum instead of 96), and **On hand** is 48 to 60 px wide.
+- **Tests.** `ui_test` expectations for the layout thickness and kerf texts now read `18`, `3.2`
+  and `4.4`. Build clean; `language_test`, `parts_test`, `cutting_test` and `ui_test` pass. The
+  fields were not viewed on a display.
+- **State.** Uncommitted on `dev`.
+
+## Session 553 — Sheet layout: parts thicker than the sheet do not fit
+
+- **Model (`src/model/nesting.{h,cpp}`).** `SheetItem` gained a `thickness` field (metres,
+  zero means unconstrained) and `sheetItemsFromParts()` fills it from the part. `packSheets()`
+  took an optional `sheetThickness` (default 0, so old callers keep their behavior); when it is
+  positive, a piece with a known thickness thicker than the sheet goes to `unplaced`.
+- **Sheet layout (`src/ui/SheetLayoutWindow.cpp`).** `packedLayout()`, `recompute()`, the CSV
+  report and the PDF layout now pass the window's **Thickness** field (default 18 mm), so a
+  40 mm part on an 18 mm sheet appears under **Not fitting** instead of being packed. Changing
+  the sheet thickness makes it fit again.
+- **Reports (`src/ui/PartsDocument.{h,cpp}`).** `SheetReportSettings` gained `sheetThickness`
+  (default 0) and the report passes it to `packSheets()`.
+- **From project (`SheetLayoutWindow::useProjectParts`).** Parts thicker than the current
+  sheet thickness are now skipped, so they do not enter the sheet piece list at all. When no
+  project part fits, the status says `No board parts fit the sheet thickness.` The linear
+  stock tab still receives them.
+- **Verified.** Build clean; `parts_test`, `language_test`, `cutting_test` and `ui_test` pass.
+  `ui_test` covers a 40 mm part kept out of an 18 mm sheet list.
+- **State.** Uncommitted on `dev`; the earlier linear stock changes and the pre-existing local
+  files are left as they were.
+
+## Session 552 — Linear stock: stacked boards, clearer extras and waste indicator
+
+- **Piece labels (`drawStockPlan`, `src/ui/StockLayoutWindow.cpp`).** Each piece on the strip now
+  shows only its name inside; the length is shown once, on the dimension line below. Applies to
+  the 2D canvas and the PDF layout.
+- **All boards visible (`StockCanvas`).** Boards no longer need the hidden picker: the canvas
+  draws every board stacked top to bottom, one band per board, inside a scroll area with 160 px
+  minimum height per board. The picker widget stays in code (hidden) so existing wiring holds.
+- **More stock needed (`recompute`).** The warning now starts with a count line,
+  `Need N more board(s): <material>`, followed by the existing per-board piece lines.
+- **Waste indicator.** Offcuts are drawn with a hatched warning fill and labelled
+  `Offcut: <length> · Waste <percent> %`. A thin `WasteBar` under the summary shows the used
+  share of the stock against the waste share overall.
+- **Spanish.** Added entries for the new offcut/waste label, need-more-board count and waste-bar
+  tooltip in `SpanishText.cpp`.
+- **Verified.** Build clean; `language_test`, `cutting_test` and `ui_test` pass. The new stacked
+  layout and waste bar were not inspected by hand on a display (covered by offscreen render).
+- **State.** Uncommitted on `dev`; the pre-existing `.gitignore` edit and local sample projects
+  were left alone.
+
+## Session 551 — Subtler positive confirmation button
+
+- **Recent-project confirmation (`src/ui/StartWindow.cpp`).** The **Yes** button is now a quiet
+  outlined green action on the normal control surface (green text and border, ordinary hover and
+  pressed fills) instead of a filled green button, matching the negative **Cancel** treatment.
+- **Theme roles (`src/ui/AppStyle.{h,cpp}`).** Removed the unused `successHover` and
+  `successPressed` roles and tokens; `success` remains the single positive colour.
+- **Verified.** Build clean; full `ctest` passes **14/14**. Re-rendered the dialog on the display
+  in light and dark themes.
+- **State.** Committed and pushed to `origin/dev` with the recent-project confirmation change.
+
+## Session 550 — Text-only positive/negative recent-project confirmations
+
+- **Confirmation dialog (`src/ui/StartWindow.cpp`).** Removing a recent project or deleting
+  recent file(s) now uses one confirmation helper instead of `QMessageBox::question`'s standard
+  buttons. The platform theme's Yes/Cancel icons are cleared, and the buttons carry semantic
+  colour instead: **Yes** is the filled green positive action and **Cancel** is the red outlined
+  negative action. Applies to single and bulk remove/delete confirmations; labels still translate.
+- **Theme roles (`src/ui/AppStyle.{h,cpp}`).** Added `success`, `successHover` and
+  `successPressed` to `UiColors`, the named palettes and the `@success*` stylesheet tokens so the
+  positive action has light- and dark-theme greens.
+- **Spanish.** Added `Yes` → `Sí` to `SpanishText.cpp` for the new confirmation label.
+- **Tests.** `ui_test` checks that the recent confirmation buttons are Yes and Cancel, carry no
+  icons, and have the positive/negative object names. Build clean; full `ctest` passes
+  **14/14**. Rendered the dialog on the display in light, dark and forest themes to confirm the
+  iconless green Yes and red Cancel.
+- **State.** Uncommitted on `dev`; the pre-existing local sample projects and `.gitignore` edit
+  were left alone.
 
 ## Session 549 — Linear stock: stock presets, clearer labels, piece section and size indicators
 

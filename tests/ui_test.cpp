@@ -4377,24 +4377,37 @@ int main(int argc, char** argv)
         StockLayoutWindow stockWindow(&cutModel);
         stockWindow.resize(1000, 660);
         stockWindow.setUnit(wb::Unit::Millimeter);
-        QComboBox* stockMaterialCombo =
-            stockWindow.findChild<QComboBox*>(QStringLiteral("stockName"));
-        QDoubleSpinBox* stockWidthSpin =
-            stockWindow.findChild<QDoubleSpinBox*>(QStringLiteral("stockWidth"));
-        QDoubleSpinBox* stockThicknessSpin =
-            stockWindow.findChild<QDoubleSpinBox*>(QStringLiteral("stockThickness"));
-        check(stockMaterialCombo && !stockMaterialCombo->isEditable() &&
-                  stockMaterialCombo->currentText() == QStringLiteral("2×2"),
-              "the linear stock window starts with the 2×2 stock set and a read-only list");
-        check(stockMaterialCombo && stockMaterialCombo->count() == 10 &&
-                  stockMaterialCombo->itemText(0) == QStringLiteral("1×2") &&
-                  stockMaterialCombo->findText(QStringLiteral("2×6")) >= 0 &&
-                  stockMaterialCombo->itemText(stockMaterialCombo->count() - 1) ==
-                      QStringLiteral("Custom…"),
-              "the stock list offers the lumber presets and a Custom entry");
-        check(stockWidthSpin && stockThicknessSpin &&
-                  stockWidthSpin->value() == 38.0 && stockThicknessSpin->value() == 38.0,
-              "the linear stock window starts with a 38 x 38 mm 2×2 section");
+        stockWindow.setProjectPath(QStringLiteral("/tmp/ui-test-cabinet.wb"));
+        QTableWidget* stockOptions =
+            stockWindow.findChild<QTableWidget*>(QStringLiteral("stockOptionTable"));
+        check(stockOptions && stockOptions->rowCount() == 1 &&
+                  stockOptions->columnCount() == 7,
+              "the linear stock window starts with one default stock option and computed columns");
+        check(stockOptions && stockOptions->horizontalHeaderItem(5) &&
+                  stockOptions->horizontalHeaderItem(5)->text() == QStringLiteral("Used") &&
+                  stockOptions->horizontalHeaderItem(6) &&
+                  stockOptions->horizontalHeaderItem(6)->text() == QStringLiteral("To buy"),
+              "the stock option table has Used and To buy columns");
+        check(stockOptions && stockOptions->item(0, 0) &&
+                  stockOptions->item(0, 0)->text() == QStringLiteral("2×2") &&
+                  stockOptions->item(0, 1) &&
+                  stockOptions->item(0, 1)->text() == QStringLiteral("3200") &&
+                  stockOptions->item(0, 2) &&
+                  stockOptions->item(0, 2)->text() == QStringLiteral("38") &&
+                  stockOptions->item(0, 3) &&
+                  stockOptions->item(0, 3)->text() == QStringLiteral("38") &&
+                  stockOptions->item(0, 4) &&
+                  stockOptions->item(0, 4)->text() == QStringLiteral("1"),
+              "the default stock option is 2×2, 3200 mm, 38 x 38 mm, one on hand");
+        check(stockOptions && stockOptions->item(0, 0)->flags().testFlag(Qt::ItemIsEditable) &&
+                  stockOptions->item(0, 4)->flags().testFlag(Qt::ItemIsEditable) &&
+                  !stockOptions->item(0, 5)->flags().testFlag(Qt::ItemIsEditable) &&
+                  !stockOptions->item(0, 6)->flags().testFlag(Qt::ItemIsEditable),
+              "option cells edit in place and the computed columns are read-only");
+        check(!stockWindow.findChild<QComboBox*>(QStringLiteral("stockName")) &&
+                  !stockWindow.findChild<QDoubleSpinBox*>(QStringLiteral("stockWidth")) &&
+                  !stockWindow.findChild<QComboBox*>(QStringLiteral("stockBoardPicker")),
+              "the separate stock form and the board picker are gone");
         stockWindow.setStockName(QStringLiteral("2×2"));
         stockWindow.setStock(3.2, 1, 0.0032);
         check(stockWindow.defaultReportFileName() == QStringLiteral("stock_layout_cuts.csv"),
@@ -4435,22 +4448,23 @@ int main(int argc, char** argv)
                   cutRows->item(1, 3)->text() == QStringLiteral("38"),
               "a typed piece takes the stock's nominal section");
 
-        // Picking a preset changes the stock section without rewriting piece rows.
-        if (stockMaterialCombo) {
-            const int twoByFour = stockMaterialCombo->findText(QStringLiteral("2×4"));
-            stockMaterialCombo->setCurrentIndex(twoByFour);
-            QMetaObject::invokeMethod(stockMaterialCombo, "activated", Qt::DirectConnection,
-                                      Q_ARG(int, twoByFour));
-            check(stockWidthSpin && stockThicknessSpin &&
-                      stockWidthSpin->value() == 89.0 && stockThicknessSpin->value() == 38.0,
-                  "picking the 2×4 preset sets an 89 x 38 mm nominal section");
+        // Editing the stock option row changes its section without rewriting
+        // piece rows, and fits are checked against the new section.
+        if (stockOptions) {
+            const auto setOption = [&](int row, int column, const QString& value) {
+                QTableWidgetItem* item = stockOptions->item(row, column);
+                if (item) item->setText(value);
+            };
+            setOption(0, 0, QStringLiteral("2×4"));
+            setOption(0, 2, QStringLiteral("89"));
+            check(stockWindow.packedPlan().stockWidth == 0.089 &&
+                      stockWindow.packedPlan().stockThickness == 0.038,
+                  "editing a stock row sets the plan's nominal section");
             check(cutRows && cutRows->item(0, 2) &&
                       cutRows->item(0, 2)->text() == QStringLiteral("38") &&
                       cutRows->item(0, 3) &&
-                      cutRows->item(0, 3)->text() == QStringLiteral("38") &&
-                      cutRows->item(1, 2) &&
-                      cutRows->item(1, 2)->text() == QStringLiteral("38"),
-                  "picking a preset preserves existing piece dimensions");
+                      cutRows->item(0, 3)->text() == QStringLiteral("38"),
+                  "editing the stock option preserves existing piece dimensions");
             QPushButton* addPieceButton = stockWindow.findChild<QPushButton*>(
                 QStringLiteral("addCutPieceButton"));
             if (addPieceButton && cutRows) {
@@ -4461,79 +4475,55 @@ int main(int argc, char** argv)
                           cutRows->item(last, 2)->text() == QStringLiteral("89") &&
                           cutRows->item(last, 3) &&
                           cutRows->item(last, 3)->text() == QStringLiteral("38"),
-                      "Add piece fills the stock's nominal section right away");
+                      "Add piece fills the selected option's nominal section right away");
                 cutRows->selectRow(last);
                 QPushButton* removePiece = stockWindow.findChild<QPushButton*>(
                     QStringLiteral("removeCutPieceButton"));
                 if (removePiece) removePiece->click();
             }
-            const int twoByTwo = stockMaterialCombo->findText(QStringLiteral("2×2"));
-            stockMaterialCombo->setCurrentIndex(twoByTwo);
-            QMetaObject::invokeMethod(stockMaterialCombo, "activated", Qt::DirectConnection,
-                                      Q_ARG(int, twoByTwo));
-            check(stockWidthSpin && stockWidthSpin->value() == 38.0 &&
-                      cutRows && cutRows->item(0, 2) &&
-                      cutRows->item(0, 2)->text() == QStringLiteral("38"),
-                  "picking 2×2 again brings the section and pieces back to 38 mm");
-
-            // Custom keeps the nominal section for the user to edit and the
-            // stock list does not accept typed text.
-            const int custom = stockMaterialCombo->count() - 1;
-            stockMaterialCombo->setCurrentIndex(custom);
-            QMetaObject::invokeMethod(stockMaterialCombo, "activated", Qt::DirectConnection,
-                                      Q_ARG(int, custom));
-            check(!stockMaterialCombo->isEditable() &&
-                      stockMaterialCombo->currentText() == QStringLiteral("Custom…") &&
-                      stockWidthSpin && stockWidthSpin->value() == 38.0 &&
-                      stockThicknessSpin && stockThicknessSpin->value() == 38.0,
-                  "Custom keeps the nominal section and the stock list is read-only");
-            stockMaterialCombo->setEditText(QStringLiteral("Old oak 45×90"));
-            check(stockMaterialCombo->currentText() == QStringLiteral("Custom…") &&
-                      stockWindow.packedPlan().stockWidth == 0.038,
-                  "a typed stock name is refused and the section does not change");
-            if (stockWidthSpin) stockWidthSpin->setValue(100.0);
-            check(stockMaterialCombo->currentText() == QStringLiteral("Custom…") &&
-                      stockWindow.packedPlan().stockWidth == 0.1 &&
-                      stockWindow.packedPlan().unplaced.empty(),
-                  "a Custom stock packs pieces with the typed section and stays Custom");
-            check(cutRows && cutRows->item(0, 2) &&
-                      cutRows->item(0, 2)->text() == QStringLiteral("38") &&
-                      cutRows->item(0, 3) &&
-                      cutRows->item(0, 3)->text() == QStringLiteral("38"),
-                  "changing the Custom stock width preserves piece dimensions");
-            if (stockThicknessSpin) stockThicknessSpin->setValue(30.0);
+            setOption(0, 0, QStringLiteral("2×2"));
+            setOption(0, 2, QStringLiteral("38"));
+            check(stockWindow.packedPlan().stockWidth == 0.038,
+                  "editing the stock row back to 2×2 restores the 38 mm section");
+            setOption(0, 3, QStringLiteral("30"));
             check(stockWindow.packedPlan().stockThickness == 0.03 &&
                       !stockWindow.packedPlan().unplaced.empty() &&
                       cutRows && cutRows->item(0, 3) &&
                       cutRows->item(0, 3)->text() == QStringLiteral("38"),
-                  "changing Custom stock thickness preserves piece dimensions and updates fit");
-            stockThicknessSpin->setValue(38.0);
-            stockWidthSpin->setValue(38.0);
-            stockMaterialCombo->setCurrentIndex(twoByTwo);
-            QMetaObject::invokeMethod(stockMaterialCombo, "activated", Qt::DirectConnection,
-                                      Q_ARG(int, twoByTwo));
-            check(stockWindow.packedPlan().stockWidth == 0.038,
-                  "picking 2×2 again brings the section back to 38 mm");
-
-            // Changing the nominal section of a preset turns the stock into
-            // Custom, and the window keeps its settings between sessions.
-            if (stockWidthSpin) stockWidthSpin->setValue(40.0);
-            check(stockMaterialCombo->currentText() == QStringLiteral("Custom…"),
-                  "changing the width of a preset stock switches it to Custom");
+                  "editing the stock thickness preserves piece dimensions and updates fit");
+            setOption(0, 3, QStringLiteral("38"));
+            // Inline edits survive in the settings for a new window.
+            setOption(0, 2, QStringLiteral("40"));
+            check(stockWindow.packedPlan().stockWidth == 0.04,
+                  "the edited stock width reaches the plan");
             {
                 StockLayoutWindow restored(nullptr);
                 restored.setUnit(wb::Unit::Millimeter);
-                QComboBox* restoredName =
-                    restored.findChild<QComboBox*>(QStringLiteral("stockName"));
-                QDoubleSpinBox* restoredWidth =
-                    restored.findChild<QDoubleSpinBox*>(QStringLiteral("stockWidth"));
-                check(restoredName && restoredName->currentText() == QStringLiteral("Custom…") &&
-                          restoredWidth && restoredWidth->value() == 40.0,
-                      "a new linear stock window restores the last stock settings");
+                restored.setProjectPath(QStringLiteral("/tmp/ui-test-cabinet.wb"));
+                QTableWidget* restoredOptions =
+                    restored.findChild<QTableWidget*>(QStringLiteral("stockOptionTable"));
+                check(restoredOptions && restoredOptions->item(0, 2) &&
+                          restoredOptions->item(0, 2)->text() == QStringLiteral("40"),
+                      "a new linear stock window restores the project's stock options");
+                StockLayoutWindow other(nullptr);
+                other.setUnit(wb::Unit::Millimeter);
+                other.setProjectPath(QStringLiteral("/tmp/ui-test-other.wb"));
+                QTableWidget* otherOptions =
+                    other.findChild<QTableWidget*>(QStringLiteral("stockOptionTable"));
+                check(otherOptions && otherOptions->rowCount() == 1 &&
+                          otherOptions->item(0, 0) &&
+                          otherOptions->item(0, 0)->text() == QStringLiteral("2×2"),
+                      "another project starts with the default stock, not the first project's");
+                restored.setProjectPath(QStringLiteral("/tmp/ui-test-other.wb"));
+                QTableWidget* switchedOptions =
+                    restored.findChild<QTableWidget*>(QStringLiteral("stockOptionTable"));
+                check(switchedOptions && switchedOptions->rowCount() == 1 &&
+                          switchedOptions->item(0, 2) &&
+                          switchedOptions->item(0, 2)->text() == QStringLiteral("38"),
+                      "switching projects replaces the previous project's stock options");
             }
-            stockMaterialCombo->setCurrentIndex(twoByTwo);
-            QMetaObject::invokeMethod(stockMaterialCombo, "activated", Qt::DirectConnection,
-                                      Q_ARG(int, twoByTwo));
+            setOption(0, 2, QStringLiteral("38"));
+            setOption(0, 0, QStringLiteral("2×2"));
         }
 
         const wb::CutPlan twoBoards = stockWindow.packedPlan();
@@ -4556,17 +4546,11 @@ int main(int argc, char** argv)
                   needBuy->text().contains(QStringLiteral("Stretcher")) &&
                   needBuy->text().contains(QStringLiteral("2×2")),
               "the extra board is labelled with the piece that needs it");
-        QComboBox* boardPicker =
-            stockWindow.findChild<QComboBox*>(QStringLiteral("stockBoardPicker"));
-        check(boardPicker && boardPicker->count() == 2 &&
-                  boardPicker->itemText(0).contains(QStringLiteral("In stock")) &&
-                  boardPicker->itemText(1).contains(QStringLiteral("Need to buy")),
-              "the board picker labels in-stock and extra boards");
-        if (boardPicker) {
-            boardPicker->setCurrentIndex(1);
-            check(stockWindow.packedPlan().boardCount == 2,
-                  "the board picker keeps the same plan while switching boards");
-        }
+        check(stockOptions && stockOptions->item(0, 5) &&
+                  stockOptions->item(0, 5)->text() == QStringLiteral("2") &&
+                  stockOptions->item(0, 6) &&
+                  stockOptions->item(0, 6)->text() == QStringLiteral("1"),
+              "the option table shows the boards used and to buy");
 
         // The kerf can push pieces onto another board, and the on-hand count
         // only changes which boards are extras.
@@ -4591,13 +4575,11 @@ int main(int argc, char** argv)
         check(stockKerf && stockKerf->isEditable() &&
                   stockKerf->currentText() == QStringLiteral("3.2"),
               "the kerf list shows the stock's 3.2 with its decimal and no unit inside");
-        QDoubleSpinBox* stockLengthSpin =
-            stockWindow.findChild<QDoubleSpinBox*>(QStringLiteral("stockLength"));
-        QSpinBox* stockAvailableSpin =
-            stockWindow.findChild<QSpinBox*>(QStringLiteral("stockAvailable"));
-        check(stockLengthSpin && stockAvailableSpin &&
-                  stockLengthSpin->value() == 3200.0 && stockAvailableSpin->value() == 1,
-              "the stock length and on-hand count fields show the settings");
+        check(stockOptions && stockOptions->item(0, 1) &&
+                  stockOptions->item(0, 1)->text() == QStringLiteral("3200") &&
+                  stockOptions->item(0, 4) &&
+                  stockOptions->item(0, 4)->text() == QStringLiteral("1"),
+              "the stock option row shows the stock length and on-hand count");
 
         stockWindow.addPiece(QStringLiteral("Beam"), 4.0, 1);
         const wb::CutPlan withBeam = stockWindow.packedPlan();
@@ -4809,11 +4791,15 @@ int main(int argc, char** argv)
             QTableWidget* optionTable =
                 optionWindow.findChild<QTableWidget*>(QStringLiteral("stockOptionTable"));
             check(optionTable && optionTable->rowCount() == 2 &&
-                      optionTable->columnCount() == 5 && optionTable->horizontalHeaderItem(0) &&
+                      optionTable->columnCount() == 7 && optionTable->horizontalHeaderItem(0) &&
                       optionTable->horizontalHeaderItem(0)->text() == QStringLiteral("Name") &&
                       optionTable->horizontalHeaderItem(4) &&
-                      optionTable->horizontalHeaderItem(4)->text() == QStringLiteral("On hand"),
-                  "the stock option table shows name, sizes and on-hand counts");
+                      optionTable->horizontalHeaderItem(4)->text() == QStringLiteral("On hand") &&
+                      optionTable->horizontalHeaderItem(5) &&
+                      optionTable->horizontalHeaderItem(5)->text() == QStringLiteral("Used") &&
+                      optionTable->horizontalHeaderItem(6) &&
+                      optionTable->horizontalHeaderItem(6)->text() == QStringLiteral("To buy"),
+                  "the stock option table shows name, sizes, on-hand counts and usage");
             check(optionTable && optionTable->item(0, 1) &&
                       optionTable->item(0, 1)->text() == QStringLiteral("2400") &&
                       optionTable->item(0, 4) &&
@@ -4849,12 +4835,17 @@ int main(int argc, char** argv)
             check(optionSummary && optionSummary->text().contains(QStringLiteral("In stock: 2")) &&
                       optionSummary->text().contains(QStringLiteral("To buy: 0")),
                   "the summary separates in-stock boards from boards to buy");
-            QComboBox* optionPicker =
-                optionWindow.findChild<QComboBox*>(QStringLiteral("stockBoardPicker"));
-            check(optionPicker && optionPicker->count() == 2 &&
-                      optionPicker->itemText(0).contains(QStringLiteral("2×2 long")) &&
-                      optionPicker->itemText(0).contains(QStringLiteral("In stock")),
-                  "the board picker names each board's stock option and status");
+            check(optionTable && optionTable->item(0, 5) &&
+                      optionTable->item(0, 5)->text() == QStringLiteral("1") &&
+                      optionTable->item(0, 6) &&
+                      optionTable->item(0, 6)->text() == QStringLiteral("0") &&
+                      optionTable->item(1, 5) &&
+                      optionTable->item(1, 5)->text() == QStringLiteral("1") &&
+                      optionTable->item(1, 6) &&
+                      optionTable->item(1, 6)->text() == QStringLiteral("0"),
+                  "each stock option row shows its used and to-buy boards");
+            check(!optionWindow.findChild<QComboBox*>(QStringLiteral("stockBoardPicker")),
+                  "the window no longer carries a hidden board picker");
 
             // A shortage of the short option: extra boards are named with
             // their option and the piece that needs them.
@@ -4864,6 +4855,11 @@ int main(int argc, char** argv)
             check(shortage.boardCount == 4 && shortage.inStockCount() == 2 &&
                       shortage.extraCount() == 2,
                   "the extra short pieces need two boards to buy");
+            check(optionTable && optionTable->item(1, 5) &&
+                      optionTable->item(1, 5)->text() == QStringLiteral("3") &&
+                      optionTable->item(1, 6) &&
+                      optionTable->item(1, 6)->text() == QStringLiteral("2"),
+                  "the short stock option shows three boards used and two to buy");
             QLabel* optionNeedBuy =
                 optionWindow.findChild<QLabel*>(QStringLiteral("stockNeedBuy"));
             check(optionNeedBuy && !optionNeedBuy->isHidden() &&
@@ -4917,6 +4913,201 @@ int main(int argc, char** argv)
             check(!optionWindow.grab().isNull(), "the multi-option stock window renders");
         }
 
+        // The user's mixed-section project: the five 40 x 40 pieces use the
+        // 40 x 40 stock and the two 70 x 40 pieces use the 70 x 40 stock, with
+        // no piece centred in a wider board.
+        {
+            wb::Document exactModel;
+            exactModel.addBoard(wb::Vec3(0.0, 0.0, 0.0), 0.450, 0.040, 0.040, "Rail 1");
+            exactModel.addBoard(wb::Vec3(1.0, 0.0, 0.0), 0.450, 0.040, 0.040, "Rail 2");
+            exactModel.addBoard(wb::Vec3(2.0, 0.0, 0.0), 0.450, 0.040, 0.040, "Rail 3");
+            exactModel.addBoard(wb::Vec3(3.0, 0.0, 0.0), 0.280, 0.040, 0.040, "Sheet 1");
+            exactModel.addBoard(wb::Vec3(4.0, 0.0, 0.0), 0.280, 0.040, 0.040, "Sheet 2");
+            exactModel.addBoard(wb::Vec3(5.0, 0.0, 0.0), 0.800, 0.040, 0.070, "Shelf 1");
+            exactModel.addBoard(wb::Vec3(6.0, 0.0, 0.0), 0.800, 0.040, 0.070, "Shelf 2");
+            StockLayoutWindow exactWindow(&exactModel);
+            exactWindow.setUnit(wb::Unit::Millimeter);
+            exactWindow.setProjectPath(QStringLiteral("/tmp/ui-test-exact-stock.wb"));
+            exactWindow.clearStockOptions();
+            exactWindow.addStockOption(QStringLiteral("40×40"), 3.2, 0.040, 0.040, 1);
+            exactWindow.addStockOption(QStringLiteral("70×40"), 3.2, 0.070, 0.040, 1);
+            exactWindow.useProjectParts();
+            check(exactWindow.pieceCount() == 3,
+                  "the mixed-section project fills three piece rows");
+            const wb::CutPlan exactPlan = exactWindow.packedPlan();
+            check(exactPlan.boardCount == 2 && exactPlan.placements.size() == 7 &&
+                      exactPlan.unplaced.empty() && exactPlan.inStockCount() == 2 &&
+                      exactPlan.extraCount() == 0,
+                  "the exact-section stock covers all seven pieces with no purchase");
+            int narrow = -1;
+            int wide = -1;
+            for (int board = 0; board < exactPlan.boardCount; ++board) {
+                if (exactPlan.boards[static_cast<std::size_t>(board)].option == 0) narrow = board;
+                if (exactPlan.boards[static_cast<std::size_t>(board)].option == 1) wide = board;
+            }
+            int narrowPieces = 0;
+            int widePieces = 0;
+            bool flush = true;
+            for (const wb::CutPlacement& placement : exactPlan.placements) {
+                if (placement.board == narrow) {
+                    ++narrowPieces;
+                    if (placement.widthOffset != 0.0 ||
+                        std::fabs(placement.width - 0.040) > 1e-9)
+                        flush = false;
+                } else if (placement.board == wide) {
+                    ++widePieces;
+                    if (placement.widthOffset != 0.0 ||
+                        std::fabs(placement.width - 0.070) > 1e-9)
+                        flush = false;
+                }
+            }
+            check(narrow >= 0 && wide >= 0 && narrowPieces == 5 && widePieces == 2,
+                  "five 40 x 40 pieces stay on the 40 x 40 board and two 70 x 40 pieces on the wide board");
+            check(flush, "each piece uses its own section flush to the board edge");
+            QTableWidget* exactOptions =
+                exactWindow.findChild<QTableWidget*>(QStringLiteral("stockOptionTable"));
+            check(exactOptions && exactOptions->item(0, 5) &&
+                      exactOptions->item(0, 5)->text() == QStringLiteral("1") &&
+                      exactOptions->item(1, 5) &&
+                      exactOptions->item(1, 5)->text() == QStringLiteral("1"),
+                  "each exact stock option shows the one board it uses");
+            QLabel* exactNotFitting =
+                exactWindow.findChild<QLabel*>(QStringLiteral("stockNotFitting"));
+            check(exactNotFitting && exactNotFitting->isHidden(),
+                  "no piece is reported as not fitting the exact stock");
+        }
+
+        // The stock list can be emptied completely and started again; an
+        // empty stock list is stored for its project.
+        {
+            StockLayoutWindow clearWindow(nullptr);
+            clearWindow.setUnit(wb::Unit::Millimeter);
+            clearWindow.setProjectPath(QStringLiteral("/tmp/ui-test-cleared.wb"));
+            QPushButton* removeStock =
+                clearWindow.findChild<QPushButton*>(QStringLiteral("removeStockOptionButton"));
+            QPushButton* addStock =
+                clearWindow.findChild<QPushButton*>(QStringLiteral("addStockOptionButton"));
+            check(removeStock && addStock, "the stock list has its add and remove buttons");
+            if (removeStock) removeStock->click();
+            check(clearWindow.stockOptionCount() == 0,
+                  "Remove stock can empty the stock list completely");
+            clearWindow.addPiece(QStringLiteral("Rail"), 0.4, 2);
+            QLabel* clearSummary =
+                clearWindow.findChild<QLabel*>(QStringLiteral("stockSummary"));
+            check(clearSummary &&
+                      clearSummary->text().contains(QStringLiteral("Add a stock option")),
+                  "an empty stock list asks for a stock option");
+            {
+                StockLayoutWindow cleared(nullptr);
+                cleared.setUnit(wb::Unit::Millimeter);
+                cleared.setProjectPath(QStringLiteral("/tmp/ui-test-cleared.wb"));
+                check(cleared.stockOptionCount() == 0,
+                      "an emptied stock list stays empty for that project");
+            }
+            if (addStock) addStock->click();
+            check(clearWindow.stockOptionCount() == 1,
+                  "Add stock starts a new option after the list was emptied");
+            QTableWidget* clearOptions =
+                clearWindow.findChild<QTableWidget*>(QStringLiteral("stockOptionTable"));
+            check(clearOptions && clearOptions->item(0, 0) &&
+                      clearOptions->item(0, 0)->text() == QStringLiteral("2×2") &&
+                      clearOptions->item(0, 1) &&
+                      clearOptions->item(0, 1)->text() == QStringLiteral("3200"),
+                  "Add stock uses the 2×2 default after the list was emptied");
+        }
+
+        // Stock names follow the section automatically: a preset name when the
+        // width and thickness match one, a custom section label otherwise; a
+        // name typed by the user stays put.
+        {
+            StockLayoutWindow nameWindow(nullptr);
+            nameWindow.setUnit(wb::Unit::Millimeter);
+            nameWindow.setProjectPath(QStringLiteral("/tmp/ui-test-stock-names.wb"));
+            QTableWidget* nameOptions =
+                nameWindow.findChild<QTableWidget*>(QStringLiteral("stockOptionTable"));
+            check(nameOptions && nameOptions->item(0, 0) &&
+                      nameOptions->item(0, 0)->text() == QStringLiteral("2×2"),
+                  "the default stock row starts named 2×2");
+            const auto setNameCell = [&](int row, int column, const QString& value) {
+                QTableWidgetItem* item = nameOptions ? nameOptions->item(row, column) : nullptr;
+                if (item) item->setText(value);
+            };
+            setNameCell(0, 2, QStringLiteral("89"));
+            check(nameOptions && nameOptions->item(0, 0) &&
+                      nameOptions->item(0, 0)->text() == QStringLiteral("2×4"),
+                  "setting the width to 89 mm renames the stock to 2×4");
+            setNameCell(0, 3, QStringLiteral("19"));
+            check(nameOptions && nameOptions->item(0, 0) &&
+                      nameOptions->item(0, 0)->text() == QStringLiteral("1×4"),
+                  "setting the thickness to 19 mm renames the stock to 1×4");
+            setNameCell(0, 2, QStringLiteral("19"));
+            check(nameOptions && nameOptions->item(0, 0) &&
+                      nameOptions->item(0, 0)->text() == QStringLiteral("Custom 19 × 19"),
+                  "a section matching no preset gets a custom dimension name");
+            setNameCell(0, 2, QStringLiteral("38"));
+            check(nameOptions && nameOptions->item(0, 0) &&
+                      nameOptions->item(0, 0)->text() == QStringLiteral("1×2"),
+                  "a matching 38 x 19 mm section is named 1×2");
+            setNameCell(0, 2, QStringLiteral("19"));
+            setNameCell(0, 3, QStringLiteral("38"));
+            check(nameOptions && nameOptions->item(0, 0) &&
+                      nameOptions->item(0, 0)->text() == QStringLiteral("1×2"),
+                  "a turned 19 x 38 mm section is still named 1×2");
+            setNameCell(0, 2, QStringLiteral("45"));
+            setNameCell(0, 3, QStringLiteral("38"));
+            check(nameOptions && nameOptions->item(0, 0) &&
+                      nameOptions->item(0, 0)->text() == QStringLiteral("Custom 45 × 38"),
+                  "an unmatched 45 x 38 mm section gets its dimensions as a name");
+            nameWindow.setUnit(wb::Unit::Inch);
+            const QString inchWidth = nameOptions ? nameOptions->item(0, 2)->text() : QString();
+            const QString inchThickness =
+                nameOptions ? nameOptions->item(0, 3)->text() : QString();
+            check(nameOptions && nameOptions->item(0, 0) &&
+                      nameOptions->item(0, 0)->text() ==
+                          QStringLiteral("Custom %1 × %2").arg(inchWidth, inchThickness),
+                  "a custom section name follows a unit change");
+            nameWindow.setUnit(wb::Unit::Millimeter);
+            const QString mmWidth = nameOptions ? nameOptions->item(0, 2)->text() : QString();
+            const QString mmThickness =
+                nameOptions ? nameOptions->item(0, 3)->text() : QString();
+            const QString mmCustomName =
+                QStringLiteral("Custom %1 × %2").arg(mmWidth, mmThickness);
+            check(nameOptions && nameOptions->item(0, 0) &&
+                      nameOptions->item(0, 0)->text() == mmCustomName,
+                  "the custom section name returns to millimetres with the unit");
+            {
+                StockLayoutWindow namesRestored(nullptr);
+                namesRestored.setUnit(wb::Unit::Millimeter);
+                namesRestored.setProjectPath(QStringLiteral("/tmp/ui-test-stock-names.wb"));
+                QTableWidget* restoredOptions =
+                    namesRestored.findChild<QTableWidget*>(QStringLiteral("stockOptionTable"));
+                check(restoredOptions && restoredOptions->item(0, 0) &&
+                          restoredOptions->item(0, 0)->text() == mmCustomName,
+                      "a custom section name is restored with the project");
+                if (restoredOptions && restoredOptions->item(0, 2))
+                    restoredOptions->item(0, 2)->setText(QStringLiteral("89"));
+                check(restoredOptions && restoredOptions->item(0, 0) &&
+                          restoredOptions->item(0, 0)->text() == QStringLiteral("2×4"),
+                      "a restored automatic name still follows the section");
+            }
+            // Manual names are kept when the section changes.
+            setNameCell(0, 0, QStringLiteral("Oak rail"));
+            setNameCell(0, 2, QStringLiteral("89"));
+            check(nameOptions && nameOptions->item(0, 0) &&
+                      nameOptions->item(0, 0)->text() == QStringLiteral("Oak rail"),
+                  "a typed stock name is not replaced when the section changes");
+            {
+                StockLayoutWindow manualRestored(nullptr);
+                manualRestored.setUnit(wb::Unit::Millimeter);
+                manualRestored.setProjectPath(QStringLiteral("/tmp/ui-test-stock-names.wb"));
+                QTableWidget* restoredOptions = manualRestored.findChild<QTableWidget*>(
+                    QStringLiteral("stockOptionTable"));
+                check(restoredOptions && restoredOptions->item(0, 0) &&
+                          restoredOptions->item(0, 0)->text() == QStringLiteral("Oak rail"),
+                      "a typed stock name is restored with the project");
+            }
+        }
+
         // The sheet and linear stock pages share one window as two tabs.
         wb::Document layoutModel;
         layoutModel.addBoard(wb::Vec3(0.0, 0.0, 0.0), 0.3, 0.018, 0.2, "Side 1");
@@ -4935,6 +5126,27 @@ int main(int argc, char** argv)
         check(layoutWindow.sheetLayout()->pieceCount() == 1 &&
                   layoutWindow.stockLayout()->pieceCount() == 1,
               "opening the layout window fills both tabs from the project");
+        // Switching projects replaces the piece lists and fills them from the
+        // newly opened project instead of leaving the previous project's rows.
+        wb::Document secondLayoutModel;
+        secondLayoutModel.addBoard(wb::Vec3(0.0, 0.0, 0.0), 0.6, 0.018, 0.030, "Top 1");
+        layoutWindow.setDocument(&secondLayoutModel);
+        layoutWindow.reloadProjectPieces();
+        QTableWidget* sheetRows =
+            layoutWindow.sheetLayout()->findChild<QTableWidget*>(QStringLiteral("pieceTable"));
+        QTableWidget* stockRows =
+            layoutWindow.stockLayout()->findChild<QTableWidget*>(QStringLiteral("cutPieceTable"));
+        check(sheetRows && sheetRows->rowCount() == 1 && sheetRows->item(0, 0) &&
+                  sheetRows->item(0, 0)->text() == QStringLiteral("Top") &&
+                  stockRows && stockRows->rowCount() == 1 && stockRows->item(0, 0) &&
+                  stockRows->item(0, 0)->text() == QStringLiteral("Top"),
+              "switching projects reloads both piece lists from the new project");
+        wb::Document emptyLayoutModel;
+        layoutWindow.setDocument(&emptyLayoutModel);
+        layoutWindow.reloadProjectPieces();
+        check(sheetRows && sheetRows->rowCount() == 0 && stockRows &&
+                  stockRows->rowCount() == 0,
+              "an empty project clears the previous project's layout pieces");
         layoutWindow.setProjectName(QStringLiteral("Cabinet"));
         check(layoutWindow.sheetLayout()->defaultReportFileName() ==
                       QStringLiteral("Cabinet_sheets.csv") &&
@@ -4942,6 +5154,11 @@ int main(int argc, char** argv)
                       QStringLiteral("Cabinet_cuts.csv"),
               "both tabs share the project base name for exports");
         check(!layoutWindow.grab().isNull(), "the combined layout window renders");
+        layoutWindow.show();
+        check(layoutWindow.isVisible(), "the layout window opens");
+        QKeyEvent layoutEscape(QEvent::KeyPress, Qt::Key_Escape, Qt::NoModifier);
+        QApplication::sendEvent(&layoutWindow, &layoutEscape);
+        check(!layoutWindow.isVisible(), "Escape closes the layout window");
     }
 
     // --- Export Parts PDF: the menu entry, the unit list and a real export ---

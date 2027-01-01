@@ -5,6 +5,7 @@
 #include "ui/StockLayoutWindow.h"
 
 #include <QEvent>
+#include <QKeyEvent>
 #include <QTabWidget>
 #include <QVBoxLayout>
 
@@ -77,10 +78,32 @@ void LayoutWindow::setProjectName(const QString& name)
     if (stock_) stock_->setProjectName(name);
 }
 
+void LayoutWindow::setProjectPath(const QString& path)
+{
+    if (stock_) stock_->setProjectPath(path);
+}
+
+void LayoutWindow::adoptProjectPath(const QString& path)
+{
+    if (stock_) stock_->adoptProjectPath(path);
+}
+
 void LayoutWindow::useProjectParts()
 {
     if (sheet_) sheet_->useProjectParts();
     if (stock_) stock_->useProjectParts();
+}
+
+void LayoutWindow::reloadProjectPieces()
+{
+    if (sheet_) {
+        sheet_->clearPieces();
+        sheet_->useProjectParts();
+    }
+    if (stock_) {
+        stock_->clearPieces();
+        stock_->useProjectParts();
+    }
 }
 
 int LayoutWindow::currentTab() const
@@ -96,4 +119,14 @@ void LayoutWindow::setCurrentTab(int index)
 void LayoutWindow::changeEvent(QEvent* event)
 {
     QWidget::changeEvent(event);
+}
+
+void LayoutWindow::keyPressEvent(QKeyEvent* event)
+{
+    if (event->key() == Qt::Key_Escape) {
+        event->accept();
+        close();
+        return;
+    }
+    QWidget::keyPressEvent(event);
 }
