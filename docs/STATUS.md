@@ -11,8 +11,8 @@ the plan; `docs/PROJECT_ANALYSIS.md` has the current review findings.
   Sessions 580–588 (linear stock options editor, board display, per-project stock options,
   exact-section planning, automatic stock names, multi-lane layout fixes, sample projects,
   layout project switching and Escape to close layouts) are committed as `64d9a06` and
-  pushed to `origin/dev`, with the sample projects and PDFs in `50f6eb7`. They are **pending
-  for review**.
+  pushed to `origin/dev`. The sample projects and PDFs in `projects/linear_stock_samples/`
+  are kept untracked. They are **pending for review**.
 - **Version:** 0.2.0. Published releases: `v0.1.0`, `v0.2.0`.
 - **Build and tests:** Debug build is up to date; `ctest` passes 14/14 (last full run:
   session 588).
