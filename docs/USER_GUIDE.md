@@ -596,8 +596,10 @@ were. The next Esc clears the selection, and inside a component it leaves the co
     the width and thickness match a lumber size such as 38 × 38 mm it becomes that preset's name
     (for example `2×2`), and otherwise it becomes a custom label with the section (`Custom 45 × 38`).
     You can still type your own stock name at any time; a typed name is kept when the section
-    changes. The **Used** and **To buy** columns are read-only and show how the current plan
-    spends each stock; **To buy** is highlighted when that stock is short.
+    changes. Choose a lumber preset from the **Preset** chooser beside **Add stock** to set the
+    selected row's Width and Thickness; typing a preset name in **Name** is only a label and does
+    not change the section. The **Used** and **To buy** columns are read-only and show how the
+    current plan spends each stock; **To buy** is highlighted when that stock is short.
     **Add stock** adds a row copied from the selected stock (or a default 2×2, 3200 mm row when
     the list is empty), and **Remove stock** deletes the selected row, so the list can be
     emptied completely and started again. Options belong to the open project: an untitled

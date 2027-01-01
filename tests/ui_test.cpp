@@ -5152,6 +5152,87 @@ int main(int argc, char** argv)
             }
         }
 
+        // The preset chooser sets the selected row's section; the Name cell stays
+        // a free label and typing a preset name there changes nothing.
+        {
+            StockLayoutWindow presetWindow(nullptr);
+            presetWindow.setUnit(wb::Unit::Millimeter);
+            QTableWidget* presetOptions =
+                presetWindow.findChild<QTableWidget*>(QStringLiteral("stockOptionTable"));
+            QComboBox* presetCombo =
+                presetWindow.findChild<QComboBox*>(QStringLiteral("stockPresetCombo"));
+            check(presetCombo && presetOptions && presetCombo->currentText() ==
+                                                        QStringLiteral("2×2"),
+                  "the preset chooser shows the default 2×2 stock");
+            const auto setPresetCell = [&](int row, int column, const QString& value) {
+                QTableWidgetItem* item =
+                    presetOptions ? presetOptions->item(row, column) : nullptr;
+                if (item) item->setText(value);
+            };
+            setPresetCell(0, 2, QStringLiteral("45"));
+            setPresetCell(0, 3, QStringLiteral("70"));
+            check(presetOptions && presetOptions->item(0, 0) &&
+                      presetOptions->item(0, 0)->text() == QStringLiteral("Custom 45 × 70") &&
+                      presetCombo &&
+                      presetCombo->currentText() == QStringLiteral("Custom"),
+                  "a custom section names the row and shows Custom in the preset chooser");
+            if (presetCombo) {
+                const int twoByFour = presetCombo->findText(QStringLiteral("2×4"));
+                presetCombo->setCurrentIndex(twoByFour);
+                QMetaObject::invokeMethod(presetCombo, "activated", Qt::DirectConnection,
+                                          Q_ARG(int, twoByFour));
+                check(presetOptions && presetOptions->item(0, 2) &&
+                          presetOptions->item(0, 2)->text() == QStringLiteral("89") &&
+                          presetOptions->item(0, 3) &&
+                          presetOptions->item(0, 3)->text() == QStringLiteral("38") &&
+                          presetOptions->item(0, 0) &&
+                          presetOptions->item(0, 0)->text() == QStringLiteral("2×4"),
+                      "choosing 2×4 in the preset chooser sets 89 x 38 mm and its name");
+                presetCombo->setCurrentIndex(0);
+                QMetaObject::invokeMethod(presetCombo, "activated", Qt::DirectConnection,
+                                          Q_ARG(int, 0));
+                check(presetOptions->item(0, 2)->text() == QStringLiteral("89") &&
+                          presetOptions->item(0, 3)->text() == QStringLiteral("38") &&
+                          presetOptions->item(0, 0)->text() ==
+                              QStringLiteral("Custom 89 × 38") &&
+                          presetCombo->currentText() == QStringLiteral("Custom"),
+                      "choosing Custom changes the preset to custom and keeps 89 x 38 mm");
+                const int twoByFourAgain = presetCombo->findText(QStringLiteral("2×4"));
+                presetCombo->setCurrentIndex(twoByFourAgain);
+                QMetaObject::invokeMethod(presetCombo, "activated", Qt::DirectConnection,
+                                          Q_ARG(int, twoByFourAgain));
+                check(presetOptions->item(0, 0)->text() == QStringLiteral("2×4") &&
+                          presetCombo->currentText() == QStringLiteral("2×4"),
+                      "choosing 2×4 again returns the row to the preset");
+                setPresetCell(0, 0, QStringLiteral("Oak rail"));
+                setPresetCell(0, 2, QStringLiteral("45"));
+                check(presetCombo->currentText() == QStringLiteral("Custom"),
+                      "editing the name and section updates the preset chooser");
+                const int oneByTwo = presetCombo->findText(QStringLiteral("1×2"));
+                presetCombo->setCurrentIndex(oneByTwo);
+                QMetaObject::invokeMethod(presetCombo, "activated", Qt::DirectConnection,
+                                          Q_ARG(int, oneByTwo));
+                check(presetOptions->item(0, 2)->text() == QStringLiteral("38") &&
+                          presetOptions->item(0, 3)->text() == QStringLiteral("19") &&
+                          presetOptions->item(0, 0)->text() == QStringLiteral("Oak rail") &&
+                          presetCombo->currentText() == QStringLiteral("1×2"),
+                      "a preset changes a manually named row's section without renaming it");
+                presetCombo->setCurrentIndex(0);
+                QMetaObject::invokeMethod(presetCombo, "activated", Qt::DirectConnection,
+                                          Q_ARG(int, 0));
+                check(presetOptions->item(0, 2)->text() == QStringLiteral("38") &&
+                          presetOptions->item(0, 3)->text() == QStringLiteral("19") &&
+                          presetOptions->item(0, 0)->text() == QStringLiteral("Oak rail") &&
+                          presetCombo->currentText() == QStringLiteral("Custom"),
+                      "choosing Custom on a manually named row keeps its section and name");
+                setPresetCell(0, 0, QStringLiteral("2x2"));
+                check(presetOptions->item(0, 0)->text() == QStringLiteral("2x2") &&
+                          presetOptions->item(0, 2)->text() == QStringLiteral("38") &&
+                          presetOptions->item(0, 3)->text() == QStringLiteral("19"),
+                      "typing a preset name in Name does not change the section");
+            }
+        }
+
         // The sheet and linear stock pages share one window as two tabs.
         wb::Document layoutModel;
         layoutModel.addBoard(wb::Vec3(0.0, 0.0, 0.0), 0.3, 0.018, 0.2, "Side 1");

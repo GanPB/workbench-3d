@@ -1,4 +1,4 @@
-# Workbench — Status archive (sessions 2–559)
+# Workbench — Status archive (sessions 2–560)
 
 Older session entries moved out of `docs/STATUS.md` in session 567. Kept for history only;
 some sections near the bottom (file map, environment, open questions, next up) are stale and
@@ -17549,6 +17549,22 @@ faces in, erase an edge, all with undo.
 - Whether pushing a face into itself should clamp at the opposite face or refuse.
 - Text tool scope: screen-facing labels only, or true 3D text geometry?
 
+
+## Session 560 — Keep piece dimensions independent of linear stock
+
+- **Linear stock (`src/ui/StockLayoutWindow.{h,cpp}`).** Selecting a lumber preset, choosing
+  **Custom…**, editing the nominal width or thickness, or calling `setStockSection()` now changes
+  only the stock section and fit calculation. Existing piece widths and thicknesses stay exactly
+  as entered or imported from project parts. **Add piece** still starts with the current nominal
+  stock section.
+- **Why.** A stock preset describes material available for cutting; it must not rewrite the
+  dimensions of parts in the cut list. For example, selecting 2×3 must preserve a 40 × 40 mm
+  piece and report it as not fitting if the stock is too small.
+- **Tests (`tests/ui_test.cpp`).** Updated the preset and Custom section checks to require piece
+  dimensions to stay unchanged while stock fit results respond to the section.
+- **Docs.** The linear stock guide now says that stock changes do not edit existing piece rows.
+- **Verified.** `git diff --check` is clean. Build and UI tests were not run.
+- **State.** Uncommitted on `dev`; pre-existing local files were left untouched.
 
 ## Session 559 — Piece rows follow a Custom stock section
 

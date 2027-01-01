@@ -49,6 +49,8 @@ using namespace wb::ui::layout;
 
 namespace {
 
+constexpr int kOptionPresetCustomRole = Qt::UserRole + 1;
+
 QColor stockFillColor()
 {
     const UiColors& colors = uiColors();
@@ -86,6 +88,25 @@ QString sectionLabel(double width, double thickness, wb::Unit unit)
     return QString::fromStdString(wb::formatLength(width, unit)) +
            QStringLiteral(" × ") +
            QString::fromStdString(wb::formatLength(thickness, unit));
+}
+
+/// The lumber preset whose dressed width and thickness match, either way round,
+/// or -1 when the section is custom.
+int stockPresetForSection(double width, double thickness)
+{
+    if (!(width > 0.0) || !(thickness > 0.0)) return -1;
+    const double tolerance = 2e-4;
+    for (int index = 0; index <= static_cast<int>(wb::BoardPreset::FourByFour); ++index) {
+        const wb::BoardPreset preset = static_cast<wb::BoardPreset>(index);
+        const double presetWidth = wb::boardPresetWidth(preset);
+        const double presetThickness = wb::boardPresetThickness(preset);
+        const bool straight = std::fabs(width - presetWidth) <= tolerance &&
+                              std::fabs(thickness - presetThickness) <= tolerance;
+        const bool turned = std::fabs(width - presetThickness) <= tolerance &&
+                            std::fabs(thickness - presetWidth) <= tolerance;
+        if (straight || turned) return index;
+    }
+    return -1;
 }
 
 QString statusLabel(bool inStock)
@@ -1305,6 +1326,7 @@ StockLayoutWindow::StockLayoutWindow(wb::Document* document, QWidget* parent)
             [this](int currentRow, int, int, int) {
                 if (updating_ || currentRow < 0) return;
                 currentOption_ = currentRow;
+                syncPresetCombo();
             });
     layout->addWidget(optionTable_);
     auto* optionButtons = new QHBoxLayout();
@@ -1317,6 +1339,32 @@ StockLayoutWindow::StockLayoutWindow(wb::Document* document, QWidget* parent)
     removeStockButton->setFocusPolicy(Qt::NoFocus);
     optionButtons->addWidget(addStockButton);
     optionButtons->addWidget(removeStockButton);
+    optionButtons->addSpacing(10);
+    auto* presetLabel = new QLabel(tr("Preset:"), this);
+    presetLabel->setObjectName(QStringLiteral("stockField"));
+    presetCombo_ = new QComboBox(this);
+    presetCombo_->setObjectName(QStringLiteral("stockPresetCombo"));
+    presetCombo_->setFocusPolicy(Qt::ClickFocus);
+    presetCombo_->setToolTip(
+        tr("Choose a lumber preset for the selected stock row. Custom sections are typed in "
+           "the Width and Thickness cells."));
+    presetCombo_->addItem(tr("Custom"), -1);
+    for (int index = 0; index <= static_cast<int>(wb::BoardPreset::FourByFour); ++index) {
+        QString name = QString::fromLatin1(
+            wb::boardPresetName(static_cast<wb::BoardPreset>(index)));
+        name.replace(QLatin1Char('x'), QStringLiteral("×"));
+        presetCombo_->addItem(name, index);
+    }
+    connect(presetCombo_, QOverload<int>::of(&QComboBox::activated), this, [this](int index) {
+        if (updating_ || !presetCombo_) return;
+        const int preset = presetCombo_->itemData(index).toInt();
+        if (preset >= 0)
+            applyPresetToCurrentOption(preset);
+        else
+            makeCurrentOptionCustom();
+    });
+    optionButtons->addWidget(presetLabel);
+    optionButtons->addWidget(presetCombo_);
     auto* sectionHint = new QLabel(
         tr("Pieces wider or thicker than the nominal section do not fit."), this);
     sectionHint->setObjectName(QStringLiteral("stockHint"));
@@ -1604,6 +1652,7 @@ void StockLayoutWindow::setStockSection(double width, double thickness)
     setOptionCell(row, 3, thickness > 0.0
                               ? QString::fromStdString(wb::formatNumber(thickness, unit_))
                               : QString());
+    setOptionPresetCustom(row, false);
     syncOptionNameFromSection(row);
     recompute();
 }
@@ -1645,26 +1694,37 @@ void StockLayoutWindow::setOptionCell(int row, int column, const QString& text)
 QString StockLayoutWindow::autoOptionName(double width, double thickness) const
 {
     if (!(width > 0.0) || !(thickness > 0.0)) return tr("Custom");
-    // Presets are lumber sizes from 1x2 through 4x4, matched either way round
-    // because a board may be listed across its thickness or its width. The
-    // tolerance covers rounding when the project unit is inches.
-    const double tolerance = 2e-4;
-    for (int index = 0; index <= static_cast<int>(wb::BoardPreset::FourByFour); ++index) {
-        const wb::BoardPreset preset = static_cast<wb::BoardPreset>(index);
-        const double presetWidth = wb::boardPresetWidth(preset);
-        const double presetThickness = wb::boardPresetThickness(preset);
-        const bool straight = std::fabs(width - presetWidth) <= tolerance &&
-                              std::fabs(thickness - presetThickness) <= tolerance;
-        const bool turned = std::fabs(width - presetThickness) <= tolerance &&
-                            std::fabs(thickness - presetWidth) <= tolerance;
-        if (!straight && !turned) continue;
-        QString name = QString::fromLatin1(wb::boardPresetName(preset));
+    const int presetIndex = stockPresetForSection(width, thickness);
+    if (presetIndex >= 0) {
+        QString name = QString::fromLatin1(
+            wb::boardPresetName(static_cast<wb::BoardPreset>(presetIndex)));
         name.replace(QLatin1Char('x'), QStringLiteral("×"));
         return name;
     }
+    return customOptionName(width, thickness);
+}
+
+QString StockLayoutWindow::customOptionName(double width, double thickness) const
+{
+    if (!(width > 0.0) || !(thickness > 0.0)) return tr("Custom");
     return tr("Custom %1 × %2")
         .arg(QString::fromStdString(wb::formatNumber(width, unit_)),
              QString::fromStdString(wb::formatNumber(thickness, unit_)));
+}
+
+bool StockLayoutWindow::optionPresetIsCustom(int row) const
+{
+    if (!optionTable_ || row < 0 || row >= optionTable_->rowCount()) return false;
+    const QTableWidgetItem* item = optionTable_->item(row, 0);
+    return item && item->data(kOptionPresetCustomRole).toBool();
+}
+
+void StockLayoutWindow::setOptionPresetCustom(int row, bool custom)
+{
+    if (!optionTable_ || row < 0 || row >= optionTable_->rowCount()) return;
+    const QSignalBlocker block(optionTable_);
+    if (QTableWidgetItem* item = optionTable_->item(row, 0))
+        item->setData(kOptionPresetCustomRole, custom);
 }
 
 bool StockLayoutWindow::optionNameIsAuto(int row) const
@@ -1677,6 +1737,7 @@ bool StockLayoutWindow::optionNameIsAuto(int row) const
 void StockLayoutWindow::setOptionNameAuto(int row, bool automatic)
 {
     if (!optionTable_ || row < 0 || row >= optionTable_->rowCount()) return;
+    const QSignalBlocker block(optionTable_);
     if (QTableWidgetItem* item = optionTable_->item(row, 0))
         item->setData(Qt::UserRole, automatic);
 }
@@ -1691,6 +1752,64 @@ void StockLayoutWindow::syncOptionNameFromSection(int row)
     const QSignalBlocker block(optionTable_);
     setOptionCell(row, 0, name);
     setOptionNameAuto(row, true);
+}
+
+void StockLayoutWindow::syncPresetCombo()
+{
+    if (!presetCombo_ || !optionTable_) return;
+    const bool hasRow =
+        currentOption_ >= 0 && currentOption_ < optionTable_->rowCount();
+    presetCombo_->setEnabled(hasRow);
+    int comboIndex = 0;
+    if (hasRow) {
+        const double width = parseMetres(optionCellText(currentOption_, 2), unit_);
+        const double thickness = parseMetres(optionCellText(currentOption_, 3), unit_);
+        const int preset = stockPresetForSection(width, thickness);
+        if (preset < 0 && optionPresetIsCustom(currentOption_))
+            setOptionPresetCustom(currentOption_, false);
+        if (preset >= 0 && !optionPresetIsCustom(currentOption_)) {
+            const int found = presetCombo_->findData(preset);
+            if (found >= 0) comboIndex = found;
+        }
+    }
+    const QSignalBlocker block(presetCombo_);
+    presetCombo_->setCurrentIndex(comboIndex);
+}
+
+void StockLayoutWindow::applyPresetToCurrentOption(int presetIndex)
+{
+    if (!optionTable_ || currentOption_ < 0 || currentOption_ >= optionTable_->rowCount()) return;
+    if (presetIndex < 0 || presetIndex > static_cast<int>(wb::BoardPreset::FourByFour)) return;
+    const wb::BoardPreset preset = static_cast<wb::BoardPreset>(presetIndex);
+    const double width = wb::boardPresetWidth(preset);
+    const double thickness = wb::boardPresetThickness(preset);
+    setOptionPresetCustom(currentOption_, false);
+    setOptionCell(currentOption_, 2,
+                  QString::fromStdString(wb::formatNumber(width, unit_)));
+    setOptionCell(currentOption_, 3,
+                  QString::fromStdString(wb::formatNumber(thickness, unit_)));
+    syncOptionNameFromSection(currentOption_);
+    syncPresetCombo();
+    recompute();
+}
+
+void StockLayoutWindow::makeCurrentOptionCustom()
+{
+    if (!optionTable_ || currentOption_ < 0 || currentOption_ >= optionTable_->rowCount()) return;
+    const double width = parseMetres(optionCellText(currentOption_, 2), unit_);
+    const double thickness = parseMetres(optionCellText(currentOption_, 3), unit_);
+    if (stockPresetForSection(width, thickness) < 0) {
+        setOptionPresetCustom(currentOption_, false);
+        syncPresetCombo();
+        return;
+    }
+    setOptionPresetCustom(currentOption_, true);
+    if (optionNameIsAuto(currentOption_)) {
+        setOptionCell(currentOption_, 0, customOptionName(width, thickness));
+        setOptionNameAuto(currentOption_, true);
+    }
+    syncPresetCombo();
+    recompute();
 }
 
 bool StockLayoutWindow::currentStockOption(wb::StockOption& option) const
@@ -1716,15 +1835,21 @@ void StockLayoutWindow::selectOptionRow(int row)
     if (!optionTable_) return;
     if (optionTable_->rowCount() == 0) {
         currentOption_ = -1;
-        const QSignalBlocker block(optionTable_);
-        optionTable_->clearSelection();
-        optionTable_->setCurrentCell(-1, -1);
+        {
+            const QSignalBlocker block(optionTable_);
+            optionTable_->clearSelection();
+            optionTable_->setCurrentCell(-1, -1);
+        }
+        syncPresetCombo();
         return;
     }
     const int clamped = std::clamp(row, 0, optionTable_->rowCount() - 1);
     currentOption_ = clamped;
-    const QSignalBlocker block(optionTable_);
-    optionTable_->setCurrentCell(clamped, 0);
+    {
+        const QSignalBlocker block(optionTable_);
+        optionTable_->setCurrentCell(clamped, 0);
+    }
+    syncPresetCombo();
 }
 
 void StockLayoutWindow::updateOptionStats(const wb::CutPlan& plan)
@@ -1776,6 +1901,7 @@ void StockLayoutWindow::addOptionRow(const QString& name, double length, double 
     if (QTableWidgetItem* nameItem = optionTable_->item(row, 0)) {
         const QString autoName = autoOptionName(width, thickness);
         nameItem->setData(Qt::UserRole, name.isEmpty() || name == autoName);
+        nameItem->setData(kOptionPresetCustomRole, false);
     }
     setCell(1, QString::fromStdString(wb::formatNumber(length, unit_)), true);
     setCell(2,
@@ -1887,6 +2013,11 @@ void StockLayoutWindow::loadSettings()
                     setOptionNameAuto(optionTable_->rowCount() - 1,
                                       settings.value(QStringLiteral("autoName")).toBool());
                 }
+                if (settings.contains(QStringLiteral("customPreset"))) {
+                    setOptionPresetCustom(
+                        optionTable_->rowCount() - 1,
+                        settings.value(QStringLiteral("customPreset")).toBool());
+                }
             }
             settings.endArray();
             loaded = true;
@@ -1928,6 +2059,7 @@ void StockLayoutWindow::saveSettings()
         settings.setValue(QStringLiteral("thickness"), option.thickness);
         settings.setValue(QStringLiteral("available"), option.available);
         settings.setValue(QStringLiteral("autoName"), optionNameIsAuto(index));
+        settings.setValue(QStringLiteral("customPreset"), optionPresetIsCustom(index));
     }
     settings.endArray();
     settings.endGroup();
@@ -2145,6 +2277,7 @@ void StockLayoutWindow::recompute()
         options.empty() ? wb::CutPlan{} : wb::packStockOptions(items, options, kerf);
     updateRowColors(rows);
     updateOptionStats(plan);
+    syncPresetCombo();
     {
         // Fit the option table to its rows up to a scrollable four.
         const int rowHeight = std::max(24, optionTable_->verticalHeader()->defaultSectionSize());

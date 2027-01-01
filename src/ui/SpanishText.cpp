@@ -315,6 +315,12 @@ const Entry kSpanish[] = {
      "su nombre, largo, sección o cantidad disponible. Un nombre que no hayas escrito tú sigue "
      "la sección y toma el nombre de una madera estándar cuando el ancho y el grosor coinciden.",
      nullptr},
+    {"Preset:", "Preajuste:", nullptr},
+    {"Choose a lumber preset for the selected stock row. Custom sections are typed in the Width "
+     "and Thickness cells.",
+     "Elige una medida estándar para la fila de madera seleccionada. Las secciones "
+     "personalizadas se escriben en las celdas de ancho y grosor.",
+     nullptr},
     {"Custom", "Personalizado", nullptr},
     {"Custom %1 × %2", "Personalizado %1 × %2", nullptr},
     {"Used %1 · Offcut %2 · %3 %", "Usado %1 · Sobrante %2 · %3 %", nullptr},

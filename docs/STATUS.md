@@ -13,16 +13,50 @@ the plan; `docs/PROJECT_ANALYSIS.md` has the current review findings.
   layout project switching and Escape to close layouts) are committed as `64d9a06` and
   pushed to `origin/dev`. The sample projects and PDFs in `projects/linear_stock_samples/`
   are kept untracked. Session 589 (2D SVG/DXF outline export and the SketchUp export filter
-  fix) is committed on `dev` (not pushed yet).
+  fix) and session 590 (linear stock preset chooser) are committed on `dev`.
+- **Needs a decision:** how linear stock options are stored. They currently auto-save per
+  project path in settings; the recommendation is to move them into the `.wb` project document.
+- **Needs review:** the new **Preset** chooser in Linear stock (session 590), including its
+  `Custom` mode.
 - **Version:** 0.2.0. Published releases: `v0.1.0`, `v0.2.0`.
 - **Build and tests:** Debug build is up to date; `ctest` passes 14/14 (last full run:
-  session 589).
+  session 590).
 - **Broken:** nothing known.
 - **Next:** item 12 (component instancing) needs only the SketchUp smoke tests on the user's
   side; the next implementable feature is item 26 (remaining cut-list and sheet-goods work).
   Items 28, 33 and 34 are closed.
-- **History:** sessions 560–589 are below. Sessions 2–559 are in `docs/STATUS_ARCHIVE.md`,
+- **History:** sessions 561–590 are below. Sessions 2–560 are in `docs/STATUS_ARCHIVE.md`,
   an internal file like this one.
+
+## Session 590 — Linear stock preset chooser (trial)
+
+- **Needs a decision — stock options persistence.** Stock options are saved per project path
+  in application settings right away, not in the `.wb` file, so changing them does not mark the
+  model dirty or prompt on close. Recommendation recorded: move stock options into the project
+  document (or make the auto-save explicit) rather than the current per-path settings; not
+  implemented yet. The inverse idea of typing a preset name in the Name cell to change the
+  section was replaced with a dedicated chooser so the Name cell stays a free label.
+- **Preset chooser (`src/ui/StockLayoutWindow.{h,cpp}`).** Added a **Preset:** combo beside
+  **Add stock** / **Remove stock**, listing `Custom` and the lumber presets `1×2` through `4×4`.
+  It reflects the selected row's section as the cells change (including turned sections); choosing
+  a preset sets that row's Width and Thickness, lets an automatic name follow, and leaves a
+  manually typed name alone. Choosing `Custom` switches the row to custom mode while keeping its
+  Width and Thickness (an automatic name becomes `Custom <width> × <thickness>`, a manual name
+  stays); the custom flag is saved per option so it survives reopening. Width/Thickness remain
+  editable directly; typing a preset name in Name does not modify dimensions.
+- **Fix after review.** The first chooser version snapped back to the preset when Custom was
+  chosen because programmatic item-data writes fired `cellChanged` and cleared the automatic-name
+  flag. `setOptionNameAuto` / `setOptionPresetCustom` now block the table signals while writing
+  item data, and Custom stays selected until dimensions change away from preset values or a
+  preset is chosen again.
+- **Needs review — preset chooser.** The chooser and its Custom mode are a trial awaiting the
+  user's verdict; they can be reverted if the UX is not liked.
+- **Tests and docs.** `ui_test` covers the default 2×2 display, custom sections showing Custom,
+  choosing 2×4 setting 89 × 38 mm, choosing Custom keeping 89 × 38 mm with a custom label,
+  returning to 2×4, preset changes on manually named rows, Custom on a manually named row and
+  typing a preset name not changing dimensions. USER_GUIDE and Spanish tooltip entries updated.
+  Full `ctest` run passes 14/14.
+- **State.** Committed on `dev` and pushed; may be reverted if the UX is not liked.
 
 ## Session 589 — SVG/DXF 2D outline export (item 28); SketchUp export filter fix
 
@@ -644,21 +678,5 @@ the plan; `docs/PROJECT_ANALYSIS.md` has the current review findings.
 - **Why.** The previous strip filled the full stock width for every piece, so a 40 × 40 mm part
   on 89 × 89 mm stock looked as wide as the stock even though it left material unused.
 - **Docs.** Updated the Linear stock guide to describe the proportional width view.
-- **Verified.** `git diff --check` is clean. Build and UI tests were not run.
-- **State.** Uncommitted on `dev`; pre-existing local files were left untouched.
-
-## Session 560 — Keep piece dimensions independent of linear stock
-
-- **Linear stock (`src/ui/StockLayoutWindow.{h,cpp}`).** Selecting a lumber preset, choosing
-  **Custom…**, editing the nominal width or thickness, or calling `setStockSection()` now changes
-  only the stock section and fit calculation. Existing piece widths and thicknesses stay exactly
-  as entered or imported from project parts. **Add piece** still starts with the current nominal
-  stock section.
-- **Why.** A stock preset describes material available for cutting; it must not rewrite the
-  dimensions of parts in the cut list. For example, selecting 2×3 must preserve a 40 × 40 mm
-  piece and report it as not fitting if the stock is too small.
-- **Tests (`tests/ui_test.cpp`).** Updated the preset and Custom section checks to require piece
-  dimensions to stay unchanged while stock fit results respond to the section.
-- **Docs.** The linear stock guide now says that stock changes do not edit existing piece rows.
 - **Verified.** `git diff --check` is clean. Build and UI tests were not run.
 - **State.** Uncommitted on `dev`; pre-existing local files were left untouched.

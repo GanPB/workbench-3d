@@ -127,6 +127,8 @@ private:
     /// The stock name that matches a width and thickness: a lumber preset
     /// name, "Custom <width> × <thickness>", or "Custom" when incomplete.
     QString autoOptionName(double width, double thickness) const;
+    /// The custom section label for a width and thickness.
+    QString customOptionName(double width, double thickness) const;
     /// True when this row's name still follows its section automatically
     /// rather than a name the user typed.
     bool optionNameIsAuto(int row) const;
@@ -134,6 +136,15 @@ private:
     void setOptionNameAuto(int row, bool automatic);
     /// Updates an automatic row name after its width or thickness changed.
     void syncOptionNameFromSection(int row);
+    /// Shows the selected row's lumber preset in the preset chooser, or Custom.
+    void syncPresetCombo();
+    /// Sets the selected row's width and thickness from a lumber preset.
+    void applyPresetToCurrentOption(int presetIndex);
+    /// Switches the selected row to custom mode while keeping its current
+    /// width and thickness, so the preset chooser leaves a preset.
+    void makeCurrentOptionCustom();
+    bool optionPresetIsCustom(int row) const;
+    void setOptionPresetCustom(int row, bool custom);
     /// Parses the selected option row; false when the selection is not valid.
     bool currentStockOption(wb::StockOption& option) const;
     /// Selects an option row and keeps currentOption_ in step.
@@ -159,6 +170,7 @@ private:
     int currentOption_ = 0;
 
     QComboBox* stockKerf_ = nullptr;
+    QComboBox* presetCombo_ = nullptr;
     QTableWidget* optionTable_ = nullptr;
     QTableWidget* table_ = nullptr;
     StockCanvas* canvas_ = nullptr;
