@@ -542,6 +542,14 @@ were. The next Esc clears the selection, and inside a component it leaves the co
   export carries faces with holes, flat colours, groups, components and placements, softened
   edges, loose edges, bounded guides, points, dimensions, labels, scenes as pages, hidden
   placements and finish/grain attributes, converted to inches.
+- **File -> Export 2D Outline…** writes the selected face, or selected coplanar faces of a flat
+  part, as an SVG or DXF 2D outline in the project unit. Choose SVG or DXF in the dialog; a typed
+  `.dxf` or `.svg` suffix also selects the format. Each outer loop and hole becomes one closed
+  path, with coordinates starting at the outline's lower-left corner (0, 0), outer boundaries
+  counter-clockwise and holes clockwise. SVG flips Y so the shape is upright and writes the
+  physical width/height; DXF is R12 ASCII with `$INSUNITS` set to mm, cm, m or in. This is a
+  plain vector dump of the face loops: it includes no kerf or tool-radius offset, tabs, toolpaths
+  or G-code. Tilted or non-coplanar selected faces are refused; select one face or coplanar faces.
 - **File -> Export Parts PDF…** writes a parts document for grouped or component geometry:
   - The window shows the project, pieces, unique parts and page count, a warning over 40 pages,
     and the units (mm, cm, m, in). Set **File name** (default `<project>_parts.pdf`), **Location**
@@ -673,4 +681,6 @@ were. The next Esc clears the selection, and inside a component it leaves the co
   segments.
 - STL and OBJ export surfaces only and cannot be imported back. SketchUp import/export limits are
   listed under Files.
+- SVG and DXF outline export writes the selected face loops only; it is not a CAM toolpath and
+  does not apply kerf or tool-radius compensation.
 - There is no parametric history, material library or web stack.

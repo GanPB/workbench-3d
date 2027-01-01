@@ -140,6 +140,8 @@ set(WORKBENCH_MODEL_SOURCES
     src/io/document_io.cpp
     src/io/export_mesh.h
     src/io/export_mesh.cpp
+    src/io/export_outline.h
+    src/io/export_outline.cpp
     src/io/export_skp.h
     src/io/export_skp.cpp
     src/io/import_skp.h

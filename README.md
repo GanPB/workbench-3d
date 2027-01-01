@@ -19,7 +19,8 @@ Draw → Split → Push/Pull → Assemble
 - Place stock boards, cut rabbets, grooves, dados, half laps, dovetails, mortises and tenons, and
   rout edge profiles with a bit catalogue.
 - Measure, add labels, group geometry, paint faces with colours and materials, and save projects in
-  the `.wb` format. Open SketchUp `.skp` files and export STL, OBJ or SketchUp models.
+  the `.wb` format. Open SketchUp `.skp` files and export STL, OBJ or SketchUp models, plus
+  selected faces as SVG or DXF 2D outlines.
 
 ## Screenshots
 

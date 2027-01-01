@@ -164,6 +164,50 @@ int main(int argc, char** argv)
     check(MainWindow::firstWindowSize(QSize()) == QSize(1280, 800),
           "an unknown screen keeps the intended size");
 
+    {
+        QString resolved;
+        check(MainWindow::exportModelFormat(QStringLiteral("model"),
+                                            QStringLiteral("SketchUp model (*.skp)"),
+                                            &resolved) == QStringLiteral("skp") &&
+                  resolved == QStringLiteral("model.skp"),
+              "the SketchUp filter appends .skp to an unnamed export");
+        check(MainWindow::exportModelFormat(QStringLiteral("model"),
+                                            QStringLiteral("Modelo de SketchUp (*.skp)"),
+                                            &resolved) == QStringLiteral("skp") &&
+                  resolved == QStringLiteral("model.skp"),
+              "the translated SketchUp filter also appends .skp");
+        check(MainWindow::exportModelFormat(QStringLiteral("model"),
+                                            QStringLiteral("Wavefront OBJ (*.obj)"),
+                                            &resolved) == QStringLiteral("obj") &&
+                  resolved == QStringLiteral("model.obj"),
+              "the OBJ filter appends .obj");
+        check(MainWindow::exportModelFormat(QStringLiteral("model"),
+                                            QStringLiteral("STL, binary (*.stl)"),
+                                            &resolved) == QStringLiteral("stl") &&
+                  resolved == QStringLiteral("model.stl"),
+              "the STL filter appends .stl");
+        check(MainWindow::exportModelFormat(QStringLiteral("model.obj"),
+                                            QStringLiteral("SketchUp model (*.skp)"),
+                                            &resolved) == QStringLiteral("obj") &&
+                  resolved == QStringLiteral("model.obj"),
+              "a typed extension wins over the selected filter");
+        check(MainWindow::exportOutlineFormat(QStringLiteral("part"),
+                                              QStringLiteral("SVG outline (*.svg)"),
+                                              &resolved) == QStringLiteral("svg") &&
+                  resolved == QStringLiteral("part.svg"),
+              "the SVG outline filter appends .svg");
+        check(MainWindow::exportOutlineFormat(QStringLiteral("part"),
+                                              QStringLiteral("Contorno DXF (*.dxf)"),
+                                              &resolved) == QStringLiteral("dxf") &&
+                  resolved == QStringLiteral("part.dxf"),
+              "the translated DXF outline filter appends .dxf");
+        check(MainWindow::exportOutlineFormat(QStringLiteral("part.dxf"),
+                                              QStringLiteral("SVG outline (*.svg)"),
+                                              &resolved) == QStringLiteral("dxf") &&
+                  resolved == QStringLiteral("part.dxf"),
+              "a typed .dxf suffix selects DXF for an outline");
+    }
+
     QToolBar* bar = window.findChild<QToolBar*>(QStringLiteral("mainToolBar"));
     check(bar != nullptr, "the command bar is there");
     if (bar) {
@@ -5164,9 +5208,11 @@ int main(int argc, char** argv)
     // --- Export Parts PDF: the menu entry, the unit list and a real export ---
     {
         bool haveAction = false;
+        bool haveOutlineAction = false;
         bool centimetersShown = false;
         for (QAction* action : window.findChildren<QAction*>()) {
             if (action->text() == QStringLiteral("Export &Parts PDF…")) haveAction = true;
+            if (action->text() == QStringLiteral("Export &2D Outline…")) haveOutlineAction = true;
         }
         for (QComboBox* combo : window.findChildren<QComboBox*>()) {
             for (int i = 0; i < combo->count(); ++i) {
@@ -5175,6 +5221,7 @@ int main(int argc, char** argv)
             }
         }
         check(haveAction, "the File menu offers Export Parts PDF");
+        check(haveOutlineAction, "the File menu offers Export 2D Outline");
         check(centimetersShown, "the unit list offers centimetres");
 
         wb::Document partsDocument;

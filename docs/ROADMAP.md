@@ -12,8 +12,8 @@ the meaning they had in `docs/STATUS.md`.
 more of a user's work into our own files (the save format, export) needs the durability to match
 before it ships.
 
-**Next up (December 2026).** Item 28 (SVG and DXF outline export), followed by item 12
-(component instancing).
+**Next up (January 2027).** Item 12 (component instancing) only needs SketchUp smoke tests;
+the next implementable feature is item 26 (remaining cut-list and sheet-goods work).
 
 | # | Task | Kind | Effort |
 |---|---|---|---|
@@ -21,7 +21,6 @@ before it ships.
 | 12 | Component instancing (adopted; next milestone) | planned feature | L |
 | 22 | Structural load check (exploratory, not committed) | research | L–XL |
 | 26 | Cut list reports: kerf and sheet-goods nesting | planned feature | M–L |
-| 28 | 2D outline export to SVG and DXF | planned feature | S–M |
 | 29 | Exploded views and assembly steps | planned feature | M–L |
 | 30 | Material model, wood movement and hardware list | research | M–L |
 | 31 | Improve the parts PDF export | planned feature | M–L |
@@ -216,22 +215,6 @@ cut list (`PartsDocument.h/.cpp`).
 **Verify.** Two 300 × 200 mm parts on a 1220 × 2440 mm sheet give one sheet; a part larger than the
 sheet is reported as not fitting; changing the kerf changes the packed result; the model is
 unchanged after a report. (All four are covered by `parts_test` and `ui_test` after session 527.)
-
----
-
-## 28. 2D outline export to SVG and DXF
-
-**Why.** A woodworker with a CNC router or a laser wants a flat outline of a part or a face. Only
-STL, OBJ and SKP export exist. This is a bounded export over ordinary geometry and fits next to
-the existing exporters; G-code is much later.
-
-**What.** Export a selected face or a flat part's outline (outer loop and holes) as SVG and DXF
-2D outlines in the project unit. Keep it a dump of the face loops, like the other exporters.
-
-**Where.** `src/io/` beside `export_mesh`; menu entry under File → Export.
-
-**Verify.** `io_test` exports a rectangle with a hole, checks the loop coordinates and units, and
-checks that a mesh exported from the same model is unchanged.
 
 ---
 

@@ -122,7 +122,7 @@ src/
   tools/                draw, modify, joint and measure tools (no Qt, no GL)
   render/               Viewport, grid, mesh renderer, overlays, router cues
   ui/                   MainWindow, panels, Layouts window, reports, preferences
-  io/                   .wb save/load, STL/OBJ export, .skp import/export; third_party/ holds OpenSKP and miniz
+  io/                   .wb save/load, STL/OBJ/SVG/DXF export, .skp import/export; third_party/ holds OpenSKP and miniz
 tests/
   render_smoke.cpp      headless GL verification
   camera_test.cpp       camera maths
@@ -397,6 +397,11 @@ planes, unbounded construction lines and dotted-guide styling. Guides, points, d
 labels owned by a group or component definition are read from the definition, transformed by its
 base occurrence into Workbench's world frame and tagged with an `AnnotationOwner`; that ownership
 survives the `.wb` format (since v21) and is written back into the definition's builder on export.
+
+`src/io/export_outline.{h,cpp}` writes the selected face, or selected coplanar faces of a flat
+part, as a 2D outline: R12 ASCII DXF with `$INSUNITS`, or SVG with a Y flip. It is a direct dump
+of the face loops (outer boundary and holes) shifted to their lower-left corner in the project
+unit, with fixed outer CCW / hole CW winding and no kerf or tool-path offset.
 
 `src/io/export_skp.{h,cpp}` is the export boundary and writes a classic SketchUp v17 file through
 OpenSKP's `SkpBuilder`: File > Export accepts `.skp` beside STL and OBJ. Faces, holes, quantised

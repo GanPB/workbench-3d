@@ -1,4 +1,4 @@
-# Workbench — Status archive (sessions 2–558)
+# Workbench — Status archive (sessions 2–559)
 
 Older session entries moved out of `docs/STATUS.md` in session 567. Kept for history only;
 some sections near the bottom (file map, environment, open questions, next up) are stale and
@@ -17549,6 +17549,22 @@ faces in, erase an edge, all with undo.
 - Whether pushing a face into itself should clamp at the opposite face or refuse.
 - Text tool scope: screen-facing labels only, or true 3D text geometry?
 
+
+## Session 559 — Piece rows follow a Custom stock section
+
+- **Stock section tracking (`src/ui/StockLayoutWindow.{h,cpp}`).** The window now keeps the last
+  nominal stock section in metres (`stockSectionWidth_`, `stockSectionThickness_`). When the
+  user changes the nominal width or thickness in **Custom** mode, `applyStockSectionChange()`
+  moves every piece row that carried the old stock section to the new one (the same way
+  picking a preset does), then recomputes. Preset picks, `setStockSection()`, `setUnit()` and
+  `loadSettings()` keep the stored section in sync.
+- **Why.** After picking 4×4 the piece rows held 89 × 89 mm. Picking Custom and typing a smaller
+  section left those rows at 89 × 89, so pieces that matched the stock section stopped fitting.
+- **Tests (`tests/ui_test.cpp`).** Checks that a Custom width and thickness move the matching
+  piece rows and the pieces still fit.
+- **Verified.** Build clean; `ui_test` passes. A probe confirmed 4×4 → Custom → 100 × 100 mm
+  and 90 × 90 mm keeps all 10 pieces placed. The window was not viewed on a display.
+- **State.** Uncommitted on `dev` with the earlier layout changes.
 
 ## Session 558 — Linear stock list is read-only and Custom keeps its place
 

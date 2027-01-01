@@ -12,15 +12,54 @@ the plan; `docs/PROJECT_ANALYSIS.md` has the current review findings.
   exact-section planning, automatic stock names, multi-lane layout fixes, sample projects,
   layout project switching and Escape to close layouts) are committed as `64d9a06` and
   pushed to `origin/dev`. The sample projects and PDFs in `projects/linear_stock_samples/`
-  are kept untracked. They are **pending for review**.
+  are kept untracked. Session 589 (2D SVG/DXF outline export and the SketchUp export filter
+  fix) is committed on `dev` (not pushed yet).
 - **Version:** 0.2.0. Published releases: `v0.1.0`, `v0.2.0`.
 - **Build and tests:** Debug build is up to date; `ctest` passes 14/14 (last full run:
-  session 588).
+  session 589).
 - **Broken:** nothing known.
-- **Next:** roadmap item 28 (SVG and DXF outline export), then item 12 (component
-  instancing). Items 33 and 34 are closed.
-- **History:** sessions 559–588 are below. Sessions 2–558 are in `docs/STATUS_ARCHIVE.md`,
+- **Next:** item 12 (component instancing) needs only the SketchUp smoke tests on the user's
+  side; the next implementable feature is item 26 (remaining cut-list and sheet-goods work).
+  Items 28, 33 and 34 are closed.
+- **History:** sessions 560–589 are below. Sessions 2–559 are in `docs/STATUS_ARCHIVE.md`,
   an internal file like this one.
+
+## Session 589 — SVG/DXF 2D outline export (item 28); SketchUp export filter fix
+
+- **Outline exporter (`src/io/export_outline.{h,cpp}`).** Added `exportOutline` and
+  `exportOutlineFile` for `OutlineFormat::Svg` and `OutlineFormat::Dxf`. It reads the selected
+  face, or selected coplanar faces of a flat part, from the document selection, refuses
+  non-coplanar surfaces, and writes each outer loop and hole as a closed path. Coordinates are
+  shifted to the outline's lower-left corner at (0,0), in the project unit; outer loops are
+  counter-clockwise and holes clockwise. SVG flips Y for upright viewing and carries physical
+  width/height; DXF is R12 ASCII with `$INSUNITS` (mm/cm/m/in). File export uses the atomic
+  temp-file pattern. It is a face-loop dump only, with no kerf/tool offset or G-code.
+- **UI and translations (`src/ui/MainWindow.{h,cpp}`, `src/ui/SpanishText.cpp`).** File →
+  **Export 2D Outline…** checks for a face selection, offers SVG and DXF filters, picks the
+  format from the typed suffix or filter, and reports exporter errors. Spanish entries added.
+- **SketchUp export bug.** `MainWindow::exportGeometry` checked the selected filter for the
+  literal `"SKP"` while the filter text reads `SketchUp model (*.skp)`, so an extensionless
+  SketchUp export fell through to STL. Extracted `MainWindow::exportModelFormat` to choose the
+  extension from the typed suffix or case-insensitive filter wildcards; `.skp`, `.obj` and
+  `.stl` now resolve correctly.
+- **Tests and docs.** `io_test` covers a rectangle with a hole in SVG and DXF: loop coordinates,
+  Y flip, winding, bounds, units in mm and cm, flat multiple faces, tilted/no-selection
+  refusals, file export, and an unchanged STL export. `ui_test` checks the menu action and
+  format resolution for English/Spanish SketchUp filters and typed suffixes. Docs updated;
+  roadmap item 28 removed and next item noted. Full `ctest` run passes 14/14. Not tested with a
+  real CNC/laser application, by design.
+- **Review pass.** Added the `exportOutlineFormat` helper and tests for SVG/DXF filter
+  resolution (English/Spanish, typed suffix), metre-unit SVG/DXF checks and a vertical-face
+  projection check; updated README, PROJECT_GUIDE and USER_GUIDE. Verified the sample SVG with
+  `rsvg-convert`; the user opened `flat_bracket.svg` in a browser and confirmed the two holes
+  match the project.
+- **Sample for review (untracked).** `projects/linear_stock_samples/flat_bracket.{wb,svg,dxf}`: a
+  160 × 90 mm bracket with two 20 mm holes exported as SVG and DXF; its `.wb` is the flat
+  project with the ring face ready to select.
+- **SketchUp smoke test (user).** The detailed house `.skp` export opened in SketchUp Web with
+  geometry/definitions present; textures differ and some faces are white, matching the known
+  dropped textures/UVs limitation. Desktop SketchUp 2017–2026 remain open for item 12.
+- **Still open:** pending for review.
 
 ## Session 588 — Escape closes the Layouts window
 
@@ -623,19 +662,3 @@ the plan; `docs/PROJECT_ANALYSIS.md` has the current review findings.
 - **Docs.** The linear stock guide now says that stock changes do not edit existing piece rows.
 - **Verified.** `git diff --check` is clean. Build and UI tests were not run.
 - **State.** Uncommitted on `dev`; pre-existing local files were left untouched.
-
-## Session 559 — Piece rows follow a Custom stock section
-
-- **Stock section tracking (`src/ui/StockLayoutWindow.{h,cpp}`).** The window now keeps the last
-  nominal stock section in metres (`stockSectionWidth_`, `stockSectionThickness_`). When the
-  user changes the nominal width or thickness in **Custom** mode, `applyStockSectionChange()`
-  moves every piece row that carried the old stock section to the new one (the same way
-  picking a preset does), then recomputes. Preset picks, `setStockSection()`, `setUnit()` and
-  `loadSettings()` keep the stored section in sync.
-- **Why.** After picking 4×4 the piece rows held 89 × 89 mm. Picking Custom and typing a smaller
-  section left those rows at 89 × 89, so pieces that matched the stock section stopped fitting.
-- **Tests (`tests/ui_test.cpp`).** Checks that a Custom width and thickness move the matching
-  piece rows and the pieces still fit.
-- **Verified.** Build clean; `ui_test` passes. A probe confirmed 4×4 → Custom → 100 × 100 mm
-  and 90 × 90 mm keeps all 10 pieces placed. The window was not viewed on a display.
-- **State.** Uncommitted on `dev` with the earlier layout changes.

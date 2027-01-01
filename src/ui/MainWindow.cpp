@@ -1,6 +1,7 @@
 #include "MainWindow.h"
 
 #include "io/export_mesh.h"
+#include "io/export_outline.h"
 
 #include <QAbstractButton>
 #include <QAction>
@@ -746,8 +747,13 @@ void MainWindow::createActions()
     connect(saveAsAct_, &QAction::triggered, this, &MainWindow::saveDocumentAs);
 
     exportAct_ = new QAction(tr("E&xport…"), this);
-    exportAct_->setStatusTip(tr("Write the model out as STL or OBJ."));
+    exportAct_->setStatusTip(tr("Write the model out as STL, OBJ or SketchUp."));
     connect(exportAct_, &QAction::triggered, this, &MainWindow::exportGeometry);
+
+    outlineAct_ = new QAction(tr("Export &2D Outline…"), this);
+    outlineAct_->setStatusTip(
+        tr("Write the selected face or flat part as an SVG or DXF 2D outline."));
+    connect(outlineAct_, &QAction::triggered, this, &MainWindow::exportOutline);
 
     partsPdfAct_ = new QAction(tr("Export &Parts PDF…"), this);
     partsPdfAct_->setStatusTip(
@@ -970,6 +976,7 @@ void MainWindow::createMenus()
     fileMenu->addAction(saveAct_);
     fileMenu->addAction(saveAsAct_);
     fileMenu->addAction(exportAct_);
+    fileMenu->addAction(outlineAct_);
     fileMenu->addAction(partsPdfAct_);
     fileMenu->addAction(sheetReportAct_);
     fileMenu->addAction(layoutAct_);
@@ -3459,6 +3466,29 @@ void MainWindow::exportCutList()
     showStatusMessage(tr("Exported %1").arg(QFileInfo(path).fileName()), 3000);
 }
 
+QString MainWindow::exportModelFormat(const QString& path, const QString& selectedFilter,
+                                      QString* resolvedPath)
+{
+    // The name decides the format when it carries one, so typing model.obj in
+    // the STL filter still writes OBJ; the filter only answers an unnamed file.
+    const QString suffix = QFileInfo(path).suffix().toLower();
+    QString chosen = suffix;
+    if (chosen.isEmpty()) {
+        const QString filter = selectedFilter.toLower();
+        if (filter.contains(QStringLiteral("*.skp")))
+            chosen = QStringLiteral("skp");
+        else if (filter.contains(QStringLiteral("*.obj")))
+            chosen = QStringLiteral("obj");
+        else
+            chosen = QStringLiteral("stl");
+    }
+    if (resolvedPath) {
+        *resolvedPath = path;
+        if (suffix.isEmpty()) *resolvedPath += QLatin1Char('.') + chosen;
+    }
+    return chosen;
+}
+
 void MainWindow::exportGeometry()
 {
     const QString filters =
@@ -3470,19 +3500,9 @@ void MainWindow::exportGeometry()
         &selectedFilter);
     if (path.isEmpty()) return;
 
-    // The name decides the format when it carries one, so typing model.obj in
-    // the STL filter still writes OBJ; the filter only answers an unnamed file.
-    const QString suffix = QFileInfo(path).suffix().toLower();
-    QString chosen = suffix;
-    if (chosen.isEmpty()) {
-        if (selectedFilter.contains(QStringLiteral("OBJ")))
-            chosen = QStringLiteral("obj");
-        else if (selectedFilter.contains(QStringLiteral("SKP")))
-            chosen = QStringLiteral("skp");
-        else
-            chosen = QStringLiteral("stl");
-    }
-    if (suffix.isEmpty()) path += QLatin1Char('.') + chosen;
+    QString resolvedPath;
+    const QString chosen = exportModelFormat(path, selectedFilter, &resolvedPath);
+    path = resolvedPath;
 
     std::string error;
     const bool exported = chosen == QLatin1String("skp")
@@ -3496,6 +3516,56 @@ void MainWindow::exportGeometry()
     if (!exported) {
         QMessageBox::warning(this, tr("Workbench 3D"),
                              tr("Could not export the model.\n\n%1")
+                                 .arg(QString::fromStdString(error)));
+        return;
+    }
+    showStatusMessage(tr("Exported %1").arg(QFileInfo(path).fileName()), 3000);
+}
+
+QString MainWindow::exportOutlineFormat(const QString& path, const QString& selectedFilter,
+                                        QString* resolvedPath)
+{
+    const QString suffix = QFileInfo(path).suffix().toLower();
+    QString chosen = suffix;
+    if (chosen.isEmpty()) {
+        chosen = selectedFilter.contains(QStringLiteral("*.dxf"), Qt::CaseInsensitive)
+                     ? QStringLiteral("dxf")
+                     : QStringLiteral("svg");
+    }
+    if (resolvedPath) {
+        *resolvedPath = path;
+        if (suffix.isEmpty()) *resolvedPath += QLatin1Char('.') + chosen;
+    }
+    return chosen == QLatin1String("dxf") ? QStringLiteral("dxf") : QStringLiteral("svg");
+}
+
+void MainWindow::exportOutline()
+{
+    const wb::Document& document = controller_->document();
+    if (document.selection().faces.empty()) {
+        QMessageBox::information(this, tr("Export 2D Outline"),
+                                 tr("Select a face or a flat part to export an outline."));
+        return;
+    }
+    const QString filters = tr("SVG outline (*.svg);;DXF outline (*.dxf)");
+    QString selectedFilter;
+    QString path = QFileDialog::getSaveFileName(
+        this, tr("Export 2D Outline"),
+        currentPath_.isEmpty() ? QString() : QFileInfo(currentPath_).absolutePath(), filters,
+        &selectedFilter);
+    if (path.isEmpty()) return;
+
+    QString resolvedPath;
+    const QString chosen = exportOutlineFormat(path, selectedFilter, &resolvedPath);
+    path = resolvedPath;
+    const wb::OutlineFormat format = chosen == QLatin1String("dxf")
+                                        ? wb::OutlineFormat::Dxf
+                                        : wb::OutlineFormat::Svg;
+    std::string error;
+    if (!wb::exportOutlineFile(document, format, viewport_->unit(), path.toStdString(),
+                               &error)) {
+        QMessageBox::warning(this, tr("Workbench 3D"),
+                             tr("Could not export the outline.\n\n%1")
                                  .arg(QString::fromStdString(error)));
         return;
     }

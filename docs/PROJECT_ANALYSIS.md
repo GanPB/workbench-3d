@@ -389,7 +389,6 @@ These are recorded in `docs/ROADMAP.md` and were not re-investigated:
   (item 12).
 - Joint settings are not saved with the model, so a parts document cannot print joint details
   (item 32).
-- There is no SVG or DXF outline export for CNC or laser work (item 28).
 
 ---
 

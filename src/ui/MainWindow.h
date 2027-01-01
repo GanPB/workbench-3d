@@ -110,6 +110,15 @@ public:
     /// than a laptop panel or a scaled desktop, so the lower half of the window
     /// sat off the screen and had to be dragged up to be seen.
     static QSize firstWindowSize(const QSize& available);
+    /// Resolves the model export format from a typed suffix, or from the
+    /// selected dialog filter when the name has none. Returns "stl", "obj" or
+    /// "skp"; `resolvedPath` gets the path with the chosen extension appended.
+    static QString exportModelFormat(const QString& path, const QString& selectedFilter,
+                                     QString* resolvedPath = nullptr);
+    /// Resolves a 2D outline export to "svg" or "dxf" from the typed suffix or
+    /// the selected dialog filter, appending the extension when missing.
+    static QString exportOutlineFormat(const QString& path, const QString& selectedFilter,
+                                       QString* resolvedPath = nullptr);
 
 protected:
     bool eventFilter(QObject* watched, QEvent* event) override;
@@ -121,9 +130,11 @@ private slots:
     void openDocument();
     bool saveDocument();
     bool saveDocumentAs();
-    /// Writes the model out as STL or OBJ. SketchUp `.skp` files open through
-    /// File > Open and become an unsaved Workbench document.
+    /// Writes the model out as STL, OBJ or SketchUp. `.skp` models also open
+    /// through File > Open and become an unsaved Workbench document.
     void exportGeometry();
+    /// Writes the selected face, or flat part, as an SVG or DXF 2D outline.
+    void exportOutline();
     /// Writes the parts document PDF: general view, exploded view, and one
     /// page per unique part, in a unit the user picks.
     void exportPartsDocument();
@@ -323,6 +334,7 @@ private:
     QAction* saveAct_ = nullptr;
     QAction* saveAsAct_ = nullptr;
     QAction* exportAct_ = nullptr;
+    QAction* outlineAct_ = nullptr;
     QAction* partsPdfAct_ = nullptr;
     QAction* sheetReportAct_ = nullptr;
     QAction* layoutAct_ = nullptr;

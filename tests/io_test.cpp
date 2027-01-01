@@ -14,6 +14,7 @@
 
 #include "io/document_io.h"
 #include "io/export_mesh.h"
+#include "io/export_outline.h"
 #include "io/export_skp.h"
 #include "io/import_skp.h"
 #include "infer/board.h"
@@ -897,6 +898,323 @@ float readFloat(const std::string& bytes, std::size_t offset)
 /// program that opens STL or OBJ. A round trip through a throwaway parser is
 /// enough: the triangle count and the bounding box are what the file has to
 /// carry.
+struct Point2 {
+    double x = 0.0;
+    double y = 0.0;
+};
+
+double polygonArea(const std::vector<Point2>& points)
+{
+    double twice = 0.0;
+    for (std::size_t index = 0; index < points.size(); ++index) {
+        const Point2& a = points[index];
+        const Point2& b = points[(index + 1) % points.size()];
+        twice += a.x * b.y - b.x * a.y;
+    }
+    return twice * 0.5;
+}
+
+void boundsOf(const std::vector<Point2>& points, Point2* low, Point2* high)
+{
+    low->x = low->y = 1e300;
+    high->x = high->y = -1e300;
+    for (const Point2& point : points) {
+        low->x = std::min(low->x, point.x);
+        low->y = std::min(low->y, point.y);
+        high->x = std::max(high->x, point.x);
+        high->y = std::max(high->y, point.y);
+    }
+}
+
+std::vector<std::vector<Point2>> parseSvgPaths(const std::string& text)
+{
+    std::vector<std::vector<Point2>> loops;
+    const std::string marker = "<path d=\"";
+    std::size_t start = 0;
+    while ((start = text.find(marker, start)) != std::string::npos) {
+        start += marker.size();
+        const std::size_t end = text.find('"', start);
+        if (end == std::string::npos) break;
+        std::string path = text.substr(start, end - start);
+        for (char& c : path)
+            if (c == 'M' || c == 'L' || c == 'Z') c = ' ';
+        std::istringstream numbers(path);
+        std::vector<Point2> points;
+        Point2 point;
+        while (numbers >> point.x >> point.y) points.push_back(point);
+        if (!points.empty()) loops.push_back(std::move(points));
+        start = end + 1;
+    }
+    return loops;
+}
+
+std::vector<std::vector<Point2>> parseDxfPolylines(const std::string& text)
+{
+    std::vector<std::string> lines;
+    std::istringstream stream(text);
+    std::string line;
+    while (std::getline(stream, line)) lines.push_back(line);
+    std::vector<std::vector<Point2>> loops;
+    int current = -1;
+    bool vertex = false;
+    double x = 0.0;
+    double y = 0.0;
+    bool haveX = false;
+    bool haveY = false;
+    for (std::size_t index = 0; index + 1 < lines.size(); index += 2) {
+        int code = 0;
+        try {
+            code = std::stoi(lines[index]);
+        } catch (...) {
+            continue;
+        }
+        const std::string& value = lines[index + 1];
+        if (code == 0) {
+            if (value == "POLYLINE") {
+                loops.push_back({});
+                current = static_cast<int>(loops.size()) - 1;
+                vertex = false;
+            } else if (value == "VERTEX") {
+                vertex = true;
+                x = 0.0;
+                y = 0.0;
+                haveX = false;
+                haveY = false;
+            } else if (value == "SEQEND") {
+                vertex = false;
+                current = -1;
+            }
+        } else if (vertex && current >= 0) {
+            if (code == 10) {
+                x = std::stod(value);
+                haveX = true;
+            } else if (code == 20) {
+                y = std::stod(value);
+                haveY = true;
+            } else if (code == 30 && haveX && haveY) {
+                loops[static_cast<std::size_t>(current)].push_back(Point2{x, y});
+                haveX = false;
+                haveY = false;
+            }
+        }
+    }
+    return loops;
+}
+
+void outlineExportRoundTrips()
+{
+    wb::Document document;
+    // Outer 0.2 x 0.3 m rectangle, offset from the origin, with a 0.1 x 0.1 m
+    // opening; the inner face splits the outer one into a ring.
+    document.addFace({wb::Vec3(0.01, 0.02, 0.0), wb::Vec3(0.21, 0.02, 0.0),
+                      wb::Vec3(0.21, 0.32, 0.0), wb::Vec3(0.01, 0.32, 0.0)});
+    document.addFace({wb::Vec3(0.06, 0.07, 0.0), wb::Vec3(0.16, 0.07, 0.0),
+                      wb::Vec3(0.16, 0.17, 0.0), wb::Vec3(0.06, 0.17, 0.0)});
+    check(document.mesh().faceCount() == 2 && document.mesh().faceHasHoles(0),
+          "the fixture has an outer ring and an inner face");
+    document.selection().clear();
+    document.selection().faces = {0};
+
+    std::string before;
+    {
+        std::ostringstream stl(std::ios::binary);
+        std::string error;
+        check(wb::exportDocument(document, wb::ExportFormat::Stl, stl, &error),
+              "the outline fixture exports as STL before: " + error);
+        before = stl.str();
+    }
+
+    std::string error;
+    {
+        std::ostringstream svg;
+        check(wb::exportOutline(document, wb::OutlineFormat::Svg, wb::Unit::Millimeter, svg,
+                                &error),
+              "the holed face exports to SVG: " + error);
+        const std::string text = svg.str();
+        check(text.find("width=\"200mm\"") != std::string::npos &&
+                  text.find("height=\"300mm\"") != std::string::npos &&
+                  text.find("viewBox=\"0 0 200 300\"") != std::string::npos,
+              "the SVG carries the project-unit size and viewBox");
+        const std::vector<std::vector<Point2>> paths = parseSvgPaths(text);
+        check(paths.size() == 2, "the SVG has one path for the outer loop and one for the hole");
+        if (paths.size() == 2) {
+            Point2 low;
+            Point2 high;
+            boundsOf(paths[0], &low, &high);
+            check(near(low.x, 0.0, 1e-6) && near(low.y, 0.0, 1e-6) &&
+                      near(high.x, 200.0, 1e-6) && near(high.y, 300.0, 1e-6),
+                  "the SVG outer loop starts at the origin and keeps the 200 x 300 mm size");
+            boundsOf(paths[1], &low, &high);
+            check(near(low.x, 50.0, 1e-6) && near(low.y, 150.0, 1e-6) &&
+                      near(high.x, 150.0, 1e-6) && near(high.y, 250.0, 1e-6),
+                  "the SVG flips Y for the hole");
+            check(polygonArea(paths[0]) < 0.0 && polygonArea(paths[1]) > 0.0,
+                  "the SVG outer loop and hole keep opposite winding after the Y flip");
+            check(paths[0].size() == 4 && paths[1].size() == 4,
+                  "the SVG loops keep their four corners");
+        }
+    }
+    {
+        std::ostringstream dxf;
+        check(wb::exportOutline(document, wb::OutlineFormat::Dxf, wb::Unit::Millimeter, dxf,
+                                &error),
+              "the holed face exports to DXF: " + error);
+        const std::string text = dxf.str();
+        check(text.find("$ACADVER\n1\nAC1009\n") != std::string::npos,
+              "the DXF is an R12 ASCII file");
+        check(text.find("$INSUNITS\n70\n4\n") != std::string::npos,
+              "the DXF records millimetres in $INSUNITS");
+        const std::vector<std::vector<Point2>> loops = parseDxfPolylines(text);
+        check(loops.size() == 2, "the DXF has one closed polyline per loop");
+        if (loops.size() == 2) {
+            Point2 low;
+            Point2 high;
+            boundsOf(loops[0], &low, &high);
+            check(near(low.x, 0.0, 1e-6) && near(low.y, 0.0, 1e-6) &&
+                      near(high.x, 200.0, 1e-6) && near(high.y, 300.0, 1e-6),
+                  "the DXF outer loop is at the origin in millimetres");
+            boundsOf(loops[1], &low, &high);
+            check(near(low.x, 50.0, 1e-6) && near(low.y, 50.0, 1e-6) &&
+                      near(high.x, 150.0, 1e-6) && near(high.y, 150.0, 1e-6),
+                  "the DXF hole stays in its Y-up position");
+            check(polygonArea(loops[0]) > 0.0 && polygonArea(loops[1]) < 0.0,
+                  "the DXF outer loop is counter-clockwise and the hole clockwise");
+        }
+    }
+    {
+        std::ostringstream svgCm;
+        check(wb::exportOutline(document, wb::OutlineFormat::Svg, wb::Unit::Centimeter, svgCm,
+                                &error),
+              "the outline exports to SVG in centimetres: " + error);
+        check(svgCm.str().find("width=\"20cm\"") != std::string::npos &&
+                  svgCm.str().find("viewBox=\"0 0 20 30\"") != std::string::npos,
+              "the SVG coordinates follow the project unit");
+        std::ostringstream dxfCm;
+        check(wb::exportOutline(document, wb::OutlineFormat::Dxf, wb::Unit::Centimeter, dxfCm,
+                                &error),
+              "the outline exports to DXF in centimetres: " + error);
+        check(dxfCm.str().find("$INSUNITS\n70\n5\n") != std::string::npos,
+              "the DXF records centimetres in $INSUNITS");
+        const std::vector<std::vector<Point2>> loops = parseDxfPolylines(dxfCm.str());
+        if (!loops.empty()) {
+            Point2 low;
+            Point2 high;
+            boundsOf(loops[0], &low, &high);
+            check(near(high.x, 20.0, 1e-6) && near(high.y, 30.0, 1e-6),
+                  "the DXF coordinates follow the project unit");
+        }
+    }
+    {
+        std::ostringstream svgM;
+        check(wb::exportOutline(document, wb::OutlineFormat::Svg, wb::Unit::Meter, svgM,
+                                &error),
+              "the outline exports to SVG in metres: " + error);
+        check(svgM.str().find("width=\"200mm\"") != std::string::npos &&
+                  svgM.str().find("viewBox=\"0 0 0.2 0.3\"") != std::string::npos,
+              "SVG keeps metre viewBox coordinates with a valid mm physical size");
+        std::ostringstream dxfM;
+        check(wb::exportOutline(document, wb::OutlineFormat::Dxf, wb::Unit::Meter, dxfM,
+                                &error),
+              "the outline exports to DXF in metres: " + error);
+        check(dxfM.str().find("$INSUNITS\n70\n6\n") != std::string::npos,
+              "the DXF records metres in $INSUNITS");
+        const std::vector<std::vector<Point2>> loops = parseDxfPolylines(dxfM.str());
+        if (!loops.empty()) {
+            Point2 low;
+            Point2 high;
+            boundsOf(loops[0], &low, &high);
+            check(near(high.x, 0.2, 1e-9) && near(high.y, 0.3, 1e-9),
+                  "the metre DXF coordinates are in metres");
+        }
+    }
+    {
+        wb::Document vertical;
+        vertical.addFace({wb::Vec3(0.0, 0.0, 0.0), wb::Vec3(0.2, 0.0, 0.0),
+                          wb::Vec3(0.2, 0.0, 0.3), wb::Vec3(0.0, 0.0, 0.3)});
+        vertical.selection().clear();
+        vertical.selection().faces = {0};
+        std::ostringstream svg;
+        check(wb::exportOutline(vertical, wb::OutlineFormat::Svg, wb::Unit::Millimeter, svg,
+                                &error),
+              "a vertical face exports to SVG: " + error);
+        const std::vector<std::vector<Point2>> paths = parseSvgPaths(svg.str());
+        check(paths.size() == 1, "the vertical face has one outline path");
+        if (paths.size() == 1) {
+            Point2 low;
+            Point2 high;
+            boundsOf(paths[0], &low, &high);
+            check(near(low.x, 0.0, 1e-6) && near(low.y, 0.0, 1e-6) &&
+                      near(high.x, 200.0, 1e-6) && near(high.y, 300.0, 1e-6),
+                  "the vertical face projects flat at its true 200 x 300 mm size");
+        }
+    }
+
+    // Multiple coplanar faces form one flat part; tilted faces are refused.
+    {
+        wb::Document bent;
+        bent.addFace({wb::Vec3(0.0, 0.0, 0.0), wb::Vec3(0.2, 0.0, 0.0),
+                      wb::Vec3(0.2, 0.1, 0.0), wb::Vec3(0.0, 0.1, 0.0)});
+        bent.addFace({wb::Vec3(0.0, 0.2, 0.0), wb::Vec3(0.2, 0.2, 0.0),
+                      wb::Vec3(0.2, 0.3, 0.0), wb::Vec3(0.0, 0.3, 0.0)});
+        bent.selection().clear();
+        bent.selection().faces = {0, 1};
+        std::ostringstream flatSvg;
+        check(wb::exportOutline(bent, wb::OutlineFormat::Svg, wb::Unit::Millimeter, flatSvg,
+                                &error),
+              "two coplanar faces export as a flat part: " + error);
+        check(parseSvgPaths(flatSvg.str()).size() == 2,
+              "the flat part exports both face loops");
+
+        wb::Document tilted;
+        tilted.addFace({wb::Vec3(0.0, 0.0, 0.0), wb::Vec3(0.2, 0.0, 0.0),
+                        wb::Vec3(0.2, 0.1, 0.0), wb::Vec3(0.0, 0.1, 0.0)});
+        tilted.addFace({wb::Vec3(0.0, 0.4, 0.0), wb::Vec3(0.2, 0.4, 0.0),
+                        wb::Vec3(0.2, 0.4, 0.1), wb::Vec3(0.0, 0.4, 0.1)});
+        tilted.selection().clear();
+        tilted.selection().faces = {0, 1};
+        std::ostringstream nothing;
+        error.clear();
+        check(!wb::exportOutline(tilted, wb::OutlineFormat::Svg, wb::Unit::Millimeter, nothing,
+                                 &error) &&
+                  !error.empty(),
+              "faces that are not coplanar are refused");
+        tilted.selection().clear();
+        error.clear();
+        check(!wb::exportOutline(tilted, wb::OutlineFormat::Dxf, wb::Unit::Millimeter, nothing,
+                                 &error) &&
+                  !error.empty(),
+              "exporting without a selected face is refused");
+    }
+
+    // A file export writes the outline and the mesh export stays unchanged.
+    {
+        const std::filesystem::path outlinePath =
+            std::filesystem::temp_directory_path() / "workbench-outline.svg";
+        std::error_code ignored;
+        std::filesystem::remove(outlinePath, ignored);
+        error.clear();
+        check(wb::exportOutlineFile(document, wb::OutlineFormat::Svg, wb::Unit::Millimeter,
+                                    outlinePath.string(), &error),
+              "the outline file export succeeds: " + error);
+        std::ifstream in(outlinePath, std::ios::binary);
+        std::string written((std::istreambuf_iterator<char>(in)),
+                            std::istreambuf_iterator<char>());
+        check(written.rfind("<?xml", 0) == 0, "the exported SVG file has XML content");
+        std::filesystem::remove(outlinePath, ignored);
+    }
+
+    std::string after;
+    {
+        std::ostringstream stl(std::ios::binary);
+        check(wb::exportDocument(document, wb::ExportFormat::Stl, stl, &error),
+              "the outline fixture exports as STL after: " + error);
+        after = stl.str();
+    }
+    check(before == after && document.mesh().faceCount() == 2 &&
+              document.selection().faces.size() == 1 && document.selection().faces[0] == 0,
+          "outline export leaves the mesh, selection and mesh export unchanged");
+}
+
 void exportRoundTrips()
 {
     const wb::Document document = makeDocument();  // one 2 x 3 quad at z = 0
@@ -2741,6 +3059,7 @@ int main()
     aFailedExportKeepsTheOldFile();
     unloadableValuesAreRefused();
     exportRoundTrips();
+    outlineExportRoundTrips();
     softenedEdgeRoundTrips();
     overhangRoundTrips();
     sketchUpImport();
