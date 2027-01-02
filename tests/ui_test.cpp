@@ -9,6 +9,7 @@
 #include <QComboBox>
 #include <QContextMenuEvent>
 #include <QCoreApplication>
+#include <QDialog>
 #include <QDialogButtonBox>
 #include <QDoubleSpinBox>
 #include <QEvent>
@@ -52,6 +53,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <functional>
 #include <string>
 
 #include "io/document_io.h"
@@ -120,6 +122,48 @@ void checkFailed(const char* what, const char* file, int line)
     if (tracing) std::printf("ui_test: ok - %s\n", what); \
     if (!(condition)) checkFailed((what), __FILE__, __LINE__); \
 } while (0)
+
+/// Runs `action` once the modal Add stock window opens, stopping the wait and
+/// deleting the timer afterwards. A watchdog keeps a missing window from
+/// leaking the timer into the rest of the run.
+void scheduleAddStockDialog(const std::function<void(QDialog*)>& action)
+{
+    auto* timer = new QTimer(qApp);
+    timer->setInterval(5);
+    QObject::connect(timer, &QTimer::timeout, timer,
+                     [timer, action, tries = 0]() mutable {
+        auto* dialog = qobject_cast<QDialog*>(QApplication::activeModalWidget());
+        if (!dialog || dialog->objectName() != QLatin1String("addStockDialog")) {
+            if (++tries > 400) {
+                timer->stop();
+                timer->deleteLater();
+            }
+            return;
+        }
+        timer->stop();
+        timer->deleteLater();
+        action(dialog);
+    });
+    timer->start();
+}
+
+void acceptAddStockDialog(QDialog* dialog)
+{
+    auto* button = dialog->findChild<QPushButton*>(QStringLiteral("addStockConfirmButton"));
+    if (button)
+        button->click();
+    else
+        dialog->accept();
+}
+
+void cancelAddStockDialog(QDialog* dialog)
+{
+    auto* button = dialog->findChild<QPushButton*>(QStringLiteral("addStockCancelButton"));
+    if (button)
+        button->click();
+    else
+        dialog->reject();
+}
 
 }  // namespace
 
@@ -4443,11 +4487,15 @@ int main(int argc, char** argv)
                   stockOptions->item(0, 4) &&
                   stockOptions->item(0, 4)->text() == QStringLiteral("1"),
               "the default stock option is 2×2, 3200 mm, 38 x 38 mm, one on hand");
-        check(stockOptions && stockOptions->item(0, 0)->flags().testFlag(Qt::ItemIsEditable) &&
-                  stockOptions->item(0, 4)->flags().testFlag(Qt::ItemIsEditable) &&
+        check(stockOptions &&
+                  !stockOptions->item(0, 0)->flags().testFlag(Qt::ItemIsEditable) &&
+                  !stockOptions->item(0, 1)->flags().testFlag(Qt::ItemIsEditable) &&
+                  !stockOptions->item(0, 2)->flags().testFlag(Qt::ItemIsEditable) &&
+                  !stockOptions->item(0, 3)->flags().testFlag(Qt::ItemIsEditable) &&
+                  !stockOptions->item(0, 4)->flags().testFlag(Qt::ItemIsEditable) &&
                   !stockOptions->item(0, 5)->flags().testFlag(Qt::ItemIsEditable) &&
                   !stockOptions->item(0, 6)->flags().testFlag(Qt::ItemIsEditable),
-              "option cells edit in place and the computed columns are read-only");
+              "a preset stock row is read-only, including the computed columns");
         check(!stockWindow.findChild<QComboBox*>(QStringLiteral("stockName")) &&
                   !stockWindow.findChild<QDoubleSpinBox*>(QStringLiteral("stockWidth")) &&
                   !stockWindow.findChild<QComboBox*>(QStringLiteral("stockBoardPicker")),
@@ -4492,23 +4540,20 @@ int main(int argc, char** argv)
                   cutRows->item(1, 3)->text() == QStringLiteral("38"),
               "a typed piece takes the stock's nominal section");
 
-        // Editing the stock option row changes its section without rewriting
-        // piece rows, and fits are checked against the new section.
+        // Changing the stock section resizes the plan without rewriting piece
+        // rows, and fits are checked against the new section.
         if (stockOptions) {
-            const auto setOption = [&](int row, int column, const QString& value) {
-                QTableWidgetItem* item = stockOptions->item(row, column);
-                if (item) item->setText(value);
-            };
-            setOption(0, 0, QStringLiteral("2×4"));
-            setOption(0, 2, QStringLiteral("89"));
-            check(stockWindow.packedPlan().stockWidth == 0.089 &&
+            stockWindow.setStockSection(0.089, 0.038);
+            check(stockOptions->item(0, 0) &&
+                      stockOptions->item(0, 0)->text() == QStringLiteral("2×4") &&
+                      stockWindow.packedPlan().stockWidth == 0.089 &&
                       stockWindow.packedPlan().stockThickness == 0.038,
-                  "editing a stock row sets the plan's nominal section");
+                  "setting a stock section updates its preset name and the plan's section");
             check(cutRows && cutRows->item(0, 2) &&
                       cutRows->item(0, 2)->text() == QStringLiteral("38") &&
                       cutRows->item(0, 3) &&
                       cutRows->item(0, 3)->text() == QStringLiteral("38"),
-                  "editing the stock option preserves existing piece dimensions");
+                  "changing the stock section preserves existing piece dimensions");
             QPushButton* addPieceButton = stockWindow.findChild<QPushButton*>(
                 QStringLiteral("addCutPieceButton"));
             if (addPieceButton && cutRows) {
@@ -4525,49 +4570,91 @@ int main(int argc, char** argv)
                     QStringLiteral("removeCutPieceButton"));
                 if (removePiece) removePiece->click();
             }
-            setOption(0, 0, QStringLiteral("2×2"));
-            setOption(0, 2, QStringLiteral("38"));
-            check(stockWindow.packedPlan().stockWidth == 0.038,
-                  "editing the stock row back to 2×2 restores the 38 mm section");
-            setOption(0, 3, QStringLiteral("30"));
-            check(stockWindow.packedPlan().stockThickness == 0.03 &&
+            stockWindow.setStockSection(0.038, 0.019);
+            check(stockOptions->item(0, 0) &&
+                      stockOptions->item(0, 0)->text() == QStringLiteral("1×2") &&
+                      stockWindow.packedPlan().stockThickness == 0.019 &&
                       !stockWindow.packedPlan().unplaced.empty() &&
                       cutRows && cutRows->item(0, 3) &&
                       cutRows->item(0, 3)->text() == QStringLiteral("38"),
-                  "editing the stock thickness preserves piece dimensions and updates fit");
-            setOption(0, 3, QStringLiteral("38"));
-            // Inline edits survive in the settings for a new window.
-            setOption(0, 2, QStringLiteral("40"));
-            check(stockWindow.packedPlan().stockWidth == 0.04,
-                  "the edited stock width reaches the plan");
-            {
-                StockLayoutWindow restored(nullptr);
-                restored.setUnit(wb::Unit::Millimeter);
-                restored.setProjectPath(QStringLiteral("/tmp/ui-test-cabinet.wb"));
-                QTableWidget* restoredOptions =
-                    restored.findChild<QTableWidget*>(QStringLiteral("stockOptionTable"));
-                check(restoredOptions && restoredOptions->item(0, 2) &&
-                          restoredOptions->item(0, 2)->text() == QStringLiteral("40"),
-                      "a new linear stock window restores the project's stock options");
-                StockLayoutWindow other(nullptr);
-                other.setUnit(wb::Unit::Millimeter);
-                other.setProjectPath(QStringLiteral("/tmp/ui-test-other.wb"));
-                QTableWidget* otherOptions =
-                    other.findChild<QTableWidget*>(QStringLiteral("stockOptionTable"));
-                check(otherOptions && otherOptions->rowCount() == 1 &&
-                          otherOptions->item(0, 0) &&
-                          otherOptions->item(0, 0)->text() == QStringLiteral("2×2"),
-                      "another project starts with the default stock, not the first project's");
-                restored.setProjectPath(QStringLiteral("/tmp/ui-test-other.wb"));
-                QTableWidget* switchedOptions =
-                    restored.findChild<QTableWidget*>(QStringLiteral("stockOptionTable"));
-                check(switchedOptions && switchedOptions->rowCount() == 1 &&
-                          switchedOptions->item(0, 2) &&
-                          switchedOptions->item(0, 2)->text() == QStringLiteral("38"),
-                      "switching projects replaces the previous project's stock options");
+                  "a thinner stock updates fit and preserves piece dimensions");
+            stockWindow.setStockSection(0.038, 0.038);
+            check(stockOptions->item(0, 0) &&
+                      stockOptions->item(0, 0)->text() == QStringLiteral("2×2") &&
+                      stockWindow.packedPlan().stockWidth == 0.038,
+                  "setting the stock back to 2×2 restores the 38 mm section");
+        }
+
+        // Custom stock rows stay editable and keep their custom kind and
+        // values in the project settings; preset rows do not.
+        {
+            const QString customPath = QStringLiteral("/tmp/ui-test-custom-stock.wb");
+            StockLayoutWindow customWindow(nullptr);
+            customWindow.setUnit(wb::Unit::Millimeter);
+            customWindow.setProjectPath(customPath);
+            customWindow.clearStockOptions();
+            customWindow.addStockOption(QString(), 3.2, 0.040, 0.040, 1);
+            QTableWidget* customOptions =
+                customWindow.findChild<QTableWidget*>(QStringLiteral("stockOptionTable"));
+            check(customOptions && customOptions->rowCount() == 1 &&
+                      customOptions->item(0, 0) &&
+                      customOptions->item(0, 0)->text() ==
+                          QStringLiteral("Custom 40 × 40"),
+                  "a custom stock starts with its custom section name");
+            check(customOptions &&
+                      customOptions->item(0, 0)->flags().testFlag(Qt::ItemIsEditable) &&
+                      customOptions->item(0, 1)->flags().testFlag(Qt::ItemIsEditable) &&
+                      customOptions->item(0, 2)->flags().testFlag(Qt::ItemIsEditable) &&
+                      customOptions->item(0, 3)->flags().testFlag(Qt::ItemIsEditable) &&
+                      customOptions->item(0, 4)->flags().testFlag(Qt::ItemIsEditable) &&
+                      !customOptions->item(0, 5)->flags().testFlag(Qt::ItemIsEditable) &&
+                      !customOptions->item(0, 6)->flags().testFlag(Qt::ItemIsEditable),
+                  "a custom stock row is editable except for the computed columns");
+            if (customOptions) {
+                customOptions->item(0, 2)->setText(QStringLiteral("45"));
+                check(customOptions->item(0, 0) &&
+                          customOptions->item(0, 0)->text() ==
+                              QStringLiteral("Custom 45 × 40"),
+                      "a custom stock's automatic name follows its width");
+                customOptions->item(0, 0)->setText(QStringLiteral("Oak rail"));
+                customOptions->item(0, 2)->setText(QStringLiteral("50"));
+                check(customOptions->item(0, 0) &&
+                          customOptions->item(0, 0)->text() == QStringLiteral("Oak rail"),
+                      "a named custom stock keeps its name when its section changes");
             }
-            setOption(0, 2, QStringLiteral("38"));
-            setOption(0, 0, QStringLiteral("2×2"));
+            StockLayoutWindow customRestored(nullptr);
+            customRestored.setUnit(wb::Unit::Millimeter);
+            customRestored.setProjectPath(customPath);
+            QTableWidget* restoredOptions = customRestored.findChild<QTableWidget*>(
+                QStringLiteral("stockOptionTable"));
+            check(restoredOptions && restoredOptions->rowCount() == 1 &&
+                      restoredOptions->item(0, 0) &&
+                      restoredOptions->item(0, 0)->text() == QStringLiteral("Oak rail") &&
+                      restoredOptions->item(0, 1) &&
+                      restoredOptions->item(0, 1)->text() == QStringLiteral("3200") &&
+                      restoredOptions->item(0, 2) &&
+                      restoredOptions->item(0, 2)->text() == QStringLiteral("50") &&
+                      restoredOptions->item(0, 3) &&
+                      restoredOptions->item(0, 3)->text() == QStringLiteral("40") &&
+                      restoredOptions->item(0, 0)->flags().testFlag(Qt::ItemIsEditable),
+                  "a custom stock row and its editable kind restore with the project");
+            StockLayoutWindow other(nullptr);
+            other.setUnit(wb::Unit::Millimeter);
+            other.setProjectPath(QStringLiteral("/tmp/ui-test-other.wb"));
+            QTableWidget* otherOptions =
+                other.findChild<QTableWidget*>(QStringLiteral("stockOptionTable"));
+            check(otherOptions && otherOptions->rowCount() == 1 &&
+                      otherOptions->item(0, 0) &&
+                      otherOptions->item(0, 0)->text() == QStringLiteral("2×2") &&
+                      !otherOptions->item(0, 0)->flags().testFlag(Qt::ItemIsEditable),
+                  "another project starts with the read-only default preset");
+            customRestored.setProjectPath(QStringLiteral("/tmp/ui-test-other.wb"));
+            QTableWidget* switchedOptions = customRestored.findChild<QTableWidget*>(
+                QStringLiteral("stockOptionTable"));
+            check(switchedOptions && switchedOptions->rowCount() == 1 &&
+                      switchedOptions->item(0, 2) &&
+                      switchedOptions->item(0, 2)->text() == QStringLiteral("38"),
+                  "switching projects replaces the previous project's stock options");
         }
 
         const wb::CutPlan twoBoards = stockWindow.packedPlan();
@@ -4857,7 +4944,17 @@ int main(int argc, char** argv)
                       removeStock->text() == QStringLiteral("Remove stock"),
                   "the window offers Add stock and Remove stock");
             if (addStock) {
+                bool addDialogSeen = false;
+                scheduleAddStockDialog([&](QDialog* dialog) {
+                    addDialogSeen = true;
+                    auto* name = dialog->findChild<QLineEdit*>(
+                        QStringLiteral("stockAddName"));
+                    check(name && name->text() == QStringLiteral("2×2 short"),
+                          "Add stock opens with the selected stock's values");
+                    acceptAddStockDialog(dialog);
+                });
                 addStock->click();
+                check(addDialogSeen, "Add stock opens its window");
                 check(optionWindow.stockOptionCount() == 3,
                       "Add stock adds another stock option row");
                 if (removeStock) removeStock->click();
@@ -5048,7 +5145,22 @@ int main(int argc, char** argv)
                 check(cleared.stockOptionCount() == 0,
                       "an emptied stock list stays empty for that project");
             }
-            if (addStock) addStock->click();
+            if (addStock) {
+                bool clearDialogSeen = false;
+                scheduleAddStockDialog([&](QDialog* dialog) {
+                    clearDialogSeen = true;
+                    auto* size = dialog->findChild<QComboBox*>(
+                        QStringLiteral("stockAddSize"));
+                    auto* length = dialog->findChild<QDoubleSpinBox*>(
+                        QStringLiteral("stockAddLength"));
+                    check(size && size->currentText() == QStringLiteral("2×2") &&
+                              length && length->value() == 3200.0,
+                          "Add stock starts a new option from the defaults");
+                    acceptAddStockDialog(dialog);
+                });
+                addStock->click();
+                check(clearDialogSeen, "Add stock opens its window when the list is empty");
+            }
             check(clearWindow.stockOptionCount() == 1,
                   "Add stock starts a new option after the list was emptied");
             QTableWidget* clearOptions =
@@ -5060,48 +5172,23 @@ int main(int argc, char** argv)
                   "Add stock uses the 2×2 default after the list was emptied");
         }
 
-        // Stock names follow the section automatically: a preset name when the
-        // width and thickness match one, a custom section label otherwise; a
-        // name typed by the user stays put.
+        // Stock names follow the section automatically: a preset name on a
+        // preset row, a custom label on a custom row; a typed name stays put.
         {
             StockLayoutWindow nameWindow(nullptr);
             nameWindow.setUnit(wb::Unit::Millimeter);
             nameWindow.setProjectPath(QStringLiteral("/tmp/ui-test-stock-names.wb"));
+            nameWindow.clearStockOptions();
+            nameWindow.addStockOption(QString(), 3.2, 0.045, 0.038, 1);
             QTableWidget* nameOptions =
                 nameWindow.findChild<QTableWidget*>(QStringLiteral("stockOptionTable"));
             check(nameOptions && nameOptions->item(0, 0) &&
-                      nameOptions->item(0, 0)->text() == QStringLiteral("2×2"),
-                  "the default stock row starts named 2×2");
+                      nameOptions->item(0, 0)->text() == QStringLiteral("Custom 45 × 38"),
+                  "a custom stock row starts named from its dimensions");
             const auto setNameCell = [&](int row, int column, const QString& value) {
                 QTableWidgetItem* item = nameOptions ? nameOptions->item(row, column) : nullptr;
                 if (item) item->setText(value);
             };
-            setNameCell(0, 2, QStringLiteral("89"));
-            check(nameOptions && nameOptions->item(0, 0) &&
-                      nameOptions->item(0, 0)->text() == QStringLiteral("2×4"),
-                  "setting the width to 89 mm renames the stock to 2×4");
-            setNameCell(0, 3, QStringLiteral("19"));
-            check(nameOptions && nameOptions->item(0, 0) &&
-                      nameOptions->item(0, 0)->text() == QStringLiteral("1×4"),
-                  "setting the thickness to 19 mm renames the stock to 1×4");
-            setNameCell(0, 2, QStringLiteral("19"));
-            check(nameOptions && nameOptions->item(0, 0) &&
-                      nameOptions->item(0, 0)->text() == QStringLiteral("Custom 19 × 19"),
-                  "a section matching no preset gets a custom dimension name");
-            setNameCell(0, 2, QStringLiteral("38"));
-            check(nameOptions && nameOptions->item(0, 0) &&
-                      nameOptions->item(0, 0)->text() == QStringLiteral("1×2"),
-                  "a matching 38 x 19 mm section is named 1×2");
-            setNameCell(0, 2, QStringLiteral("19"));
-            setNameCell(0, 3, QStringLiteral("38"));
-            check(nameOptions && nameOptions->item(0, 0) &&
-                      nameOptions->item(0, 0)->text() == QStringLiteral("1×2"),
-                  "a turned 19 x 38 mm section is still named 1×2");
-            setNameCell(0, 2, QStringLiteral("45"));
-            setNameCell(0, 3, QStringLiteral("38"));
-            check(nameOptions && nameOptions->item(0, 0) &&
-                      nameOptions->item(0, 0)->text() == QStringLiteral("Custom 45 × 38"),
-                  "an unmatched 45 x 38 mm section gets its dimensions as a name");
             nameWindow.setUnit(wb::Unit::Inch);
             const QString inchWidth = nameOptions ? nameOptions->item(0, 2)->text() : QString();
             const QString inchThickness =
@@ -5125,18 +5212,21 @@ int main(int argc, char** argv)
                 namesRestored.setProjectPath(QStringLiteral("/tmp/ui-test-stock-names.wb"));
                 QTableWidget* restoredOptions =
                     namesRestored.findChild<QTableWidget*>(QStringLiteral("stockOptionTable"));
-                check(restoredOptions && restoredOptions->item(0, 0) &&
-                          restoredOptions->item(0, 0)->text() == mmCustomName,
-                      "a custom section name is restored with the project");
+                check(restoredOptions && restoredOptions->rowCount() == 1 &&
+                          restoredOptions->item(0, 0) &&
+                          restoredOptions->item(0, 0)->text() == mmCustomName &&
+                          restoredOptions->item(0, 0)->flags().testFlag(Qt::ItemIsEditable),
+                      "a custom section name and editable kind are restored with the project");
                 if (restoredOptions && restoredOptions->item(0, 2))
-                    restoredOptions->item(0, 2)->setText(QStringLiteral("89"));
+                    restoredOptions->item(0, 2)->setText(QStringLiteral("50"));
                 check(restoredOptions && restoredOptions->item(0, 0) &&
-                          restoredOptions->item(0, 0)->text() == QStringLiteral("2×4"),
+                          restoredOptions->item(0, 0)->text() ==
+                              QStringLiteral("Custom 50 × 38"),
                       "a restored automatic name still follows the section");
             }
             // Manual names are kept when the section changes.
             setNameCell(0, 0, QStringLiteral("Oak rail"));
-            setNameCell(0, 2, QStringLiteral("89"));
+            setNameCell(0, 2, QStringLiteral("50"));
             check(nameOptions && nameOptions->item(0, 0) &&
                       nameOptions->item(0, 0)->text() == QStringLiteral("Oak rail"),
                   "a typed stock name is not replaced when the section changes");
@@ -5152,85 +5242,288 @@ int main(int argc, char** argv)
             }
         }
 
-        // The preset chooser sets the selected row's section; the Name cell stays
-        // a free label and typing a preset name there changes nothing.
+        // Add stock is a window where a preset or a custom board is chosen;
+        // preset rows stay fixed, custom rows remain editable, and the Preset
+        // chooser beside the table is gone.
         {
-            StockLayoutWindow presetWindow(nullptr);
-            presetWindow.setUnit(wb::Unit::Millimeter);
-            QTableWidget* presetOptions =
-                presetWindow.findChild<QTableWidget*>(QStringLiteral("stockOptionTable"));
-            QComboBox* presetCombo =
-                presetWindow.findChild<QComboBox*>(QStringLiteral("stockPresetCombo"));
-            check(presetCombo && presetOptions && presetCombo->currentText() ==
-                                                        QStringLiteral("2×2"),
-                  "the preset chooser shows the default 2×2 stock");
-            const auto setPresetCell = [&](int row, int column, const QString& value) {
-                QTableWidgetItem* item =
-                    presetOptions ? presetOptions->item(row, column) : nullptr;
-                if (item) item->setText(value);
-            };
-            setPresetCell(0, 2, QStringLiteral("45"));
-            setPresetCell(0, 3, QStringLiteral("70"));
-            check(presetOptions && presetOptions->item(0, 0) &&
-                      presetOptions->item(0, 0)->text() == QStringLiteral("Custom 45 × 70") &&
-                      presetCombo &&
-                      presetCombo->currentText() == QStringLiteral("Custom"),
-                  "a custom section names the row and shows Custom in the preset chooser");
-            if (presetCombo) {
-                const int twoByFour = presetCombo->findText(QStringLiteral("2×4"));
-                presetCombo->setCurrentIndex(twoByFour);
-                QMetaObject::invokeMethod(presetCombo, "activated", Qt::DirectConnection,
-                                          Q_ARG(int, twoByFour));
-                check(presetOptions && presetOptions->item(0, 2) &&
-                          presetOptions->item(0, 2)->text() == QStringLiteral("89") &&
-                          presetOptions->item(0, 3) &&
-                          presetOptions->item(0, 3)->text() == QStringLiteral("38") &&
-                          presetOptions->item(0, 0) &&
-                          presetOptions->item(0, 0)->text() == QStringLiteral("2×4"),
-                      "choosing 2×4 in the preset chooser sets 89 x 38 mm and its name");
-                presetCombo->setCurrentIndex(0);
-                QMetaObject::invokeMethod(presetCombo, "activated", Qt::DirectConnection,
-                                          Q_ARG(int, 0));
-                check(presetOptions->item(0, 2)->text() == QStringLiteral("89") &&
-                          presetOptions->item(0, 3)->text() == QStringLiteral("38") &&
-                          presetOptions->item(0, 0)->text() ==
-                              QStringLiteral("Custom 89 × 38") &&
-                          presetCombo->currentText() == QStringLiteral("Custom"),
-                      "choosing Custom changes the preset to custom and keeps 89 x 38 mm");
-                const int twoByFourAgain = presetCombo->findText(QStringLiteral("2×4"));
-                presetCombo->setCurrentIndex(twoByFourAgain);
-                QMetaObject::invokeMethod(presetCombo, "activated", Qt::DirectConnection,
-                                          Q_ARG(int, twoByFourAgain));
-                check(presetOptions->item(0, 0)->text() == QStringLiteral("2×4") &&
-                          presetCombo->currentText() == QStringLiteral("2×4"),
-                      "choosing 2×4 again returns the row to the preset");
-                setPresetCell(0, 0, QStringLiteral("Oak rail"));
-                setPresetCell(0, 2, QStringLiteral("45"));
-                check(presetCombo->currentText() == QStringLiteral("Custom"),
-                      "editing the name and section updates the preset chooser");
-                const int oneByTwo = presetCombo->findText(QStringLiteral("1×2"));
-                presetCombo->setCurrentIndex(oneByTwo);
-                QMetaObject::invokeMethod(presetCombo, "activated", Qt::DirectConnection,
-                                          Q_ARG(int, oneByTwo));
-                check(presetOptions->item(0, 2)->text() == QStringLiteral("38") &&
-                          presetOptions->item(0, 3)->text() == QStringLiteral("19") &&
-                          presetOptions->item(0, 0)->text() == QStringLiteral("Oak rail") &&
-                          presetCombo->currentText() == QStringLiteral("1×2"),
-                      "a preset changes a manually named row's section without renaming it");
-                presetCombo->setCurrentIndex(0);
-                QMetaObject::invokeMethod(presetCombo, "activated", Qt::DirectConnection,
-                                          Q_ARG(int, 0));
-                check(presetOptions->item(0, 2)->text() == QStringLiteral("38") &&
-                          presetOptions->item(0, 3)->text() == QStringLiteral("19") &&
-                          presetOptions->item(0, 0)->text() == QStringLiteral("Oak rail") &&
-                          presetCombo->currentText() == QStringLiteral("Custom"),
-                      "choosing Custom on a manually named row keeps its section and name");
-                setPresetCell(0, 0, QStringLiteral("2x2"));
-                check(presetOptions->item(0, 0)->text() == QStringLiteral("2x2") &&
-                          presetOptions->item(0, 2)->text() == QStringLiteral("38") &&
-                          presetOptions->item(0, 3)->text() == QStringLiteral("19"),
-                      "typing a preset name in Name does not change the section");
+            const QString addPath = QStringLiteral("/tmp/ui-test-add-stock.wb");
+            StockLayoutWindow addWindow(nullptr);
+            addWindow.setUnit(wb::Unit::Millimeter);
+            addWindow.setProjectPath(addPath);
+            QTableWidget* addOptions =
+                addWindow.findChild<QTableWidget*>(QStringLiteral("stockOptionTable"));
+            QPushButton* addStock =
+                addWindow.findChild<QPushButton*>(QStringLiteral("addStockOptionButton"));
+            check(addStock && addStock->text() == QStringLiteral("Add stock") &&
+                      !addWindow.findChild<QComboBox*>(QStringLiteral("stockPresetCombo")),
+                  "the linear stock window offers Add stock and has no Preset chooser");
+            check(addOptions && addOptions->rowCount() == 1 &&
+                      addOptions->item(0, 0) &&
+                      addOptions->item(0, 0)->text() == QStringLiteral("2×2") &&
+                      !addOptions->item(0, 0)->flags().testFlag(Qt::ItemIsEditable) &&
+                      !addOptions->item(0, 4)->flags().testFlag(Qt::ItemIsEditable),
+                  "the default 2×2 preset row cannot be edited in the table");
+            if (addStock) {
+                bool sawPresetDialog = false;
+                scheduleAddStockDialog([&](QDialog* dialog) {
+                    sawPresetDialog = true;
+                    check(dialog->windowTitle() == QStringLiteral("Add stock"),
+                          "the add stock window is titled Add stock");
+                    auto* size = dialog->findChild<QComboBox*>(
+                        QStringLiteral("stockAddSize"));
+                    auto* name = dialog->findChild<QLineEdit*>(
+                        QStringLiteral("stockAddName"));
+                    auto* length = dialog->findChild<QDoubleSpinBox*>(
+                        QStringLiteral("stockAddLength"));
+                    auto* width = dialog->findChild<QDoubleSpinBox*>(
+                        QStringLiteral("stockAddWidth"));
+                    auto* thickness = dialog->findChild<QDoubleSpinBox*>(
+                        QStringLiteral("stockAddThickness"));
+                    auto* available = dialog->findChild<QSpinBox*>(
+                        QStringLiteral("stockAddAvailable"));
+                    check(size && name && length && width && thickness && available,
+                          "the add stock window has its fields");
+                    if (!size || !name || !length || !width || !thickness || !available) {
+                        cancelAddStockDialog(dialog);
+                        return;
+                    }
+                    check(size->currentText() == QStringLiteral("2×2") &&
+                              name->text() == QStringLiteral("2×2") &&
+                              length->value() == 3200.0 && available->value() == 1,
+                          "the add stock window starts from the selected 2×2 stock");
+                    check(width->value() == 38.0 && thickness->value() == 38.0 &&
+                              !width->isEnabled() && !thickness->isEnabled(),
+                          "a preset stock locks width and thickness");
+                    const int twoByFour = size->findText(QStringLiteral("2×4"));
+                    size->setCurrentIndex(twoByFour);
+                    check(width->value() == 89.0 && thickness->value() == 38.0 &&
+                              !width->isEnabled() && !thickness->isEnabled(),
+                          "choosing 2×4 fills 89 x 38 mm and keeps them locked");
+                    check(name->text() == QStringLiteral("2×4"),
+                          "the preset stock name follows the chosen preset");
+                    length->setValue(2400.0);
+                    available->setValue(2);
+                    acceptAddStockDialog(dialog);
+                });
+                addStock->click();
+                check(sawPresetDialog, "Add stock opens its window");
+                check(addWindow.stockOptionCount() == 2,
+                      "accepting the add stock window adds a preset row");
+                check(addOptions && addOptions->item(1, 0) &&
+                          addOptions->item(1, 0)->text() == QStringLiteral("2×4") &&
+                          addOptions->item(1, 1) &&
+                          addOptions->item(1, 1)->text() == QStringLiteral("2400") &&
+                          addOptions->item(1, 2) &&
+                          addOptions->item(1, 2)->text() == QStringLiteral("89") &&
+                          addOptions->item(1, 3) &&
+                          addOptions->item(1, 3)->text() == QStringLiteral("38") &&
+                          addOptions->item(1, 4) &&
+                          addOptions->item(1, 4)->text() == QStringLiteral("2"),
+                      "the added preset row holds the chosen values");
+                check(addOptions &&
+                          !addOptions->item(1, 0)->flags().testFlag(Qt::ItemIsEditable) &&
+                          !addOptions->item(1, 1)->flags().testFlag(Qt::ItemIsEditable) &&
+                          !addOptions->item(1, 2)->flags().testFlag(Qt::ItemIsEditable) &&
+                          !addOptions->item(1, 3)->flags().testFlag(Qt::ItemIsEditable) &&
+                          !addOptions->item(1, 4)->flags().testFlag(Qt::ItemIsEditable),
+                      "the added preset row is read-only");
+
+                bool sawCustomDialog = false;
+                scheduleAddStockDialog([&](QDialog* dialog) {
+                    sawCustomDialog = true;
+                    auto* size = dialog->findChild<QComboBox*>(
+                        QStringLiteral("stockAddSize"));
+                    auto* name = dialog->findChild<QLineEdit*>(
+                        QStringLiteral("stockAddName"));
+                    auto* length = dialog->findChild<QDoubleSpinBox*>(
+                        QStringLiteral("stockAddLength"));
+                    auto* width = dialog->findChild<QDoubleSpinBox*>(
+                        QStringLiteral("stockAddWidth"));
+                    auto* thickness = dialog->findChild<QDoubleSpinBox*>(
+                        QStringLiteral("stockAddThickness"));
+                    auto* available = dialog->findChild<QSpinBox*>(
+                        QStringLiteral("stockAddAvailable"));
+                    auto* confirm = dialog->findChild<QPushButton*>(
+                        QStringLiteral("addStockConfirmButton"));
+                    if (!size || !name || !length || !width || !thickness || !available ||
+                        !confirm) {
+                        cancelAddStockDialog(dialog);
+                        return;
+                    }
+                    const int customIndex = size->findData(-1);
+                    check(customIndex >= 0 &&
+                              size->itemText(customIndex) == QStringLiteral("Custom…"),
+                          "the stock list ends with Custom…");
+                    check(size->currentText() == QStringLiteral("2×4"),
+                          "Add stock opens with the selected 2×4 preset");
+                    size->setCurrentIndex(customIndex);
+                    check(width->isEnabled() && thickness->isEnabled(),
+                          "choosing Custom unlocks width and thickness");
+                    check(name->text() == QStringLiteral("Custom 89 × 38"),
+                          "choosing Custom names the row from its current section");
+                    width->setValue(0.0);
+                    check(!confirm->isEnabled(),
+                          "a custom stock without a width cannot be added");
+                    width->setValue(45.0);
+                    check(confirm->isEnabled(),
+                          "a custom stock with positive dimensions can be added");
+                    thickness->setValue(70.0);
+                    check(name->text() == QStringLiteral("Custom 45 × 70"),
+                          "the custom stock name follows its dimensions");
+                    length->setValue(1800.0);
+                    available->setValue(3);
+                    acceptAddStockDialog(dialog);
+                });
+                addStock->click();
+                check(sawCustomDialog, "the custom add stock window opens");
+                check(addWindow.stockOptionCount() == 3,
+                      "accepting a custom stock adds its row");
+                check(addOptions && addOptions->item(2, 0) &&
+                          addOptions->item(2, 0)->text() ==
+                              QStringLiteral("Custom 45 × 70") &&
+                          addOptions->item(2, 1) &&
+                          addOptions->item(2, 1)->text() == QStringLiteral("1800") &&
+                          addOptions->item(2, 2) &&
+                          addOptions->item(2, 2)->text() == QStringLiteral("45") &&
+                          addOptions->item(2, 3) &&
+                          addOptions->item(2, 3)->text() == QStringLiteral("70") &&
+                          addOptions->item(2, 4) &&
+                          addOptions->item(2, 4)->text() == QStringLiteral("3"),
+                      "the added custom row holds its values and generated name");
+                check(addOptions &&
+                          addOptions->item(2, 0)->flags().testFlag(Qt::ItemIsEditable) &&
+                          addOptions->item(2, 1)->flags().testFlag(Qt::ItemIsEditable) &&
+                          addOptions->item(2, 2)->flags().testFlag(Qt::ItemIsEditable) &&
+                          addOptions->item(2, 3)->flags().testFlag(Qt::ItemIsEditable) &&
+                          addOptions->item(2, 4)->flags().testFlag(Qt::ItemIsEditable) &&
+                          !addOptions->item(2, 5)->flags().testFlag(Qt::ItemIsEditable) &&
+                          !addOptions->item(2, 6)->flags().testFlag(Qt::ItemIsEditable),
+                      "the added custom row is editable except for the computed columns");
+
+                bool sawManualDialog = false;
+                scheduleAddStockDialog([&](QDialog* dialog) {
+                    sawManualDialog = true;
+                    auto* size = dialog->findChild<QComboBox*>(
+                        QStringLiteral("stockAddSize"));
+                    auto* name = dialog->findChild<QLineEdit*>(
+                        QStringLiteral("stockAddName"));
+                    auto* length = dialog->findChild<QDoubleSpinBox*>(
+                        QStringLiteral("stockAddLength"));
+                    auto* width = dialog->findChild<QDoubleSpinBox*>(
+                        QStringLiteral("stockAddWidth"));
+                    auto* thickness = dialog->findChild<QDoubleSpinBox*>(
+                        QStringLiteral("stockAddThickness"));
+                    auto* available = dialog->findChild<QSpinBox*>(
+                        QStringLiteral("stockAddAvailable"));
+                    if (!size || !name || !length || !width || !thickness || !available) {
+                        cancelAddStockDialog(dialog);
+                        return;
+                    }
+                    check(size->currentData().toInt() == -1,
+                          "a selected custom stock opens the window in Custom");
+                    width->setValue(50.0);
+                    check(name->text() == QStringLiteral("Custom 50 × 70"),
+                          "editing a custom width updates its automatic name");
+                    name->setText(QStringLiteral("Bench slats"));
+                    width->setValue(45.0);
+                    check(name->text() == QStringLiteral("Bench slats"),
+                          "a typed custom name survives a dimension change");
+                    length->setValue(2000.0);
+                    available->setValue(2);
+                    acceptAddStockDialog(dialog);
+                });
+                addStock->click();
+                check(sawManualDialog && addWindow.stockOptionCount() == 4,
+                      "the custom stock with a typed name is added");
+                check(addOptions && addOptions->item(3, 0) &&
+                          addOptions->item(3, 0)->text() == QStringLiteral("Bench slats") &&
+                          addOptions->item(3, 1) &&
+                          addOptions->item(3, 1)->text() == QStringLiteral("2000") &&
+                          addOptions->item(3, 2) &&
+                          addOptions->item(3, 2)->text() == QStringLiteral("45") &&
+                          addOptions->item(3, 3) &&
+                          addOptions->item(3, 3)->text() == QStringLiteral("70") &&
+                          addOptions->item(3, 4) &&
+                          addOptions->item(3, 4)->text() == QStringLiteral("2"),
+                      "the custom row keeps its typed name and values");
+
+                const int rowsBeforeCancel = addWindow.stockOptionCount();
+                bool sawCancelDialog = false;
+                scheduleAddStockDialog([&](QDialog* dialog) {
+                    sawCancelDialog = true;
+                    cancelAddStockDialog(dialog);
+                });
+                addStock->click();
+                check(sawCancelDialog &&
+                          addWindow.stockOptionCount() == rowsBeforeCancel,
+                      "Cancel closes the add stock window without adding a row");
+
+                StockLayoutWindow restored(nullptr);
+                restored.setUnit(wb::Unit::Millimeter);
+                restored.setProjectPath(addPath);
+                QTableWidget* restoredOptions = restored.findChild<QTableWidget*>(
+                    QStringLiteral("stockOptionTable"));
+                check(restoredOptions && restoredOptions->rowCount() == 4 &&
+                          restoredOptions->item(1, 0) &&
+                          restoredOptions->item(1, 0)->text() == QStringLiteral("2×4") &&
+                          !restoredOptions->item(1, 0)->flags().testFlag(Qt::ItemIsEditable) &&
+                          restoredOptions->item(2, 2) &&
+                          restoredOptions->item(2, 2)->text() == QStringLiteral("45") &&
+                          restoredOptions->item(2, 0)->flags().testFlag(Qt::ItemIsEditable) &&
+                          restoredOptions->item(3, 0) &&
+                          restoredOptions->item(3, 0)->text() == QStringLiteral("Bench slats") &&
+                          restoredOptions->item(3, 1) &&
+                          restoredOptions->item(3, 1)->text() == QStringLiteral("2000") &&
+                          restoredOptions->item(3, 0)->flags().testFlag(Qt::ItemIsEditable),
+                      "preset and custom rows restore with their kinds and values");
             }
+        }
+
+        // The Cut selector switches between the two guillotine strategies and
+        // remembers the choice in settings; Free blocks is the default.
+        {
+            StockLayoutWindow strategyWindow(nullptr);
+            strategyWindow.setUnit(wb::Unit::Millimeter);
+            strategyWindow.setProjectPath(QStringLiteral("/tmp/ui-test-strategy.wb"));
+            strategyWindow.clearStockOptions();
+            strategyWindow.addStockOption(QStringLiteral("Custom 400 × 40"), 23.231, 0.400,
+                                          0.040, 1);
+            strategyWindow.addPiece(QStringLiteral("Slat"), 1.100, 0.105, 0.040, 6);
+            QComboBox* strategy =
+                strategyWindow.findChild<QComboBox*>(QStringLiteral("stockStrategy"));
+            check(strategy && strategy->count() == 2 &&
+                      strategy->currentText() == QStringLiteral("Free blocks") &&
+                      strategy->itemText(1) == QStringLiteral("Long strips"),
+                  "the linear stock window offers the Free blocks and Long strips strategies");
+            check(strategyWindow.cutStrategy() == wb::CutStrategy::FreeBlocks,
+                  "Free blocks is the default cut strategy");
+            const wb::CutPlan freePlan = strategyWindow.packedPlan();
+            strategyWindow.setCutStrategy(wb::CutStrategy::LongStrips);
+            const wb::CutPlan stripPlan = strategyWindow.packedPlan();
+            auto distinctWidthOffsets = [](const wb::CutPlan& plan) {
+                std::vector<double> offsets;
+                for (const wb::CutPlacement& placement : plan.placements) {
+                    bool known = false;
+                    for (double offset : offsets)
+                        if (std::fabs(offset - placement.widthOffset) <= 1e-9) known = true;
+                    if (!known) offsets.push_back(placement.widthOffset);
+                }
+                return offsets.size();
+            };
+            check(strategy && strategy->currentText() == QStringLiteral("Long strips") &&
+                      strategyWindow.cutStrategy() == wb::CutStrategy::LongStrips &&
+                      stripPlan.placements.size() == 6 && freePlan.placements.size() == 6 &&
+                      distinctWidthOffsets(freePlan) > 1 &&
+                      distinctWidthOffsets(stripPlan) == 1,
+                  "the Cut selector updates the plan and Long strips keeps one strip width");
+            {
+                StockLayoutWindow strategyRestored(nullptr);
+                check(strategyRestored.cutStrategy() == wb::CutStrategy::LongStrips,
+                      "the chosen cut strategy is restored from settings");
+            }
+            strategyWindow.setCutStrategy(wb::CutStrategy::FreeBlocks);
+            check(strategyWindow.cutStrategy() == wb::CutStrategy::FreeBlocks,
+                  "the cut strategy can be switched back to Free blocks");
         }
 
         // The sheet and linear stock pages share one window as two tabs.

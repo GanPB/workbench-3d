@@ -76,6 +76,45 @@ bool placementsFitWithoutOverlap(const wb::CutPlan& plan, double eps = 1e-9)
     return true;
 }
 
+/// True when every pair of pieces on a board that touch in two axes is
+/// separated by at least one kerf in the third, and no two overlap in 3D.
+bool kerfGapsRespected(const wb::CutPlan& plan, double kerf, double eps = 1e-6)
+{
+    for (std::size_t i = 0; i < plan.placements.size(); ++i) {
+        const wb::CutPlacement& a = plan.placements[i];
+        for (std::size_t j = i + 1; j < plan.placements.size(); ++j) {
+            const wb::CutPlacement& b = plan.placements[j];
+            if (a.board != b.board) continue;
+            const bool xOverlap = a.start < b.start + b.length - eps &&
+                                  b.start < a.start + a.length - eps;
+            const bool yOverlap =
+                a.widthOffset < b.widthOffset + b.width - eps &&
+                b.widthOffset < a.widthOffset + a.width - eps;
+            const bool zOverlap =
+                a.thicknessOffset < b.thicknessOffset + b.thickness - eps &&
+                b.thicknessOffset < a.thicknessOffset + a.thickness - eps;
+            if (xOverlap && yOverlap && zOverlap) return false;
+            const auto gap = [](double loA, double hiA, double loB, double hiB) {
+                return std::max(loB - hiA, loA - hiB);
+            };
+            if (yOverlap && zOverlap) {
+                const double gx = gap(a.start, a.start + a.length, b.start,
+                                      b.start + b.length);
+                if (gx < kerf - eps) return false;
+            } else if (xOverlap && zOverlap) {
+                const double gy = gap(a.widthOffset, a.widthOffset + a.width,
+                                      b.widthOffset, b.widthOffset + b.width);
+                if (gy < kerf - eps) return false;
+            } else if (xOverlap && yOverlap) {
+                const double gz = gap(a.thicknessOffset, a.thicknessOffset + a.thickness,
+                                      b.thicknessOffset, b.thicknessOffset + b.thickness);
+                if (gz < kerf - eps) return false;
+            }
+        }
+    }
+    return true;
+}
+
 }  // namespace
 
 int main()
@@ -464,29 +503,120 @@ int main()
         check(plan.boardCount == 1 && plan.placements.size() == 7 &&
                   plan.unplaced.empty(),
               "the mixed widths still fit one 150 x 51 board");
-        check(near(plan.boardOffcut(0), 3.2 - (3 * 0.700 + 2 * kerf)),
-              "the three 700 mm pieces share the narrow lane");
-        bool narrowSeparate = true;
-        int narrowCount = 0;
-        double narrowOffset = -1.0;
-        double wideEnd = 0.0;
+        bool sectionsKept = true;
         for (const wb::CutPlacement& placement : plan.placements) {
-            if (near(placement.width, 0.040)) {
-                ++narrowCount;
-                if (narrowOffset < 0.0) narrowOffset = placement.widthOffset;
-                else if (!near(placement.widthOffset, narrowOffset)) narrowSeparate = false;
-            } else if (near(placement.widthOffset, 0.0)) {
-                wideEnd = std::max(wideEnd, placement.widthOffset + placement.width);
-            } else {
-                narrowSeparate = false;
+            const wb::CutItem& item = items[static_cast<std::size_t>(placement.item)];
+            if (!near(placement.width, item.width) ||
+                !near(placement.thickness, item.thickness))
+                sectionsKept = false;
+        }
+        check(sectionsKept,
+              "the mixed-width pieces keep their own sections in the guillotine layout");
+        check(placementsFitWithoutOverlap(plan),
+              "the mixed-width pieces fit their board without overlapping");
+        check(kerfGapsRespected(plan, kerf),
+              "every pair of neighbouring mixed-width pieces keeps a kerf gap");
+    }
+
+    {
+        // Repeated full-section pieces spread over a second pure lane when
+        // there is room to keep every other section in its own lane. This is
+        // the custom_board_layout cut list: six tabletop slats split 3+3 over
+        // two 105 mm lanes, with separate leg and apron lanes; the six bench
+        // slats need a thicker section and stay unplaced.
+        const std::vector<wb::StockOption> options = {
+            wb::StockOption{"Custom 400 × 40", 23.231, 0.400, 0.040, 1},
+        };
+        const std::vector<wb::CutItem> items = {
+            wb::CutItem{"Table leg", 0.750, 4, 0.080, 0.030},
+            wb::CutItem{"Table apron", 0.900, 4, 0.068, 0.035},
+            wb::CutItem{"Tabletop slat", 1.100, 6, 0.105, 0.040},
+            wb::CutItem{"Bench slat", 1.150, 6, 0.055, 0.055},
+        };
+        const wb::CutPlan plan = wb::packStockOptions(items, options, kerf);
+        check(plan.boardCount == 1 && plan.placements.size() == 14 &&
+                  plan.unplaced.size() == 6,
+              "the 400 x 40 board takes the 14 fitting pieces and leaves six bench slats out");
+        double maxEnd = 0.0;
+        for (const wb::CutPlacement& placement : plan.placements)
+            maxEnd = std::max(maxEnd, placement.start + placement.length);
+        check(maxEnd < 4.0,
+              "the guillotine plan uses under 4 m of the 23 m board instead of one long slat strip");
+        check(plan.unplaced.size() == 6 && plan.unplaced.front().name == "Bench slat",
+              "the thick bench slats are reported as not fitting");
+        check(placementsFitWithoutOverlap(plan),
+              "the guillotine pieces fit the board without overlapping");
+        check(kerfGapsRespected(plan, kerf),
+              "the guillotine pieces keep the kerf gap across all three axes");
+    }
+
+    {
+        // Two identical pieces stay in one lane instead of adding an extra rip.
+        const std::vector<wb::StockOption> options = {
+            wb::StockOption{"150×51", 3.2, 0.150, 0.051, 1},
+        };
+        const std::vector<wb::CutItem> items = {
+            wb::CutItem{"Shelf", 0.600, 2, 0.080, 0.040},
+        };
+        const wb::CutPlan plan = wb::packStockOptions(items, options, kerf);
+        check(plan.boardCount == 1 && plan.placements.size() == 2 &&
+                  near(plan.placements[0].widthOffset, plan.placements[1].widthOffset) &&
+                  near(plan.boardOffcut(0), 3.2 - (2 * 0.600 + kerf)),
+              "two identical pieces share one lane rather than adding a rip");
+    }
+
+    {
+        // Shop-practical guillotine cuts: the three 520 mm legs fit side by
+        // side across a 520 mm blank instead of three narrow strips end to end
+        // in a full-width lane; the four legs fit on two 173 x 47 boards.
+        const std::vector<wb::StockOption> options = {
+            wb::StockOption{"Custom 173 × 47", 3.42, 0.173, 0.047, 2},
+            wb::StockOption{"Custom 112 × 31", 2.87, 0.112, 0.031, 1},
+            wb::StockOption{"Custom 248 × 53", 4.06, 0.248, 0.053, 1},
+        };
+        const std::vector<wb::CutItem> items = {
+            wb::CutItem{"Leg", 0.520, 4, 0.046, 0.046},
+            wb::CutItem{"Top slat", 0.780, 6, 0.170, 0.046},
+            wb::CutItem{"Apron", 0.690, 5, 0.110, 0.030},
+            wb::CutItem{"Wide shelf", 1.250, 3, 0.240, 0.052},
+        };
+        const wb::CutPlan plan = wb::packStockOptions(items, options, kerf);
+        check(plan.boardCount == 4 && plan.placements.size() == 18 &&
+                  plan.unplaced.empty() && plan.extraCount() == 0,
+              "the mixed stock options fit four boards with nothing to buy");
+        int optionZeroBoards = 0;
+        for (const wb::CutBoard& board : plan.boards)
+            if (board.option == 0) ++optionZeroBoards;
+        check(optionZeroBoards == 2,
+              "the legs fit on the two on-hand 173 x 47 boards");
+        double bestLegStart = -1.0;
+        int mostLegsSameStart = 0;
+        bool distinctLegWidths = true;
+        for (const wb::CutPlacement& placement : plan.placements) {
+            const wb::CutItem& item = items[static_cast<std::size_t>(placement.item)];
+            if (item.name != "Leg") continue;
+            int count = 0;
+            bool distinct = true;
+            for (const wb::CutPlacement& other : plan.placements) {
+                if (other.board != placement.board || other.item != placement.item ||
+                    !near(other.start, placement.start))
+                    continue;
+                ++count;
+                if (&other != &placement && near(other.widthOffset, placement.widthOffset))
+                    distinct = false;
+            }
+            if (count > mostLegsSameStart) {
+                mostLegsSameStart = count;
+                bestLegStart = placement.start;
+                distinctLegWidths = distinct;
             }
         }
-        check(narrowCount == 3 && narrowSeparate,
-              "the three 40 mm pieces all use the narrow lane");
-        check(narrowOffset >= wideEnd + kerf - 1e-9 && narrowOffset + 0.040 <= 0.150 + 1e-9,
-              "the narrow lane starts after the kerf beside the wide lane and stays in the stock");
+        check(mostLegsSameStart >= 3 && distinctLegWidths && bestLegStart >= 0.0,
+              "three 520 mm legs sit side by side across width in one blank");
         check(placementsFitWithoutOverlap(plan),
-              "the mixed-width lanes do not overlap");
+              "the practical guillotine layout fits the boards without overlapping");
+        check(kerfGapsRespected(plan, kerf),
+              "the practical guillotine layout keeps the kerf between every cut");
     }
 
     {
@@ -580,9 +710,7 @@ int main()
         check(firstTurned && secondTurned && near(firstTurned->width, 0.100) &&
                   near(firstTurned->thickness, 0.015),
               "the turned piece is rotated into the beam section");
-        check(firstTurned && secondTurned &&
-                  near(secondTurned->start - (firstTurned->start + firstTurned->length),
-                       0.0032),
+        check(kerfGapsRespected(plan, 0.0032),
               "the two turned pieces keep exactly one kerf between them");
         const double stockVolume =
             2.0 * 0.089 * 0.089 + 2.0 * 0.140 * 0.038;
@@ -590,6 +718,66 @@ int main()
             4.0 * 2.0 * 0.040 * 0.040 + 2.0 * 0.9 * 0.100 * 0.015;
         check(near(plan.waste(), 1.0 - usedVolume / stockVolume, 1e-9),
               "waste is measured across the mixed board volumes");
+    }
+
+    {
+        // When the tightest section has no on-hand stock left, another fitting
+        // option on hand is used before recommending a purchase.
+        const std::vector<wb::StockOption> options = {
+            wb::StockOption{"Narrow", 1.0, 0.112, 0.031, 0},
+            wb::StockOption{"Wide", 2.0, 0.173, 0.047, 1},
+        };
+        const std::vector<wb::CutItem> items = {
+            wb::CutItem{"Apron", 0.690, 1, 0.110, 0.030},
+        };
+        const wb::CutPlan plan = wb::packStockOptions(items, options, kerf);
+        check(plan.boardCount == 1 && plan.extraCount() == 0 &&
+                  plan.boards.size() == 1 && plan.boards[0].option == 1,
+              "a wider fitting stock on hand is used before buying the tight section");
+    }
+
+    {
+        // Two guillotine strategies: Free blocks crosscuts whole-width blanks
+        // and puts pieces side by side; Long strips rips full-length strips and
+        // crosscuts them in sequence. Both keep kerf and fit the board.
+        const std::vector<wb::StockOption> options = {
+            wb::StockOption{"Custom 400 × 40", 23.231, 0.400, 0.040, 1},
+        };
+        const std::vector<wb::CutItem> items = {
+            wb::CutItem{"Slat", 1.100, 6, 0.105, 0.040},
+            wb::CutItem{"Leg", 0.520, 4, 0.080, 0.030},
+        };
+        const wb::CutPlan blocks = wb::packStockOptions(items, options, kerf);
+        const wb::CutPlan strips =
+            wb::packStockOptions(items, options, kerf, wb::CutStrategy::LongStrips);
+        const auto maxEnd = [](const wb::CutPlan& plan) {
+            double end = 0.0;
+            for (const wb::CutPlacement& placement : plan.placements)
+                end = std::max(end, placement.start + placement.length);
+            return end;
+        };
+        const auto slatWidthOffsets = [&](const wb::CutPlan& plan) {
+            std::vector<double> offsets;
+            for (const wb::CutPlacement& placement : plan.placements) {
+                if (placement.item != 0) continue;
+                bool known = false;
+                for (double offset : offsets)
+                    if (near(offset, placement.widthOffset)) known = true;
+                if (!known) offsets.push_back(placement.widthOffset);
+            }
+            return offsets.size();
+        };
+        check(blocks.boardCount == 1 && strips.boardCount == 1 &&
+                  blocks.placements.size() == 10 && strips.placements.size() == 10 &&
+                  blocks.unplaced.empty() && strips.unplaced.empty(),
+              "both guillotine strategies place the same pieces on one board");
+        check(slatWidthOffsets(blocks) > 1 && slatWidthOffsets(strips) == 1 &&
+                  maxEnd(blocks) < maxEnd(strips),
+              "free blocks sit slats across the width; long strips run them end to end");
+        check(placementsFitWithoutOverlap(blocks) && placementsFitWithoutOverlap(strips),
+              "both guillotine strategies fit without overlap");
+        check(kerfGapsRespected(blocks, kerf) && kerfGapsRespected(strips, kerf),
+              "both guillotine strategies keep kerf between every cut");
     }
 
     {

@@ -28,9 +28,10 @@ class Document;
 /// (an untitled project starts from the default stock and is not stored), and
 /// the list may be emptied completely. The plan keeps each piece on the
 /// tightest-fitting stock section, picks boards across the options, uses
-/// on-hand stock before recommending purchases, groups the stacked board strips
-/// by stock option, and shows each board's used length, offcut and yield.
-/// Pieces that fit no option are listed. The window only reads the project;
+/// on-hand stock before recommending purchases, groups boards by stock option
+/// and draws each board as layered guillotine cut diagrams with used length,
+/// offcut and yield. Pieces that fit no option are listed. The window only reads
+/// the project;
 /// "Export report" writes a CSV cutting report and "Export PDF" prints every
 /// board as a layout page plus a summary page.
 class StockLayoutWindow : public QWidget {
@@ -43,6 +44,10 @@ public:
     wb::Document* document() const { return document_; }
     /// Unit used for every printed length and typed number.
     void setUnit(wb::Unit unit);
+    /// The guillotine cut strategy used to plan the current stock.
+    wb::CutStrategy cutStrategy() const;
+    /// Chooses the guillotine cut strategy and updates the plan.
+    void setCutStrategy(wb::CutStrategy strategy);
     /// Rebuilds the stylesheet from the active theme's colours.
     void restyle();
 
@@ -114,7 +119,7 @@ private:
     void addPieceRow(const QString& name, double length, double width, double thickness,
                      int quantity);
     void addOptionRow(const QString& name, double length, double width, double thickness,
-                      int available);
+                      int available, bool custom);
     /// Clears the option table and restores the default 2×2 stock row.
     void resetDefaultStockOptions();
     /// QSettings group holding this project's stock options, empty when the
@@ -124,9 +129,10 @@ private:
     QString optionCellText(int row, int column) const;
     /// Writes one option cell's text without firing cellChanged.
     void setOptionCell(int row, int column, const QString& text);
-    /// The stock name that matches a width and thickness: a lumber preset
-    /// name, "Custom <width> × <thickness>", or "Custom" when incomplete.
-    QString autoOptionName(double width, double thickness) const;
+    /// The automatic stock name for a width, thickness and kind: a lumber
+    /// preset name for a preset row, or "Custom <width> × <thickness>" (or
+    /// "Custom" when incomplete) for a custom row.
+    QString autoOptionName(double width, double thickness, bool custom) const;
     /// The custom section label for a width and thickness.
     QString customOptionName(double width, double thickness) const;
     /// True when this row's name still follows its section automatically
@@ -136,15 +142,12 @@ private:
     void setOptionNameAuto(int row, bool automatic);
     /// Updates an automatic row name after its width or thickness changed.
     void syncOptionNameFromSection(int row);
-    /// Shows the selected row's lumber preset in the preset chooser, or Custom.
-    void syncPresetCombo();
-    /// Sets the selected row's width and thickness from a lumber preset.
-    void applyPresetToCurrentOption(int presetIndex);
-    /// Switches the selected row to custom mode while keeping its current
-    /// width and thickness, so the preset chooser leaves a preset.
-    void makeCurrentOptionCustom();
-    bool optionPresetIsCustom(int row) const;
-    void setOptionPresetCustom(int row, bool custom);
+    /// True when this row is a custom stock rather than a lumber preset.
+    bool optionIsCustom(int row) const;
+    /// Marks a row as custom or preset and enables editing only on custom rows.
+    void setOptionIsCustom(int row, bool custom);
+    /// Opens the Add stock window, reads a preset or custom board and adds it.
+    void addStockOptionDialog();
     /// Parses the selected option row; false when the selection is not valid.
     bool currentStockOption(wb::StockOption& option) const;
     /// Selects an option row and keeps currentOption_ in step.
@@ -170,7 +173,7 @@ private:
     int currentOption_ = 0;
 
     QComboBox* stockKerf_ = nullptr;
-    QComboBox* presetCombo_ = nullptr;
+    QComboBox* strategyCombo_ = nullptr;
     QTableWidget* optionTable_ = nullptr;
     QTableWidget* table_ = nullptr;
     StockCanvas* canvas_ = nullptr;

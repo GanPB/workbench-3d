@@ -590,47 +590,54 @@ were. The next Esc clears the selection, and inside a component it leaves the co
     boxes (thickness from the **Thickness** field). In 3D, drag to orbit, use the wheel to
     zoom, and double-click to go back to the default three-quarter view.
   - **Linear stock** plans cuts along long stock, such as a 2×2 board of 3.2 m. The
-    **Stock options** table is where you list the stock you have: double-click a cell to edit
-    **Name**, **Length**, **Width**, **Thickness** (the nominal section) and **On hand** (how
-    many lengths you already own). A name you have not typed yourself follows the section: when
-    the width and thickness match a lumber size such as 38 × 38 mm it becomes that preset's name
-    (for example `2×2`), and otherwise it becomes a custom label with the section (`Custom 45 × 38`).
-    You can still type your own stock name at any time; a typed name is kept when the section
-    changes. Choose a lumber preset from the **Preset** chooser beside **Add stock** to set the
-    selected row's Width and Thickness; typing a preset name in **Name** is only a label and does
-    not change the section. The **Used** and **To buy** columns are read-only and show how the
+    **Stock options** table lists the stock you have. **Add stock** opens a window where you
+    choose a lumber preset (1×2 through 4×4) or **Custom…**, then set **Name** (leave it blank
+    for the automatic label), **Length** and **On hand**; choosing Custom also unlocks
+    **Width** and **Thickness** for the nominal section you type. A preset fills and locks its
+    Width and Thickness, and preset rows are read-only in the table: remove one and add it
+    again to change its values. Custom rows can be edited in place by double-clicking
+    **Name**, **Length**, **Width**, **Thickness** or **On hand**. A custom row's automatic
+    name follows its dimensions (`Custom 45 × 70`), and a name you type is kept when the
+    dimensions change. The **Used** and **To buy** columns are read-only and show how the
     current plan spends each stock; **To buy** is highlighted when that stock is short.
-    **Add stock** adds a row copied from the selected stock (or a default 2×2, 3200 mm row when
-    the list is empty), and **Remove stock** deletes the selected row, so the list can be
-    emptied completely and started again. Options belong to the open project: an untitled
-    project starts from the default 2×2 stock, another project keeps its own options, and stock
-    from a previous project never appears. The **Kerf** field beside the plan summary applies
-    to every board. Type pieces into the table (**Name**, **Length**, **Width**, **Thickness**,
-    **Qty**) with **Add piece** and **Remove**; **Add piece** starts a piece with the selected
-    stock's nominal width and thickness. Editing a stock row changes only the stock section and
-    fit calculation; it never changes existing piece rows. Press **From project** to add the
+    **Add stock** starts its window from the selected stock, or from the default 2×2,
+    3200 mm stock with one on hand when the list is empty. **Remove stock** deletes the
+    selected row, so the list can be emptied completely and started again. Options belong to
+    the open project: an untitled project starts from the default 2×2 stock, another project
+    keeps its own options, and stock from a previous project never appears. The **Cut**
+    picker beside the plan summary chooses the guillotine strategy: **Free blocks**
+    (default) crosscuts whole-width blanks first and then rips their strips, while **Long
+    strips** rips full-length strips first and crosscuts pieces from them. The **Kerf** field
+    beside the plan summary applies to every board. Type pieces into the table (**Name**,
+    **Length**, **Width**, **Thickness**, **Qty**) with **Add piece** and **Remove**; **Add
+    piece** starts a piece with the selected stock's nominal width and thickness. Editing a
+    custom stock row changes only that row and the fit calculation; it never changes existing
+    piece rows. Press **From project** to add the
     project's board parts with their quantities and cross-sections (existing pieces stay and a
     matching row takes the project's current quantity and section). A piece with a section
     wider or thicker than every stock (after allowing a 90-degree turn) does not fit and is
     listed in the highlighted **Not fitting** box along with pieces longer than every stock; a
     2×2 stock therefore rejects a 100 mm-wide board part that a 2×6 stock accepts.
-    The drawing stacks every board as a strip to scale, grouped under a heading for its stock
-    option with the board count, how many are on hand and how many must be bought. Each board
-    header gives its stock option, section and status, then its used length, offcut and yield
-    percent. Pieces are labelled with their name, drawn in their row's colour at their own
-    width within the stock section and flush to the board edge, with kerf gaps between them;
-    pieces may share a cross-section lane one after another or use parallel lanes when their
-    lengths overlap; a piece that matches a new lane opens it instead of filling a wider lane,
-    and lanes keep the kerf between them. Size indicators show each piece's length in a row for
-    its lane: with parallel lanes the top lane is measured above the board and the other lanes
-    below it, the overall stock length is below them, and the nominal section is on the right
-    edge with an end-on view of the lane footprints. Side waste inside a lane is hatched. The board header's
-    used length is what the longest lane consumes, so used length plus offcut equals the stock
-    length. A piece with a cross-section stays on the tightest-fitting stock option, so
-    40 × 40 pieces use 40 × 40 stock instead of filling a 70 × 40 board that is already open. Pieces sit flush with the
-    factory end and the kerf is kept only between pieces; on-hand stock is used before boards
-    are bought, and each board is filled tightly so spare boards keep the longest usable
-    offcut. The line below gives the boards needed, how many are in stock, how many must be
+    The drawing stacks every board to scale, grouped under a heading for its stock option with
+    the board count, how many are on hand and how many must be bought. Each board header gives
+    its stock option, section and status, then its used length, offcut and yield percent.
+    Pieces are labelled with their name and drawn as their real length-by-width rectangles in
+    the row's colour; unused material is hatched. The planner lays each board out with straight
+    guillotine cuts: crosscut a length from the full board first, then rip its strips across
+    the width, and split thickness layers when a thick board yields thinner pieces. That puts
+    short repeated pieces side by side across one blank instead of only in one long strip, so
+    the recommended cuts stay practical at the table saw. Pieces at the same thickness start
+    share a layer; each layer is drawn as its own strip under a **Layer** label. Size
+    indicators show each piece's length in rows below its layer, the overall stock length at
+    the bottom, and the nominal section on the right with an end-on view of the footprints.
+    The board header's used length is the furthest cut consumed along the board, so used
+    length plus offcut equals the stock length. A piece with a cross-section prefers the
+    tightest-fitting stock option, so 40 × 40 pieces use 40 × 40 stock instead of filling a
+    70 × 40 board that is already open; once those boards are used up, a compatible offcut on
+    a wider board and then another fitting option on hand are used before recommending a
+    purchase. Pieces sit at the stock corner and the kerf is kept
+    between pieces and cut blocks; on-hand stock is used before boards are bought, and each
+    board is filled tightly so spare boards keep the longest usable offcut. The line below gives the boards needed, how many are in stock, how many must be
     bought and the waste percent. Boards beyond an option's **On hand** count are marked
     **Need to buy**, and a warning names each extra board with the pieces assigned to it (for
     example `Need another 2×2 · 3200 mm — board 2: 1 × 280 mm (Stretcher)`).

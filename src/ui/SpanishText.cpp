@@ -308,19 +308,27 @@ const Entry kSpanish[] = {
     {"Add stock", "Añadir madera", nullptr},
     {"Remove stock", "Quitar madera", nullptr},
     {"Used", "Usadas", nullptr},
-    {"Each row is one stock you can cut from. Double-click a cell to edit its name, length, "
-     "section or on-hand count. A name you have not typed yourself follows the section, picking "
-     "a lumber preset when the width and thickness match one.",
-     "Cada fila es una madera de la que puedes cortar. Haz doble clic en una celda para editar "
-     "su nombre, largo, sección o cantidad disponible. Un nombre que no hayas escrito tú sigue "
-     "la sección y toma el nombre de una madera estándar cuando el ancho y el grosor coinciden.",
+    {"Each row is one stock you can cut from. Preset rows are fixed; remove one and add it "
+     "again to change it. Double-click a custom row to edit its name, length, width, "
+     "thickness or on-hand count. A name you have not typed yourself follows the section.",
+     "Cada fila es una madera de la que puedes cortar. Las filas preajustadas son fijas; quita "
+     "una y añádela de nuevo para cambiarla. Haz doble clic en una fila personalizada para "
+     "editar su nombre, largo, ancho, grosor o cantidad disponible. Un nombre que no hayas "
+     "escrito tú sigue la sección.",
      nullptr},
-    {"Preset:", "Preajuste:", nullptr},
-    {"Choose a lumber preset for the selected stock row. Custom sections are typed in the Width "
-     "and Thickness cells.",
-     "Elige una medida estándar para la fila de madera seleccionada. Las secciones "
-     "personalizadas se escriben en las celdas de ancho y grosor.",
-     nullptr},
+    {"Add", "Añadir", nullptr},
+    {"Layer %1", "Capa %1", nullptr},
+    {"Cut:", "Corte:", nullptr},
+    {"Free blocks", "Bloques libres", nullptr},
+    {"Long strips", "Tiras largas", nullptr},
+    {"How the board is broken down: Free blocks crosscuts whole-width blanks first; "
+     "Long strips rips full-length strips first.",
+     "Cómo se divide la tabla: Bloques libres corta primero piezas del ancho completo; "
+     "Tiras largas corta primero tiras a lo largo.", nullptr},
+    {"Width and thickness are fixed by the preset.",
+     "El ancho y el grosor los fija el preajuste.", nullptr},
+    {"Enter the nominal width and thickness of your board.",
+     "Escribe el ancho y el grosor nominales de tu tabla.", nullptr},
     {"Custom", "Personalizado", nullptr},
     {"Custom %1 × %2", "Personalizado %1 × %2", nullptr},
     {"Used %1 · Offcut %2 · %3 %", "Usado %1 · Sobrante %2 · %3 %", nullptr},

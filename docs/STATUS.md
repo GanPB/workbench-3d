@@ -13,20 +13,195 @@ the plan; `docs/PROJECT_ANALYSIS.md` has the current review findings.
   layout project switching and Escape to close layouts) are committed as `64d9a06` and
   pushed to `origin/dev`. The sample projects and PDFs in `projects/linear_stock_samples/`
   are kept untracked. Session 589 (2D SVG/DXF outline export and the SketchUp export filter
-  fix) and session 590 (linear stock preset chooser) are committed on `dev`.
+  fix) and session 590 (linear stock preset chooser) are committed on `dev`. Sessions 591–600
+  (Linear stock Add stock window, read-only preset rows, its visual polish, the
+  custom_board_layout review, the guillotine planner and layered drawing, the **Cut**
+  strategy selector, and the compatible-offcut fallback) are committed on `dev`. The twelve
+  trial projects under `projects/custom_stock_samples/` from session 595 were deleted in
+  session 601 (with their saved options and recent entry); `projects/custom_board_layout.wb`
+  and `projects/linear_stock_samples/` remain.
 - **Needs a decision:** how linear stock options are stored. They currently auto-save per
   project path in settings; the recommendation is to move them into the `.wb` project document.
-- **Needs review:** the new **Preset** chooser in Linear stock (session 590), including its
-  `Custom` mode.
+- **Needs review:** the Linear stock **Add stock** window and read-only preset rows
+  (sessions 591–592), and the guillotine layout with the **Cut** strategy selector (sessions
+  596–600). The **Preset** chooser from session 590 was removed.
 - **Version:** 0.2.0. Published releases: `v0.1.0`, `v0.2.0`.
 - **Build and tests:** Debug build is up to date; `ctest` passes 14/14 (last full run:
-  session 590).
+  session 602 before commit).
 - **Broken:** nothing known.
 - **Next:** item 12 (component instancing) needs only the SketchUp smoke tests on the user's
   side; the next implementable feature is item 26 (remaining cut-list and sheet-goods work).
   Items 28, 33 and 34 are closed.
-- **History:** sessions 561–590 are below. Sessions 2–560 are in `docs/STATUS_ARCHIVE.md`,
+- **History:** sessions 561–601 are below. Sessions 2–560 are in `docs/STATUS_ARCHIVE.md`,
   an internal file like this one.
+
+## Session 601 — Remove trial custom stock projects
+
+- **Cleanup.** Deleted untracked `projects/custom_stock_samples/` (12 `.wb` projects and
+  README) and removed their saved stock-option groups and recent-project entry from
+  Workbench settings. Kept `projects/custom_board_layout.wb` (user's project),
+  `projects/linear_stock_samples/` and the other existing sample files. No code changed.
+
+## Session 600 — Use compatible stock offcuts before buying
+
+- **Cause (`01_mixed_stock_options.wb`).** With the added `Custom 46 × 46` board the plan
+  still asked to buy one more because the tightest-section rule kept every apron on
+  `Custom 112 × 31`; its single board holds only 4 × 690 mm, and the 5th apron was assigned a
+  second board to buy even though the `Custom 173 × 47` board with two top slats had over
+  1.8 m of full-width offcut that fits an apron.
+- **Planner (`src/model/cutting.cpp`).** Existing tight-section free blocks are tried first.
+  When no tight option has stock left on hand, the planner now checks compatible free blocks
+  on existing wider boards, then another fitting option on hand for a new board, before
+  buying another tight-shelf board. The updated project now plans 5 boards, 5 on hand and
+  **0 to buy**, waste 21.4%; the 5th apron sits beside the second top slat on its board.
+- **Tests and docs.** `cutting_test` updates the project-01 expectations (4 boards with 0 to
+  buy without the extra stock, and the leg row check) and adds a wider-on-hand-before-buy
+  case. `cutting.h` and USER_GUIDE describe the fallback. Full `ctest` passes 14/14.
+- **State.** Uncommitted on `dev` with sessions 591–599.
+
+## Session 599 — Cut strategy selector: Free blocks and Long strips
+
+- **Model (`src/model/cutting.{h,cpp}`).** Added `CutStrategy { FreeBlocks, LongStrips }`
+  and an optional strategy argument to `packStockOptions`/`packStock` (default
+  `FreeBlocks`). Free blocks keeps the crosscut-first X→Y→Z split; Long strips splits
+  Y→Z→X, ripping full-length strips before crosscutting pieces from them. Both keep kerf
+  between pieces and residual blocks and share option selection, tightest-section and
+  on-hand rules.
+- **UI (`src/ui/StockLayoutWindow.{h,cpp}`).** Added a **Cut:** combo (`stockStrategy`)
+  beside Kerf with **Free blocks** and **Long strips**, plus `cutStrategy()` /
+  `setCutStrategy()`; the choice is stored as `layout/stock/strategy`, defaults to Free
+  blocks, drives the plan/diagram/exports and is recorded as `Strategy` in the CSV report.
+- **Tests and docs.** `cutting_test` checks both strategies place the same pieces, keep
+  kerf and differ in strip-vs-row arrangement; `ui_test` checks the selector, plan
+  switching and settings restore. Spanish entries added; USER_GUIDE describes the picker.
+  Full `ctest` passes 14/14; `git diff --check` is clean.
+- **State.** Uncommitted on `dev` with sessions 591–596.
+
+## Session 598 — Layout selector discussion
+
+- **No code changed.** Recommended keeping any selector small: free-block/crosscut-first
+  (current, likely default) and a rip-first long-strip mode are the two most useful shop
+  choices; a third split order (resaw/slab first) only if thick-stock samples justify it.
+  Wait for the user's review of the sample projects before adding the selector.
+
+## Session 597 — Layout model options (discussion)
+
+- **No code changed.** Compared the current greedy 3D guillotine free-block planner with
+  other cutting-layout families: shelf/strip packing, non-guillotine rectangle/nesting
+  packing, cutting-stock pattern/MILP formulations, slab-first resaw plus 2D nesting, and
+  operation-cost-aware guillotine search (fewer rips/setups, no thin slivers). Current
+  direction stays in the guillotine family; a likely enhancement is trying multiple split
+  orders or scoring candidate layouts by cut difficulty as well as board count and waste.
+
+## Session 596 — Shop-practical guillotine layout
+
+- **Planner (`src/model/cutting.cpp`).** Replaced persistent full-length lanes with 3D
+  guillotine free-block packing. Every piece takes the near corner of the smallest free block
+  it fits; the block is split X-first (crosscut a whole-width blank), then across width (rip
+  strips), then across thickness (resaw layers), subtracting kerf on every split. Option
+  choice, tightest-section rule, on-hand preference and unplaced reporting are unchanged.
+- **Why (`custom_board_layout`/sample 01 board 3).** The old plan put three 520 mm legs end
+  to end inside a 170 mm slat lane, leaving side waste and buying a sixth board. Now a 520 mm
+  whole-width blank holds three legs side by side across the width and the fourth sits in the
+  next row, using the two on-hand 173×47 boards and leaving five boards with one to buy.
+  Across the 12 review samples, board counts improved on 01 (6→5), 03 (3→2), 07 (4→3) and
+  11 (5→4); the others keep their board counts with less or equal waste.
+- **Drawing (`src/ui/StockLayoutWindow.{h,cpp}`).** Boards are drawn as layered top-view
+  guillotine diagrams: pieces are real length-by-width rectangles, uncovered area is hatched,
+  and each thickness start is a separate strip labelled `Layer %1` (Spanish `Capa %1`). Canvas
+  row heights follow each board's layers and length rows. The same drawing serves the PDF.
+- **Tests and docs.** `cutting_test` adds kerf-gap checks across all three axes, updates the
+  mixed-width/custom-board tests, and checks the project-01 leg pattern (three legs side by side
+  in one blank, four legs on two boards). USER_GUIDE, cutting.h and StockLayoutWindow.h
+  describe the guillotine layout. Full `ctest` passes 14/14; `git diff --check` is clean.
+- **State.** Uncommitted on `dev` with sessions 591–595.
+
+## Session 595 — Custom stock review projects
+
+- **Review set (`projects/custom_stock_samples/`, untracked).** Created 12 `.wb` projects
+  with non-standard custom stock sections and lengths, each with its stock options saved
+  under its own project path in settings: `01_mixed_stock_options`, `02_kerf_tight_fit`,
+  `03_rotated_section`, `04_grid_of_blocks`, `05_wide_thin_slats`, `06_mixed_thickness_resaw`,
+  `07_long_narrow_mouldings`, `08_tiny_pins_and_dowels`, `09_almost_full_lanes`,
+  `10_shortage_and_unplaced`, `11_no_stock_on_hand` and `12_exact_full_section`. Added a
+  `README.md` with the stock, parts and review focus of each.
+- **Verified.** Reloaded every `.wb`, read its settings options back with QSettings and ran
+  `packStockOptions` with a 3.2 mm kerf. The plans use 1–6 boards, 0–5 boards to buy, 0–4
+  unplaced pieces (only project 10) and 0.3–55.1% volume waste. No code changed.
+- **State.** Untracked sample files for user review.
+
+## Session 594 — Cut-friendly lane balancing for linear stock
+
+- **Planner (`src/model/cutting.cpp`).** Exact-fit lanes are still reused, but when at least
+  two more copies of the same section remain and the free cross-section still has room for a
+  pure lane for every future distinct section, the planner opens one parallel lane of that
+  section and balances the pieces over the two lanes. The lane tie-break now prefers the
+  less-full lane. No third matching lane is opened proactively, every lane stays one
+  full-section strip, and two copies still share one lane without adding a rip.
+- **Result on custom_board_layout.** The 400×40 × 23.231 m board now balances the six tabletop
+  slats 3+3 over two 105 mm lanes beside the 80 mm leg and 68 mm apron lanes (367.6 mm width),
+  with the longest lane at 3.610 m and offcut 19.621 m (was 6.616 m / 16.615 m). The six bench
+  slats remain unplaced because 55×55 does not fit 40 mm stock; one board and 88.3% volume
+  waste are unchanged, the latter dominated by the long board. All cuts are straight rips and
+  crosscuts with pure-section lanes.
+- **Tests and docs.** `cutting_test` adds the custom_board_layout cut list (3+3 slat lanes,
+  pure sections, offcut, unplaced bench slats) and a check that two identical pieces still
+  share one lane. `cutting.h` and USER_GUIDE describe the practical balancing. Full `ctest`
+  passes 14/14; `git diff --check` is clean.
+- **State.** Uncommitted on `dev` with sessions 591–592; pending review.
+
+## Session 593 — Review custom_board_layout linear stock plan
+
+- **Reviewed `projects/custom_board_layout.wb`** (untracked): 4 parts / 20 pieces — 4 Table
+  legs 750×80×30 mm, 4 Table aprons 900×68×35 mm, 6 Tabletop slats 1100×105×40 mm and 6
+  Bench slats 1150×55×55 mm. Its saved stock option is `Custom 400 × 40`, 23.231 m, 1 on hand.
+- **Findings.** The 6 bench slats are correctly unplaced: a 55×55 mm section does not fit a
+  400×40 mm board. The other 14 pieces fit on the one board with valid kerf and lanes, but
+  the packing is not fully optimized: all six tabletop slats chain end-to-end in one 105 mm
+  lane (6.616 m) instead of two lanes of three beside the leg and apron lanes. A balanced
+  layout uses 367.6 mm of the 400 mm width (2×105 + 80 + 68 + three 3.2 mm kerfs, leaving
+  32.4 mm) and lowers the longest lane from 6.616 m to the apron lane's 3.610 m, raising the
+  offcut from 16.615 m to 19.621 m. The cause is exact-fit lane reuse winning over opening a
+  parallel lane in `packStockOptions`. Volume waste stays 88.3% either way because the
+  23.231 m board (371.7 L) is large against the 43.5 L of placed parts.
+- **State.** Analysis addressed in session 594 (cut-friendly balancing); the stock for the
+  bench slats still needs a section at least 55 mm thick (or a second stock option).
+
+## Session 592 — Polish the Add stock window
+
+- **Look and feel (`src/ui/StockLayoutWindow.cpp`, `src/ui/SpanishText.cpp`).** Added an
+  in-dialog title, a wider padded layout, white surface fields with focus borders, disabled
+  field styling and a primary accent **Add** button. Preset-locked Width and Thickness fields
+  hide their spin buttons and show a quiet disabled face; the hint under the fields switches
+  between "Width and thickness are fixed by the preset." and "Enter the nominal width and
+  thickness of your board." Number fields are right-aligned and On hand is compact. Spanish
+  entries added for the two hint strings.
+- **Tests and docs.** Offscreen renders of the preset and Custom states checked; no test
+  expectations changed. `language_test` and full `ctest` pass 14/14.
+- **State.** Uncommitted on `dev` with session 591; pending review.
+
+## Session 591 — Linear stock Add stock window and locked preset rows
+
+- **Add stock window (`src/ui/StockLayoutWindow.{h,cpp}`).** **Add stock** now opens a modal
+  window with **Stock** (lumber presets `1×2` through `4×4` plus `Custom…`), **Name**,
+  **Length**, **Width**, **Thickness** and **On hand**. Choosing a preset fills and locks
+  Width and Thickness and follows the preset name while the name is automatic; choosing
+  `Custom…` unlocks Width and Thickness and builds `Custom <width> × <thickness>`. The window
+  starts from the selected stock (preset or custom), or from a 2×2, 3200 mm, one-on-hand stock
+  when the list is empty. A custom board needs a positive width and thickness, and **Add** is
+  disabled otherwise. The **Preset:** chooser beside the table and its helpers are removed.
+- **Table editing.** Preset rows are read-only in the options table (Name, Length, Width,
+  Thickness, On hand and computed columns); custom rows stay editable in place except **Used**
+  and **To buy**. The preset/custom kind is stored per option (`custom` in settings, reading the
+  older `customPreset` key and inferring from the section for older files) so custom rows
+  reopen editable. Automatic names on custom rows follow their dimensions; typed names stay
+  put.
+- **Tests and docs.** `ui_test` checks the removed Preset chooser, the default read-only preset
+  row, preset/custom Add stock window fields and locked/unlocked Width and Thickness, generated
+  and typed names, Cancel, added row values and kinds, inline custom edits and restoring across
+  projects; `language_test` covers the updated Spanish table. USER_GUIDE updated. Full `ctest`
+  passes 14/14; `git diff --check` is clean.
+- **State.** Uncommitted on `dev`; pending review.
 
 ## Session 590 — Linear stock preset chooser (trial)
 

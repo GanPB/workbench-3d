@@ -13,24 +13,19 @@ struct Instance {
     int serial = 0;
 };
 
-struct SectionRect {
+/// A residual rectangular block inside a stock board. Placements always take
+/// the near corner of a free block, and the rest is split into up to three
+/// guillotine residual blocks.
+struct FreeBox {
     double x = 0.0;
     double y = 0.0;
+    double z = 0.0;
+    double length = 0.0;
     double width = 0.0;
     double thickness = 0.0;
 };
 
-struct SectionLane {
-    double x = 0.0;
-    double y = 0.0;
-    double width = 0.0;
-    double thickness = 0.0;
-    double end = 0.0;
-    int count = 0;
-};
-
-/// One stock piece while packing: its option, dimensions, and free
-/// cross-section areas and length lanes.
+/// One stock piece while packing: its option, dimensions and free blocks.
 struct BoardState {
     int option = 0;
     std::string stockName;
@@ -38,8 +33,7 @@ struct BoardState {
     double width = 0.0;
     double thickness = 0.0;
     bool inStock = false;
-    std::vector<SectionRect> freeSections;
-    std::vector<SectionLane> lanes;
+    std::vector<FreeBox> freeBoxes;
 };
 
 bool sectionFits(const CutItem& item, double width, double thickness, double* placedWidth,
@@ -204,7 +198,8 @@ std::vector<StockPurchase> CutPlan::purchases() const
 }
 
 CutPlan packStockOptions(const std::vector<CutItem>& items,
-                         const std::vector<StockOption>& options, double kerf)
+                         const std::vector<StockOption>& options, double kerf,
+                         CutStrategy strategy)
 {
     CutPlan plan;
     std::vector<StockOption> opts;
@@ -326,135 +321,87 @@ CutPlan packStockOptions(const std::vector<CutItem>& items,
 
     std::vector<BoardState> boards;
     std::vector<int> boardsFromOption(opts.size(), 0);
-    for (const Instance& part : instances) {
+    const auto boxVolume = [](const FreeBox& box) {
+        const double width = box.width > 0.0 ? box.width : 1.0;
+        const double thickness = box.thickness > 0.0 ? box.thickness : 1.0;
+        return box.length * width * thickness;
+    };
+    for (int partIndex = 0; partIndex < static_cast<int>(instances.size()); ++partIndex) {
+        const Instance& part = instances[static_cast<std::size_t>(partIndex)];
         const CutItem& item = items[static_cast<std::size_t>(part.item)];
 
-        // 1. Best existing lane on any existing board.
-        int laneBoard = -1;
-        int laneIndexBest = -1;
-        double laneAreaSlack = 0.0;
-        double laneLengthLeft = 0.0;
-        double laneWidth = 0.0;
-        double laneThickness = 0.0;
-        for (int board = 0; board < static_cast<int>(boards.size()); ++board) {
-            const BoardState& state = boards[static_cast<std::size_t>(board)];
-            if (!itemOptions[static_cast<std::size_t>(part.item)]
-                            [static_cast<std::size_t>(state.option)])
-                continue;
-            const bool boardHasSection = state.width > 0.0 && state.thickness > 0.0;
-            for (int laneIndex = 0; laneIndex < static_cast<int>(state.lanes.size());
-                 ++laneIndex) {
-                const SectionLane& lane = state.lanes[static_cast<std::size_t>(laneIndex)];
-                double width = 0.0;
-                double thickness = 0.0;
-                if (boardHasSection) {
-                    if (hasSection(item)) {
-                        if (!sectionFits(item, lane.width, lane.thickness, &width, &thickness))
-                            continue;
-                    } else {
-                        if (lane.width + eps < state.width ||
-                            lane.thickness + eps < state.thickness)
-                            continue;
-                        width = state.width;
-                        thickness = state.thickness;
-                    }
-                }
-                const double start = lane.count > 0 ? lane.end + gap : 0.0;
-                const double end = start + part.length;
-                if (end > state.length + eps) continue;
-                const double areaSlack = lane.width * lane.thickness - width * thickness;
-                const double lengthLeft = state.length - end;
-                if (laneBoard < 0 || areaSlack < laneAreaSlack - eps ||
-                    (std::fabs(areaSlack - laneAreaSlack) <= eps &&
-                     (lengthLeft < laneLengthLeft - eps ||
-                      (std::fabs(lengthLeft - laneLengthLeft) <= eps && board < laneBoard)))) {
-                    laneBoard = board;
-                    laneIndexBest = laneIndex;
-                    laneAreaSlack = areaSlack;
-                    laneLengthLeft = lengthLeft;
-                    laneWidth = width;
-                    laneThickness = thickness;
-                }
-            }
-        }
-
-        // 2. Best free cross-section rectangle on an existing board for a new
-        // lane. A new lane matches the piece exactly; sharing an existing wider
-        // lane is only preferred when it is an exact fit (so equal-width pieces
-        // stay together) or when no free area fits.
-        int freeBoard = -1;
-        int freeIndexBest = -1;
-        double freeWasteArea = 0.0;
-        double freeNewWidth = 0.0;
-        double freeNewThickness = 0.0;
-        double freeReserveWidth = 0.0;
-        double freeReserveThickness = 0.0;
-        for (int board = 0; board < static_cast<int>(boards.size()); ++board) {
-            const BoardState& state = boards[static_cast<std::size_t>(board)];
-            if (!itemOptions[static_cast<std::size_t>(part.item)]
-                            [static_cast<std::size_t>(state.option)])
-                continue;
-            const bool boardHasSection = state.width > 0.0 && state.thickness > 0.0;
-            for (int freeIndex = 0;
-                 freeIndex < static_cast<int>(state.freeSections.size()); ++freeIndex) {
-                const SectionRect& free =
-                    state.freeSections[static_cast<std::size_t>(freeIndex)];
-                double width = 0.0;
-                double thickness = 0.0;
-                if (boardHasSection) {
-                    if (hasSection(item)) {
-                        if (!sectionFits(item, free.width, free.thickness, &width, &thickness))
-                            continue;
-                    } else {
-                        if (free.width + eps < state.width ||
-                            free.thickness + eps < state.thickness)
-                            continue;
-                        width = state.width;
-                        thickness = state.thickness;
-                    }
-                }
-                const double reserveWidth = width + (width < free.width - eps ? gap : 0.0);
-                const double reserveThickness =
-                    thickness + (thickness < free.thickness - eps ? gap : 0.0);
-                const double wasteArea = free.width * free.thickness - width * thickness;
-                if (freeBoard < 0 || wasteArea < freeWasteArea - eps ||
-                    (std::fabs(wasteArea - freeWasteArea) <= eps && board < freeBoard)) {
-                    freeBoard = board;
-                    freeIndexBest = freeIndex;
-                    freeWasteArea = wasteArea;
-                    freeNewWidth = width;
-                    freeNewThickness = thickness;
-                    freeReserveWidth = reserveWidth;
-                    freeReserveThickness = reserveThickness;
-                }
-            }
-        }
-
         int bestBoard = -1;
-        int bestLane = -1;
-        int bestFree = -1;
-        double bestNewWidth = 0.0;
-        double bestNewThickness = 0.0;
-        double bestReserveWidth = 0.0;
-        double bestReserveThickness = 0.0;
-        double placedWidth = 0.0;
-        double placedThickness = 0.0;
-        if (laneBoard >= 0 && (laneAreaSlack <= eps || freeBoard < 0)) {
-            bestBoard = laneBoard;
-            bestLane = laneIndexBest;
-            placedWidth = laneWidth;
-            placedThickness = laneThickness;
-        } else if (freeBoard >= 0) {
-            bestBoard = freeBoard;
-            bestFree = freeIndexBest;
-            bestNewWidth = freeNewWidth;
-            bestNewThickness = freeNewThickness;
-            bestReserveWidth = freeReserveWidth;
-            bestReserveThickness = freeReserveThickness;
-        }
+        int bestBoxIndex = -1;
+        double bestWidth = 0.0;
+        double bestThickness = 0.0;
+        double bestVolume = 0.0;
 
-        // 3. Open a new board: an option with stock left on hand first, then
-        // the smallest option to buy.
+        // Best free block on an existing board. Smallest residual volume first:
+        // it fills the tightest remaining space and keeps large blocks
+        // available for the next pieces. The first pass stays on the
+        // tightest-section options; the fallback pass may use another fitting
+        // option's leftover before a new board has to be opened or bought.
+        const auto searchExisting = [&](bool tightOnly) {
+            for (int board = 0; board < static_cast<int>(boards.size()); ++board) {
+                const BoardState& state = boards[static_cast<std::size_t>(board)];
+                if (tightOnly) {
+                    if (!itemOptions[static_cast<std::size_t>(part.item)]
+                                    [static_cast<std::size_t>(state.option)])
+                        continue;
+                } else if (!fitsOption(item, opts[static_cast<std::size_t>(state.option)],
+                                       eps)) {
+                    continue;
+                }
+                for (int boxIndex = 0;
+                     boxIndex < static_cast<int>(state.freeBoxes.size()); ++boxIndex) {
+                    const FreeBox& box = state.freeBoxes[static_cast<std::size_t>(boxIndex)];
+                    if (!(box.length + eps >= item.length)) continue;
+                    double placedWidth = 0.0;
+                    double placedThickness = 0.0;
+                    const bool boxHasSection = box.width > 0.0 && box.thickness > 0.0;
+                    if (!boxHasSection) {
+                        placedWidth = 0.0;
+                        placedThickness = 0.0;
+                    } else if (!hasSection(item)) {
+                        placedWidth = box.width;
+                        placedThickness = box.thickness;
+                    } else if (!sectionFits(item, box.width, box.thickness, &placedWidth,
+                                            &placedThickness)) {
+                        continue;
+                    }
+                    const double volume = boxVolume(box);
+                    const bool better =
+                        bestBoard < 0 || volume < bestVolume - eps ||
+                        (std::fabs(volume - bestVolume) <= eps &&
+                         (board < bestBoard ||
+                          (board == bestBoard && boxIndex < bestBoxIndex)));
+                    if (better) {
+                        bestBoard = board;
+                        bestBoxIndex = boxIndex;
+                        bestWidth = placedWidth;
+                        bestThickness = placedThickness;
+                        bestVolume = volume;
+                    }
+                }
+            }
+        };
+        searchExisting(true);
+        bool tightOnHand = false;
+        for (int option = 0; option < static_cast<int>(opts.size()); ++option) {
+            if (!itemOptions[static_cast<std::size_t>(part.item)]
+                            [static_cast<std::size_t>(option)])
+                continue;
+            if (boardsFromOption[static_cast<std::size_t>(option)] <
+                opts[static_cast<std::size_t>(option)].available) {
+                tightOnHand = true;
+                break;
+            }
+        }
+        if (bestBoard < 0 && !tightOnHand) searchExisting(false);
+
+        // 2. Open a new board: an option with stock left on hand first, then
+        // the smallest option to buy. If the tight options are used up, another
+        // fitting option on hand is better than recommending a purchase.
         if (bestBoard < 0) {
             int chosenOption = -1;
             for (int option = 0; option < static_cast<int>(opts.size()); ++option) {
@@ -466,6 +413,16 @@ CutPlan packStockOptions(const std::vector<CutItem>& items,
                     continue;
                 if (!fitsOption(item, opts[static_cast<std::size_t>(option)], eps)) continue;
                 if (optionBetter(option, chosenOption)) chosenOption = option;
+            }
+            if (chosenOption < 0) {
+                for (int option = 0; option < static_cast<int>(opts.size()); ++option) {
+                    if (!fitsOption(item, opts[static_cast<std::size_t>(option)], eps))
+                        continue;
+                    if (boardsFromOption[static_cast<std::size_t>(option)] >=
+                        opts[static_cast<std::size_t>(option)].available)
+                        continue;
+                    if (optionBetter(option, chosenOption)) chosenOption = option;
+                }
             }
             if (chosenOption < 0) {
                 for (int option = 0; option < static_cast<int>(opts.size()); ++option) {
@@ -491,77 +448,96 @@ CutPlan packStockOptions(const std::vector<CutItem>& items,
             state.thickness = option.thickness;
             const int ordinal = boardsFromOption[static_cast<std::size_t>(chosenOption)]++;
             state.inStock = ordinal < option.available;
-            bestFree = -1;
-            bestNewWidth = 0.0;
-            bestNewThickness = 0.0;
-            bestReserveWidth = 0.0;
-            bestReserveThickness = 0.0;
-            if (state.width > 0.0 && state.thickness > 0.0) {
-                double width = 0.0;
-                double thickness = 0.0;
-                if (hasSection(item)) {
-                    if (!sectionFits(item, state.width, state.thickness, &width, &thickness)) {
-                        plan.unplaced.push_back(
-                            CutItem{item.name, part.length, 1, item.width, item.thickness});
-                        continue;
-                    }
-                } else {
-                    width = state.width;
-                    thickness = state.thickness;
-                }
-                state.freeSections.push_back(
-                    SectionRect{0.0, 0.0, state.width, state.thickness});
-                bestFree = 0;
-                bestNewWidth = width;
-                bestNewThickness = thickness;
-                bestReserveWidth = width + (width < state.width - eps ? gap : 0.0);
-                bestReserveThickness =
-                    thickness + (thickness < state.thickness - eps ? gap : 0.0);
-            }
+            const bool hasStockSection = state.width > 0.0 && state.thickness > 0.0;
+            state.freeBoxes.push_back(
+                FreeBox{0.0, 0.0, 0.0, state.length,
+                        hasStockSection ? state.width : 0.0,
+                        hasStockSection ? state.thickness : 0.0});
             boards.push_back(std::move(state));
             bestBoard = static_cast<int>(boards.size()) - 1;
+            bestBoxIndex = 0;
+            const FreeBox& root = boards[static_cast<std::size_t>(bestBoard)].freeBoxes[0];
+            if (hasStockSection && hasSection(item)) {
+                if (!sectionFits(item, root.width, root.thickness, &bestWidth,
+                                 &bestThickness)) {
+                    plan.unplaced.push_back(
+                        CutItem{item.name, part.length, 1, item.width, item.thickness});
+                    continue;
+                }
+            } else if (hasStockSection) {
+                bestWidth = root.width;
+                bestThickness = root.thickness;
+            } else {
+                bestWidth = 0.0;
+                bestThickness = 0.0;
+            }
         }
 
         BoardState& state = boards[static_cast<std::size_t>(bestBoard)];
-        const bool boardHasSection = state.width > 0.0 && state.thickness > 0.0;
-        double offsetX = 0.0;
-        double offsetY = 0.0;
-        if (bestLane < 0) {
-            if (boardHasSection) {
-                const SectionRect free = state.freeSections[static_cast<std::size_t>(bestFree)];
-                offsetX = free.x;
-                offsetY = free.y;
-                state.freeSections.erase(state.freeSections.begin() + bestFree);
-                const double remainingWidth = free.width - bestReserveWidth;
-                const double remainingThickness = free.thickness - bestReserveThickness;
-                if (remainingWidth > eps)
-                    state.freeSections.push_back(SectionRect{
-                        free.x + bestReserveWidth, free.y, remainingWidth, free.thickness});
-                if (remainingThickness > eps)
-                    state.freeSections.push_back(SectionRect{
-                        free.x, free.y + bestReserveThickness, bestReserveWidth,
-                        remainingThickness});
-            }
-            state.lanes.push_back(
-                SectionLane{offsetX, offsetY, bestNewWidth, bestNewThickness, 0.0, 0});
-            bestLane = static_cast<int>(state.lanes.size()) - 1;
-            placedWidth = bestNewWidth;
-            placedThickness = bestNewThickness;
-        }
+        const FreeBox box = state.freeBoxes[static_cast<std::size_t>(bestBoxIndex)];
+        state.freeBoxes.erase(state.freeBoxes.begin() + bestBoxIndex);
 
-        SectionLane& lane = state.lanes[static_cast<std::size_t>(bestLane)];
-        const double start = lane.count > 0 ? lane.end + gap : 0.0;
-        lane.end = start + part.length;
-        ++lane.count;
-        // A cut narrower than its lane starts flush at the lane's corner, as
-        // it would be ripped from an edge, instead of showing waste both sides.
-        const double pieceX = lane.x;
-        const double pieceY = lane.y;
-        plan.placements.push_back(CutPlacement{bestBoard, part.item, start, part.length, pieceX,
-                                               pieceY, placedWidth, placedThickness});
+        // The piece takes the near corner. Depending on the strategy the cut
+        // order is either crosscut-first (X, then Y, then Z) or rip-first
+        // (Y, then Z, then X); both leave disjoint residual blocks.
+        const bool boxHasSection = box.width > 0.0 && box.thickness > 0.0;
+        const double placedWidth = boxHasSection ? bestWidth : 0.0;
+        const double placedThickness = boxHasSection ? bestThickness : 0.0;
+        plan.placements.push_back(CutPlacement{bestBoard, part.item, box.x, part.length,
+                                               box.y, box.z, placedWidth, placedThickness});
         plan.usedLength += part.length;
         if (placedWidth > 0.0 && placedThickness > 0.0)
             plan.usedVolume += part.length * placedWidth * placedThickness;
+
+        const auto remainder = [&](double total, double used) {
+            if (!(used < total - eps)) return 0.0;
+            const double left = total - used - gap;
+            return left > eps ? left : 0.0;
+        };
+        const double remLength = remainder(box.length, item.length);
+        const double remWidth = boxHasSection ? remainder(box.width, placedWidth) : 0.0;
+        const double remThickness =
+            boxHasSection ? remainder(box.thickness, placedThickness) : 0.0;
+        if (strategy == CutStrategy::LongStrips && boxHasSection) {
+            // Rip the full-length strip away first, then split its thickness
+            // into full-length layers, leaving the length remainder in the
+            // piece's layer for the next piece in that strip.
+            if (remWidth > eps) {
+                state.freeBoxes.push_back(
+                    FreeBox{box.x, box.y + placedWidth + gap, box.z, box.length, remWidth,
+                            box.thickness});
+            }
+            if (remThickness > eps) {
+                state.freeBoxes.push_back(
+                    FreeBox{box.x, box.y, box.z + placedThickness + gap, box.length,
+                            placedWidth, remThickness});
+            }
+            if (remLength > eps) {
+                state.freeBoxes.push_back(
+                    FreeBox{box.x + item.length + gap, box.y, box.z, remLength,
+                            placedWidth, placedThickness});
+            }
+        } else {
+            // Crosscut the blank first, then rip its width and split its
+            // thickness. A board without a section only splits along length.
+            if (remLength > eps) {
+                state.freeBoxes.push_back(
+                    FreeBox{box.x + item.length + gap, box.y, box.z, remLength, box.width,
+                            box.thickness});
+            }
+            if (boxHasSection) {
+                if (remWidth > eps) {
+                    state.freeBoxes.push_back(
+                        FreeBox{box.x, box.y + placedWidth + gap, box.z, item.length,
+                                remWidth, box.thickness});
+                }
+                if (remThickness > eps) {
+                    state.freeBoxes.push_back(
+                        FreeBox{box.x, box.y, box.z + placedThickness + gap, item.length,
+                                placedWidth, remThickness});
+                }
+            }
+        }
     }
 
     plan.boardCount = static_cast<int>(boards.size());
@@ -574,14 +550,15 @@ CutPlan packStockOptions(const std::vector<CutItem>& items,
 }
 
 CutPlan packStock(const std::vector<CutItem>& items, double stockLength, double kerf,
-                  int availableCount, double stockWidth, double stockThickness)
+                  int availableCount, double stockWidth, double stockThickness,
+                  CutStrategy strategy)
 {
     StockOption option;
     option.length = stockLength;
     option.width = stockWidth;
     option.thickness = stockThickness;
     option.available = availableCount;
-    return packStockOptions(items, {option}, kerf);
+    return packStockOptions(items, {option}, kerf, strategy);
 }
 
 std::vector<CutItem> cutItemsFromParts(const PartsCollection& collection)

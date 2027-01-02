@@ -116,28 +116,43 @@ struct CutPlan {
     std::vector<StockPurchase> purchases() const;
 };
 
-/// Packs pieces along stock length and across the stock cross-section using a
-/// best-fit heuristic, across any number of stock options. A piece with a
-/// cross-section stays within the options whose section fits it most tightly,
+/// The two shop-practical guillotine strategies. `FreeBlocks` crosscuts a
+/// whole-width blank first, then rips its strips across width and thickness.
+/// `LongStrips` rips full-length strips first, then crosscuts pieces from them.
+enum class CutStrategy {
+    FreeBlocks,
+    LongStrips,
+};
+
+/// Packs pieces into stock boards with a greedy 3D guillotine layout, across
+/// any number of stock options. Each piece takes the near corner of the
+/// smallest free block it fits; the block is then split according to
+/// `strategy`, keeping kerf between every piece and residual block.
+/// `FreeBlocks` splits length first (crosscut a whole-width blank, then rip
+/// strips and split thickness layers); `LongStrips` splits width and thickness
+/// first (rip full-length strips, then crosscut pieces from them). A piece
+/// with a cross-section prefers the options whose section fits it most tightly,
 /// so 40 x 40 pieces use 40 x 40 stock rather than filling a wider board that
-/// is already open; pieces without a section may use any fitting option. Every
-/// board uses the length and cross-section of its own option, and pieces may
-/// share a section lane sequentially or occupy separate lanes when their
-/// lengths overlap. The cross-section may turn 90 degrees. Kerf is kept between
-/// length cuts and section lanes. On-hand stock is used before any board is
-/// bought: when a piece needs a new board, a fitting option with stock left on
-/// hand comes first, then the smallest fitting option to buy. A piece that
-/// fits no option, or has a non-positive length, is listed in `unplaced`. A
-/// zero stock section skips section packing, as does a piece with no
+/// is already open. Once the tight options are used up, a compatible free block
+/// on a wider board, then another fitting option on hand, is used before
+/// recommending a purchase; pieces without a section may use any fitting
+/// option. Every board uses the length and cross-section of its own option,
+/// and the cross-section may turn 90 degrees. On-hand stock is used before any
+/// board is bought: when a piece needs a new board, a fitting option with stock
+/// left on hand comes first, then the smallest fitting option to buy. A piece
+/// that fits no option, or has a non-positive length, is listed in `unplaced`.
+/// A zero stock section skips section packing, as does a piece with no
 /// cross-section dimensions. Pure: it reads nothing and changes nothing.
 CutPlan packStockOptions(const std::vector<CutItem>& items,
-                         const std::vector<StockOption>& options, double kerf);
+                         const std::vector<StockOption>& options, double kerf,
+                         CutStrategy strategy = CutStrategy::FreeBlocks);
 
 /// Single-stock convenience wrapper around `packStockOptions`: one option with
 /// the given length, section and on-hand count.
 CutPlan packStock(const std::vector<CutItem>& items, double stockLength, double kerf,
                   int availableCount, double stockWidth = 0.0,
-                  double stockThickness = 0.0);
+                  double stockThickness = 0.0,
+                  CutStrategy strategy = CutStrategy::FreeBlocks);
 
 /// The document's board parts as stock cutting items; a part that is not a box
 /// board is skipped, because its size is only a bounding box.
